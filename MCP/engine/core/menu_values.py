@@ -33,6 +33,7 @@ from typing import Any, Iterator, List, NamedTuple, Optional
 from . import custom_pars as _custom_pars
 from . import design_parts as _parts
 from . import item_lists as _item_lists
+from . import loaded_component as _loaded
 from . import menu_index as _menu_index
 from . import param_groups as _groups
 from . import param_names as _names
@@ -308,6 +309,10 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
     design gives it, ``owner`` its name (for the message of a value that is no value).
     ``resolve`` stands in for ``param_names.resolve_param_name``.
 
+    A component loaded from a file (``loaded_component.LOADED`` as ``op_type``) has
+    parameters of its own that no list here knows: each keeps the name the design gives it,
+    and a list for one is not taken apart (ticket 264).
+
     The writer reads strictly: a value no build can write raises ``ValueError`` when the
     walk gets to it (``param_values.value_and_expr``). With ``strict`` off such a
     parameter is passed over, and so is a name that is not text."""
@@ -330,6 +335,13 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             if strict:
                 raise
             continue
+        if op_type == _loaded.LOADED and _loaded.is_own(param_name):
+            if promote and isinstance(param_value, str) \
+                    and _values.is_expression(param_value, param_name):
+                inline_expression, param_value = param_value, 0
+            yield Entry(RAW if raw else STEP, param_name, str(param_name), param_value,
+                        inline_expression)
+            continue
         split = split_list(param_name, param_value, td_type)
         if split is not None:
             yield Entry(split[0], param_name, "", param_value, inline_expression, split[1])
@@ -337,7 +349,8 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
 
         # The name it is written under: the KB-derived resolver, then the sibling rule
         # (core/param_names.py).
-        td_param_name = _names.written_name(op_type, td_type, param_name, fed_codes_lower,
+        td_param_name = _names.written_name(td_type if op_type == _loaded.LOADED else op_type,
+                                            td_type, param_name, fed_codes_lower,
                                             resolve)
 
         if re.search(r"\s", str(td_param_name)):
@@ -508,6 +521,8 @@ def design_type(node):
         return node.raw.get("type", "base")
     if node.is_container:
         return node.raw.get("type", "container")
+    if node.is_external:
+        return _loaded.LOADED
     return node.raw.get("type", "null")
 
 

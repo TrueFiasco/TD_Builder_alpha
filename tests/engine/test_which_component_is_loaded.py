@@ -1,0 +1,569 @@
+"""Tickets 264 and 267: a component a design loads from a file (``"external_tox"``).
+
+TouchDesigner reads the file when the project is opened. Three things then come from the
+file and not from the design, and TouchDesigner says nothing about any of them: the values
+of its parameters, their names, and the In and Out ops a wire can hold on to. Both tools
+passed all three without a word. The rule is in ``core/loaded_component.py``, and what a
+registered component's entry knows of its file is in ``core/component_registry.py``.
+
+The files' readings are made up here (``_read``), as ``manifest_from_tox`` gives them; the
+real round trip through toeexpand is in ``test_external_tox_manifest.py``.
+"""
+import copy
+import logging
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+for _p in (str(_REPO_ROOT), str(_REPO_ROOT / "MCP" / "server_core")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import bootstrap  # noqa: E402
+bootstrap.setup()
+
+from core import component_manifest, component_registry  # noqa: E402
+from core.format_converter import FormatConverter  # noqa: E402
+from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
+from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
+from validation.component_source_validator import ComponentSourceValidator  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("no_packing")
+MODES = ["toe", "tox"]
+PLACES = ["top", "operator", "container"]
+EVERYWHERE = [(mode, place) for mode in MODES for place in PLACES]
+AT = pytest.mark.parametrize("mode,place", EVERYWHERE, ids=["-".join(e) for e in EVERYWHERE])
+
+
+def _registered(**kw):
+    return {"source": "derivative", "tox_path": "Tools/glow.tox", "wrapper": False,
+            "inner_type": "COMP:base", "harvest": {"method": "live"},
+            "inputs": [{"index": 0, "in_op": "in1", "family": "TOP"}],
+            "outputs": [{"index": 0, "out_op": "out1", "family": "TOP"}], **kw}
+
+
+@pytest.fixture(autouse=True)
+def registry(monkeypatch):
+    found = {"components": {"glow": _registered()}, "skipped": {}}
+    monkeypatch.setattr(bridge, "_load_palette_components", lambda: found)
+    if not (_REPO_ROOT / "KB" / "operators.json").exists():
+        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, name: name)
+    logging.disable(logging.CRITICAL)
+    yield found
+    logging.disable(logging.NOTSET)
+
+
+# ---------------------------------------------------------------------------------------
+# A file, a design and what both tools say
+# ---------------------------------------------------------------------------------------
+
+def _net(name, *ops):
+    """A parsed file: (path below the root, type) of each operator."""
+    return types.SimpleNamespace(
+        metadata=types.SimpleNamespace(project_name=name, mode="tox"), connections=[],
+        operators=[types.SimpleNamespace(path="/".join(filter(None, ["", name, path])),
+                                         op_type=kind, parameters={}) for path, kind in ops])
+
+
+def _read(net, **kw):
+    manifest = component_manifest.component_manifest(net)
+    return {"manifest": manifest, "inner_type": "COMP:base", "contained_operators": [],
+            "subcompname": manifest["interface_path"].split("/")[-1]
+            if manifest["wrapper"] else None,
+            "parts": component_manifest.components_inside(net), **kw}
+
+
+PLAIN = _net("fx", ("", "COMP:base"), ("in1", "TOP:in"), ("out1", "TOP:out"))
+WRAPPER = _net("fx", ("", "COMP:base"), ("icon", "COMP:base"), ("fx", "COMP:base"),
+               ("fx/in1", "TOP:in"), ("fx/out1", "TOP:out"))
+PARTS = _net("both", ("", "COMP:base"), ("in1", "TOP:in"), ("out1", "TOP:out"),
+             ("part", "COMP:base"), ("part/video", "TOP:in"), ("part/picture", "TOP:out"),
+             ("part/deep", "COMP:base"), ("part/deep/out9", "CHOP:out"))
+TWO_FAMILIES = _net("fx", ("", "COMP:base"), ("a_sound", "CHOP:in"), ("video", "TOP:in"),
+                    ("out1", "TOP:out"))
+
+
+@pytest.fixture
+def tox(tmp_path, monkeypatch):
+    """``tox(net)``: the path of a file that reads as ``net``; an exception is raised."""
+    def make(net, name="fx.tox"):
+        def load(path):
+            if isinstance(net, Exception):
+                raise net
+            return _read(net)
+        monkeypatch.setattr(bridge, "_load_external_manifest", load)
+        (tmp_path / name).write_text("stub", encoding="utf-8")
+        return (tmp_path / name).as_posix()
+    return make
+
+
+def _fx(path, **kw):
+    return {"name": "fx", "external_tox": path, **kw}
+
+
+def _design(fx, *wires, place="top"):
+    """``fx`` between a Noise TOP and a Null TOP, at the top level or in a component."""
+    inside = {"operators": [{"name": "noise1", "type": "noise", "family": "TOP"}, fx,
+                            {"name": "null1", "type": "null", "family": "TOP"}],
+              "connections": [{"from": a, "to": b} for a, b in wires]}
+    if place == "top":
+        return inside
+    box = {"name": "box", "type": "base", "family": "COMP", **inside}
+    return {"operators": [box]} if place == "operator" else {"containers": [box]}
+
+
+def _build(folder, design, mode="toe"):
+    """(the folder the design's operators are written in, the answer's warnings)."""
+    folder.mkdir(exist_ok=True)
+    if mode == "tox":
+        b = ToxBuilder(str(folder), verbose=False)
+        b.build_tox(copy.deepcopy(design), "p")
+    else:
+        b = bridge.ToeBuilderBridge(folder, verbose=False)
+        b.build_from_design(copy.deepcopy(design), "p")
+    root = b.project_dir / ("p" if mode == "tox" else "project1")
+    return (root / "box" if (root / "box").is_dir() else root), b.build_warnings
+
+
+def _refused(folder, design, mode="toe"):
+    with pytest.raises(ValueError) as stopped:
+        _build(folder, design, mode)
+    return str(stopped.value)
+
+
+def _checked(design, registry=None):
+    """What td_validate's reading and its component stage say: (errors, warnings)."""
+    registry = registry or bridge._load_palette_components()
+    network = FormatConverter(registry=types.SimpleNamespace(get_operator=lambda *a: None),
+                              component_registry=lambda: registry).from_builder(
+        copy.deepcopy(design))
+    report = ComponentSourceValidator().validate(network)
+    return [e.message for e in report.errors], [w.message for w in report.warnings]
+
+
+def _lines(folder, name="fx"):
+    return (folder / f"{name}.parm").read_text(encoding="utf-8").splitlines()
+
+
+def _at(place):
+    return "fx" if place == "top" else "box/fx"
+
+
+# ---------------------------------------------------------------------------------------
+# Ticket 264: the values
+# ---------------------------------------------------------------------------------------
+
+@AT
+@pytest.mark.parametrize("key", ["parameters", "params"])
+def test_values_the_file_replaces_are_said_by_both_tools(tmp_path, tox, mode, place, key):
+    design = _design(_fx(tox(PLAIN), **{key: {"Scale": 1.5, "w": 300}}), place=place)
+    _folder, built = _build(tmp_path / "out", design, mode)
+    _errors, checked = _checked(design)
+    said, = [w for w in built if "have no effect" in w]
+    assert said in checked
+    assert said.startswith(f"'{_at(place)}' loads ") and "['Scale', 'w']" in said
+
+
+@AT
+def test_a_listed_expression_is_such_a_value(tmp_path, tox, mode, place):
+    design = _design(_fx(tox(PLAIN), expressions={"Amount": "absTime.seconds"}), place=place)
+    _folder, built = _build(tmp_path / "out", design, mode)
+    said, = [w for w in built if "have no effect" in w]
+    assert "['Amount']" in said and said in _checked(design)[1]
+
+
+@pytest.mark.parametrize("params", [
+    {}, {"subcompname": "fx"}, {"enableexternaltox": True}, {"savebackup": False},
+    {"reloadcustom": False, "Scale": 1.5}, {"reloadcustom": "off", "Scale": 1.5},
+    {"reloadbuiltin": 0, "w": 300}, {"reloadcustom": 0, "reloadbuiltin": 0, "w": 1, "Scale": 2},
+], ids=str)
+def test_what_counts_is_not_called_lost(tmp_path, tox, params):
+    """The switches of the link, and what the design itself keeps from being reloaded."""
+    design = _design(_fx(tox(PLAIN), parameters=params))
+    _folder, built = _build(tmp_path / "out", design)
+    assert not [w for w in built + _checked(design)[1] if "effect" in w]
+
+
+@pytest.mark.parametrize("params,lost", [
+    ({"reloadcustom": False, "w": 300, "Scale": 1}, "['w']"),
+    ({"reloadbuiltin": False, "w": 300, "Scale": 1}, "['Scale']"),
+    ({"reloadcustom": True, "Scale": 1}, "['Scale']"),
+    ({"reloadcustom": {"expr": "me.digits"}, "Scale": 1}, "['Scale']"),
+], ids=str)
+def test_each_switch_keeps_its_own_kind(tmp_path, tox, params, lost):
+    design = _design(_fx(tox(PLAIN), parameters=params))
+    _folder, built = _build(tmp_path / "out", design)
+    said, = [w for w in built if "have no effect" in w]
+    assert f"its values {lost} have" in said and said in _checked(design)[1]
+
+
+@AT
+def test_its_own_names_stay_as_they_are_given(tmp_path, tox, mode, place):
+    """``Scale``, ``Rotate`` and ``Width`` were written as parameters of a placeholder."""
+    given = {"Scale": 1.5, "Rotate": 20, "Render": 1, "Width": 300, "Size": 4}
+    for kind in ({}, {"type": "container", "family": "COMP"}):
+        design = _design(_fx(tox(PLAIN), parameters={"reloadcustom": False, **given}, **kind),
+                         place=place)
+        folder, _built = _build(tmp_path / f"out{len(kind)}", design, mode)
+        written = {line.split(" ")[0] for line in _lines(folder)}
+        assert written >= set(given)
+        assert not written & {"scale", "r", "rx", "render", "w", "sizex"}
+
+
+def test_a_list_for_one_of_them_is_not_taken_apart(tmp_path, tox):
+    design = _design(_fx(tox(PLAIN), parameters={"Size": [1, 2], "Scale": 1.5}))
+    folder, built = _build(tmp_path / "out", design)
+    assert not [line for line in _lines(folder) if line.lower().startswith("size")]
+    said, = built
+    assert "['Scale', 'Size'] have no effect" in said
+    # one the design keeps: nobody knows its fields, and that is said
+    design = _design(_fx(tox(PLAIN), parameters={"reloadcustom": False, "Size": [1, 2]}))
+    folder, built = _build(tmp_path / "kept", design)
+    assert 'Size 0 "[1, 2]"' in _lines(folder)
+    said, = built
+    assert "'Size' was given a list" in said
+
+
+def test_nothing_is_said_of_names_its_type_does_not_have(tmp_path, tox):
+    """The type is the placeholder's: ``t`` is no parameter of a Base COMP."""
+    design = _design(_fx(tox(PLAIN), params={"t": [1, 2, 3], "Speed": 2}))
+    _folder, built = _build(tmp_path / "out", design)
+    said, = built
+    assert "['Speed', 't'] have no effect" in said
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("key", ["parameters", "params"])
+def test_td_validate_looks_none_of_its_names_up(place, key):
+    """``params`` was refused: "Parameter 'Speed' does not exist for COMP:base"."""
+    from api.validate import build_validation_stack
+    _registry, converter, validator = build_validation_stack()
+    given = {"Speed": 2, "Size": [1, 2], "Mode": "hello", "t": [1, 2, 3], "nosuch": 4}
+    for kind in ({}, {"type": "container", "family": "COMP"}):
+        design = _design(_fx("a.tox", **{key: given}, **kind), place=place)
+        report = validator.validate(converter.from_builder(design), "p")
+        assert report.valid, [e.message for e in report.get_errors()]
+        said = [w.message for w in report.get_warnings() if "fx" in w.message]
+        assert len(said) == 1 and "have no effect" in said[0], said
+
+
+# ---------------------------------------------------------------------------------------
+# Ticket 267: which component is loaded
+# ---------------------------------------------------------------------------------------
+
+@AT
+@pytest.mark.parametrize("wire", [("fx/out1", "null1"), ("fx/whatever", "null1"),
+                                  ("fx", "null1"), ("noise1", "fx/in1"), ("noise1", "fx")])
+def test_a_wrapper_with_any_wire_is_refused(tmp_path, tox, mode, place, wire):
+    said = _refused(tmp_path / "out", _design(_fx(tox(WRAPPER)), wire, place=place), mode)
+    assert "wrapper-style" in said and '{"subcompname": "fx"}' in said
+
+
+@AT
+def test_a_wrapper_without_wires_builds_and_is_said(tmp_path, tox, mode, place):
+    _folder, built = _build(tmp_path / "out", _design(_fx(tox(WRAPPER)), place=place), mode)
+    said, = built
+    assert "wrapper-style" in said and '{"subcompname": "fx"}' in said
+
+
+@AT
+def test_the_wires_are_those_of_the_part_that_is_loaded(tmp_path, tox, mode, place):
+    part = {"subcompname": "part"}
+    for i, wires in enumerate(([("noise1", "fx"), ("fx", "null1")],
+                               [("noise1", "fx/video"), ("fx/picture", "null1")])):
+        design = _design(_fx(tox(PARTS), parameters=part), *wires, place=place)
+        folder, built = _build(tmp_path / f"out{i}", design, mode)
+        assert "\tvideo\n" in (folder / "fx.network").read_text(encoding="utf-8")
+        assert "fx/picture\n" in (folder / "null1.n").read_text(encoding="utf-8")
+        assert built == []
+    for i, wire in enumerate((("noise1", "fx/in1"), ("fx/out1", "null1"))):
+        said = _refused(tmp_path / f"no{i}",
+                        _design(_fx(tox(PARTS), parameters=part), wire, place=place), mode)
+        assert ("['video']" if i == 0 else "['picture']") in said
+
+
+def test_a_part_in_a_part_and_the_root_by_its_own_name(tmp_path, tox):
+    deep = _design(_fx(tox(PARTS), parameters={"subcompname": "part/deep"}),
+                   ("fx/out1", "null1"))
+    assert "['out9']" in _refused(tmp_path / "a", deep)
+    root = _design(_fx(tox(PARTS), parameters={"subcompname": "both"}), ("fx/out1", "null1"))
+    assert _build(tmp_path / "b", root)[1] == []
+
+
+@AT
+def test_a_part_the_file_does_not_hold(tmp_path, tox, mode, place):
+    fx = _fx(tox(PARTS), parameters={"subcompname": "Part"})
+    _folder, built = _build(tmp_path / "out", _design(fx, place=place), mode)
+    said, = built
+    assert "holds no component 'Part'" in said and "'part'" in said
+    for i, wire in enumerate((("fx/out1", "null1"), ("noise1", "fx"))):
+        assert "holds no component 'Part'" in _refused(
+            tmp_path / f"no{i}", _design(fx, wire, place=place), mode)
+
+
+@AT
+def test_a_part_named_by_an_expression(tmp_path, tox, mode, place):
+    fx = _fx(tox(PARTS), parameters={"subcompname": {"expr": "me.var('part')"}})
+    folder, built = _build(tmp_path / "a", _design(fx, place=place), mode)
+    line, = [x for x in _lines(folder) if x.startswith("subcompname")]
+    assert line.split(" ")[1] in ("17", "49") and "me.var('part')" in line and "expr" not in line
+    assert built == []
+    folder, built = _build(tmp_path / "b", _design(fx, ("fx/out1", "null1"), place=place), mode)
+    said, = built
+    assert "is an expression" in said and "'fx/out1' -> 'null1'" in said
+    assert "is an expression" in _refused(
+        tmp_path / "c", _design(fx, ("noise1", "fx"), place=place), mode)
+
+
+@pytest.mark.parametrize("value", ["part", {"value": "part"}, {"raw": "part"}], ids=str)
+def test_the_part_in_each_form_of_a_value(tmp_path, tox, value):
+    fx = _fx(tox(PARTS), parameters={"subcompname": value})
+    folder, _built = _build(tmp_path / "out", _design(fx, ("fx/picture", "null1")))
+    assert "subcompname 0 part" in _lines(folder)
+
+
+@AT
+def test_a_file_that_is_not_there(tmp_path, mode, place):
+    fx = _fx("nowhere/fx.tox")
+    _folder, built = _build(tmp_path / "a", _design(fx, place=place), mode)
+    said, = built
+    assert "was not found" in said and "empty" in said and "written without" not in said
+    _folder, built = _build(tmp_path / "b", _design(fx, ("fx/out1", "null1"), place=place), mode)
+    said, = built
+    assert "was not found" in said and "'fx/out1' -> 'null1'" in said
+    for i, wire in enumerate((("fx", "null1"), ("noise1", "fx/in1"))):
+        assert "was not found" in _refused(tmp_path / f"no{i}", _design(fx, wire, place=place),
+                                           mode)
+
+
+def _failed(kind):
+    e = RuntimeError("the reason")
+    e.kind = kind
+    return e
+
+
+@pytest.mark.parametrize("kind,unwired", [("expand_failed", 1), ("timeout", 1),
+                                          ("tool_missing", 0)])
+def test_a_file_that_cannot_be_read(tmp_path, tox, kind, unwired):
+    """Without toeexpand nothing is known to be wrong, so it is said only beside a wire."""
+    fx = _fx(tox(_failed(kind)))
+    _folder, built = _build(tmp_path / "a", _design(fx))
+    assert len(built) == unwired and all("the reason" in w for w in built)
+    _folder, built = _build(tmp_path / "b", _design(fx, ("fx/out1", "null1")))
+    said, = built
+    assert "the reason" in said and "'fx/out1' -> 'null1'" in said
+
+
+@AT
+def test_an_out_op_it_does_not_have_into_a_component(tmp_path, tox, mode, place):
+    """Finding R70: into an operator it was refused, into a component of the design not."""
+    fx = _fx(tox(PLAIN))
+    c = {"name": "c", "type": "base", "family": "COMP",
+         "operators": [{"name": "in1", "type": "in", "family": "TOP"}]}
+    for out_op, right in (("out1", True), ("nope", False)):
+        design = _design(fx, (f"fx/{out_op}", "c/in1"), place=place)
+        (design if place == "top" else (design.get("operators") or design["containers"])[0])[
+            "operators"].append(c)
+        if right:
+            _build(tmp_path / out_op, design, mode)
+        else:
+            assert "no out op named 'nope'" in _refused(tmp_path / out_op, design, mode)
+
+
+@AT
+@pytest.mark.parametrize("off", [False, 0, "off"])
+def test_the_design_says_whether_the_file_is_loaded(tmp_path, tox, mode, place, off):
+    design = _design(_fx(tox(PLAIN), parameters={"enableexternaltox": off}), place=place)
+    folder, built = _build(tmp_path / "out", design, mode)
+    line, = [x for x in _lines(folder) if x.startswith("enableexternaltox")]
+    assert line in ("enableexternaltox 0 off", "enableexternaltox 0 0")
+    said, = built
+    assert "does not load" in said and said in _checked(design)[1]
+
+
+def test_it_is_loaded_when_the_design_says_nothing(tmp_path, tox):
+    folder, built = _build(tmp_path / "out", _design(_fx(tox(PLAIN))))
+    assert [x for x in _lines(folder) if x.startswith("enable")] == ["enableexternaltox 0 on"]
+    assert built == []
+
+
+@AT
+def test_two_components_on_one_operator(tmp_path, tox, mode, place):
+    design = _design(_fx(tox(PLAIN), palette="glow"), place=place)
+    said = _refused(tmp_path / "out", design, mode)
+    assert 'gives both "palette"' in said
+    with pytest.raises(ValueError, match='gives both "palette"'):
+        _checked(design)
+    for i, nothing in enumerate(("", None)):
+        _build(tmp_path / f"ok{i}", _design(_fx(tox(PLAIN), palette=nothing), place=place), mode)
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_td_validate_says_which_wires_it_did_not_check(tox, place):
+    """Finding R125 (e): it said so of the top level only."""
+    design = _design(_fx(tox(PLAIN)), ("noise1", "fx/in1"), ("fx/out1", "null1"), place=place)
+    _errors, checked = _checked(design)
+    said, = [w for w in checked if "were not checked" in w]
+    assert said.startswith(f"'{_at(place)}' loads ") and "2 wire(s)" in said
+    assert "'noise1' -> 'fx/in1'" in said and "'fx/out1' -> 'null1'" in said
+
+
+# ---------------------------------------------------------------------------------------
+# The In op an advice names
+# ---------------------------------------------------------------------------------------
+
+@AT
+@pytest.mark.parametrize("wire,number", [(("noise1", "fx"), None), (("noise1", "fx/nope"), None),
+                                         (("noise1", "fx"), 1), (("noise1", "fx"), 7)])
+def test_the_advice_names_an_in_op_of_the_wires_family(tmp_path, tox, mode, place, wire, number):
+    design = _design(_fx(tox(TWO_FAMILIES)), wire, place=place)
+    if number is not None:
+        (design if place == "top" else (design.get("operators") or design["containers"])[0])[
+            "connections"][0]["to_input"] = number
+    said = _refused(tmp_path / "out", design, mode)
+    assert '"to": "' in said and '/video"' in said and '/a_sound"' not in said
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_the_advice_is_the_same_in_td_validate(tmp_path, registry, place):
+    registry["components"]["two"] = _registered(
+        harvest={"method": "offline_manifest"},
+        inputs=[{"index": 0, "in_op": "a_sound", "family": "CHOP"},
+                {"index": 1, "in_op": "video", "family": "TOP"}])
+    design = _design({"name": "fx", "palette": "two"}, ("noise1", "fx"), place=place)
+    said = _refused(tmp_path / "out", design)
+    assert '/video"' in said and '/a_sound"' not in said
+    try:
+        checked = " ".join(_checked(design)[0])
+    except ValueError as e:         # below the top level the converter refuses it
+        checked = str(e)
+    assert '/video"' in checked and '/a_sound"' not in checked
+
+
+def test_the_advice_for_a_component_of_the_design(tmp_path):
+    c = {"name": "fx", "type": "base", "family": "COMP", "operators": [
+        {"name": "a_sound", "type": "in", "family": "CHOP"},
+        {"name": "video", "type": "in", "family": "TOP"}]}
+    said = _refused(tmp_path / "out", _design(c, ("noise1", "fx")))
+    assert '"to": "fx/video"' in said
+
+
+# ---------------------------------------------------------------------------------------
+# A registered component: its entry and its file
+# ---------------------------------------------------------------------------------------
+
+def _entry(path):
+    return _registered(source="project", tox_path=path.as_posix(),
+                       harvest={"method": "offline_manifest", "date": "2026-12-24"},
+                       file=component_registry.file_stamp(path))
+
+
+def _palette(place="top"):
+    return _design({"name": "fx", "palette": "mine"}, ("fx/out1", "null1"), place=place)
+
+
+@AT
+def test_a_file_that_changed_since_it_was_registered(tmp_path, registry, mode, place):
+    path = tmp_path / "mine.tox"
+    path.write_bytes(b"as it was")
+    registry["components"]["mine"] = _entry(path)
+    assert not [w for w in _build(tmp_path / "a", _palette(place), mode)[1]
+                + _checked(_palette(place))[1] if "registered" in w]
+    path.write_bytes(b"as it is now")
+    _folder, built = _build(tmp_path / "b", _palette(place), mode)
+    said, = [w for w in built if "has changed since it was registered" in w]
+    assert "register_component" in said
+    assert any("has changed since it was registered" in w for w in _checked(_palette(place))[1])
+
+
+def test_the_same_size_and_another_content(tmp_path, registry):
+    import os
+    path = tmp_path / "mine.tox"
+    path.write_bytes(b"1234")
+    registry["components"]["mine"] = _entry(path)
+    os.utime(path, ns=(1, 1))               # a copy: another time, the same content
+    assert component_registry.registry_notes("mine", "fx", registry) == []
+    path.write_bytes(b"4321")
+    os.utime(path, ns=(2, 2))
+    assert len(component_registry.registry_notes("mine", "fx", registry)) == 1
+
+
+@AT
+def test_a_registered_file_that_is_gone(tmp_path, registry, mode, place):
+    path = tmp_path / "mine.tox"
+    path.write_bytes(b"as it was")
+    registry["components"]["mine"] = _entry(path)
+    path.unlink()
+    _folder, built = _build(tmp_path / "a", _palette(place), mode)
+    said, = [w for w in built if "is not there" in w]
+    assert said in _checked(_palette(place))[1]
+
+
+@pytest.mark.parametrize("change", [{"file": None}, {"file": "x"}, {"file": {"size": "x"}},
+                                    {"tox_path": "tox/mine.tox"}, {"tox_path": ""},
+                                    {"source": "derivative"}], ids=str)
+def test_an_entry_that_cannot_be_compared_says_nothing(tmp_path, registry, change):
+    """Older entries have no stamp; a relative path begins at the project."""
+    path = tmp_path / "mine.tox"
+    path.write_bytes(b"as it was")
+    registry["components"]["mine"] = {**_entry(path), **change}
+    path.write_bytes(b"as it is now")
+    assert component_registry.registry_notes("mine", "fx", registry) == []
+
+
+def test_a_component_in_the_users_palette_folder(tmp_path, registry, monkeypatch):
+    monkeypatch.setenv("TD_USER_PALETTE_DIR", str(tmp_path))
+    path = tmp_path / "mine.tox"
+    path.write_bytes(b"as it was")
+    registry["components"]["mine"] = {**_entry(path), "source": "user", "tox_path": "mine.tox"}
+    assert component_registry.registry_notes("mine", "fx", registry) == []
+    path.unlink()
+    assert "is not there" in component_registry.registry_notes("mine", "fx", registry)[0]
+    monkeypatch.setenv("TD_USER_PALETTE_DIR", str(tmp_path / "another"))
+    assert component_registry.registry_notes("mine", "fx", registry) == []
+
+
+@AT
+def test_a_damaged_entry_under_the_name_of_a_shipped_one(tmp_path, monkeypatch, mode, place):
+    """Finding R133: TouchDesigner's own component was loaded in its place, unsaid."""
+    merged = component_registry.merge_registries(
+        {"components": {"glow": _registered()}},
+        {"components": {"glow": {"source": "project", "inputs": ["in1"]}}})
+    monkeypatch.setattr(bridge, "_load_palette_components", lambda: merged)
+    design = _design({"name": "fx", "palette": "glow"}, place=place)
+    _folder, built = _build(tmp_path / "out", design, mode)
+    said, = built
+    assert "was left out because" in said and said in _checked(design, merged)[1]
+
+
+def test_a_registry_file_nobody_can_read(tmp_path):
+    shipped, mine = tmp_path / "shipped.json", tmp_path / "mine.json"
+    shipped.write_text('{"components": {"glow": {"source": "derivative", "tox_path": "a.tox", '
+                       '"inputs": [], "outputs": []}}}', encoding="utf-8")
+    mine.write_text('{"components": {', encoding="utf-8")
+    merged = component_registry.load_registry(shipped, mine)
+    said, = component_registry.registry_notes("glow", "fx", merged)
+    assert "could not be read" in said and "mine.json" in said
+    assert "could not be read" in component_registry.unknown_component_message("x", merged)
+    # an editor's mark at the start is no damage
+    mine.write_bytes(b"\xef\xbb\xbf" + b'{"components": {}}')
+    merged = component_registry.load_registry(shipped, mine)
+    assert component_registry.registry_notes("glow", "fx", merged) == []
+
+
+# ---------------------------------------------------------------------------------------
+# What is inside a file
+# ---------------------------------------------------------------------------------------
+
+def test_the_connectors_of_every_component_in_a_file():
+    inside = component_manifest.components_inside(PARTS)
+    assert inside["root"] == "both"
+    names = {path: ([d["name"] for d in c["inputs"]], [d["name"] for d in c["outputs"]])
+             for path, c in inside["components"].items()}
+    assert names == {"": (["in1"], ["out1"]), "part": (["video"], ["picture"]),
+                     "part/deep": ([], ["out9"])}
+    assert component_manifest.components_inside(_net("x", ("a", "TOP:in"))) == {}

@@ -68,6 +68,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import design as _design
+from . import loaded_component as _loaded
 from . import node_layout as _layout
 from . import op_names as _op_names
 from . import op_paths as _op_paths
@@ -394,6 +395,12 @@ def component_not_text(label: str, raw: dict) -> Optional[str]:
     return None
 
 
+def component_problem(label: str, raw: dict) -> Optional[str]:
+    """What is wrong with how a node names the component it loads, or None, for both places
+    ``component_not_text`` is asked in: that, or two of them at once (ticket 267)."""
+    return component_not_text(label, raw) or _loaded.two_components(label, raw)
+
+
 def not_an_object(where: str) -> str:
     """The sentence for an entry among the operators or the containers that is no object,
     for td_validate's check of the top level and for ``_form_problems`` at every level."""
@@ -478,7 +485,7 @@ def _form_problems(tree) -> List[str]:
                     else _design.kind_of(value))
             out.append(f"{label}: the flag \"{flag}\" is {said}. Write true or false.")
         if node.is_palette or node.is_external:
-            wrong = component_not_text(label, raw)
+            wrong = component_problem(label, raw)
             out.extend([wrong] if wrong else [])
             continue
         kind, family = raw.get("type"), raw.get("family")
@@ -750,23 +757,28 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
             except ValueError as e:
                 said.append(str(e))
                 continue
+            # No list here knows the parameters of a component that comes from a file, nor
+            # the fields of its own ones (ticket 264).
+            loaded = node.is_external and not node.is_container
+            unlisted = loaded and _loaded.is_own(pname)
             if not isinstance(value, (list, tuple)):
-                one = None if _values.is_raw(given) else menu_values.size_in_one(pname, token)
+                one = None if _values.is_raw(given) or unlisted \
+                    else menu_values.size_in_one(pname, token)
                 if one:
                     said.append(f"'{node.name}': parameter '{pname}' is {str(given)[:80]}. {one}")
                 continue
-            needs = menu_values.list_needs(pname, value)
+            needs = None if unlisted else menu_values.list_needs(pname, value)
             if needs:
                 said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
                             f"{needs}")
                 continue
-            more = menu_values.left_over(pname, value, token)
-            if more:
+            more = None if unlisted else menu_values.left_over(pname, value, token)
+            if more and (more[1] or not loaded):
                 (said if more[1] else left_over).append(
                     f"'{node.name}': parameter '{pname}' {more[0]}")
                 if more[1]:
                     continue
-            names = menu_values.component_names(pname, value, token)
+            names = None if unlisted else menu_values.component_names(pname, value, token)
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):
                 continue
@@ -1284,10 +1296,10 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
 
     given = dict(params)                    # as merged, before anything is taken out
     if node.is_external:
-        for key in list(params):
-            if isinstance(key, str) and key.lower() == "subcompname":
-                del params[key]
-                break
+        try:
+            _loaded.take_part(params)
+        except ValueError:                  # no value: _value_problems refuses it
+            pass
     if token.startswith("DAT:"):
         param_names.take_file_link(params, raw.get("file"), token)
     params = without_custom(params)

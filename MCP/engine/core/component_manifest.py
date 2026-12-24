@@ -254,6 +254,75 @@ def _engine_imports():
     return parse_toe_lossless, resolve_td_tool, td_tool_missing_error
 
 
+def _listed(network) -> list:
+    """Every operator of a parsed file: its path, parent, name, base type, family, type and
+    depth."""
+    ops = []
+    for op in network.operators:
+        ot = op.op_type or (f"{op.family.value}:{op.type}" if getattr(op, "family", None)
+                            else getattr(op, "type", "")) or ""
+        path = op.path.rstrip("/")
+        if not path.startswith("/"):
+            path = "/" + path
+        ops.append({
+            "path": path,
+            "parent": path.rsplit("/", 1)[0],   # "" for depth-1 ops
+            "name": path.split("/")[-1],
+            "base": ot.split(":")[-1].lower() if ":" in ot else ot.lower(),
+            "fam": ot.split(":")[0].upper() if ":" in ot else "",
+            "op_type": ot,
+            "depth": path.count("/"),
+        })
+    return ops
+
+
+def _root(network, ops):
+    """The file's root COMP, or None. For a parsed .toe prefer the declared root
+    (metadata.root_comp, usually project1) so utility trees like /local can't win the
+    tie-break; otherwise the shallowest COMP, ties broken by most descendants."""
+    comps = [o for o in ops if o["fam"] == "COMP"]
+    if not comps:
+        return None
+    root = None
+    if getattr(getattr(network, "metadata", None), "mode", None) == "toe":
+        root_name = getattr(network.metadata, "root_comp", None) or "project1"
+        root = next((o for o in comps if o["depth"] == 1 and o["name"] == root_name), None)
+    if root is None:
+        min_depth = min(o["depth"] for o in comps)
+        top = [o for o in comps if o["depth"] == min_depth]
+        root = max(top, key=lambda c: sum(
+            1 for o in ops if o["path"].startswith(c["path"] + "/")))
+    return root
+
+
+def _connectors(ops, scope: str):
+    """(In ops, Out ops) directly inside the component at ``scope``, by name."""
+    return tuple(sorted(({"name": o["name"], "op_type": o["op_type"]} for o in ops
+                         if o["parent"] == scope and o["base"] == base),
+                        key=lambda x: x["name"]) for base in ("in", "out"))
+
+
+def components_inside(network) -> dict:
+    """``{"root": the root's name, "components": {path below the root: {"inputs",
+    "outputs"}}}``: the In and Out ops of every component of a file, "" being the root's
+    own. For a component that is loaded with ``subcompname``: TouchDesigner loads the one of
+    that name in place of the root (ticket 267). {} when the file has no component."""
+    ops = _listed(network)
+    root = _root(network, ops)
+    if root is None:
+        return {}
+    ends = {o["path"]: {"inputs": [], "outputs": []} for o in ops if o["fam"] == "COMP"}
+    for o in ops:
+        side = {"in": "inputs", "out": "outputs"}.get(o["base"])
+        if side and o["parent"] in ends:
+            ends[o["parent"]][side].append({"name": o["name"], "op_type": o["op_type"]})
+    top = root["path"]
+    return {"root": root["name"], "components": {
+        path[len(top) + 1:]: {side: sorted(got, key=lambda x: x["name"])
+                              for side, got in found.items()}
+        for path, found in ends.items() if path == top or path.startswith(top + "/")}}
+
+
 def component_manifest(network) -> dict:
     """Extract a reusable component's interface (Round-4 #1b).
 
@@ -267,40 +336,14 @@ def component_manifest(network) -> dict:
     whole-network. The manifest lets an LLM wire a component referenced via `external_tox`
     without re-expanding it. Surfaced as the `manifest` field of
     expand_toe_file(mode='summary')."""
-    ops, families = [], {}
-    for op in network.operators:
-        ot = op.op_type or (f"{op.family.value}:{op.type}" if getattr(op, "family", None)
-                            else getattr(op, "type", "")) or ""
-        path = op.path.rstrip("/")
-        if not path.startswith("/"):
-            path = "/" + path
-        fam = ot.split(":")[0] if ":" in ot else ""
+    ops, families = _listed(network), {}
+    for o in ops:
+        fam = o["op_type"].split(":")[0] if ":" in o["op_type"] else ""
         if fam:
             families[fam] = families.get(fam, 0) + 1
-        ops.append({
-            "path": path,
-            "parent": path.rsplit("/", 1)[0],   # "" for depth-1 ops
-            "name": path.split("/")[-1],
-            "base": ot.split(":")[-1].lower() if ":" in ot else ot.lower(),
-            "fam": fam.upper(),
-            "op_type": ot,
-            "depth": path.count("/"),
-        })
 
-    # Interface COMP: the root COMP. For a parsed .toe prefer the declared root
-    # (metadata.root_comp, usually project1) so utility trees like /local can't win
-    # the tie-break; otherwise the shallowest COMP, ties broken by most descendants.
-    root = None
-    comps = [o for o in ops if o["fam"] == "COMP"]
-    if comps:
-        if getattr(getattr(network, "metadata", None), "mode", None) == "toe":
-            root_name = getattr(network.metadata, "root_comp", None) or "project1"
-            root = next((o for o in comps if o["depth"] == 1 and o["name"] == root_name), None)
-        if root is None:
-            min_depth = min(o["depth"] for o in comps)
-            top = [o for o in comps if o["depth"] == min_depth]
-            root = max(top, key=lambda c: sum(
-                1 for o in ops if o["path"].startswith(c["path"] + "/")))
+    # Interface COMP: the root COMP.
+    root = _root(network, ops)
 
     wrapper = False
     if root is not None:
@@ -320,12 +363,7 @@ def component_manifest(network) -> dict:
     else:
         scope = ""
 
-    inputs = [{"name": o["name"], "op_type": o["op_type"]}
-              for o in ops if o["parent"] == scope and o["base"] == "in"]
-    outputs = [{"name": o["name"], "op_type": o["op_type"]}
-               for o in ops if o["parent"] == scope and o["base"] == "out"]
-    inputs.sort(key=lambda x: x["name"])
-    outputs.sort(key=lambda x: x["name"])
+    inputs, outputs = _connectors(ops, scope)
     return {
         "inputs": inputs,
         "outputs": outputs,
@@ -374,8 +412,9 @@ def offline_entry(manifest: dict, inner_type: str, *, source: str, tox_path: str
 def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) -> dict:
     """toeexpand + lossless-parse a .tox (or already-expanded .dir) and return
     `{"manifest": <component_manifest dict>, "inner_type": str, "subcompname": str|None,
-    "contained_operators": [str], "interface_files": {"cparm": str|None,
-    "parm_values": {name: str}, "parm_expressions": {name: str}}}`.
+    "contained_operators": [str], "parts": <components_inside dict or None>,
+    "interface_files": {"cparm": str|None, "parm_values": {name: str},
+    "parm_expressions": {name: str}}}`.
 
     `inner_type` is the op_type of the COMP at the manifest's interface_path (the token a
     placeholder .n would carry); `subcompname` is the wrapper's inner-comp leaf name when
@@ -430,6 +469,7 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
         try:
             network = parse_toe_lossless(toe_dir, registry=None, verbose=False, name=src.name)
             man = component_manifest(network)
+            parts = components_inside(network) or None
         except ComponentManifestError:
             raise
         except Exception as pe:
@@ -487,6 +527,7 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
             "inner_type": inner_type or "COMP:base",
             "subcompname": scope.split("/")[-1] if man.get("wrapper") else None,
             "contained_operators": sorted(contained),
+            "parts": parts,
             "interface_files": {"cparm": cparm_text, "parm_values": parm_values,
                                 "parm_expressions": parm_expressions},
         }

@@ -97,7 +97,7 @@ def _registry_staleness(hashes: Dict[str, str], reg_p: Path):
     if not reg_p.is_file():
         return [], sorted(hashes), None, set()
     try:
-        spec = json.loads(reg_p.read_text(encoding="utf-8"))
+        spec = json.loads(reg_p.read_text(encoding="utf-8-sig"))
         comps = spec.get("components") if isinstance(spec, dict) else None
         if not isinstance(comps, dict):
             raise ValueError('missing "components" object')

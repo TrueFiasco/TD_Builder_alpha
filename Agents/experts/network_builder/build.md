@@ -192,7 +192,8 @@ from the user's own TD install on open, fully wired: `{"name": "an", "palette": 
 Wire to/from it like any op (`"from": "an/out2"` selects a second output by inner
 out-op name). Names must exist in `KB/palette_components.json` (277 items — unknown names
 fail the build with a hint); par/UI-driven items have no connectors and take no wires.
-For unregistered `.tox` files use `external_tox: <path>`; `embed_tox` is removed.
+For unregistered `.tox` files use `external_tox: <path>`, never beside `palette` on one
+operator; `embed_tox` is removed.
 
 ## Execution Steps
 
@@ -209,7 +210,7 @@ For unregistered `.tox` files use `external_tox: <path>`; `embed_tox` is removed
 
 3. Build artifacts (by intent)
    - Every build goes through the `td_build_project` MCP tool: whole **project** → `mode="toe"` (a real collapsed `.toe`); reusable **component** → `mode="tox"` (a `.tox`).
-   - **Composition:** a project `.toe` can pull in reusable component `.tox` files via `external_tox` references (a `.toe` that composes `.tox` building blocks). The builder manifest-parses the referenced `.tox` at build time: a bare `{"from"/"to": "comp"}` wire auto-resolves only when the component has exactly **one** inner out/in op — otherwise the build fails loudly naming the candidates, and you reference the inner op explicitly (`comp/<outOp>` / `comp/<inOp>`; the real names come from `expand_toe_file(mode='summary')`'s `manifest` — comps use custom names like `valueOut`, not always `out1`). A component is never itself a data source. Wired comps whose `.tox` is missing at build time fail the build; wrapper-style `.tox`es need `parameters.subcompname`.
+   - **Composition:** a project `.toe` can pull in reusable component `.tox` files via `external_tox` references (a `.toe` that composes `.tox` building blocks). The builder manifest-parses the referenced `.tox` at build time: a bare `{"from"/"to": "comp"}` wire auto-resolves only when the component has exactly **one** inner out/in op — otherwise the build fails loudly naming the candidates, and you reference the inner op explicitly (`comp/<outOp>` / `comp/<inOp>`; the real names come from `expand_toe_file(mode='summary')`'s `manifest` — comps use custom names like `valueOut`, not always `out1`). A component is never itself a data source. The wires are checked against the component TouchDesigner loads: the one `parameters.subcompname` names, else the file's root, so a wrapper-style `.tox` needs `subcompname`. When the `.tox` is missing or unreadable at build time, only wires out of a named Out op are written, and a warning lists them: read it, TouchDesigner says nothing. Parameter values set on the component have no effect (the `.tox`'s saved ones win); set them after the build.
    - **Graceful degradation:** only if a build actually **errors**, fall back to a Text DAT script (a `text` DAT whose `content` field carries the Python), then human instructions with exact params/connections.
 
 4. Record outputs for self-improve

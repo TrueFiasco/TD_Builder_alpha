@@ -22,6 +22,7 @@ from .item_lists import design_item_list_findings
 from . import design as _design
 from . import design_parts as _design_parts
 from . import input_limits as _input_limits
+from . import loaded_component as _loaded_component
 from . import menu_values as _menu_values
 from . import switched_off as _switched_off
 from . import wires as _wires
@@ -30,6 +31,7 @@ from . import dat_files as _dat_files
 from . import operator_flags as _operator_flags
 from .component_registry import (
     connectors as _registry_connectors,
+    registry_notes as _registry_notes,
     load_registry as _load_component_registry,
     unknown_component_message,
 )
@@ -359,7 +361,14 @@ class FormatConverter:
         network.unchecked_sources = [
             {"sentence": u["sentence"], "location":
                 f"/{metadata.root_comp}/{u['component']}" if u["nested"] else u["component"]}
-            for u in unchecked]
+            for u in unchecked if u["node"] is None]
+        # ... and the wires of a component below the top level whose .tox only the build
+        # reads (ticket 267). The component-wiring stage says it for the top level's.
+        network.unread_components = [
+            {"location": f"/{metadata.root_comp}/{u['component']}",
+             "sentence": _loaded_component.not_read(
+                 u["component"], _loaded_component.path_of(u["node"]), u["labels"])}
+            for u in unchecked if u["node"] is not None and u["nested"]]
         # ... and the numbers that reach another In op of a component than its list has in
         # that place: a warning, in the words of the build's (ticket 277).
         network.counted_findings = [
@@ -395,7 +404,8 @@ class FormatConverter:
         # parameters, which the semantic and schema stages must not take for unknown ones.
         network.custom_par_names = {
             place: sorted(names) for place, node in enumerate(nodes)
-            for names in [_declared_custom_names(node)] if names}
+            for names in [{*_declared_custom_names(node),
+                           *_loaded_component.names_given(node)}] if names}
         network.nested_operators = self._nested_operators(
             builder_json, nodes, metadata.root_comp, as_tox)
         # Every palette reference below the top level, for the component-wiring stage: the
@@ -561,7 +571,7 @@ class FormatConverter:
         name = _called(node, "container" if entry else None)
         if not _design.usable_name(name):
             return _design_parts.no_name(where)
-        return _design_parts.component_not_text(f"{where} ('{name}')", node)
+        return _design_parts.component_problem(f"{where} ('{name}')", node)
 
     def _type_problem(self, node: Dict[str, Any], where: str) -> Optional[str]:
         """What is wrong with the type a builder node states, for a node whose form is
@@ -745,20 +755,21 @@ class FormatConverter:
 
     def _nested_palettes(self, builder_json, converted, root_comp: str, as_tox: bool,
                          registry_cache: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Every palette reference the build writes that is not one of the ``converted``
-        top-level nodes, in design order: {"path", "name", "interface"}. ``path`` is the
-        one the build gives it (``/project1/c/pal``), the form of every nested finding's
-        location; ``interface`` is what ``_component_interface`` gives a top-level one."""
+        """Every palette and external_tox reference the build writes that is not one of the
+        ``converted`` top-level nodes, in design order: {"path", "name", "interface"}.
+        ``path`` is the one the build gives it (``/project1/c/pal``), the form of every
+        nested finding's location; ``interface`` is what ``_component_interface`` gives a
+        top-level one."""
         seen = {id(n) for n in converted}
         out: List[Dict[str, Any]] = []
         for node in _design.read(builder_json, as_tox=as_tox, root=root_comp).in_design_order():
             raw = node.raw
-            if id(raw) in seen or not isinstance(raw, dict) or not raw.get("palette"):
+            if id(raw) in seen or not isinstance(raw, dict) or not _is_component_node(raw):
                 continue
-            out.append({"path": "/" + node.path, "name": node.name,
-                        "interface": self._component_interface(
-                            raw, {"kind": "palette", "palette": raw["palette"]},
-                            registry_cache)})
+            io = ({"kind": "palette", "palette": raw["palette"]} if raw.get("palette")
+                  else {"kind": "external_tox"})
+            out.append({"path": "/" + node.path, "name": node.name, "interface": dict(
+                self._component_interface(raw, io, registry_cache), rel_path=node.rel_path)})
         return out
 
     def _component_interface(self, node: Dict[str, Any], io: Dict[str, Any],
@@ -789,11 +800,18 @@ class FormatConverter:
                         "dropped_params": dropped}
             return {"kind": "palette", "palette": name, "known": True,
                     "tox": str(spec.get("tox_path") or f"{name}.tox").replace("\\", "/"),
+                    "notes": _registry_notes(name, node.get("name", "container"), reg),
                     "dropped_params": dropped, **_registry_connectors(spec)}
         if kind == "external_tox":
-            tox = node.get("external_tox") or node.get("externaltox")
+            try:
+                given = _design.merged_params(
+                    node, (registry_cache.get("listed") or {}).get(id(node)))
+            except ValueError:      # a parameter key that is no object: refused elsewhere
+                given = {}
             return {"kind": "external_tox", "known": False,
-                    "tox": str(tox).replace("\\", "/")}
+                    "tox": _loaded_component.path_of(node),
+                    "link_off": _loaded_component.link_off(given),
+                    "dropped_params": _loaded_component.lost_values(given)}
 
         # A COMP the design defines: its In and Out ops as the builder finds them, in
         # TouchDesigner's connector order (connectorder, then the name), each with the

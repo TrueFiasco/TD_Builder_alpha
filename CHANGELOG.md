@@ -4588,8 +4588,9 @@
 - **A DAT never takes the place of the file that is built** (tickets 295 and 300;
   behaviour change). A linked build (`"standalone": false`) writes the text of its DATs
   last. In the project `glow` a DAT with the file `glow.toe` left its text where the
-  project had been, and the answer said SUCCESS; `glow.toe.toc`, a file inside
-  `glow.toe.dir` and the folder's record `.td_builder_written.json` were lost the same way.
+  project had been, and the answer said SUCCESS. `glow.toe.toc` and the folder's record
+  `.td_builder_written.json` were replaced in the same way, and a file in `glow.toe.dir`
+  got into the unpacked project.
   - Such a design is refused, and the output folder stays as it was, however the path is
     written (`./GLOW.toe`, `glow.toe ` with a blank at the end). The sentence names the DAT,
     the file and what to change. `glow.tox` counts while `glow.toe` is built, because the two

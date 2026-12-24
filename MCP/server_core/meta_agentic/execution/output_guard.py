@@ -234,27 +234,35 @@ class OutputGuard:
         project writes for itself, or the build of another project whose built file is in the
         folder: the text this design gives would take its place (ticket 295). Asked when every
         file is planned."""
-        said, mine = [], _project(self.artifact)
-        built = {_key(_project(a)): _project(a) for a in self._read_record()[0]
-                 if self._present(a)}
-        folder = working_folder.one_file(self.root)
+        said, folder = [], working_folder.one_file(self.root)
         for dat, rel in links:
             # As the disk has it: a link in the folder may lead back into it.
             at = os.path.relpath(working_folder.one_file(self.root / rel), folder)
             record = _NAMES.record_refused(dat, rel, at)
+            found = self._of_a_build(rel) or self._of_a_build(at)
             if record:
                 said.append(record)
-            for project in (mine, *built.values()):
-                name = _NAMES.own_name(project, rel) or _NAMES.own_name(project, at)
-                if name is None:
-                    continue
+            elif found:
+                project, name, built = found
                 in_the_way = self.held(rel) is not None and (
-                    _key(project) in built or os.path.lexists(self.root / name))
-                if project == mine or in_the_way:
+                    built or os.path.lexists(self.root / name))
+                if project == _project(self.artifact) or in_the_way:
                     said.append(_NAMES.own_refused(dat, rel, project, name, self.artifact,
                                                    another=not in_the_way))
-                break
         return said
+
+    def _of_a_build(self, path: str):
+        """(project, name, built) when the builds of this project write `path` for themselves,
+        as `name`, or those of another one whose built file is in the folder. `built`: there is
+        such a file. None for any other path, without a look at the record: hundreds of
+        projects can be in it."""
+        if _NAMES.whose(path) is None:
+            return None
+        mine = _project(self.artifact)
+        built = [_project(a) for a in self._read_record()[0]
+                 if _NAMES.own_name(_project(a), path) and self._present(a)]
+        project = mine if _NAMES.own_name(mine, path) else built[0] if built else None
+        return project and (project, _NAMES.own_name(project, path), bool(built))
 
     # -- copies --------------------------------------------------------------
     def _backup_path(self, rel: str) -> Path:

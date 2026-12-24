@@ -822,13 +822,11 @@ def test_the_tools_call_it_valid_and_build_it_whole_in_both_modes(server, tmp_pa
 
 
 @pytest.mark.requires_kb
-@pytest.mark.parametrize("what", ["the parent", "the wires", "the wires from and to above",
-                                  "a palette component"])
+@pytest.mark.parametrize("what", ["the parent", "above", "out of", "into"])
 def test_both_tools_refuse_it_in_the_same_sentences(server, tmp_path, what):
-    def about(case):        # a build names three wires at a time
-        return ("a palette component" if "palette" in case else
-                "the parent" if not case.startswith("a wire") else
-                "the wires from and to above" if "above" in case else "the wires")
+    def about(case):        # a build names three wires at a time, and none beside a parent
+        return ("the parent" if not case.startswith("a wire") else
+                next((words for words in ("above", "out of") if words in case), "into"))
     cases = [case for case in REFUSED if about(case) == what]
     said = refused(server, tmp_path, joined(
         {f"k{i}_": REFUSED[case][0] for i, case in enumerate(cases)}))

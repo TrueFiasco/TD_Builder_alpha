@@ -93,11 +93,18 @@ GLSL_POP_DESIGN = {
 }
 
 
+def _builder(folder):
+    """A builder that stops at the unpacked folder; only the round trip at the end packs."""
+    b = ToxBuilder(str(folder), verbose=False)
+    b._collapse_tox = lambda name: None
+    return b
+
+
 def _build_parm(tmp_path, design, name, op_name):
     # deepcopy: the builder injects docked wiring into the design's parameters
     # (op.setdefault("parameters", ...)), so a shared module-level design dict
     # would carry pixeldat/computedat into the next test and suppress auto-docking.
-    ToxBuilder(str(tmp_path), verbose=False).build_tox(copy.deepcopy(design), name)
+    _builder(tmp_path).build_tox(copy.deepcopy(design), name)
     return tmp_path / f"{name}.tox.dir" / name / f"{op_name}.parm"
 
 
@@ -198,7 +205,7 @@ def test_dat_relative_file_path_with_space_quoted(tmp_path, read_parm_codes, can
     design = {"standalone": False, "operators": [
         {"name": "sh", "type": "text", "family": "DAT",
          "file": "my shaders/sim.glsl", "sync": True, "text": "// s\n"}]}
-    ToxBuilder(str(tmp_path), verbose=False).build_tox(design, "w2b_file")
+    ToxBuilder(str(tmp_path), verbose=False).build_tox(design, "w2b_file")   # can_pack
     p = tmp_path / "w2b_file.tox.dir" / "w2b_file" / "sh.parm"
     codes = read_parm_codes(p)
     assert codes["file"] == ("0", '"my shaders/sim.glsl"'), codes["file"]
@@ -214,7 +221,7 @@ def test_docked_dat_file_path_relative_under_spaced_root(tmp_path, read_parm_cod
     out_dir.mkdir()
     design = copy.deepcopy(GLSL_TOP_DESIGN)
     design["standalone"] = False
-    ToxBuilder(str(out_dir), verbose=False).build_tox(design, "w2b_dock")
+    _builder(out_dir).build_tox(design, "w2b_dock")
     comp_dir = out_dir / "w2b_dock.tox.dir" / "w2b_dock"
 
     file_parms = [p for p in comp_dir.glob("*.parm")

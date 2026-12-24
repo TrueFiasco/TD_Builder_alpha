@@ -11,6 +11,7 @@ import os
 import re
 import socket
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -154,6 +155,20 @@ def probe(server):
     p.close()
 
 
+@pytest.fixture
+def no_packing(monkeypatch):
+    """A build ends with its unpacked folder. For a file whose tests read only that folder:
+    ``pytestmark = pytest.mark.usefixtures("no_packing")`` (ticket 178).
+
+    Where TouchDesigner is installed, a build ends by starting its packing program: half a
+    second on a free computer, two and more on a busy one, for a file such a test never
+    opens. Where it is not installed, as on GitHub, nothing is packed anyway."""
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    monkeypatch.setattr(ToeBuilderBridge, "_collapse", lambda self, name: None)
+    monkeypatch.setattr(ToxBuilder, "_collapse_tox", lambda self, name: None)
+
+
 def _is_first_party_module(root: str) -> bool:
     """True when `root` names one of our own modules (a live-server import
     regression), not a third-party dependency."""
@@ -216,3 +231,40 @@ def td_live() -> bool:
 @pytest.fixture(scope="session")
 def has_api_key() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY"))
+
+
+class _Clock:
+    """The module ``time`` for code that waits: ``sleep`` comes back at once and moves
+    ``monotonic`` on by what was asked for. Everything else is the real module's."""
+
+    def __init__(self):
+        self.now, self._asked, self._due = 0.0, 0, []
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def monotonic(self):
+        self._asked += 1
+        assert self._asked < 100, "asks for the time again and again and does not sleep"
+        return self.now
+
+    def sleep(self, seconds):
+        self.now, self._asked = self.now + seconds, 0
+        while self._due and self._due[0][0] <= self.now:
+            self._due.pop(0)[1]()
+
+    def after(self, seconds, call):
+        """``call()`` once ``seconds`` have been slept from now on."""
+        self._due.append((self.now + seconds, call))
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """``clock(module)``: the module's own waiting takes no time (ticket 178). It goes by a
+    clock that only its ``sleep`` moves: a limit in seconds is reached after the same tries
+    as ever, at once and however busy the computer is."""
+    def of(module):
+        own = _Clock()
+        monkeypatch.setattr(module, "time", own)
+        return own
+    return of

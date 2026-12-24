@@ -37,6 +37,8 @@ from paths import resolve_td_tool  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 
+# Linked files are there once the build is packed (ticket 208): by the stand-in, in this
+# process, so no program is started (ticket 178).
 pytestmark = [pytest.mark.requires_kb, pytest.mark.usefixtures("can_pack")]
 
 SHADER = "// FILE_SYNC_MARKER\nvoid main() {}\n"

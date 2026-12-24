@@ -76,9 +76,16 @@ def registry():
     bridge._PALETTE_COMPONENTS_CACHE = saved
 
 
+def _builder(tmp_path: Path) -> ToxBuilder:
+    """A builder that stops at the unpacked folder, the only thing read here."""
+    b = ToxBuilder(tmp_path, verbose=False)
+    b._collapse_tox = lambda name: None
+    return b
+
+
 def _build(tmp_path: Path, design: dict, name: str) -> Path:
-    """Build and return the .tox.dir/<name> content directory (collapse ignored)."""
-    ToxBuilder(tmp_path, verbose=False).build_tox(design, name)
+    """Build and return the .tox.dir/<name> content directory."""
+    _builder(tmp_path).build_tox(design, name)
     d = tmp_path / f"{name}.tox.dir" / name
     assert d.exists(), "builder produced no expanded directory"
     return d
@@ -168,7 +175,7 @@ def test_unknown_palette_name_raises(registry, tmp_path):
     design = {"operators": [{"name": "x", "palette": "noSuchComponent", "position": [0, 0]}],
               "connections": []}
     with pytest.raises(ValueError, match="noSuchComponent"):
-        ToxBuilder(tmp_path, verbose=False).build_tox(design, "pv2err")
+        _builder(tmp_path).build_tox(design, "pv2err")
 
 
 def test_container_level_palette_field(registry, tmp_path):
@@ -194,7 +201,7 @@ def test_palette_op_parameters_drop_is_loud(registry, tmp_path):
     design = {"operators": [
         {"name": "glowA", "palette": "myUserComp", "position": [0, 0],
          "parameters": {"Wavetype": "saw", "Rate": 4}}], "connections": []}
-    b = ToxBuilder(tmp_path, verbose=False)
+    b = _builder(tmp_path)
     b.build_tox(design, "pv2warn")
     assert b.build_warnings, "palette+parameters must produce a build warning"
     w = " ".join(b.build_warnings)
@@ -208,7 +215,7 @@ def test_palette_op_expressions_drop_is_loud(registry, tmp_path):
     design = {"operators": [
         {"name": "glowB", "palette": "myUserComp", "position": [0, 0],
          "expressions": {"Rate": "me.time.seconds"}}], "connections": []}
-    b = ToxBuilder(tmp_path, verbose=False)
+    b = _builder(tmp_path)
     b.build_tox(design, "pv2warnx")
     assert b.build_warnings and "glowB" in b.build_warnings[0]
     assert "Rate" in b.build_warnings[0]
@@ -221,7 +228,7 @@ def test_container_palette_parameters_drop_is_loud(registry, tmp_path):
                         "position": [0, 0], "parameters": {"Gain": 2.0}}],
         "connections": [],
     }
-    b = ToxBuilder(tmp_path, verbose=False)
+    b = _builder(tmp_path)
     b.build_tox(design, "pv2warnc")
     assert b.build_warnings and "analysis" in b.build_warnings[0]
     assert "Gain" in b.build_warnings[0]
@@ -230,7 +237,7 @@ def test_container_palette_parameters_drop_is_loud(registry, tmp_path):
 def test_palette_without_parameters_stays_quiet(built, registry, tmp_path):
     # the big `built` design instantiates three palette comps with no parameter
     # values — no warning may fire (loud means precise, not noisy)
-    b = ToxBuilder(tmp_path, verbose=False)
+    b = _builder(tmp_path)
     b.build_tox({"operators": [
         {"name": "clean", "palette": "myUserComp", "position": [0, 0]}],
         "connections": []}, "pv2quiet")

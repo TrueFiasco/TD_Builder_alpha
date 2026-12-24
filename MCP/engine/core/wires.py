@@ -41,7 +41,7 @@ A wire that names two components and no In or Out op can be their parent wire
 (``parent_link``, ticket 231). It is no wire of data: it stands in the target's own
 ``inputs`` block and starts at the source itself, not at one of its Out ops. What a
 parameter puts into a component is not known here: such a component is not called empty, and
-a wire between two of them is written as given (``not_seen``).
+a wire between two of them is written as given (``both_filled``).
 
 A conversion operator (``sopto`` CHOP, ``chopto`` TOP, ...) reads the operator its source
 parameter names, and the build sets that parameter from the operator's first wire
@@ -804,7 +804,7 @@ def parent_link(source: Tuple[str, Any, Any], target: Tuple[str, Any, Any]) -> O
     design moves between panels. Between two objects such a wire is the parent wire, and
     ``no_data`` says what it leaves out. False: TouchDesigner drops it. A type that was not
     read is not judged. ``UNSEEN``: both ends are filled and it is no parent wire: whether an
-    Out op and an In op wait for it is not known, so it is written as given (``not_seen``).
+    Out op and an In op wait for it is not known, so it is written as given (``both_filled``).
     One filled end changes nothing when the other is empty: that one has no such op."""
     (made, full, gives), (into, holds, takes) = source, target
     if gives and takes:
@@ -864,7 +864,7 @@ _READ_IT = ("name a .tox in the \"external_tox\" field instead: the build reads 
             "Out ops.")
 
 
-def not_seen(lbl: str, source: str, target: str, parent: bool = False) -> str:
+def both_filled(lbl: str, source: str, target: str, parent: bool = False) -> str:
     """A wire between two components that parameters fill (``UNSEEN``), or their ``parent``
     wire, which a design may have meant for data. Both tools warn."""
     fills = (f"a parameter (\"externaltox\", \"clone\") fills both '{source}' and '{target}' "
@@ -1117,7 +1117,7 @@ def design_wire_problems(design: dict,
     ``joined``, when given, receives each parent wire between two components
     (``parent_link``): {"pair": (the target's path below the top level, the source's, by its
     name alone in the "parent" form), "entry", "nested" as in ``missing``, "sentence":
-    ``no_data``, ``not_seen`` or None, "unseen": whether it is the second}. It is written
+    ``no_data``, ``both_filled`` or None, "unseen": whether it is the second}. It is written
     into the target's own ``inputs`` and takes no Out op; both tools warn with the sentence
     (ticket 231)."""
     problems: List[str] = []
@@ -1675,7 +1675,7 @@ def design_wire_problems(design: dict,
             home, said = w.get("home"), None
             fed, used = (d, home) in takes, (s, home) in gives
             if link == UNSEEN or (full is holds is None and not fed and not used):
-                said = not_seen(w["label"], source, target, link != UNSEEN)
+                said = both_filled(w["label"], source, target, link != UNSEEN)
             elif (full is not False and not fed) if ins else outs and not used:
                 said = no_data(w["label"], source, target, outs, ins,
                                (full if ins else holds) is not None)

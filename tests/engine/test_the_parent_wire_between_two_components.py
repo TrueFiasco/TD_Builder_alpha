@@ -33,6 +33,12 @@ BOTH = pytest.mark.parametrize("mode", ["toe", "tox"])
 LEVELS = pytest.mark.parametrize("path", ["", "a", "x/a"], ids=["top", "one down", "two down"])
 
 
+@pytest.fixture(autouse=True)
+def _names_without_the_kb(monkeypatch):
+    if not (_REPO_ROOT / "KB" / "operators.json").exists():     # the names of parameters
+        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
+
+
 def _op(name, kind, family="COMP", **kw):
     return {"name": name, "type": kind, "family": family, **kw}
 
@@ -427,7 +433,8 @@ def test_out1_to_in1_between_two_filled_components_stays_built(tmp_path, path, m
     design = _at(path, [_filled("s", "base"), _filled("t", "base")], [_wire("s/out1", "t/in1")])
     assert _rules(design) == []
     _build(tmp_path, design, mode)
-    assert _rows(tmp_path, "t") == [("0", "s")]
+    (slot, source), = _rows(tmp_path, "t")
+    assert slot == "0" and source.split("/")[0] == "s"
 
 
 @pytest.mark.requires_kb

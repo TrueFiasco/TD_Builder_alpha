@@ -49,10 +49,11 @@ class SemanticValidator:
         # Handle TDNetwork objects
         if isinstance(network_json, TDNetwork):
             # The custom parameters a top-level operator of a builder design declares
-            # (FormatConverter.from_builder, by path): its own, never unknown.
+            # (FormatConverter.from_builder, by its place in ``operators``): its own,
+            # never unknown.
             declared = getattr(network_json, "custom_par_names", None) or {}
-            operators_data = [self._operator_to_dict(op, declared.get(op.path))
-                              for op in network_json.operators]
+            operators_data = [self._operator_to_dict(op, declared.get(place))
+                              for place, op in enumerate(network_json.operators)]
             # The nodes of a builder design below its top-level operators (containers and
             # what is inside them, at any depth): FormatConverter.from_builder keeps them
             # here, read by core/design.py as the builder writes them. They come with

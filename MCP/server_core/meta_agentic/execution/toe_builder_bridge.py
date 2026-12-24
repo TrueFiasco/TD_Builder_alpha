@@ -1754,7 +1754,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # (core/param_names.item_list_names, which core/design_parts.writer_params asks too)
         params, twice = _NAMES.item_list_names(td_type, params, resolve_param_name)
         if twice:
-            raise ValueError(_ITEM_LISTS.given_both_ways(name, twice))
+            raise ValueError(_ITEM_LISTS.same_field(name, *twice))
         cparm, rest, values, errors, warnings = _ITEM_LISTS.take(td_type, params, name)
         if errors:
             raise ValueError(" ".join(errors))

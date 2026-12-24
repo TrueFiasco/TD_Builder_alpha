@@ -15,8 +15,9 @@ writes it with:
       another letter case is written under its own name on every operator (ticket 156),
       and with the sibling rule: a name that would land on another name the design gives
       too is kept as given
-  ``take_file_link(parameters, file)``
-      the three file-link names a build takes out of a DAT's parameters
+  ``take_file_link(parameters, file, token)``
+      the three file-link names a build takes out of the parameters of a DAT that holds
+      its own text in ``file`` (``DATS_WITH_OWN_TEXT_FILE``, ticket 154)
   ``item_list_names(token, parameters)``
       a field of a list operator given by its label, under its own name
 
@@ -406,13 +407,31 @@ def written_name(op_type: str, td_type: str, given: str, given_lower, resolve=No
 # the link itself (a linked build) or embeds the file's text (a standalone build).
 DAT_FILE_LINK_PARAMS = ("file", "syncfile", "loadonstart")
 
+# Ticket 154: the DATs whose `file` is their own text: TouchDesigner loads the file into
+# the DAT, and gives each `syncfile` and `loadonstart` beside `file` (a test holds this
+# list against the KB). Only these have a file link. Every other DAT reads or writes its
+# `file` at run time (File In, Media File Info, MPCDI, Clip, File Out DAT) and keeps it as
+# the design gives it, and so does a DAT this list does not know: nothing is dropped.
+DATS_WITH_OWN_TEXT_FILE = frozenset((
+    "DAT:text", "DAT:table", "DAT:execute", "DAT:chopexec", "DAT:datexec", "DAT:opexec",
+    "DAT:panelexec", "DAT:parexec", "DAT:pargroupexec"))
 
-def take_file_link(params: dict, op_file) -> Optional[dict]:
+
+def take_file_link(params: dict, op_file, token: str) -> Optional[dict]:
     """Take a DAT's file-link parameters out of ``params`` (changed in place).
 
-    -> what was taken, by lower-case name, when the DAT names a file as text (``op_file``,
-    the operator's own ``file`` field, or the parameter ``file``); else None, and the
-    parameters taken are put back: at the end and under their lower-case names."""
+    -> what was taken, by lower-case name, when the DAT of build token ``token`` holds its
+    own text in ``file`` and names a file as text (``op_file``, the operator's own ``file``
+    field, or the parameter ``file``); else None, and the parameters taken are put back:
+    at the end and under their lower-case names.
+
+    Any other DAT gives up nothing: its ``file`` stays a parameter, and its operator field
+    ``file`` becomes the parameter ``file`` unless the design gives that too."""
+    if token not in DATS_WITH_OWN_TEXT_FILE:
+        if isinstance(op_file, str) and op_file and \
+                not any(str(k).lower() == "file" for k in params):
+            params["file"] = op_file
+        return None
     taken = {}
     for key in list(params):
         if str(key).lower() in DAT_FILE_LINK_PARAMS:

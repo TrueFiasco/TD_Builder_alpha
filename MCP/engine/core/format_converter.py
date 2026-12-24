@@ -6,6 +6,7 @@ Enables seamless conversion:
 - Layer 2 (Extended) ↔ Layer 4 (Lossless)
 """
 
+import json
 import re
 from typing import Dict, List, Any, Optional
 from .models import (
@@ -32,6 +33,18 @@ from .component_registry import (
 _FAMILIES = tuple(f.value for f in OperatorFamily)
 _OPERATOR_FORM = '{"name": "noise1", "type": "TOP:noise"}'
 _COMPONENT_FORM = '{"name": "fx", "palette": "<component name>"}'
+# The flags read from a design's operator.
+_FLAGS_READ = ("display", "render", "bypass", "lock")
+# What of a design the canonical form carries (``FormatConverter.not_carried``): the keys of
+# the design, of its "meta" and of a top-level operator that from_builder and to_canonical
+# keep. Whatever else a design holds is refused by name, so a key that is not here is never
+# dropped without a word.
+_CARRIED = {
+    "design": ("operators", "connections", "meta"),
+    "meta": ("project_name", "mode", "root_comp"),
+    "operator": ("name", "path", "type", "family", "flags", "position", "viewport", "tile",
+                 "params", "inputs"),
+}
 
 
 class DesignError(ValueError):
@@ -678,12 +691,7 @@ class FormatConverter:
 
         # Get flags (with defaults)
         flags_data = node.get("flags") or {}    # no object: design_parts.settle refused it
-        flags = Flags(
-            display=flags_data.get("display", False),
-            render=flags_data.get("render", False),
-            bypass=flags_data.get("bypass", False),
-            lock=flags_data.get("lock", False)
-        )
+        flags = Flags(**{flag: flags_data.get(flag, False) for flag in _FLAGS_READ})
 
         # Get parameters
         # A palette placeholder takes no parameter values (the builder drops them with a
@@ -863,9 +871,9 @@ class FormatConverter:
         return _input_limits.limits_for_node(node, scope_name)
 
     def _wire_component_inputs(self, node: Dict[str, Any], registry_cache: Dict[str, Any]):
-        """(In op names in connector order, index authority, tox) of a registered palette
-        node, for the shared wire rules; None when unknown here (an external .tox is read
-        only by the build)."""
+        """(In op names in connector order, index authority, tox, Out op names) of a
+        registered palette node, for the shared wire rules; None when unknown here (an
+        external .tox is read only by the build)."""
         if not node.get("palette"):
             return None
         if "registry" not in registry_cache:
@@ -878,7 +886,8 @@ class FormatConverter:
             return None
         io = _registry_connectors(spec)
         tox = str(spec.get("tox_path") or f"{node.get('palette')}.tox").replace("\\", "/")
-        return [d["name"] for d in io["inputs"]], io["index_authority"], tox
+        return ([d["name"] for d in io["inputs"]], io["index_authority"], tox,
+                [d["name"] for d in io["outputs"]])
 
     def _place_top_level_wires(self, top_level, nodes, operators, root_comp: str,
                                registry_cache: Dict[str, Any], written_at,
@@ -925,7 +934,7 @@ class FormatConverter:
                 io = self._wire_component_inputs(by_name[d[0]][0], registry_cache)
                 if io is not None:
                     name, problem = _wires.component_input(
-                        d[0], io[2], io[0], io[1], n, d[1] if len(d) == 2 else None, "")
+                        d[0], io[2], io[0], io[1], n, "/".join(d[1:]) or None, "")
                     if name and not problem:
                         w["to"], w["slot"] = f"{d[0]}/{name}", 0
         for target, ws in groups.items():
@@ -1015,7 +1024,8 @@ class FormatConverter:
             "format_layer": "canonical",
             "metadata": {
                 "project_name": network.metadata.project_name,
-                "mode": network.metadata.mode
+                "mode": network.metadata.mode,
+                "root_comp": network.metadata.root_comp
             },
             "string_table": string_table,
             "compressed_nodes": compressed_nodes,
@@ -1220,6 +1230,83 @@ class FormatConverter:
         return network
 
     def builder_to_canonical(self, builder_json: Dict[str, Any]) -> Dict[str, Any]:
-        """Direct conversion: Builder → Canonical."""
+        """Direct conversion: Builder → Canonical. Raises DesignError for a design that
+        cannot be read, and for one the canonical form cannot hold whole (``not_carried``)."""
         network = self.from_builder(builder_json)
+        lost = self.not_carried(builder_json)
+        if lost:
+            raise DesignError(["The canonical form cannot hold this design whole, so nothing "
+                               f"was converted. Not carried: {'; '.join(lost)}. "
+                               "td_build_project builds the design as it is."])
         return self.to_canonical(network)
+
+    def not_carried(self, builder_json: Dict[str, Any]) -> List[str]:
+        """The parts of a design the canonical form does not carry (ticket 186), a phrase
+        for each with the nodes that have it and, where the form has a place for the same
+        thing, how to write it there. The design is read by its reader (core/design.py):
+        its nodes, and the keys that only remark on something."""
+        tree = _design.read(builder_json)
+        lost: Dict[str, List[str]] = {}     # what is lost -> the nodes that have it
+        advice: Dict[str, str] = {}
+
+        def lose(what, node, instead=""):
+            lost.setdefault(what, []).append(node)
+            if instead:
+                advice.setdefault(what, f", write {instead}")
+
+        def left_over(held, kind):
+            """The keys of ``held`` that hold something and are not carried."""
+            return [(key, value) for key, value in held.items()
+                    if key not in _CARRIED[kind] and key not in _design.REMARK_KEYS
+                    and not str(key).startswith("_") and value not in (None, "", [], {})]
+
+        for key, value in left_over(tree.network, "design"):
+            if key == "containers":
+                continue                    # by name, below
+            lose(f'"{key}" of the design', "",
+                 '"meta": ' + json.dumps({"project_name": value}) if key == "project" else "")
+        meta = tree.network.get("meta")
+        for key, _ in left_over(meta if isinstance(meta, dict) else {}, "meta"):
+            lose(f'"{key}" of "meta"', "")
+        for node in tree.top:
+            if node.kind != "operator":
+                lose('"containers"', node.name)
+                continue
+            raw = node.raw
+            for key, value in left_over(raw, "operator"):
+                instead = ""
+                if key == "parameters":
+                    instead = 'the values under "params"'
+                elif key == "expressions" and isinstance(value, dict):
+                    name, text = next(iter(value.items()))
+                    instead = '"params": ' + json.dumps({name: {"expr": text}})
+                lose(f'"{key}"', node.name, instead)
+            family, kind = self._top_level_type(raw)
+            if not _is_component_node(raw) and node.token != _design.token(
+                    dict(raw, family=family, type=kind), node.container_path, node.is_container):
+                lose('the type', node.name, f'"type": "{node.token}"')   # e.g. none is given
+            for flag, on in (raw.get("flags") or {}).items():
+                if on and flag not in _FLAGS_READ:
+                    lose(f'"flags" {flag}', node.name)
+            at = raw.get("position")
+            if at is not None and not (isinstance(at, dict) and set(at) <= {"tile", "viewport"}):
+                got = _node_layout.given_position(raw)
+                lose('"position"', node.name,
+                     '"position": ' + json.dumps({"tile": got}) if got else "")
+        advice['"containers"'] = " with what is inside them"
+        phrases = []
+        for what, names in lost.items():
+            shown = ", ".join(names[:5]) + (
+                f" and {len(names) - 5} more" if len(names) > 5 else "")
+            phrases.append(what + (f" ({shown})" if shown else "") + advice.get(what, ""))
+        return phrases
+
+    def convert(self, network_json: Dict[str, Any], source: str, target: str) -> Dict[str, Any]:
+        """The conversion between the two JSON layers ("builder", "canonical") that the
+        td_convert tool and its command line both make. A design in the layer it is wanted
+        in is given back as it is."""
+        if source == target:
+            return network_json
+        if source == "builder":
+            return self.builder_to_canonical(network_json)
+        return self.to_builder(self.from_canonical(network_json))

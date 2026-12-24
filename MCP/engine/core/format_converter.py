@@ -287,13 +287,14 @@ class FormatConverter:
         unchecked: List[dict] = []      # components a parameter fills, with a wire out of them
         counted: List[dict] = []    # components a number reaches by another place (ticket 277)
         joined: List[dict] = []     # the parent wires between two components (ticket 231)
+        empty: List[str] = []       # each DAT to SOP that has a table and holds nothing (ticket 286)
         problems.extend(parts.problems)
         problems.extend(_wires.design_wire_problems(
             tree.network, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, tree.listed, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
             docked=_node_layout.docked_paths(tree), misfits=misfits, reached=reached,
-            unchecked=unchecked, joined=joined, counted=counted))
+            unchecked=unchecked, joined=joined, counted=counted, empty=empty))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -427,7 +428,8 @@ class FormatConverter:
         network.input_findings = input_notes
         # Button, Slider, Field, Table, Animation and Time COMPs that list nothing inside
         # (core/built_empty.py, ticket 249): a warning, in the words of the build's.
-        network.empty_findings = _built_empty.findings(tree)
+        # ... and each DAT to SOP that has a table and holds nothing (ticket 286).
+        network.empty_findings = _built_empty.findings(tree) + empty
         # Geometry COMPs with nothing in them to draw, flags that have no effect
         # (core/operator_flags.py, ticket 212).
         network.flag_findings = _operator_flags.design_flag_findings(tree)

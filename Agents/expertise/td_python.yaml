@@ -29,7 +29,7 @@ referencing:
       - code: "op('container1/noise1')"
         description: "Reference operator in child container ('./' is the operator itself)"
       - code: "op('/project1/base1/noise1')"
-        description: "Absolute path from root"
+        description: "Absolute path from root: right in a .toe only, a .tox has no /project1"
 
   # Relative path syntax
   relative_paths:

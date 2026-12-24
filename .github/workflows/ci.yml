@@ -97,13 +97,14 @@ jobs:
       # 1217 with ticket 213's 118 (added the same way);
       # 1224 with ticket 228's 7 (added the same way);
       # 1259 with ticket 252's 35 (added the same way);
-      # 1266 with 7 more of ticket 252 (added the same way).
+      # 1266 with 7 more of ticket 252 (added the same way);
+      # 1401 with ticket 283's 135 (added the same way).
       - name: Collection floor (hermetic, silent-shrink guard)
         shell: bash
         run: |
           n=$(python -m pytest tests/engine tests/unit -m "not requires_kb" --co -q | grep -c "::" || true)
-          echo "hermetic tests collected: $n (floor 1266)"
-          test "$n" -ge 1266
+          echo "hermetic tests collected: $n (floor 1401)"
+          test "$n" -ge 1401
       - name: Hermetic tests (no KB, no ML deps)
         run: python -m pytest tests/engine tests/unit -m "not requires_kb" -q
       # Ticket 67: the agent-eval harness's own tests (scorer, trial isolation,
@@ -184,12 +185,13 @@ jobs:
       # 1619 with ticket 213's 182 (added the same way);
       # 1643 with ticket 228's 24 (added the same way);
       # 1684 with ticket 252's 41 (added the same way);
-      # 1691 with 7 more of ticket 252 (added the same way).
+      # 1691 with 7 more of ticket 252 (added the same way);
+      # 1828 with ticket 283's 137 (added the same way).
       - name: Collection floor (engine+unit, silent-shrink guard)
         shell: bash
         run: |
           n=$(python -m pytest tests/engine tests/unit --co -q | grep -c "::" || true)
-          echo "engine+unit tests collected: $n (floor 1691)"
-          test "$n" -ge 1691
+          echo "engine+unit tests collected: $n (floor 1828)"
+          test "$n" -ge 1828
       - name: Engine + unit tests (KB present; TD-binary tests self-skip)
         run: python -m pytest tests/engine tests/unit -q

@@ -437,10 +437,13 @@ _OPERATOR_STYLES = {"object", "sop", "mat", "chop", "top", "dat", "panelcomp", "
                     "pop"}
 
 
-def names_of_operators(op) -> set:
-    """The custom parameters an operator declares that take the name of an operator."""
+def operator_defaults(op) -> dict:
+    """{name: the default it declares} of the custom parameters of ``op`` that take the name
+    of an operator."""
+    if not has_custom_pars(op):
+        return {}
     pars, _pages, _problems = check_custom_pars(op, str(op.get("name") or "?"))
-    return {p["name"] for p in pars if p["style"] in _OPERATOR_STYLES}
+    return {p["name"]: p["defaults"][0][1] for p in pars if p["style"] in _OPERATOR_STYLES}
 
 
 # ---------------------------------------------------------------------------

@@ -177,7 +177,7 @@ def right_in_a_toe_only(operator: str, where: str, found: Sequence[Tuple[str, st
             f"component has the project's name and stands wherever it is loaded, so there "
             f"{'the path finds' if one else 'the paths find'} nothing, or an operator of the "
             f"project that loads it. Write {better}, which {'finds' if one else 'find'} the "
-            f"design's own in both.")
+            f"design's own in both; keep a path only where that project's operator is meant.")
 
 
 def kb_index():
@@ -251,6 +251,62 @@ def _names_given(owner: str, code: str, value) -> List[str]:
     return value.split()
 
 
+def _from_the_project(nodes, texts, index, judged: set, of_the_design) -> List[str]:
+    """One warning (``right_in_a_toe_only``) for each parameter, set of uniforms and script
+    of a design that names one of its operators from a .toe's project. The parameters it
+    speaks of are added to ``judged``. ``of_the_design(names, here, python)`` is
+    ``_of_the_project`` for this design. A palette component's parameters are not written."""
+    out: List[str] = []
+
+    def begins(value) -> bool:        # a quick look, before anything is read as Python
+        return value is not None and f"/{TOE_ROOT}/" in str(value)
+
+    def say(node, where: str, names: Iterable[str], here: Path, python: bool) -> bool:
+        found = of_the_design(names, here, python)
+        if found:
+            out.append(right_in_a_toe_only(node.rel_path, where, found))
+        return bool(found)
+
+    def in_python(node, name: str, value, here: Path) -> bool:
+        return say(node, f'the expression of "{name}"', (
+            text for source in _expressions(name, value)
+            for text in _python.texts(source, expression=True)), here, True)
+
+    for node in nodes:
+        if node.is_palette:
+            continue
+        here = ("",) + node.scope + (node.name,)
+        params = node.params_or_none() or {}
+        own = _custom_pars.operator_defaults(node.raw)
+        for name, default in own.items():
+            if name not in params and begins(default):
+                say(node, f'the default of "{name}"', default.split(), here, False)
+        if begins(node.raw.get("uniforms")):
+            in_python(node, "uniforms", node.raw["uniforms"], here)
+        if not node.token or not any(begins(value) for value in params.values()):
+            continue
+        codes = _param_names.codes_given(params, node.token)
+        declared = _custom_pars.declared_names(node.raw)
+        # given in two spellings: the last counts (design.value_of, ticket 211)
+        for code, given in {codes.get(g, str(g).lower()): g for g in params}.items():
+            value, key = _design.value_of(params, code, codes), (id(node.raw), code)
+            if not begins(value):
+                continue
+            takes = given in own if given in declared else (
+                key not in judged and takes_an_operator(index, node.token, code))
+            # a text of a component's own parameter is written as it is, never as Python
+            if (takes and say(node, f'"{given}"', _names_given(node.rel_path, code, value),
+                              here, False)) \
+                    or not (given in declared and isinstance(value, str)) \
+                    and in_python(node, str(given), value, here):
+                judged.add(key)
+    for text in texts:
+        if text.kind == "text" and begins(text.value):
+            say(text.node, f'the script in "{text.field}"', _python.texts(text.value),
+                ("",) + tuple(text.dat.split("/")[1:]), True)
+    return out
+
+
 def _of_the_project(names: Iterable[str], here: Path, top: Path, there: set, unknown: set,
                     python: bool) -> List[Tuple[str, str]]:
     """[(name, what finds the same operator from ``here`` in any kind of file)] for each of
@@ -296,45 +352,24 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
     top = (TOE_ROOT,) if toe else ("",)       # a .tox's own name in the user's project is unknown
     copies = _copies(nodes, top)
     out: List[str] = []
-
-    def said(node, where: str, names: Iterable[str], here: Path, python: bool = True) -> bool:
-        found = _of_the_project(names, here, top, there, unknown, python)
-        if found:
-            out.append(right_in_a_toe_only(node.rel_path, where, found))
-        return bool(found)
-
-    def in_python(node, name: str, value, here: Path) -> bool:
-        return said(node, f'the expression of "{name}"', (
-            text for source in _expressions(name, value)
-            for text in _python.texts(source, expression=True)), here)
-
+    judged = set(judged)
+    if not toe:
+        out += _from_the_project(nodes, texts, index, judged, lambda names, here, python: (
+            _of_the_project(names, here, top, there, unknown, python)))
     for node in nodes:
-        params = node.params_or_none() or {}
-        here = top + node.scope + (node.name,)
-        uniforms = node.raw.get("uniforms")
-        if not toe and _begins_at_the_project(uniforms):
-            in_python(node, "uniforms", uniforms, here)
+        params = node.params_or_none()
         if not params or not node.token:
             continue
         codes = _param_names.codes_given(params, node.token)
-        own = _custom_pars.declared_names(node.raw)
+        here = top + node.scope + (node.name,)
         last = {}         # given in two spellings: the last counts (design.value_of, ticket 211)
         for given in params:
             last[codes.get(given, str(given).lower())] = given
         for code, given in last.items():
-            value = _design.value_of(params, code, codes)
-            takes = (given in _custom_pars.names_of_operators(node.raw) if given in own else
-                     takes_an_operator(index, node.token, code)) \
-                and (id(node.raw), code) not in judged
-            if not toe and _begins_at_the_project(value):
-                if takes and said(node, f'"{given}"', _names_given(node.rel_path, code, value),
-                                  here, python=False):
-                    continue
-                if not (given in own and isinstance(value, str)) \
-                        and in_python(node, str(given), value, here):
-                    continue
-            if not takes or given in own:
+            if not takes_an_operator(index, node.token, code) \
+                    or (id(node.raw), code) in judged:
                 continue
+            value = _design.value_of(params, code, codes)
             text = _judged_text(node.rel_path, code, value)
             if text is None:
                 continue
@@ -354,17 +389,7 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
             fix = text_for(here, top + same[0]) if len(same) == 1 else None
             out.append(not_found(node.rel_path, str(given), text, fix=fix,
                                  same_name=len(same)))
-    for text in () if toe else texts:
-        if text.kind == "text" and _begins_at_the_project(text.value):
-            said(text.node, f'the script in "{text.field}"', _python.texts(text.value),
-                 top + tuple(text.dat.split("/")[1:]))
     return out
-
-
-def _begins_at_the_project(value) -> bool:
-    """Somewhere in it stands a path that begins at a .toe's project: a quick look, before
-    anything is read as Python."""
-    return value is not None and f"/{TOE_ROOT}/" in str(value)
 
 
 def _copies(nodes, top: Path) -> List[Tuple[Optional[Path], str]]:

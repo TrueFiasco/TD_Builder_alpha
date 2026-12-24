@@ -82,12 +82,13 @@ def test_the_sentence_names_the_operator_the_path_and_what_finds_it_in_both():
         "'level1': the expression of \"opacity\" names '/project1/ctrl', which is right in a "
         ".toe only. A .tox holds no 'project1': its component has the project's name and "
         "stands wherever it is loaded, so there the path finds nothing, or an operator of the "
-        "project that loads it. Write op('ctrl'), which finds the design's own in both.")
+        "project that loads it. Write op('ctrl'), which finds the design's own in both; keep "
+        "a path only where that project's operator is meant.")
     two = said("t", 'the script in "content"', (PATH, "op('ctrl')"),
                ("/project1/noise1", "op('noise1')"))
     assert "names '/project1/ctrl' and '/project1/noise1', which are right in a .toe only" in two
     assert ("Write op('ctrl') for '/project1/ctrl' and op('noise1') for '/project1/noise1', "
-            "which find the design's own in both.") in two
+            "which find the design's own in both;") in two
 
 
 def test_many_names_of_one_text_are_one_sentence_of_a_bounded_length():
@@ -216,6 +217,28 @@ def test_a_components_own_parameters(toe):
     assert warnings({"operators": [CTRL, NOISE, base]}, toe) == [
         said("fx", 'the expression of "Speed"', (PATH, "op('ctrl')")),
         said("fx", '"Source"', ("/project1/noise1", "'noise1'"))]
+
+
+@NOT_A_TOE
+def test_the_default_a_component_declares_counts_until_the_design_gives_a_value(toe):
+    pars = [{"name": "Source", "type": "top", "default": "/project1/noise1"}]
+    base = _op("fx", "base", "COMP", customPars=pars)
+    assert warnings({"operators": [NOISE, base]}, toe) == [
+        said("fx", 'the default of "Source"', ("/project1/noise1", "'noise1'"))]
+    base["parameters"] = {"Source": "noise1"}
+    assert warnings({"operators": [NOISE, base]}, toe) == []
+
+
+@NOT_A_TOE
+def test_a_text_of_a_components_own_parameter_is_no_expression(toe):
+    base = _op("fx", "base", "COMP", customPars=CUSTOM, parameters={"Note": EXPR})
+    assert warnings({"operators": [CTRL, base]}, toe) == []
+
+
+@NOT_A_TOE
+def test_what_a_palette_component_is_given_is_not_written(toe):
+    bloom = {"name": "bloom1", "palette": "bloom", "parameters": {"Size": {"expr": EXPR}}}
+    assert warnings({"operators": [CTRL, bloom]}, toe) == []
 
 
 @NOT_A_TOE

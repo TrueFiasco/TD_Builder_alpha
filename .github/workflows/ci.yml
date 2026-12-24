@@ -72,6 +72,14 @@ jobs:
           if [ -e KB/operators.json ]; then
             echo "KB/operators.json present on a hermetic runner — lane invalid"; exit 1
           fi
+      # Ticket 178: the tests write their folders on the runner's work drive. The user's temp
+      # folder is on its system drive, which takes longer (docs/CI.md, "Temp folders").
+      - name: Temp folders on the work drive (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       # FLOORS ARE CI-MEASURED, not measured on a dev box. chromadb is excluded
       # by design from .github/requirements-light.txt, so tests/engine/test_chroma_guard.py
       # (module-level importorskip) collects 6 here and 6 MORE on a machine that
@@ -153,6 +161,12 @@ jobs:
             KB/docked_contents.json
       - name: Fetch KB on cache miss (sha256-verified before extract)
         run: python scripts/fetch_vector_db.py
+      # As in the hermetic job (ticket 178).
+      - name: Temp folders on the work drive
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       # CI-measured, same chromadb caveat as the hermetic lane above (-6 vs a
       # chromadb-equipped dev box). History: 145 by W1+W2a; 185 after W2b+W2d;
       # 195 after W3b; 581 at the 2026-07-17 catch-up; 724 after W3 Census Lock

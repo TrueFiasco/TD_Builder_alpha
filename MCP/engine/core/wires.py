@@ -68,6 +68,14 @@ name alone or as ``"p/a"``. Two operators of one parent are joined under either 
 to write a wire into ``p`` (``into_a_parent``). Any other wire that crosses the border of
 ``p`` is refused (ticket 204).
 
+An end written with ``..`` lies above the list that holds the wire, and TouchDesigner drops
+such a wire (read in 2025.33550): refused at both ends (``from_above``, ``to_above``;
+ticket 204). ``../a/n`` read inside ``a`` is ``n`` (``own_level``). A conversion operator
+keeps its first wire from above, from the family it reads (``sets_source``): the build sets
+the source parameter from it, which may name any operator. In the ``"parent"`` form ``../n``
+is the ``n`` above, also when the parent holds an ``n`` too, so it crosses the border of the
+parent.
+
 Where a wire is (ticket 157): the place the caller wrote it, for td_validate's
 ``location`` and in brackets after the build's sentence. ``connections[N].from`` / ``.to``
 for an entry of the design's own list, ``operators[K].inputs[M]`` for a wire written on an
@@ -157,17 +165,41 @@ def parents_of(homes: Dict[str, set]) -> set:
 def in_one_parent(s: List[str], d: List[str], homes: Dict[str, set]):
     """The two ends of a wire of a ``.tox`` design's own list, split at the slashes:
     (source, target, where the source stands, where the target stands). Ends that stand in
-    one parent come back without its name: ``p/a`` is ``a``, as the build writes it."""
+    one parent come back without its name: ``p/a`` is ``a``, as the build writes it.
+    An end written ``../n`` is read from inside the parent of the other end: it is the ``n``
+    above, never one that stands in that parent too."""
     parents = parents_of(homes)
 
     def stands(end):
         if len(end) > 1 and end[0] in parents:
             return {end[0]}, end[1:] if end[0] in homes.get(end[1], ()) else end
         return homes.get(end[0], set()), end
+    def goes_up(end, other):
+        return end[0] == ".." and len(end) > 1 and end[1] != ".." and stands(other)[0] - {None}
+    from_up, to_up = goes_up(s, d), goes_up(d, s)
+    s, d = s[1:] if from_up else s, d[1:] if to_up else d
     (at, bare_s), (to, bare_d) = stands(s), stands(d)
+    if from_up or to_up:
+        up, inside = (s, to) if from_up else (d, at)
+        above = {up[0]} if up[0] in parents and len(up) > 1 else homes.get(up[0], set()) & {None}
+        at, to = (above, inside - {None}) if from_up else (inside - {None}, above)
     if (at & to) - {None}:
         return bare_s, bare_d, at, to
     return s, d, at, to
+
+
+def ups(parts: List[str]) -> int:
+    """How many ``..`` a path split at the slashes begins with."""
+    return next((i for i, p in enumerate(parts) if p != ".."), len(parts))
+
+
+def own_level(parts: List[str], scope: Optional[str]) -> List[str]:
+    """One end of a wire listed in ``scope`` (the path below the top level, None at the
+    top), split at the slashes: ``../a/n`` inside ``a`` comes back as ``n``. An end that
+    lies above keeps its ``..``."""
+    at, up = ["project1"] + (scope.split("/") if scope else []), ups(parts)
+    whole = at[:-up] + parts[up:] if 0 < up <= len(at) else []
+    return whole[len(at):] if len(whole) > len(at) and whole[:len(at)] == at else parts
 
 
 def inputs_at(design) -> Callable[[dict, int], Optional[str]]:
@@ -557,6 +589,26 @@ def into_a_parent(lbl: str, comp: str) -> str:
             f"\"{comp}/<In op>\".")
 
 
+def from_above(lbl: str, source: str, scope: Optional[str]) -> str:
+    """A wire whose source lies above the operator's own level."""
+    where = f"component '{scope}'" if scope else "the top level of the design"
+    way = (f"Give '{scope}' an In op, wire the source into '{scope}' from outside and the "
+           f"In op to the target; or put a Select operator in '{scope}' that names "
+           f"'{source}' and wire that.") if scope else \
+        f"Put a Select operator here that names '{source}' and wire that."
+    return (f"Connection {lbl} starts above {where}: a wire joins two operators of one "
+            f"component, so TouchDesigner would drop the wire. {way}")
+
+
+def to_above(lbl: str, scope: Optional[str]) -> str:
+    """A wire whose target lies above the list that holds it."""
+    where = f"component '{scope}'" if scope else "the top level of the design"
+    way = (f"Write it in the list of the component that holds the target; a source inside "
+           f"'{scope}' goes out through an Out op of '{scope}'.") if scope else "Remove it."
+    return (f"Connection {lbl} ends above {where}: a wire joins two operators of one "
+            f"component, so it cannot be written. {way}")
+
+
 def no_in_ops(comp: str, lbl: str) -> str:
     """A wire that names no input, into a component the design defines with no In ops."""
     return (f"Cannot wire {lbl} into component '{comp}': '{comp}' contains no In operators, "
@@ -856,7 +908,7 @@ def design_wire_problems(design: dict,
             return None
         return got
 
-    def walk(scope_label, scope_name, ops, conns, nested, top, carried):
+    def walk(scope_label, scope_name, ops, conns, nested, top, carried, outer=()):
         nodes: Dict[str, dict] = {}
         name_of: Dict[int, str] = {}    # a node with no name goes by its place in the list
         for key, listed_here in (("operators", ops), ("containers", nested)):
@@ -905,15 +957,18 @@ def design_wire_problems(design: dict,
                          and _design.parent_name(o["parent"]) == parent), None) if top else None
 
         def source_of(w):
-            """(family, Out op name) of the operator a wire comes from: for a component
-            the design defines, of the Out op the wire takes, whose name is None unless
-            the wire leaves it to the build. The family is "" when it is not known: of a
-            component that is loaded, and of a name that is no node of this list."""
-            s, there = w["source"], from_parent(w)
+            """(family, Out op name) of the operator a wire comes from, on this level or
+            above it: for a component the design defines, of the Out op the wire takes,
+            whose name is None unless the wire leaves it to the build. The family is ""
+            when it is not known: of a component that is loaded, of a name that is no node
+            of its level, and above the design."""
+            s, up, there = w["source"], ups(w["source"]), from_parent(w)
             if there is not None and s[0] not in defined and not is_reference(there):
                 return family_of(there, scope_name), None
-            source = nodes.get(s[0]) or {}
-            if s[0] not in defined:
+            if up > len(outer) or up == len(s):
+                return "", None
+            source, s = (outer[-up] if up else nodes).get(s[up]) or {}, s[up:]
+            if not (is_comp_with_children(source) if up else s[0] in defined):
                 known = source and not is_reference(source)
                 return (family_of(source, scope_name) if known else ""), None
             outs = [e for e in _design.connectors(source, listed)[1]
@@ -929,6 +984,24 @@ def design_wire_problems(design: dict,
                 return False
             return (_values.is_empty(_design.value_of(params, lim[3]))
                     and not any(sets_source(source_of(w)[0], lim[3]) for w in ws))
+
+        def sets_a_parameter(w, lim):
+            """Whether the build sets a conversion operator's source parameter from this
+            wire, its first, whose source lies above: then the wire itself may be dropped.
+            Said here too: a source up there that names nothing."""
+            s, up = w["source"], ups(w["source"])
+            if not lim or not lim[3]:
+                return False
+            if up > len(outer) or up == len(s):
+                return True     # above the design, where nothing is known
+            level, above = outer[-up], "/".join(scope_label.split("/")[:-up])
+            node = level.get(s[up])
+            if docked is not None and missing is not None \
+                    and "/".join(filter(None, [above, *s[up:]])) not in docked and (
+                        node is None or (len(s) - up > 1 and not is_reference(node)
+                                         and not is_comp_with_children(node))):
+                names_nothing(w, "from", "/".join(s[up:]), (above or None, level))
+            return sets_source(source_of(w)[0], lim[3])
 
         def disagreement(target, shown, ws, lim):
             """The sentence for a conversion operator with a wire and a source parameter
@@ -950,10 +1023,13 @@ def design_wire_problems(design: dict,
             if named.startswith("/") and top and node.get("parent"):
                 return None     # a .toe build does not read "parent": it sits elsewhere there
             for w in ws:
-                s = w["source"]
+                s, up = w["source"], ups(w["source"])
+                if up > len(outer) or up == len(s):
+                    continue    # above the design, where nothing is known
                 family, out_op = source_of(w)
                 there = nodes.get(s[0]) if s[0] in parents else from_parent(w) or nodes.get(s[0])
-                wired = home(there or {}) + s + ([out_op] if out_op else [])
+                wired = ((home(node)[:-up] if up else home(there or {})) + s[up:]
+                         + ([out_op] if out_op else []))
                 # A wire into an input of the operator's own (sets_source) is no source
                 if lim[2] and family != lim[3].upper():
                     continue
@@ -976,11 +1052,11 @@ def design_wire_problems(design: dict,
             return (not top or bool(homes.get(name, set()) - {None})) \
                 and connectors_of(name) is not None
 
-        def names_nothing(w, end, name, parent=None):
-            if missing is None or name == "..":
+        def names_nothing(w, end, name, at=None):
+            """``at``: the place looked in and the names there, when it is not this list."""
+            if missing is None:
                 return
-            there = nodes if parent is None else [n for n in nodes if parent in homes.get(n, ())]
-            said = no_such_operator(w["label"], end, name, parent or scope_label, there)
+            said = no_such_operator(w["label"], end, name, *(at or (scope_label, nodes)))
             if all(m["sentence"] != said for m in missing):    # a wire written twice: once
                 missing.append({"entry": w.get("entry"), "end": end,
                                 "nested": w.get("nested", False), "sentence": said})
@@ -991,7 +1067,12 @@ def design_wire_problems(design: dict,
             for end, parts, places in (("from", s, at), ("to", d, to)):
                 parent = parts[0] if len(parts) > 1 and parts[0] in parents else None
                 if parent and parent not in homes.get(parts[1], ()):    # 'p/x': no x in p
-                    names_nothing(w, end, parts[1], parent)
+                    names_nothing(w, end, parts[1], (
+                        parent, [n for n in nodes if parent in homes.get(n, ())]))
+                    return missing is not None
+                if not places and parts[0] in homes:    # '../x', and x is only in a parent
+                    names_nothing(w, end, parts[0], (
+                        None, [n for n in nodes if None in homes.get(n, ())]))
                     return missing is not None
             if not at or not to:
                 return False    # an end that names nothing: said below
@@ -1042,11 +1123,10 @@ def design_wire_problems(design: dict,
         for w in wires:
             s = [p for p in w["from"].split("/") if p]
             d = [p for p in w["to"].split("/") if p]
-            if not s or not d or s[0] == "..":
-                if s and d and d[0] not in nodes:
-                    names_nothing(w, "to", d[0])
+            if not s or not d:
                 uncounted.update(d)
                 continue
+            s, d = own_level(s, scope_label), own_level(d, scope_label)
             for parts in (s, d):
                 if len(parts) > 1 and parts[0] == root and root not in nodes:
                     del parts[0]
@@ -1055,13 +1135,17 @@ def design_wire_problems(design: dict,
                 if crosses_a_parent(w, s, d, at, to):
                     continue
                 w = dict(w, home=next(iter(sorted((at & to) - {None})), None))
+            if d[0] == "..":
+                problems.append(with_place(to_above(w["label"], scope_label),
+                                           w.get("entry"), "to"))
+                continue
             if len(s) > 1 and len(d) > 1 and s[0] == d[0] and s[0] in inside:
                 # both ends inside one component: judged with that component's wires
                 carry.setdefault(s[0], []).append(
                     dict(w, **{"from": "/".join(s[1:]), "to": "/".join(d[1:]),
                                "prefix": written(w, s[0]) + "/"}))
                 continue
-            if missing is not None:
+            if missing is not None and s[0] != "..":
                 node = nodes.get(s[0], {})
                 there = s[0] in nodes or s[0] in helpers
                 if not there and s[0] not in inside and (docked is not None or not
@@ -1106,6 +1190,10 @@ def design_wire_problems(design: dict,
                     or node.get("externaltox"):
                 named = d[1] if len(d) == 2 else None
                 enters = d[0] in defined        # from outside, into its In ops
+                if s[0] == "..":
+                    problems.append(with_place(from_above(w["label"], "/".join(s), scope_label),
+                                               w.get("entry"), "from"))
+                    continue
                 if enters and len(d) > 2:       # with or without a number
                     problems.append(not_an_in_op(w["label"], path_of(d[0]), in_out(d[0])[0],
                                                  written(w, d[0])))
@@ -1174,12 +1262,17 @@ def design_wire_problems(design: dict,
                 problems.append(problem)
                 continue
             lim = limits_of(nodes.get(target), scope_name)
-            if lim is None:
-                continue
             # A wire that repeats a reference the operator's parameters already make
             # (a Render TOP's "geometry", a CHOP to POP's "chop") changes nothing when
             # TouchDesigner drops it, so it is not refused.
-            most = max(lim[2], 1) if lim[3] else lim[2]
+            most = (max(lim[2], 1) if lim[3] else lim[2]) if lim else len(placed)
+            problems.extend(
+                with_place(from_above(w["label"], "/".join(w["source"]), scope_label),
+                           w.get("entry"), "from")
+                for slot, w in placed if (slot < most or not lim) and w["source"][0] == ".."
+                and not sets_a_parameter(w, lim))
+            if lim is None:
+                continue
             over = [(slot, w) for slot, w in placed if slot >= most]
             if over:
                 named = parameter_names(nodes.get(target), listed.get(id(nodes.get(target))))
@@ -1232,7 +1325,7 @@ def design_wire_problems(design: dict,
                 continue
             c_ops, c_conns, c_nested = scope_parts(node or {})    # {}: a parent only named
             walk(name if top else f"{scope_label}/{name}", name, c_ops, c_conns, c_nested,
-                 False, carry.get(name, []))
+                 False, carry.get(name, []), outer + (nodes,))
 
     walk(None, None, design.get("operators") or [], design.get("connections") or [],
          design.get("containers") or [], True, [])

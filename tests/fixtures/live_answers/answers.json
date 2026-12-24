@@ -1313,6 +1313,96 @@
    }
   ]
  },
+ "viewer.chop_older_long": {
+  "input": "4f90c3713cb8d3fb",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/feedback/capture/op",
+    "body": "{\"operator_path\":\"/project1/wave1\",\"format\":\"jpeg\",\"quality\":0.85,\"phase\":\"prime\"}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "{\n  \"type\": \"chop_data\",\n  \"family\": \"CHOP\",\n  \"operator_path\": \"/project1/wave1\",\n  \"chop_type\": \"waveCHOP\",\n  \"num_channels\": 1,\n  \"num_samples\": 5000,\n  \"sample_rate\": 60.0,\n  \"channels\": [\n    {\n      \"name\": \"chan1\",\n      \"index\": 0,\n      \"current_value\": 1.0,\n      \"min\": 0.0,\n      \"max\": 0.0,\n      \"avg\": 0.0\n    }\n  ]\n}\n\nThis webserver component is older than MCP API 1.22.0: min, max and avg are those of each channel's first 1,000 samples, not of all."
+   }
+  ]
+ },
+ "viewer.chop_older_short": {
+  "input": "dec60c93c83d3175",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/feedback/capture/op",
+    "body": "{\"operator_path\":\"/project1/wave1\",\"format\":\"jpeg\",\"quality\":0.85,\"phase\":\"prime\"}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "{\n  \"type\": \"chop_data\",\n  \"family\": \"CHOP\",\n  \"operator_path\": \"/project1/wave1\",\n  \"chop_type\": \"waveCHOP\",\n  \"num_channels\": 1,\n  \"num_samples\": 1000,\n  \"sample_rate\": 60.0,\n  \"channels\": [\n    {\n      \"name\": \"chan1\",\n      \"index\": 0,\n      \"current_value\": 1.0,\n      \"min\": 0.0,\n      \"max\": 0.0,\n      \"avg\": 0.0\n    }\n  ]\n}"
+   }
+  ]
+ },
+ "viewer.chop_older_no_numbers": {
+  "input": "577c1e404cec29cd",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/feedback/capture/op",
+    "body": "{\"operator_path\":\"/project1/wave1\",\"format\":\"jpeg\",\"quality\":0.85,\"phase\":\"prime\"}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "{\n  \"type\": \"chop_data\",\n  \"family\": \"CHOP\",\n  \"operator_path\": \"/project1/wave1\",\n  \"chop_type\": \"waveCHOP\",\n  \"num_channels\": 1,\n  \"num_samples\": 5000,\n  \"sample_rate\": 60.0,\n  \"channels\": [\n    {\n      \"name\": \"chan0\",\n      \"error\": \"not cooked\"\n    }\n  ]\n}"
+   }
+  ]
+ },
+ "viewer.chop_all_samples": {
+  "input": "1a94c3b74d17f418",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/feedback/capture/op",
+    "body": "{\"operator_path\":\"/project1/wave1\",\"format\":\"jpeg\",\"quality\":0.85,\"phase\":\"prime\"}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "{\n  \"type\": \"chop_data\",\n  \"family\": \"CHOP\",\n  \"operator_path\": \"/project1/wave1\",\n  \"chop_type\": \"waveCHOP\",\n  \"num_channels\": 1,\n  \"num_samples\": 5000,\n  \"sample_rate\": 60.0,\n  \"channels\": [\n    {\n      \"name\": \"chan1\",\n      \"index\": 0,\n      \"current_value\": 1.0,\n      \"min\": 0.0,\n      \"max\": 0.0,\n      \"avg\": 0.0\n    }\n  ],\n  \"min_max_avg_of\": \"all 5,000 samples\"\n}"
+   }
+  ]
+ },
+ "viewer.chop_first_samples": {
+  "input": "73495a64fbdce384",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/feedback/capture/op",
+    "body": "{\"operator_path\":\"/project1/wave1\",\"format\":\"jpeg\",\"quality\":0.85,\"phase\":\"prime\"}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "{\n  \"type\": \"chop_data\",\n  \"family\": \"CHOP\",\n  \"operator_path\": \"/project1/wave1\",\n  \"chop_type\": \"waveCHOP\",\n  \"num_channels\": 1,\n  \"num_samples\": 5000,\n  \"sample_rate\": 60.0,\n  \"channels\": [\n    {\n      \"name\": \"chan1\",\n      \"index\": 0,\n      \"current_value\": 1.0,\n      \"min\": 0.0,\n      \"max\": 0.0,\n      \"avg\": 0.0,\n      \"min_max_avg_of\": \"the first 1,000 of 5,000 samples\"\n    }\n  ]\n}"
+   }
+  ]
+ },
  "viewer.two_phase": {
   "input": "a7d46523954d00f9",
   "events": [

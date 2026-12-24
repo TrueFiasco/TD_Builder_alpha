@@ -221,6 +221,17 @@ lets some scripts through whose save can land on a file that is there, and refus
 safe save in the `else` arm of an `if`. Nothing in the client says so: swap the
 component.
 
+A component older than 1.22.0 gives the minimum, maximum and average of a channel's first
+1,000 samples as those of the channel (the client says so after such a capture), and sends
+every column of a captured table. It does not say which edits a checkpoint misses, tries its
+restore copy once and never removes an old one, and lets TouchDesigner find out that a folder
+cannot be written. It does not name the open project in an edit's answer, so the client cannot
+tell that another one was opened. It lets a method like `clear` through on its own nodes, which
+cuts the connection, and takes `args` given as a text letter by letter. It refuses every call
+when the token file is saved as UTF-16 or with a byte order mark, and writes a new token over a
+file it cannot read for a moment at start (see `MCP/COMM_LAYER.md`). Except for the capture
+nothing in the client says so: swap the component.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version

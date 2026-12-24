@@ -38,7 +38,7 @@ WEBSERVER = REPO / "MCP" / "td-webserver"
 MODULES = WEBSERVER / "modules"
 README = WEBSERVER / "README.md"
 # The webserver's MCP API version (modules/utils/version.py); bump both together.
-MCP_API_VERSION = "1.21.0"
+MCP_API_VERSION = "1.22.0"
 
 
 def _load(name: str, path: Path):

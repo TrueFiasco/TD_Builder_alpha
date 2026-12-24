@@ -143,6 +143,17 @@ def _errors_are_whole(reply, **_) -> bool:
                    for entry in reply.get("compiler_errors") or [])
 
 
+def _chop_numbers_say_of_what(reply, **_) -> bool:
+    """A captured CHOP of more than 1,000 samples with minimum, maximum and average says
+    which samples they are of, as a whole or for a channel."""
+    samples, channels = reply.get("num_samples"), reply.get("channels")
+    if not (isinstance(samples, (int, float)) and samples > 1000 and isinstance(channels, list)):
+        return True
+    numbers = [c for c in channels if isinstance(c, dict) and "min" in c]
+    return (not numbers or "min_max_avg_of" in reply
+            or any("min_max_avg_of" in c for c in numbers))
+
+
 _FOLLOW_STATES = ("on", "off", "absent")
 
 _ROWS = (
@@ -807,6 +818,67 @@ _ROWS = (
         shows="nothing: the reply of a script that was let through is the same",
         readme="judges the deeper `project.save` calls of a function, a branch or a loop "
                "after all the others in it"),
+    # ---- 1.22.0 --------------------------------------------------------------
+    Capability(
+        key="chop_numbers_of_all_samples", since="1.22.0", kind="says",
+        tools=("capture_op_viewer",),
+        shows='a CHOP of more than 1,000 samples has "min", "max" and "avg" and nowhere '
+              '"min_max_avg_of"',
+        present=_chop_numbers_say_of_what,
+        sentence=("This webserver component is older than MCP API 1.22.0: min, max and avg "
+                  "are those of each channel's first 1,000 samples, not of all."),
+        readme="gives the minimum, maximum and average of a channel's first 1,000 samples as "
+               "those of the channel",
+        has_example={"num_samples": 5000, "min_max_avg_of": "all 5,000 samples",
+                     "channels": [{"min": 0.0, "max": 1.0, "avg": 0.5}]},
+        lacks_example={"num_samples": 5000, "channels": [{"min": 0.0, "max": 0.0, "avg": 0.0}]}),
+    Capability(
+        key="table_columns_limited", since="1.22.0", kind="cannot_tell",
+        tools=("capture_op_viewer",),
+        shows="nothing the client says: an older component sends every column of a table",
+        readme="sends every column of a captured table"),
+    Capability(
+        key="edits_not_in_a_checkpoint", since="1.22.0", kind="cannot_tell",
+        tools=("save_td_project",),
+        shows="nothing the client says: the answer to a checkpoint has no "
+              '"edits_not_in_copy"; the tool text says that a checkpoint holds the last save',
+        readme="does not say which edits a checkpoint misses"),
+    Capability(
+        key="restore_copy_tried_again", since="1.22.0", kind="cannot_tell",
+        tools=("get_td_info", "get_mutation_status"),
+        shows="nothing: an older component tries the copy before the first edit once, and "
+              "removes no old one",
+        readme="tries its restore copy once and never removes an old one"),
+    Capability(
+        key="folder_checked_before_a_save", since="1.22.0", kind="cannot_tell",
+        tools=("save_td_project",),
+        shows="nothing: an older component hands the save to TouchDesigner, whatever the "
+              "rights of the folder",
+        readme="lets TouchDesigner find out that a folder cannot be written"),
+    Capability(
+        key="open_project_in_an_edit", since="1.22.0", kind="cannot_tell",
+        tools=("create_td_node", "update_td_node_parameters", "delete_td_node", "wire_td_node",
+               "exec_node_method", "execute_python_script"),
+        shows='nothing the client says: an edit\'s answer has no "openProject", so the client '
+              "cannot see that another project was opened",
+        readme="does not name the open project in an edit's answer"),
+    Capability(
+        key="bridge_nodes_closed_to_methods", since="1.22.0", kind="cannot_tell",
+        tools=("exec_node_method",),
+        shows="nothing: `clear` on the component's own callbacks DAT cuts the connection "
+              "before an answer comes",
+        readme="lets a method like `clear` through on its own nodes"),
+    Capability(
+        key="method_arguments_checked", since="1.22.0", kind="cannot_tell",
+        tools=("exec_node_method",),
+        shows="nothing: an older component calls the method with each letter of the text",
+        readme="takes `args` given as a text letter by letter"),
+    Capability(
+        key="token_file_encodings", since="1.22.0", kind="cannot_tell", tools=ALL_TOOLS,
+        shows="nothing that says why: with a token file in UTF-16 or with a byte order mark an "
+              "older component refuses the right token like a wrong one",
+        readme="refuses every call when the token file is saved as UTF-16 or with a byte order "
+               "mark"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

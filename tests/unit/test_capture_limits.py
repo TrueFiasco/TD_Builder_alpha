@@ -72,6 +72,24 @@ def _data(service, node):
 ZEROS_THEN_ONES = [0.0] * 2500 + [1.0] * 2500
 
 
+def _said(live_server, data):
+    return "\n".join(c.text for c in live_server.td_live_client._render_op_capture(data))
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_only_an_older_component_is_said_to_leave_samples_out(capture, live_server, whole):
+    """An older one read the first 1,000 samples and gave the numbers as the channel's."""
+    chop = _chop(_Chan("tx", ZEROS_THEN_ONES, whole))
+    data = _data(capture(chop), chop)
+    assert "older than MCP API" not in _said(live_server, data)
+    older = {k: v for k, v in data.items() if k != "min_max_avg_of"}
+    older["channels"] = [{k: v for k, v in c.items() if k != "min_max_avg_of"}
+                         for c in data["channels"]]
+    text = _said(live_server, older)
+    assert "older than MCP API 1.22.0" in text and "first 1,000 samples" in text
+    assert "older than" not in _said(live_server, {**older, "num_samples": 1000})
+
+
 def test_the_numbers_of_a_long_channel_are_those_of_all_its_samples(capture):
     chan = _Chan("chan1", ZEROS_THEN_ONES)
     node = _chop(chan)

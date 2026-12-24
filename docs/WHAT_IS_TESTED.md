@@ -205,8 +205,8 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     that DAT. In pixel mode both answers say that this shader was not compiled and name the Mode
     that runs it; in compute mode both give the compiler's error.
   - MCP API 1.21.0 (ticket 184) has not run live yet.
-  - The component's half of ticket 198 (the token file) and the rest of tickets 199 and 201 have
-    not run live yet: the numbers of a long CHOP, the limits of a capture, the count of edits not
+  - MCP API 1.22.0 (the component's half of ticket 198, the token file, and the rest of tickets
+    199 and 201) has not run live yet: the numbers of a long CHOP, the limits of a capture, the count of edits not
     in a checkpoint, the refused methods on the bridge's own nodes, the note about another open
     project. The tests use stand-ins for TouchDesigner's objects. What TouchDesigner does with a
     save into a folder that cannot be written is not measured.

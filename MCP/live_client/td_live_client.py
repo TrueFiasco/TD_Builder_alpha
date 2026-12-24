@@ -1658,8 +1658,10 @@ def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent
                  f"Note: {result.get('note', 'Use capture_top_output on a Render TOP for visual')}"
         )]
     else:
+        older = bridge_contract.note_for("chop_numbers_of_all_samples", result)
         return [TextContent(type="text", text=_cut_answer(
-            json.dumps(result, indent=2), advice=_VIEWER_CUT_ADVICE))]
+            json.dumps(result, indent=2), advice=_VIEWER_CUT_ADVICE)
+            + (f"\n\n{older}" if older else ""))]
 
 
 async def _exchange_capture_op_viewer(row: LiveTool, arguments: dict

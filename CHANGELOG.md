@@ -1761,7 +1761,8 @@
   what is wrong and what to do, and never shows what is in it. The same for a file that is
   empty or cannot be read. `get_td_info`, which needs no token, says it in a row of its own.
 - **TouchDesigner reads the same token files, and never writes over one that is there**
-  (ticket 198, the component's half). A file it could not read for a moment at start (a virus
+  (ticket 198, the component's half; MCP API 1.22.0, rebuilt `mcp_webserver_base.tox`, swap or
+  reload the component as the README says). A file it could not read for a moment at start (a virus
   scanner, a sync tool) counted as missing: a new token was written over the shared one, and
   every client with the old one was refused. A file in UTF-16 or with a byte order mark
   refused every call, without a word on the textport. Now the component reads what the client
@@ -1772,14 +1773,14 @@
   its owner only from the start (the rights were narrowed afterwards). A token shorter than 16
   characters gets one warning on the textport.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
-  (ticket 199, the rest of it). `capture_op_viewer` gave the minimum, maximum and average of a
+  (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where
   that cannot be done the answer says "the first 1,000 of 5,000 samples". `resolution` goes up
   to 4096 and `depth` of `capture_network_layout` up to 10; more is refused by client and
   component with the limit in the sentence. A DAT shows its first 100 rows, 50 columns and
   5,000 characters, and the answer says what was left out (the columns had no limit).
 - **Checkpoints and restore copies say and do what one expects** (ticket 201, findings 11 and
-  16 to 18 of the live bridge review).
+  16 to 18 of the live bridge review; MCP API 1.22.0).
   - The answer to a checkpoint says that it holds the last saved file, and how many edits made
     since then are not in it. It read like a copy of the open project before.
   - The copy made before the first edit of a session is tried again at the next edit when it
@@ -1788,14 +1789,14 @@
   - `save_td_project(mode="increment")` finds out before the save that no file can be made in
     the folder, and saves nothing.
 - **The bridge's own nodes are closed to every method that changes them** (ticket 201, finding
-  12). `exec_node_method` refused `destroy` on them and let `clear` on the component's callbacks
+  12; MCP API 1.22.0). `exec_node_method` refused `destroy` on them and let `clear` on the component's callbacks
   DAT through, which cut the connection as well.
 - **An edit's answer names the node, and says when another project is open** (ticket 201,
-  finding 20). "Updated 1 parameters, read back as asked." did not say of what. When another
+  finding 20; MCP API 1.22.0). "Updated 1 parameters, read back as asked." did not say of what. When another
   project had been opened in TouchDesigner since the last call, the edits meant for the first
   went into it and no answer showed it.
 - **Requests and files the component cannot use are named** (ticket 201, findings 13, 22, 23 and
-  25). A `.DS_Store` or `Thumbs.db` in the `modules` folder stopped the component with a decoding
+  25; MCP API 1.22.0). A `.DS_Store` or `Thumbs.db` in the `modules` folder stopped the component with a decoding
   error; only `.py` and `.yaml` files are read now, and one that is not UTF-8 is named. `args`
   given as a text called the method letter by letter; anything but a list is refused, and so are
   `kwargs` that are no object. A body that is not JSON was answered with "Missing required

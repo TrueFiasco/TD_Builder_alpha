@@ -450,7 +450,13 @@ def test_no_parameter_of_a_palette_node_reaches_the_writer():
 
 
 def test_parameters_that_are_no_object_give_none():
-    assert _given({"name": "n1", "type": "noise", "family": "TOP", "parameters": [1]}) == {}
+    """The design is refused with a sentence (ticket 97); a caller that writes all the same
+    is handed no parameters."""
+    parts = design_parts.settle({"operators": [
+        {"name": "n1", "type": "noise", "family": "TOP", "parameters": [1]}]})
+    (said,) = parts.problems
+    assert said.startswith("'n1': \"parameters\" must be an object of parameter names")
+    assert design_parts.writer_params(parts.design.top[0], parts) == {}
 
 
 def test_subcompname_of_an_external_component_is_taken_out():
@@ -570,17 +576,18 @@ def test_what_the_build_adds_at_write_time_comes_before_its_own_values():
     assert list(_given(sopto).items()) == [("attribscope", "P")]
 
 
-def test_a_parent_of_the_parent_form_is_written_by_the_tox_builder():
+@pytest.mark.parametrize("as_tox", [False, True])
+def test_a_parent_of_the_parent_form_is_a_component_like_another(as_tox):
     parent = {"name": "c1", "type": "container", "customPars": _ALIGN,
               "parameters": {"Align": "right", "w": 300}}
     child = {"name": "n1", "type": "noise", "family": "TOP", "parent": "c1",
              "parameters": {"period": 2}}
-    parts, nodes = _settled(parent, child, as_tox=True)
-    assert nodes["c1"].parent_form
+    parts, nodes = _settled(parent, child, as_tox=as_tox)
+    assert nodes["n1"].scope == ("c1",)
     assert design_parts.writer_params(nodes["c1"], parts) == {"w": 300}
     assert design_parts.writer_params(nodes["n1"], parts) == {"period": 2}
     # a parent nobody defines has no parameters
-    parts, nodes = _settled(child, as_tox=True)
+    parts, nodes = _settled(child, as_tox=as_tox)
     assert design_parts.writer_params(nodes["c1"], parts) == {}
 
 
@@ -637,9 +644,15 @@ def test_the_type_the_name_step_is_asked_with_is_the_designs_own():
                             containers=[{"name": "c2"}])
     assert [menu_values.design_type(nodes[n]) for n in ("o1", "l1", "c1", "c2")] == [
         "null", "lfoCHOP", "base", "container"]
-    parent = {"name": "p1", "parameters": {"w": 1}}
-    parts, nodes = _settled(parent, {"name": "x", "type": "null", "parent": "p1"}, as_tox=True)
-    assert menu_values.design_type(nodes["p1"]) == "base"
+    parent = {"name": "p1", "type": "geometry", "family": "COMP", "parameters": {"w": 1}}
+    child = {"name": "x", "type": "null", "parent": "p1"}
+    parts, nodes = _settled(parent, child, as_tox=True)
+    assert menu_values.design_type(nodes["p1"]) == "geometry"
+    # Without a type the parent is what any operator is without one, a CHOP:null: it holds
+    # nothing, as in the design that lists "x" inside "p1" (ticket 97).
+    del parent["type"], parent["family"]
+    (said,) = design_parts.settle({"operators": [parent, child]}, as_tox=True, root="p").problems
+    assert said.startswith("'p1' is a CHOP:null, not a component")
 
 
 # ---------------------------------------------------------------------------------------
@@ -680,7 +693,7 @@ def test_the_four_calls_of_the_parameter_writer_take_its_dictionary(tmp_path, mo
         {"name": "p1", "type": "base", "family": "COMP", "parameters": {"w": 5}},
         {"name": "k1", "type": "null", "family": "TOP", "parent": "p1"},
     ]
-    design = {"operators": ops if as_tox else ops[:3]}
+    design = {"operators": ops}
     if as_tox:
         b = ToxBuilder(str(tmp_path), verbose=False)
         b._collapse_tox = lambda n: None
@@ -690,7 +703,7 @@ def test_the_four_calls_of_the_parameter_writer_take_its_dictionary(tmp_path, mo
         b._collapse = lambda n: None
         b.build_from_design(design, "p")
     root = "p" if as_tox else "project1"
-    wanted = ["n1", "g1", "c1", "c1/s1"] + (["p1", "p1/k1"] if as_tox else [])
+    wanted = ["n1", "g1", "c1", "c1/s1", "p1", "p1/k1"]
     assert sorted(path for path, _ in got) == sorted(f"{root}/{w}" for w in wanted)
     assert len(handed) == len(got)
     for path, params in got:

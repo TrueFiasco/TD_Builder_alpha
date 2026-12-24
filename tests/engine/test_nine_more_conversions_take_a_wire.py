@@ -32,6 +32,7 @@ for _p in (str(_REPO_ROOT), str(_REPO_ROOT / "MCP" / "server_core")):
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
+from core import design as reader  # noqa: E402
 from core import input_limits, op_paths, switched_off, wires  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
@@ -108,6 +109,11 @@ def _write(folder, design, mode):
 def _line(root, op, parameter):
     text = (root / f"{op}.parm").read_text(encoding="utf-8")
     return [ln for ln in text.splitlines() if ln.split()[:1] == [parameter]]
+
+
+def _as_built(design):
+    """The design as both builds read it: an operator that names a "parent" is inside it."""
+    return reader.read(copy.deepcopy(design)).network
 
 
 def _rules(design, notes=None):
@@ -293,16 +299,17 @@ def test_an_operator_of_the_same_name_elsewhere_is_another_one(tmp_path, mode):
         assert _line(_write(tmp_path / str(i), design, mode), "c", "pointsdat") == lines, given
 
 
+@BOTH
 @pytest.mark.parametrize("wire", [("b", "c"), ("p/b", "p/c")])
-def test_the_parent_form_of_a_tox(tmp_path, wire):
+def test_the_parent_form(tmp_path, wire, mode):
     ops = [_op("p", "COMP", "base"), _op("b", "DAT", "table", parent="p")]
     for i, (given, lines) in enumerate((({}, ["pointsdat 49 0 op('b')"]), ({"primsdat": "b"}, []))):
         design = {"operators": ops + [dict(_conv("SOP:datto", **given), parent="p")],
                   "connections": _wires([wire])}
         misfits = []
-        assert wires.design_wire_problems(copy.deepcopy(design), None, input_limits.limits_for_node,
-                                          as_tox=True, misfits=misfits) == misfits == []
-        assert _line(_write(tmp_path / str(i), design, "tox"), "p/c", "pointsdat") == lines
+        assert wires.design_wire_problems(_as_built(design), None, input_limits.limits_for_node,
+                                          misfits=misfits) == misfits == []
+        assert _line(_write(tmp_path / str(i), design, mode), "p/c", "pointsdat") == lines
 
 
 # ---------------------------------------------------------------------------
@@ -312,11 +319,11 @@ def test_the_parent_form_of_a_tox(tmp_path, wire):
 # with none named it holds no point and shows an error, though "pointsdat" finds its table.
 # With a table of primitives and none of points it holds nothing and shows no error.
 
-def _empty(*ops, conns=(), as_tox=False):
-    got = []
-    assert wires.design_wire_problems({"operators": list(ops), "connections": _wires(conns)},
-                                      None, input_limits.limits_for_node, as_tox=as_tox,
-                                      empty=got) == []
+def _empty(*ops, conns=()):
+    got, design = [], {"operators": list(ops), "connections": _wires(conns)}
+    tree = reader.read(design)
+    assert wires.design_wire_problems(tree.network, None, input_limits.limits_for_node, empty=got,
+                                      written_at=wires.inputs_at(design, tree.copies)) == []
     return got
 
 
@@ -367,10 +374,10 @@ def test_the_parent_form_says_it_too(given):
     assert "'x/c' (dattoSOP)" in listed
     put = [dict(o, parent="x") for o in ops]
     for form in ([_op("x", "COMP", "base"), *put], put):    # the parent listed, or only named
-        assert _empty(*form, conns=[("a", "c")], as_tox=True) == [listed]
+        assert _empty(*form, conns=[("a", "c")]) == [listed]
     # one name in two parents: each is judged by its own wire, quoted as it is written
     other = [dict(o, parent="y") for o in (ops[0], _conv("SOP:datto", build="all"))]
-    said, = _empty(*put, *other, conns=[("x/a", "x/c"), ("y/a", "y/c")], as_tox=True)
+    said, = _empty(*put, *other, conns=[("x/a", "x/c"), ("y/a", "y/c")])
     assert said.replace("'x/a' -> 'x/c'", "'a' -> 'c'") == listed
 
 
@@ -430,7 +437,8 @@ def _warned(folder, design, mode):
 
 
 @pytest.mark.parametrize("given", [{}, {"primsdat": "a"}], ids=["points", "primitives"])
-@pytest.mark.parametrize("form,mode", [("levels", "toe"), ("levels", "tox"), ("parent", "tox")])
+@BOTH
+@pytest.mark.parametrize("form", ["levels", "parent"])
 @pytest.mark.requires_kb
 def test_an_empty_dat_to_sop_is_said_by_both_tools(server, tmp_path, given, form, mode):
     ops = _op("a", "DAT", "table"), _conv("SOP:datto", **given)

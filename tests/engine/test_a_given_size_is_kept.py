@@ -167,12 +167,10 @@ def test_every_type_that_has_the_menu_gets_it():
     assert without == already & set(has)
 
 
-def test_the_command_line_builds_it_too(tmp_path):
-    from test_command_line_builds_like_the_tool import _run, stand_in_tools
-    folder = tmp_path / "stand in"
-    folder.mkdir()
+def test_the_command_line_builds_it_too(tmp_path, stand_in):
+    from test_command_line_builds_like_the_tool import _run
     code, out, err = _run(PLACES["in a component"], tmp_path / "out" / "p.toe",
-                          collapse=stand_in_tools.write_programs(folder))
+                          collapse=stand_in)
     assert code == 0, (out, err)
     assert CUSTOM in _parms(tmp_path / "out")["l1"]
 

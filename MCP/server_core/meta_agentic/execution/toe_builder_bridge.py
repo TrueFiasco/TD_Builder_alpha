@@ -1611,6 +1611,9 @@ end
             params["outputattrs"] = "P"
             self.log(f"    Auto-set {name}.outputattrs = P (GLSL POP default)")
 
+        # A TOP's size without its menu: the menu goes with it (ticket 214).
+        params = _MENU.with_size_menu(params, td_type)
+
         # Build .n file content (honor the operator's render/display/... flags — BUG-2)
         n_content = f"""{td_type}
 tile {position[0]} {position[1]} {TILE_W} {TILE_H}

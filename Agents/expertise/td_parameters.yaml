@@ -36,8 +36,7 @@ parameters:
       outputresolution:
         type: "menu"
         default: "useinput"
-        note: "With no input, Noise TOP uses resolutionw / resolutionh (default 256 x 256); set those for the size. There is no 'resolution' parameter; in a td_build_project design, resolution: [w, h] is written as resolutionw / resolutionh."
-        with_an_input: "A TOP with an input takes its size from the input and ignores the two numbers unless outputresolution is 'custom' (or 'fit' / 'limit'). td_build_project writes 'custom' itself when a design gives both numbers and no outputresolution; one number alone, or another outputresolution, stays as given, with a warning when the numbers count for nothing. In a script or a live edit set all three."
+        note: "With no input, Noise TOP uses resolutionw / resolutionh (default 256 x 256); set those for the size. There is no 'resolution' parameter; in a td_build_project design, resolution: [w, h] is written as resolutionw / resolutionh. With an input the input's size wins unless this is 'custom'; td_build_project writes that when a design gives both numbers and no outputresolution, live you set it."
 
     feedback:
       top:

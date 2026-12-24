@@ -9,7 +9,7 @@ lines set nothing (both read live on 24 December 2026).
 Nineteen operators are like that (``core/one_plane.py`` finds them in the knowledge base):
 
   a list    ``[x, y, z]`` is written as the one angle, z. x and y other than 0 are named
-  a name    ``rz`` and ``rotatez`` are the angle; ``rx``, ``ry``, ``rotatex``, ``rotatey`` are
+  a name    ``rz``, ``rotatez``, ``rotate`` and ``r`` are the angle; ``rx``, ``ry``, ``rotatex``, ``rotatey`` are
             left out and named
 
 in the same words by td_validate and both builders, and no line under another name is written.
@@ -96,6 +96,16 @@ TURNS = {
     "rotatez": ({"rotatez": 45}, ["rotate 0 45"], []),
     "rz": ({"rz": 45}, ["rotate 0 45"], []),
     "rz as an expression": ({"rz": {"expr": EXPR}}, [f"rotate 49 0 {EXPR}"], []),
+    "a list of one under rz": ({"rz": [45]}, ["rotate 0 45"], []),
+    "a list under rz": ({"rz": [0, 0, 45]}, ["rotate 0 45"], []),
+    "a list under rotatez that turns round x too": (
+        {"rotatez": [10, 0, 45]}, ["rotate 0 45"],
+        [_list(TRANSFORM, "rotatez", "45", "10 (x)")]),
+    "r": ({"r": 45}, ["rotate 0 45"], []),
+    "R": ({"R": 45}, ["rotate 0 45"], []),
+    "r as an expression": ({"r": {"expr": EXPR}}, [f"rotate 49 0 {EXPR}"], []),
+    "r as an expression in a text": ({"r": EXPR}, [f"rotate 49 0 {EXPR}"], []),
+    "r unchecked": ({"r": {"raw": 45}}, ["rotate 0 45"], []),
     "rotate": ({"rotate": 45}, ["rotate 0 45"], []),
 }
 # "rotate" alone is an ordinary name, and no build finds the name of one without a KB.
@@ -187,12 +197,24 @@ def test_the_expressions_of_a_design_are_read_the_same_way(tmp_path):
     assert _turn_lines(files) == [f"rotate 49 0 {EXPR}"] and len(_about_turns(warnings)) == 1
 
 
-def test_the_angle_given_twice_is_written_once_and_named(tmp_path):
-    design = {"operators": [_op(parameters={"rotate": [0, 0, 45], "rz": 30})]}
-    files, warnings = _build(tmp_path / "out", design, "tox")
+TWICE = pytest.mark.parametrize("params", [
+    {"rotate": [0, 0, 45], "rz": 30}, {"rotate": [0, 0, 45], "r": 30},
+    pytest.param({"rotate": 45, "r": 30}, marks=pytest.mark.requires_kb),
+    pytest.param({"r": 45, "rotate": 30}, marks=pytest.mark.requires_kb),
+    {"r": 45, "rotate": [30]}, {"rz": 45, "R": 30}, {"r": 45, "rz": [0, 0, 30]},
+], ids=json.dumps)
+
+
+@BOTH_MODES
+@TWICE
+def test_the_angle_given_twice_is_written_once_and_named(tmp_path, params, mode):
+    design = {"operators": [_op(parameters=params)]}
+    files, warnings = _build(tmp_path / "out", design, mode)
     assert _turn_lines(files) == ["rotate 0 30"]
     twice, = [w for w in warnings if "is given more than once" in w]
-    assert "the parameter rotate" in twice and 'Only the last, "rz"' in twice
+    assert "the parameter rotate" in twice and f'Only the last, "{list(params)[1]}"' in twice
+    settled = design_parts.settle(copy.deepcopy(design), as_tox=mode == "tox")
+    assert menu_values.given_twice(settled.design) == [twice]
 
 
 @pytest.mark.parametrize("params,said", [
@@ -203,6 +225,14 @@ def test_the_angle_given_twice_is_written_once_and_named(tmp_path):
     ({"r": []}, "'t1': parameter 'r' is []. TOP:transform turns in one plane: write its one "
                 "angle without the list: {\"rotate\": 45}."),
     ({"rotate": [0, 0, None]}, None),
+    ({"rz": []}, "'t1': parameter 'rz' is []. TOP:transform turns in one plane: write its one "
+                 "angle without the list: {\"rotate\": 45}."),
+    ({"rz": [0, 0, 45, 1]}, "'t1': parameter 'rz' is [0, 0, 45, 1]. TOP:transform turns in one "
+                            "plane: write its one angle without the list: {\"rotate\": 45}."),
+    *[({name: value}, f"'t1': parameter '{name}' is {value}. TOP:transform turns in one plane: "
+                      "write its one angle without the list: {\"rotate\": 45}.")
+      for name, value in [("rotate", [0, 0, [45]]), ("r", [[45]]), ("rz", [[0, 0, 45]]),
+                          ("rotate", [0, 0, {"value": [45]}])]],
 ])
 def test_a_list_no_build_can_use_is_refused_with_the_one_name(params, said):
     parts = design_parts.settle({"operators": [_op(parameters=params)]}, as_tox=True,
@@ -249,7 +279,8 @@ def test_each_of_them_gets_its_angle_and_no_other_line(tmp_path, token):
     code = ONE_ANGLE[token]
     for i, (params, count) in enumerate([
             ({"rotate": [0, 0, 45]}, 0), ({"r": [0, 0, 45]}, 0), ({"rz": 45}, 0),
-            ({"rotatez": 45}, 0), ({"r": [1, 2, 45]}, 1), ({"rx": 1, "rotatey": 2, "rz": 45}, 2)]):
+            ({"rotatez": 45}, 0), ({"r": 45}, 0), ({"R": 45}, 0), ({"rotate": 45}, 0),
+            ({"rz": [45]}, 0), ({"r": [1, 2, 45]}, 1), ({"rx": 1, "rotatey": 2, "rz": 45}, 2)]):
         design = {"operators": [_op(token, parameters=params)]}
         files, warnings = _build(tmp_path / str(i), design, "tox")
         assert _turn_lines(files) == [f"{code} 0 45"], params

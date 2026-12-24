@@ -195,8 +195,10 @@
   "Backwards Compatibility Issue" for the first two; loaded by a script, the file stopped the
   live connection until somebody clicked OK. Both tools had called the design good.
   - A list for `rotate` or `r` gives its third value, the turn seen from the front, to the one
-    angle: `rotate 0 45`. `rz` and `rotatez` are that angle too. A list of one value is the
-    angle; it was refused.
+    angle: `rotate 0 45`. `rz`, `rotatez` and a single `r` (on a Composite TOP a single
+    `rotate`) are that angle too, with a value, an expression or such a list. Given under two of
+    these names it is written once, the last, and both tools name it. A list of one value is the
+    angle; it was refused. A list no angle can be read from, `[0, 0, [45]]`, is refused.
   - A turn round x or y has no place there. In a list an angle other than 0 is named, by its own
     name (`rx`, `ry`, `rotatex`, `rotatey`) it is left out and named, in the same words by
     `td_validate` and the build. Under `params` these names are no unknown ones any more.

@@ -136,10 +136,9 @@ def list_needs(param_name, value, token: str = "") -> Optional[str]:
     the list as text under a name that is no parameter (ticket 213). An operator (``token``)
     with one angle takes a list of one for it (ticket 291)."""
     lower = str(param_name).lower()
-    if lower in _one_plane.LISTS and len(value) < 2 and _one_plane.code_of(token):
-        return None if value else (
-            f"{token} turns in one plane: write its one angle without the list: "
-            f"{{\"{_one_plane.code_of(token)}\": 45}}.")
+    unusable = _one_plane.unusable(token, param_name, value)
+    if unusable or _one_plane.turn(token, param_name, value):
+        return unusable
     if is_resolution(param_name) and len(value) < 2:
         return "It needs two numbers, the width and the height: [1280, 720]."
     if lower in VECTOR_PARAMS and len(value) < 2:

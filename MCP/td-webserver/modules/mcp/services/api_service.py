@@ -940,6 +940,27 @@ class _Scale:
 		self.in_time()
 
 
+# What ``copy.deepcopy`` asks nothing of; most of what is stored.
+_COPIED_AS_IT_IS = frozenset({type(None), bool, int, float, complex, str, bytes, tuple, list, dict,
+							  set, frozenset, bytearray})
+
+
+class _Weigher(pickle.Pickler):
+	"""pickle, which also asks each value inside for ``__deepcopy__``, as ``copy.deepcopy``
+	does. TouchDesigner copies the storage before it saves it (its dialog names ``deepcopy``),
+	and a class whose ``__getattr__`` raises something else than an AttributeError can be
+	pickled and not copied: ``def __getattr__(self, name): return self[name]`` for one. No
+	copy is made. A ``__deepcopy__`` of the class's own that raises is not found out."""
+
+	def __init__(self, scale: _Scale):
+		super().__init__(scale, protocol=pickle.HIGHEST_PROTOCOL)
+
+	def persistent_id(self, value):
+		if type(value) not in _COPIED_AS_IT_IS and not isinstance(value, type):
+			getattr(value, "__deepcopy__", None)
+		return None
+
+
 # What pickle itself says about a value: names of types and functions only. Any other words
 # of an error are left out, because a class can put a part of the value into them; also these
 # words, when Python code raised them and not pickle.
@@ -983,7 +1004,8 @@ def _look_at_storage(path: str, storage, scale: _Scale, cannot: list) -> None:
 	Read on TouchDesigner 2025.33550 (ticket 230): pickle takes operators, parameters,
 	``tdu.Dependency``, the ``DependDict`` a StorageManager keeps, numpy arrays and instances
 	of a class in a DAT. It refuses locks, threads, sockets, open files, generators, lambdas,
-	modules, and whatever holds one. Whether an entry has a startup value, which the help says
+	modules, and whatever holds one. ``copy.deepcopy`` drew the line at the same place for
+	TouchDesigner's own kinds; for others see ``_Weigher``. Whether an entry has a startup value, which the help says
 	is saved in its place, nothing on an operator tells."""
 	for place, (key, value) in enumerate(dict(storage).items()):
 		what = ""
@@ -991,9 +1013,9 @@ def _look_at_storage(path: str, storage, scale: _Scale, cannot: list) -> None:
 			scale.in_time()
 			if type(key) is not str:
 				what, thing = "the key itself: ", key
-				pickle.Pickler(scale, protocol=pickle.HIGHEST_PROTOCOL).dump(key)
+				_Weigher(scale).dump(key)
 			what, thing = "", value
-			pickle.Pickler(scale, protocol=pickle.HIGHEST_PROTOCOL).dump(value)
+			_Weigher(scale).dump(value)
 		except _TimeIsUp:
 			raise
 		except BaseException as e:  # noqa: BLE001 - whatever the value raises, it is not

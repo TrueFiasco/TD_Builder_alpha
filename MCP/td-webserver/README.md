@@ -255,7 +255,8 @@ script or an error read goes, or that a component is loaded from a file at the n
 "What an edit did that TouchDesigner does not say"). An answer without these sentences looks the
 same from a new component that has nothing to say, so the client cannot tell. 1.24.0 also gave
 no answer to a save while a stored value raises `SystemExit` when it is saved, and stopped its
-look at an operator at a value whose class has no readable name.
+look at an operator at a value whose class has no readable name; and it let a value through that
+can be pickled and not copied.
 
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
@@ -819,6 +820,12 @@ Not `unstore`, which takes patterns: with the key `cache*` it would take `cache_
   refuses locks, events, threads, sockets, open files, generators, lambdas, modules, an instance
   of a class made in a script, and whatever holds one of these. That TouchDesigner's own saving
   draws the line at the same place is not tried: a wrong guess opens the dialog.
+- TouchDesigner copies the storage before it saves it; its dialog names `deepcopy`. For its own
+  kinds of values `copy.deepcopy` drew the same line as `pickle`. It differs for a class whose
+  `__getattr__` raises something else than an `AttributeError`, such as
+  `def __getattr__(self, name): return self[name]` in a kind of dictionary: that can be pickled
+  and not copied. Since MCP API 1.25.0 such a value is refused too. One whose own `__deepcopy__`
+  raises is not found out.
 - A startup value (`storeStartupValue`) is, by TouchDesigner's help, saved in place of the
   stored one. Nothing on an operator tells whether an entry has one, so such an entry is refused
   too. Then the user can save the project from the menu.

@@ -242,7 +242,8 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     kinds of values Python's `pickle` takes. Not tried: whether TouchDesigner's own saving
     refuses the same ones, because that opens the dialog, and what it does with a startup value.
     Of an operator that was deleted since, `pickle` takes a stored reference and refuses a stored
-    parameter.
+    parameter. TouchDesigner copies a value before it saves it: for 15 of its own kinds
+    `copy.deepcopy` and `pickle` agreed.
   - MCP API 1.25.0 (ticket 227, what an edit did that TouchDesigner does not say) was rebuilt
     offline and has not run in TouchDesigner; the tests use a stand-in for a network. What it
     rests on was read there on 2026-12-24, in 2025.33550: a plain value over an expression makes
@@ -250,7 +251,8 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     is in use, a TOP that cannot cook gives a script a black picture, and one parameter's mode
     takes 0.003 to 0.005 ms to read. Not read: what a watched script costs in TouchDesigner, and
     whether a `connect()` between two families is silent there from a script, as it is for the
-    wiring tool.
+    wiring tool. It also refuses a value that can be pickled and not copied; that such a one opens
+    the dialog is not tried.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

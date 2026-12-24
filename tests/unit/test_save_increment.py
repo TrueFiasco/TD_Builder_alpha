@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import copy
 import importlib.util
 import json
 import os
@@ -1620,6 +1621,47 @@ def test_python_s_own_words_are_left_out_when_the_class_says_them(setup):
     said = svc.save_project(mode="increment")["error"]
     assert "_Secret, TypeError)" in said and "hunter2" not in said
     assert "cannot pickle '_thread.lock' object" in said
+
+
+class _ByName(dict):
+    """A common way to write ``settings.speed``. ``copy.deepcopy`` asks it for
+    ``__deepcopy__`` and gets a KeyError; pickle does not ask."""
+
+    def __getattr__(self, name):
+        return self[name]
+
+
+class _RaisesForEveryName:
+    def __getattr__(self, name):
+        raise RuntimeError("hunter2 is not here")
+
+
+class _Polite(dict):
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+@pytest.mark.parametrize("made", [_ByName, _RaisesForEveryName])
+@pytest.mark.parametrize("inside", [lambda v: v, lambda v: {"rows": [v]}], ids=["alone", "in a list"])
+def test_a_value_that_can_be_pickled_and_not_copied_is_refused(setup, made, inside):
+    """TouchDesigner copies the storage before it saves it (its dialog names ``deepcopy``)."""
+    pickle.dumps(made())
+    with pytest.raises((KeyError, RuntimeError)):
+        copy.deepcopy(made())
+    svc, proj = setup(ops=[_Op("/project1/logger", storage={"held": inside(made())})])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == []
+    assert "key 'held'" in r["error"] and "hunter2" not in r["error"]
+
+
+def test_a_class_that_answers_politely_and_the_usual_values_are_saved(setup):
+    held = {"a": _Polite(speed=1), "b": [1, 2.0, "x", None, True, (b"y", {3})], "c": _ReadAgain,
+            "d": len}
+    svc, proj = setup(ops=[_Op("/project1/logger", storage=held)])
+    assert svc.save_project(mode="increment")["success"] is True and proj.calls
 
 
 class _Nameless(type):

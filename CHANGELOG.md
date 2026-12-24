@@ -2424,7 +2424,9 @@
 - **A stored value that ends the program when it is saved is refused like the others** (the rest
   of ticket 230; the same component). `save_td_project` gave no answer when a class raised
   `SystemExit`, and a class whose name cannot be read ended the look at its operator, so a lock
-  behind it was not found. Of an error the class itself raises, no word is quoted any more.
+  behind it was not found. Of an error the class itself raises, no word is quoted any more. A
+  value that can be pickled and not copied is refused as well, because TouchDesigner copies the
+  storage before it saves it: a dictionary with `def __getattr__(self, name): return self[name]`.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
   (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where

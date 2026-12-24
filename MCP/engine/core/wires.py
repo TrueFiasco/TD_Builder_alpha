@@ -1020,6 +1020,11 @@ def design_wire_problems(design: dict,
             return next((o for o in ops + nested if name_of[id(o)] == name and home == (
                 _design.parent_name(o["parent"]) if o.get("parent") else None)), {})
 
+        def family_at(name, home):
+            """The family of the operator ``standing`` there, "" when there is none."""
+            node = standing(name, home)
+            return family_of(node, scope_name) if node else ""
+
         def out_end(w):
             """(family, how to name it) of a wire's source; None when that is not known, or
             said elsewhere."""
@@ -1033,7 +1038,7 @@ def design_wire_problems(design: dict,
             known = connectors_of(head) if not up else component_inputs(node) \
                 if component_inputs and is_reference(node) else None
             if head in parents and not up:
-                name, family = inner, family_of(standing(inner, head), scope_name)
+                name, family = inner, family_at(inner, head)
             elif head in made:
                 name, family = next(((e["name"], e["family"]) for e in _design.connectors(
                     node, listed)[1] if not inner or e["name"] == inner), ("", ""))
@@ -1043,7 +1048,7 @@ def design_wire_problems(design: dict,
             elif is_reference(node):
                 return None
             else:
-                name, family = "", family_of(node, scope_name)
+                name, family = "", family_of(node, scope_name) if node else ""
                 if not node and ("/".join([*scope_label.split("/")[:-up], head]) in (docked or {})
                                  if up else head in helpers):
                     family = "DAT"      # a helper DAT the build docks
@@ -1099,8 +1104,9 @@ def design_wire_problems(design: dict,
                     and "/".join([*above, *s[up:]]) not in docked and (
                         node is None or (inner and s[up] not in made and not is_reference(node))):
                 names_nothing(w, "from", "/".join(s[up:]), ("/".join(above) or None, level))
+            family = (out_end(w) or ("",))[0]
             # One without an input of its own takes no wire: another family is said as such.
-            return not lim[2] or sets_source((out_end(w) or ("",))[0], lim[3])
+            return sets_source(family, lim[3]) or not (lim[2] or lim[0].endswith(family))
 
         def disagreement(target, shown, ws, lim):
             """The sentence for a conversion operator with a wire and a source parameter
@@ -1376,7 +1382,7 @@ def design_wire_problems(design: dict,
                         if w["from"].rstrip("/").split("/")[-1] not in named]
             for slot, w in placed:
                 if (slot, w) not in over and w not in above:
-                    family = family_of(standing(target, w.get("home")), scope_name)
+                    family = family_at(target, w.get("home"))
                     judge_families(w, (family, f"'{shown}' ({family})"),
                                    lim and lim[3] and lim[3].upper())
             if lim is None:

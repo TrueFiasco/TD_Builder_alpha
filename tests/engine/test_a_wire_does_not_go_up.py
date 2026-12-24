@@ -320,7 +320,9 @@ def test_a_conversion_operator_with_a_parent_reads_the_one_it_names(
     assert str(built.value) == said[0] and not list(tmp_path.rglob("*.n"))
 
 
-@pytest.mark.parametrize("family,reads", [("SOP", True), ("TOP", False)])
+@pytest.mark.parametrize("family,reads", [
+    ("SOP", None), ("TOP", "Cannot connect TOP to CHOP: "),
+    ("CHOP", "Connection '../b' -> 's' starts above")])
 def test_only_the_family_it_reads_sets_the_parameter_from_above(tmp_path, monkeypatch, family,
                                                                 reads):
     """Ticket 174 one level up: a wire that sets nothing is a wire between two families."""
@@ -328,12 +330,12 @@ def test_only_the_family_it_reads_sets_the_parameter_from_above(tmp_path, monkey
         monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
     design = _top([_op("b", "null", family), _comp("a", [S], [_wire("../b", "s")])])
     said = _problems(design)
-    if reads:
+    if not reads:
         assert said == []
         parm, = _write(tmp_path, design, "toe").rglob("s.parm")
         assert "op('../b')" in parm.read_text(encoding="utf-8")
     else:
-        assert len(said) == 1 and said[0].startswith("Cannot connect TOP to CHOP: "), said
+        assert len(said) == 1 and said[0].startswith(reads), said
 
 
 @pytest.mark.parametrize("ends", [("b", "../t"), ("p/b", "../t")])

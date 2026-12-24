@@ -1,12 +1,17 @@
-"""One answer about names: a first digit (ticket 240, its first half).
+"""One answer about names: a first digit, and letter case (ticket 240).
 
 ``core/op_names.py`` holds the names TouchDesigner takes: letters A to Z, digits and
 underscores, in any order (``1noise`` is taken, measured on 2025.33550). The JSON schema of
 td_validate held a second rule that refuses a first digit, so ``1n`` at the top level was
 refused by td_validate only, with the schema's pattern as its reason, and built by both
 builds (finding 87). The schema now takes its pattern from ``op_names``, and a test holds
-the two together. (The second half, two names that differ only in letter case, is ticket
-97's: pull request 258 refuses them in both tools.)
+the two together.
+
+Two names in one place that differ only in upper and lower case (``a`` beside ``A``) are one
+file on Windows: td_validate said valid, and both builds stopped after writing, with a
+sentence that sent the reader to file names or the builder (finding 91). ``op_names`` now
+has the rule and the sentence, ``design_parts.settle`` asks it, and both tools refuse such
+a pair before a file is written. Two names in different places may differ in case only.
 """
 from __future__ import annotations
 
@@ -99,6 +104,68 @@ def test_a_first_digit_passes_the_schema_in_every_place(label):
 
 
 # ---------------------------------------------------------------------------
+# Two names that differ only in letter case
+# ---------------------------------------------------------------------------
+
+TWINS = {
+    "at the top level": ({"operators": [op("a"), op("A", "level")]}, ("a", "A", "")),
+    "in a component": ({"operators": [comp("c", op("a"), op("A", "level"))]},
+                       ("a", "A", "c")),
+    # The .toe builder does not read "parent": there the two stand at the top level.
+    # td_validate reads that form as the .tox build does (unless meta.mode says toe).
+    "in one parent": ({"operators": [op("a", parent="p"), op("A", "level", parent="p")]},
+                      ("a", "A", {"toe": "", "tox": "p", "validate": "p"})),
+    "an operator beside a component": ({"operators": [op("a"), comp("A", op("x"))]},
+                                       ("a", "A", "")),
+    "two components, a level down": ({"operators": [comp("c", comp("box", op("x")),
+                                                         comp("Box", op("y")))]},
+                                     ("box", "Box", "c")),
+    "an operator and a containers entry": ({"operators": [op("geo1")],
+                                            "containers": [{"name": "Geo1",
+                                                            "operators": [op("z")]}]},
+                                           ("geo1", "Geo1", "")),
+}
+
+
+def _said(label, reader):
+    """The sentence ``reader`` (toe, tox or validate) gives for the pair of ``label``."""
+    first, second, inside = TWINS[label][1]
+    return op_names.case_twins(first, second,
+                               inside[reader] if isinstance(inside, dict) else inside)
+
+
+READINGS = {"toe": {"as_tox": False}, "tox": {"as_tox": True, "root": "p"}}
+
+
+@pytest.mark.parametrize("reader", list(READINGS))
+@pytest.mark.parametrize("label", list(TWINS))
+def test_two_names_that_differ_only_in_case_are_refused_in_one_sentence(label, reader):
+    assert problems(TWINS[label][0], **READINGS[reader]) == [_said(label, reader)]
+
+
+def test_the_sentence_names_both_and_the_place():
+    said = op_names.case_twins("a", "A", "c")
+    assert "'a' and 'A'" in said and "'c'" in said
+    assert "upper and lower case" in said and "Rename one of the two" in said
+    assert "at the top level" in op_names.case_twins("a", "A", "")
+
+
+def test_names_in_different_places_may_differ_in_case_only():
+    assert problems({"operators": [comp("c", op("a")), comp("d", op("A", "level"))]}) == []
+    assert problems({"operators": [op("a"), comp("c", op("A", "level"))]}) == []
+
+
+def test_twin_components_are_said_once_not_for_each_child_too():
+    design = {"operators": [comp("c", op("x")), comp("C", op("X", "level"))]}
+    assert problems(design) == [op_names.case_twins("c", "C", "")]
+
+
+def test_three_spellings_of_one_name_are_one_sentence():
+    said = problems({"operators": [op("ab"), op("Ab", "level"), op("AB", "null")]})
+    assert said == [op_names.case_twins("ab", "Ab", "", also=["AB"])]
+
+
+# ---------------------------------------------------------------------------
 # Through both tools, with the KB
 # ---------------------------------------------------------------------------
 
@@ -134,6 +201,10 @@ def _build(server, design, folder, mode):
             "network_design": copy.deepcopy(design)}))[0].text)
 
 
+def _messages(answer):
+    return [e.get("message", "") for e in answer.get("errors", []) + answer.get("warnings", [])]
+
+
 @pytest.mark.requires_kb
 @pytest.mark.parametrize("label", list(FIRST_DIGIT))
 def test_a_first_digit_is_taken_by_both_tools(server, tmp_path, label):
@@ -142,6 +213,20 @@ def test_a_first_digit_is_taken_by_both_tools(server, tmp_path, label):
     for mode in ("toe", "tox"):
         answer = _build(server, FIRST_DIGIT[label], tmp_path / mode, mode)
         assert answer["status"] == "SUCCESS", answer
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("label", list(TWINS))
+def test_both_tools_refuse_twins_before_a_file_is_written(server, tmp_path, label):
+    design = TWINS[label][0]
+    verdict = _validate(server, design)
+    assert verdict["valid"] is False and _said(label, "validate") in _messages(verdict), verdict
+    for mode in ("toe", "tox"):
+        folder = tmp_path / mode
+        answer = _build(server, design, folder, mode)
+        assert answer["status"] != "SUCCESS", answer
+        assert _said(label, mode) in json.dumps(answer, ensure_ascii=False), answer
+        assert not list(folder.rglob("*.n")), "a file was written before the refusal"
 
 
 ILLEGAL = ["a b", "a-b", "ä", "1n x"]

@@ -6,12 +6,16 @@ Letters A to Z, digits and underscores, in any order. Measured with 2025.33550:
 Its ``toecollapse`` leaves out the file of an operator with a space or a letter outside
 ASCII in its name, and every file listed after it.
 
+Two names in one place that differ only in upper and lower case (``a`` beside ``A``) are one
+file on Windows, so the second takes the first's place in the working folder (ticket 240).
+
 Who asks: ``design_parts.settle`` for every node of a design (so td_validate and both builds
 refuse it in one sentence), ``validation/td_rules_validator`` for a parsed network, and the
 .tox build for the component it names after the project. The JSON schema of td_validate
 gives ``PATTERN`` for an operator's name, and a test holds the two together.
 """
 import re
+from typing import Dict, Iterable, List
 
 _TAKEN = "A-Za-z0-9_"
 PATTERN = f"^[{_TAKEN}]+$"        # unified_v2.schema.json, "name" of an operator
@@ -52,3 +56,31 @@ def problem(name, where: str = "", better: str = None) -> "str | None":
     return (f"Operator name '{name}' cannot contain {said}{f' ({where})' if where else ''}. "
             f"TouchDesigner takes the letters A to Z, digits and underscores. Name it "
             f"'{better or legal_name(name)}', also in the wires and expressions that name it.")
+
+
+def case_twins(first, second, inside: str = "", also: Iterable[str] = ()) -> str:
+    """The sentence for names of one place that differ only in upper and lower case.
+    ``inside`` is the place as a path (``""`` for the top level)."""
+    names = [f"'{n}'" for n in (first, second, *also)]
+    listed = f"{', '.join(names[:-1])} and {names[-1]}"
+    where = f"inside '{inside}'" if inside else "at the top level"
+    rename = "one of the two" if len(names) == 2 else "all but one of them"
+    return (f"{listed} {where} differ only in upper and lower case, which is one file on "
+            f"Windows: one would be written over the other. Rename {rename}, also in the wires "
+            f"and expressions that name it.")
+
+
+def case_twin_problems(places: Dict[tuple, Iterable[str]]) -> List[str]:
+    """One ``case_twins`` sentence for each name that ``places`` ({scope: the names there,
+    in the order the design lists them}) holds in more than one spelling. Names in different places may differ
+    in case only; the same spelling twice has a sentence of its own."""
+    out: List[str] = []
+    for scope, names in places.items():
+        spellings: Dict[str, list] = {}
+        for name in names:
+            seen = spellings.setdefault(str(name).lower(), [])
+            if name not in seen:
+                seen.append(name)
+        out.extend(case_twins(*found[:2], "/".join(scope), also=found[2:])
+                   for found in spellings.values() if len(found) > 1)
+    return out

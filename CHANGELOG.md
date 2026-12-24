@@ -1913,16 +1913,32 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
-- **A name that starts with a digit is taken by both tools** (ticket 240, finding 87 of the
-  review of 23 December). `1n` or `9` as an operator, a component or a palette component at
-  the top level was refused by `td_validate` only, with the JSON schema's pattern as the whole
-  reason (`'1n' does not match '^[a-zA-Z_][a-zA-Z0-9_]*$'`), and both builds made it.
-  TouchDesigner takes such a name (ticket 209). The schema's pattern is now `op_names.PATTERN`,
-  the rule of `engine/core/op_names.py`, and a test holds the two together; a name the rule
-  refuses gets its own sentence first, so no answer shows a pattern. Of the 8,775 recorded
-  designs, three change: `1abc` as an operator, a DAT and a component at the top level is now
-  valid in `td_validate`. The builds do not read the schema and change nothing. Two names that
-  differ only in letter case are ticket 97's (pull request 258).
+- **One answer about names: a first digit, and letter case** (ticket 240, findings 87 and 91
+  of the review of 23 December).
+  - A name that starts with a digit (`1n`, `9`) was refused by `td_validate` at the top level
+    only, with the JSON schema's pattern as the whole reason (`'1n' does not match
+    '^[a-zA-Z_][a-zA-Z0-9_]*$'`), and both builds made it. TouchDesigner takes such a name
+    (ticket 209). The schema's pattern is now `op_names.PATTERN`, the rule of
+    `engine/core/op_names.py`, and a test holds the two together; a name the rule refuses
+    gets its own sentence first, so no answer shows a pattern.
+  - Two names in one place that differ only in upper and lower case (`a` beside `A`, an
+    operator `geo1` and a container `Geo1`) were valid, and both builds stopped after
+    writing, with a sentence about file names or a fault of the builder's. They are one
+    file on Windows. `td_validate` and both builds now refuse the pair before a file is
+    written, in one sentence that names both and the place: "'a' and 'A' inside 'c'
+    differ only in upper and lower case, which is one file on Windows: one would be
+    written over the other. Rename one of the two, also in the wires and expressions that
+    name it." The rule is `op_names.case_twin_problems`, which `design_parts.settle` asks for
+    every place of the design. Names in different places may differ in case only. With the
+    `"parent"` form the place is where each build writes the pair: inside the parent in a
+    `.tox` and in `td_validate`, at the top level in a `.toe`, whose builder does not read
+    `"parent"`.
+  - Over the 8,775 recorded designs, 12 answers of `td_validate` change: three names that
+    start with a digit (`1abc` as an operator, a DAT and a component at the top level) are now
+    valid, and nine designs with two names of one place that differ only in case are now
+    refused. In both builds the same nine are now refused before a file is written; before,
+    the packing step stopped them after writing, or the read-back check did with the sentence
+    about file names. Nothing else changes. The list is in the pull request.
 - **The guidance says where a name in a parameter leads, and a text that leaves a `.tox` is
   named** (ticket 234, after ticket 219's rule: a name is looked up in the network the
   operator stands in, `../` goes one network up from there and `./` is the operator itself).

@@ -1267,6 +1267,12 @@
       request names its kind.
     - A refused name's legal form reaches the client as a field of its own (`legalName`), not
       only in the text.
+  - **A question about a live object does not show its values** (ticket 197).
+    `get_td_class_details("ui")` put the text of the clipboard into the conversation, and `app`,
+    `project` and `licenses` were read the same way. A live object is now listed by names, types
+    and descriptions and is not read; classes, enums and modules of constants show their values
+    as before. `get_td_module_help` about a member that is a text does not repeat the text.
+    `get_td_node_parameters` lists a password field as `<a password, not shown>`.
 - **Live bridge, MCP API 1.19.0: a GLSL COMP that does not compile is an error in the error
   tools, and a compiler error keeps the lines that name what is wrong** (ticket 165; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says).

@@ -785,6 +785,17 @@ _ROWS = (
         shows="nothing the client says: an older component's error text is what Python says "
               "alone, without the kind of the error and the line",
         readme="has neither the kind of the error nor its line"),
+    Capability(
+        key="live_object_not_read", since="1.20.0", kind="cannot_tell",
+        tools=("get_td_class_details",),
+        shows="nothing the client says: an older component shows the values a live object "
+              "holds, the text of the clipboard among them",
+        readme="puts the text of the clipboard into the answer"),
+    Capability(
+        key="password_not_shown", since="1.20.0", kind="cannot_tell",
+        tools=("get_td_node_parameters", "get_td_nodes"),
+        shows="nothing: an older component shows the text of a password field",
+        readme="a password field is shown like any other parameter"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

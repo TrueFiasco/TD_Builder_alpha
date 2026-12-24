@@ -202,9 +202,11 @@ the new text comes under another key than `expr` (see "Expressions, binds and
 constants"), and takes a path as a pattern: it changes the first node that matches (see
 "The node an edit names"). The viewer of a capture whose second request never came stays
 in the project and is saved with it. A failed script's error has neither the kind of the
-error nor its line (see "A script that fails"). Nothing in the client says so: swap the component, and until
-then end a script with a text, a number or a list of names, and write an expression as
-`{"mode": "expression", "expr": "..."}`.
+error nor its line (see "A script that fails"). `get_td_class_details("ui")` puts the
+text of the clipboard into the answer, and a password field is shown like any other
+parameter (see "Values that are not shown"). Nothing in the client says so: swap the
+component, and until then end a script with a text, a number or a list of names, and
+write an expression as `{"mode": "expression", "expr": "..."}`.
 
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
@@ -299,6 +301,22 @@ carries the compile receipt. A name the node lacks is listed as not set with the
 reason; the node stays, and the call is marked failed. The create step took and
 reported parameters before (1.6.0 on); what is new is the tool argument, the
 count and the receipt.
+
+## Values that are not shown
+
+Since MCP API 1.20.0:
+
+- `get_td_class_details` about a live object (`ui`, `app`, `project`, `licenses`, an
+  operator) lists its members with their types and descriptions and does not read them.
+  An older component read every one and showed the texts and numbers, the text of the
+  clipboard among them. Values are shown for a class (`OPType`, `minInputs`), an enum
+  (`ParMode`) and a module of constants (`tdu`), as before. A script reads the one value
+  that is needed (`result = project.cookRate`). `get_td_module_help` about a member that
+  is a text (`td.ui.clipboard`) gives the help of `str`, not the text.
+- `get_td_node_parameters` lists a password field (a custom text parameter whose
+  `password` is on) as `<a password, not shown>`; its expression is shown. These words
+  are refused as a value, so parameters that were read can be sent back without losing the
+  password.
 
 ## Expressions, binds and constants
 

@@ -310,6 +310,19 @@ def _whole_number(value) -> Optional[int]:
 
 # --- what a parameter write really left behind (read back) ----------------------
 
+# --- a password field (ticket 197) ----------------------------------------------------
+_PASSWORD_WORDS = "<a password, not shown>"
+
+
+def _is_password(par) -> bool:
+	"""Whether TouchDesigner shows dots for the parameter's text (``par.password``, which a
+	custom text parameter can have on)."""
+	try:
+		return par.password is True
+	except Exception:  # noqa: BLE001 - a build without the flag
+		return False
+
+
 def _plain(value):
 	"""A JSON-safe copy of a value read from TouchDesigner."""
 	if value is None or isinstance(value, (bool, int, float, str)):
@@ -1544,6 +1557,22 @@ def _plain_value(member):
 	return False, None
 
 
+_UNREAD = object()  # a member only reading the object would tell
+
+
+def _listed_members(obj) -> list:
+	"""``(name, what the class holds under it)`` for the members of a live object, which is
+	not read (ticket 197): the property, not its value. A value can be the user's (the text
+	of the clipboard, ``ui.clipboard``) and reading one runs code of TouchDesigner."""
+	members = []
+	for name in dir(obj):
+		try:
+			members.append((name, inspect.getattr_static(obj, name)))
+		except AttributeError:  # made up on demand, as a component's promoted members are
+			members.append((name, _UNREAD))
+	return members
+
+
 def _own_description(member) -> str:
 	"""The member's own docstring, never only the docstring of its type.
 
@@ -2385,7 +2414,8 @@ class TouchDesignerApiService(IApiService):
 		  "full": every member with its description, inherited ones included
 		    (the old answer; about 80 KB for containerCOMP).
 		A module or other non-class object has no chain: all its members are
-		its own.
+		its own. A live object (no class, module or function: ``ui``, ``project``) is
+		listed without being read, in every mode.
 		"""
 		mode = (mode or "own").strip().lower()
 		if mode not in ("own", "chain", "full"):
@@ -2430,7 +2460,8 @@ class TouchDesignerApiService(IApiService):
 		groups = {c.__name__: {"methods": [], "properties": []} for c in mro}
 		groups.setdefault(class_name, {"methods": [], "properties": []})
 
-		for name, member in inspect.getmembers(obj):
+		live = not (inspect.isclass(obj) or inspect.ismodule(obj) or inspect.isroutine(obj))
+		for name, member in (_listed_members(obj) if live else inspect.getmembers(obj)):
 			if name.startswith("_"):
 				continue
 
@@ -2446,12 +2477,13 @@ class TouchDesignerApiService(IApiService):
 				].append(name)
 				if mode == "chain" or (mode == "own" and owner != class_name):
 					continue
-				info = {"name": name, "type": type(member).__name__}
-				plain, value = (False, None) if is_method else _plain_value(member)
+				info = {"name": name,
+						"type": "unknown" if member is _UNREAD else type(member).__name__}
+				plain, value = (False, None) if is_method or live else _plain_value(member)
 				if plain:
 					info["value"] = value
 				else:
-					info["description"] = _own_description(member)
+					info["description"] = "" if member is _UNREAD else _own_description(member)
 				if is_method:
 					methods.append(info)
 				else:
@@ -2474,6 +2506,12 @@ class TouchDesignerApiService(IApiService):
 			"description": inspect.getdoc(obj) or "",
 			"inherits": inherits,
 		}
+		if live:
+			class_details["more"] = (
+				f"`{class_name}` is a live object, not a class: its members are listed and "
+				"not read, so no value is shown. Read the one you need with "
+				f"execute_python_script (`result = {class_name}.<member>`)."
+			)
 		# An Enum's members are what a caller needs (ParMode.CONSTANT, ...).
 		try:
 			if inspect.isclass(obj) and issubclass(obj, enum.Enum):
@@ -2552,8 +2590,11 @@ class TouchDesignerApiService(IApiService):
 				)
 				help_text = "\n".join(lines)
 			elif mode_norm == "full":
-				# No cap — caller has explicitly opted in.
-				help_text = self._normalize_help_text(pydoc.render_doc(target))
+				# No cap — caller has explicitly opted in. A text (td.ui.clipboard) is
+				# documented by its type: pydoc would look for a module of that name, and
+				# say the text in its error.
+				help_text = self._normalize_help_text(
+					pydoc.render_doc(str if isinstance(target, str) else target))
 			else:
 				return error_result(
 					f"Invalid mode {mode!r}; must be 'summary' or 'full'"
@@ -3541,7 +3582,12 @@ class TouchDesignerApiService(IApiService):
 			if hasattr(node.par, prop_name):
 				par = getattr(node.par, prop_name)
 				if hasattr(par, "val"):
-					_asked_write(prop_value)  # raises for an object that is none of the forms
+					asked = _asked_write(prop_value)[2]  # raises for an object that is none of the forms
+					if isinstance(asked, str) and asked == _PASSWORD_WORDS:
+						raise ValueError(
+							f"`{_PASSWORD_WORDS}` stands for a password in what "
+							"get_td_node_parameters gives; it is not written as a value. "
+							"Nothing was changed.")
 					verdict, plain, refusal = _menu_verdict(node, par, prop_name, prop_value, menus)
 					if refusal is not None:
 						if again is not None:
@@ -3595,6 +3641,8 @@ class TouchDesignerApiService(IApiService):
 			else:
 				# Against what was written: after a repair that is the menu's word.
 				same, got = _read_back(target, written)
+				if _is_password(target):
+					got = _PASSWORD_WORDS
 			if not same:
 				differs[prop_name] = got
 		except Exception as e:  # noqa: BLE001 - a read-back must not undo a write
@@ -3694,10 +3742,13 @@ class TouchDesignerApiService(IApiService):
 			eval_error = None
 			try:
 				value = par.eval()
-				# A custom parameter can hold any Python object (ticket 189).
-				params_dict[par.name] = (
-					value.path if isinstance(value, td.OP) else read_value(value, td)
-				)
+				if _is_password(par):
+					params_dict[par.name] = _PASSWORD_WORDS
+				else:
+					# A custom parameter can hold any Python object (ticket 189).
+					params_dict[par.name] = (
+						value.path if isinstance(value, td.OP) else read_value(value, td)
+					)
 			except Exception as e:
 				eval_error = str(e)
 				params_dict[par.name] = f"<Error: {eval_error}>"

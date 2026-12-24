@@ -298,9 +298,12 @@ def test_only_the_operator_that_lists_an_input_is_wired(validate, tmp_path):
     assert (built["p/m"], built["q/m"]) == ([], ["n"])
 
 
-def test_a_conversion_operator_in_each_parent(validate, tmp_path):
+def test_a_conversion_operator_in_each_parent(validate, tmp_path, monkeypatch):
     """A CHOP to TOP in ``p`` wired to its ``n``; the one in ``q`` names its source by
     parameter and has no wire."""
+    if not (_REPO_ROOT / "KB" / "operators.json").exists():     # the names as written
+        from meta_agentic.execution import toe_builder_bridge as bridge
+        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
     both = {"operators": [_op("n", "wave", "CHOP", parent="p"),
                           _op("c", "chopto", parent="p", inputs=["n"]),
                           _op("n", "noise", "CHOP", parent="q"),

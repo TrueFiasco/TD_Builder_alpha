@@ -7,6 +7,11 @@ was refused because 't' "is a DAT:table and not a DAT"; the fault is that the ro
 is an empty table, and both tools name it in ``warnings``. It gives no rows, so rows the
 design gives for that table in another place stand, as a value does beside a ``null``
 expression. A text with nothing in it is read the same way.
+
+**Lists beside an empty design.** ``td_build_project(design={"operators": []},
+operators=[...])`` answered SUCCESS with 0 operators and a warning. Nothing the caller sent
+was built, so it is refused, and the sentence says where the lists belong. Beside a design
+that has operators they stay a warning (ticket 164).
 """
 import asyncio
 import contextlib
@@ -226,3 +231,67 @@ def test_rows_given_in_another_place_stand(server, tmp_path, arguments, mode):
     assert answer["status"] == "SUCCESS" and not answer.get("warnings"), answer
     plain = _build(server, tmp_path / "b", mode, design=_table(rows=ROWS))[1]
     assert _tables(files) == _tables(plain) != {}
+
+
+# ---------------------------------------------------------------------------
+# Lists as arguments of their own beside an empty design
+# ---------------------------------------------------------------------------
+OPS = [_op("a"), _op("b", "level")]
+WIRES = [{"from": "a", "to": "b"}]
+LOOSE = {
+    "operators": {"operators": OPS},
+    "operators and connections": {"operators": OPS, "connections": WIRES},
+    "containers": {"containers": [{"name": "box", "operators": OPS}]},
+    "connections": {"connections": WIRES},
+}
+EMPTY = {
+    "operators": {"operators": []},
+    "every list": {"operators": [], "containers": [], "connections": []},
+    "with meta": {"operators": [], "meta": {"project_name": "p"}},
+    "null beside it": {"operators": [], "containers": None},
+    "in network_design": {"network_design": {"operators": []}},
+}
+BOTH_ROUTES = pytest.mark.parametrize("route", ["design", "network_design"])
+
+
+@pytest.mark.requires_kb
+@BOTH_MODES
+@BOTH_ROUTES
+@pytest.mark.parametrize("empty", list(EMPTY))
+@pytest.mark.parametrize("label", list(LOOSE))
+def test_lists_beside_an_empty_design_are_refused(server, tmp_path, label, empty, route, mode):
+    answer, files = _build(server, tmp_path, mode, **{route: EMPTY[empty]}, **LOOSE[label])
+    assert answer["status"] == "ERROR" and files == {}, answer
+    said = answer["message"]
+    assert f'"{route}" lists no operators' in said and "beside it" in said, said
+    assert f'into "{route}"' in said and "nothing would be built" in said, said
+    given = said.partition(" beside it")[0]
+    for key in ("operators", "containers", "connections"):
+        assert (f'"{key}"' in given) is (key in LOOSE[label]), said
+
+
+@pytest.mark.requires_kb
+def test_a_background_build_does_not_start_on_them(server, tmp_path):
+    answer, files = _build(server, tmp_path, "tox", design={"operators": []}, operators=OPS,
+                           async_build=True)
+    assert answer["status"] == "ERROR" and "job_id" not in answer and files == {}, answer
+
+
+@pytest.mark.requires_kb
+@BOTH_MODES
+@pytest.mark.parametrize("beside", [{}, {"operators": [], "connections": []},
+                                    {"operators": None}], ids=["nothing", "empty lists", "null"])
+def test_an_empty_design_alone_is_built_as_before(server, tmp_path, beside, mode):
+    answer, _ = _build(server, tmp_path, mode, design={"operators": []}, **beside)
+    assert answer["status"] == "SUCCESS" and answer["operators"] == 0, answer
+    assert not answer.get("warnings"), answer
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("design", [
+    {"operators": [_op("x")]}, {"containers": [{"name": "c", "operators": []}]},
+    {"network_design": {"operators": [_op("x")]}}], ids=["operators", "a container", "wrapped"])
+def test_beside_a_design_with_something_in_it_they_stay_a_warning(server, tmp_path, design):
+    answer, _ = _build(server, tmp_path, "tox", design=design, operators=OPS)
+    assert answer["status"] == "SUCCESS", answer
+    assert any("argument of its own" in w for w in answer["warnings"]), answer

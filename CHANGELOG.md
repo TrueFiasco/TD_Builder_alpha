@@ -2741,6 +2741,13 @@
   Of 6,843 designs 11 get another warning or sentence, 9 of them written for this. None
   moves between valid and refused. The 96 designs with `table_data` and 200 others were
   built as `.toe` and `.tox`, and no built file changes.
+- **`td_build_project` refuses an empty design with the operators beside it** (ticket 215,
+  from ticket 164). `design={"operators": []}, operators=[...]` answered SUCCESS with
+  0 operators and a warning: nothing that was sent was built. It is refused before a file
+  is written or a background build starts, and the sentence says that the lists stand
+  beside the design and belong in it. Beside a design that has operators or containers they
+  are still a warning, and an empty design alone is still built. None of 280 recorded calls
+  of the tool gives lists beside a design.
 - **`td_validate`'s answer for a design that cannot be read stops at the answer budget and
   says so** (ticket 169; finding 60 of the review of pull requests 210 and 213). That
   answer had a stop of its own: 50 sentences, whatever their size, and no word about the

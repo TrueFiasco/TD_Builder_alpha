@@ -133,6 +133,7 @@ except Exception as e:
 # and is not coupled to any other module's importability.
 from design_build import (
     EXPERT_WORKFLOW_ENABLED,
+    lists_beside_an_empty_design as _lists_beside_an_empty_design,
     lists_beside_the_design as _lists_beside_the_design,
     no_design_given as _no_design_given,
     run_build as _run_build,
@@ -3965,6 +3966,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # before its types are judged and before a background build starts.
             refusal = (_no_design_given(arguments)
                        or _the_design_itself(network_design or design)[1]
+                       or _lists_beside_an_empty_design(arguments)
                        or _with_table_data({}, table_data)[1])
             if refusal:
                 return [TextContent(type="text", text=json.dumps(refusal))]

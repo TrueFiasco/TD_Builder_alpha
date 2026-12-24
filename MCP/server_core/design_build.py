@@ -385,6 +385,30 @@ def lists_beside_the_design(arguments) -> List[str]:
             f'into "{built}".']
 
 
+def lists_beside_an_empty_design(arguments) -> Optional[dict]:
+    """The ERROR envelope for a call of td_build_project whose design lists no operators
+    and no containers while the call gives some of the lists as arguments of their own, or
+    None (ticket 215). It answered SUCCESS with 0 operators and the warning of
+    ``lists_beside_the_design``: nothing the caller sent was built. An empty design with
+    nothing beside it is built."""
+    from core import design as design_reader
+    loose = [key for key in design_reader.DESIGN_LISTS if arguments.get(key)]
+    key = "network_design" if arguments.get("network_design") else "design"
+    network, refused = the_design_itself(arguments.get(key))
+    if not loose or refused or not isinstance(network, dict) \
+            or network.get("operators") or network.get("containers"):
+        return None
+    names = " and ".join(f'"{name}"' for name in loose)
+    return {
+        "status": "ERROR",
+        "message": (f'"{key}" lists no operators, and the call gives {names} beside it, where '
+                    f'td_build_project does not read {"it" if len(loose) == 1 else "them"}, so '
+                    f'nothing would be built. Put {"it" if len(loose) == 1 else "them"} into '
+                    f'"{key}": {design_reader.DESIGN_FORM}.'),
+        "hint": "td_validate takes the same design as its `network` argument.",
+    }
+
+
 async def run_build(network_design, design, table_data, project_name, output_dir, mode,
                     not_read=()) -> dict:
     """Build a .tox/.toe and return the result envelope dict (callers run B08 pre-validation

@@ -2389,6 +2389,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
         missing, misfits = [], []   # ends that name no operator, wires between two families
+        counted = []    # numbers that reach another In op than listed there (ticket 277)
         self._reached = set()     # the design's objects with a wire on their first input
         joined = []     # the parent wires between two components (ticket 231)
         self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
@@ -2397,7 +2398,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
             docked=self._docked, as_tox=self._as_tox, misfits=misfits, reached=self._reached,
-            joined=joined)
+            joined=joined, counted=counted)
         self._parent_wires = {j["pair"] for j in joined}
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
@@ -2409,6 +2410,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if j["sentence"]:       # it may have been meant for data, or nobody checked it
                 self._warn(_WIRES.with_place(j["sentence"], (
                     f"/{self._place_root}/{j['entry']}" if j["nested"] else j["entry"]), "to"))
+        for found in counted:
+            self._warn(found["sentence"])
         top_ops = network.get("operators", []) or []
         self._warn_unread_keys(list(top_ops) + list(network.get("containers", []) or []))
         self._sort_expressions(network)

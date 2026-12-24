@@ -290,7 +290,9 @@ class SemanticValidator:
         case (``Noise``: ``noise``), the ones that hold it (``moviefile``: ``moviefilein``,
         ``moviefileout``), then the ones it holds that are longer than three letters
         (``noisetop``: ``noise``), then the closest by spelling. A short type such as ``in``
-        is in many words and says nothing (ticket 251)."""
+        is in many words and says nothing (ticket 251). A type TouchDesigner retired
+        (``core/op_types.py``) is never one: in its place comes the type the KB names as its
+        successor in the family (``forcee``: ``forceradial``, not ``force``), or nothing."""
         known = {}
         for op in self.registry.get_operators_by_family(family):
             op_type = op.op_type.split(':', 1)[-1]
@@ -301,7 +303,19 @@ class SemanticValidator:
         held = sorted((k for k in known if len(k) > 3 and k in low and k != low),
                       key=len, reverse=True)
         close = difflib.get_close_matches(low, list(known), n=5, cutoff=0.8)
-        return [known[k] for k in dict.fromkeys(same + holds + held + close)][:5]
+        fam = getattr(family, "value", family)
+        near = []
+        for k in dict.fromkeys(same + holds + held + close):
+            gone = op_types.retired(f"{fam}:{k}")
+            if gone is None:
+                near.append(known[k])
+                continue
+            # the word the retired type's own sentence gives (glsladv for GLSL Advanced POP)
+            after = str(gone.successor_type or "").lower()
+            if after and gone.successor_family == fam and not op_types.retired(f"{fam}:{after}") \
+                    and self.registry.validate_operator_type(family, after):
+                near.append(known.get(after, after))
+        return list(dict.fromkeys(near))[:5]
 
 
 def validate_semantics(network_json: Dict[str, Any], registry: OperatorRegistry = None) -> StageReport:

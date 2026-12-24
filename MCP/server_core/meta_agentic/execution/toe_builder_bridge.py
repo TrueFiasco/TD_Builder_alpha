@@ -3331,10 +3331,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         """What follows a palette or external component's name must be one of its Out ops:
         TouchDesigner drops any other wire at load, so the build would succeed and the
         connection be missing. Only a component with a known interface is judged. Where its
-        name ends is the rule td_validate shares (core/wires.py ``loaded_end``)."""
+        name ends is the rule td_validate shares (core/wires.py ``loaded_end``). A path
+        deeper into an external .tox was judged by the shared rules already: what is left of
+        those sets a conversion operator's source parameter."""
         comp, inner = _WIRES.loaded_end(source, self.palette_io_map)
         entry = self.palette_io_map.get(comp)
-        if not inner or entry.get("outputs") is None:
+        if not inner or entry.get("outputs") is None or (
+                "/" in inner and entry.get("origin") == "external_tox"):
             return
         problem = _WIRES.out_of_loaded(
             comp, entry.get("tox") or "", [d["name"] for d in entry["outputs"]],

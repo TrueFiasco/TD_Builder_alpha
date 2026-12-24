@@ -117,13 +117,14 @@ def ask(monkeypatch, tmp_path):
     def call(tool, **arguments):
         return json.loads(asyncio.run(srv._dispatch_tool(tool, arguments))[0].text)
 
-    def run(design, mode=None):
+    def run(design, mode=None, kind="errors"):
         if mode is None:
             answer = call("td_validate", network=placed(design))
-            return [e["message"] for e in answer["errors"]]
+            return [e["message"] for e in answer[kind]]
         folder = tmp_path / f"built{next(runs)}"
         return call("td_build_project", network_design=placed(design), project_name="p",
                     output_dir=str(folder), mode=mode), folder
+    run.warnings = lambda design: [] if run(design) else run(design, kind="warnings")
     return run
 
 
@@ -228,7 +229,6 @@ def test_a_source_deeper_than_an_out_op_of_an_external_tox(ask, place, target):
     ops = [_st("external_tox", "one"), *others]
     said = _refused(ask, _at(place, ops, "st/out1/out2", dst))
     assert "names 'out1/out2' in component" in said and "only through one of its own Out ops" in said
-    assert "leave the wire out" not in said
     fixed = _advice(said, "from").removeprefix("box/")
     assert fixed == "st"
     assert _built(ask, _at(place, ops, fixed, dst), dst.split("/")[0]) == ["st/out1"]
@@ -282,40 +282,75 @@ def test_an_out_op_that_is_not_there_into_a_component_of_the_design(ask, dst):
     assert _built(ask, _at("top", [_st("external_tox"), x], fixed, dst)) == ["st/out1"]
 
 
-@KINDS
-def test_a_conversion_operator_below_the_component(ask, kind):
-    """It may read a source above its own list, by its parameter: only an Out op there."""
+def test_a_conversion_operator_below_a_palette_component(ask):
+    """It may read a source above its own list, by its parameter: an Out op there, which the
+    registry knows."""
     def design(source):
         x = _op("x", "topto", "CHOP")
-        return {"operators": [_st(kind, "one"), _comp("k", x, connections=[
+        return {"operators": [_st("palette"), _comp("k", x, connections=[
             {"from": source, "to": "x"}])]}
-    said = _refused(ask, design("../st/out1/out2"))
-    fixed = _advice(said, "from")
-    assert fixed.startswith("../st") and ask(design(fixed)) == []
+    fixed = _advice(_refused(ask, design("../st/out1/out2")), "from")
+    assert fixed == "../st/out1" and ask(design(fixed)) == []
     for mode in ("toe", "tox"):
         answer, folder = ask(design(fixed), mode)
         assert answer["status"] == "SUCCESS", answer
         written, = folder.rglob("x.parm")
-        assert "../st/out1" in written.read_text(encoding="utf-8")
+        assert "op('../st/out1')" in written.read_text(encoding="utf-8")
+
+
+def _warned(ask, design):
+    """The one warning both tools have for a valid design, and the folders the builds wrote."""
+    said, = ask.warnings(design)
+    folders = []
+    for mode in ("toe", "tox"):
+        answer, folder = ask(design, mode)
+        assert answer["status"] == "SUCCESS" and answer["warnings"] == [said], answer
+        folders.append(folder)
+    return said, folders
+
+
+@pytest.mark.parametrize("place", [*PLACES, "below it"])
+def test_a_conversion_operator_reads_an_operator_deep_in_an_external_tox(ask, place):
+    """No wire reaches ``st/sub/noise1``, but the build names it in the operator's source
+    parameter, and that does. TouchDesigner looks it up when the .tox is loaded: built at
+    every level, with one warning."""
+    x, source = _op("x", "topto", "CHOP"), "st/sub/noise1"
+    if place == "below it":
+        source = f"../{source}"
+        design = {"operators": [_st("external_tox"), _comp("k", dict(x, inputs=[source]))]}
+    else:
+        design = _at(place, [_st("external_tox"), x], source, "x")
+    said, folders = _warned(ask, design)
+    assert "from its \"external_tox\" field" in said and "1 wire(s) were not checked" in said
+    assert "st/sub/noise1' -> '" in said
+    for folder in folders:
+        written, = folder.rglob("x.parm")
+        assert f"op('{source}')" in written.read_text(encoding="utf-8")
+
+
+def test_two_wires_out_of_one_external_tox_are_told_apart(ask):
+    """td_validate cannot read the Out ops, and says that of the wire it is true of."""
+    design = {"operators": [_st("external_tox"), _op("x", "topto", "CHOP"), _op("y")],
+              "connections": [{"from": "st/sub/noise1", "to": "x"}, {"from": "st/out1", "to": "y"}]}
+    about_ops, deep = ask.warnings(design)
+    assert "'st/out1' -> 'y'" in about_ops and "noise1" not in about_ops
+    assert "'st/sub/noise1' -> 'x'" in deep and "out1" not in deep
+    answer, _ = ask(design, "toe")
+    assert answer["status"] == "SUCCESS" and answer["warnings"] == [deep]
 
 
 @pytest.mark.parametrize("up", ["", "../"], ids=["beside it", "below it"])
-def test_a_conversion_operator_may_name_an_operator_deep_inside(ask, up):
-    """Its parameter reaches ``st/sub/noise1``, which no wire does: the build set it from
-    such a wire. The sentence says how to write it."""
-    def design(**x):
-        x = _op("x", "topto", "CHOP", **x)
-        return {"operators": [_st("external_tox"), _comp("k", x) if up else x]}
-    wired = design(inputs=[f"{up}st/sub/noise1"])
-    named = _advice(_refused(ask, wired), "top")
-    assert named == f"{up}st/sub/noise1"
-    fixed = design(parameters={"top": named})
-    assert ask(fixed) == []
-    for mode in ("toe", "tox"):
-        answer, folder = ask(fixed, mode)
-        assert answer["status"] == "SUCCESS" and not answer.get("warnings"), answer
-        written, = folder.rglob("x.parm")
-        assert re.search(rf"^top .*{re.escape(named)}", written.read_text(encoding="utf-8"), re.M)
+def test_such_a_wire_beside_a_parameter(ask, up):
+    """The parameter counts then. Where it names another operator the wire would be lost,
+    also for one that has an input of its own (TOP to CHOP takes a CHOP): refused as every
+    other one is. Where it names the same operator nothing is."""
+    def design(named):
+        x = _op("x", "topto", "CHOP", parameters={"top": f"{up}{named}"},
+                inputs=[f"{up}st/sub/noise1"])
+        return {"operators": [_st("external_tox"), _op("n", "noise"), _comp("k", x) if up else x]}
+    for named in ("st/sub/noise2", "n"):
+        assert "name two operators" in _refused(ask, design(named))
+    _warned(ask, design("st/sub/noise1"))
 
 
 @KINDS

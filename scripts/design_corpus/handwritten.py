@@ -1837,4 +1837,11 @@ def _scripts_for_a_callbacks_dat():
                 "operators": [op("box", "base", "COMP", **held)]}
             out[f"loaded end/{kind} {ends}, in containers"] = {
                 "containers": [{"name": "box", "type": "base", **held}]}
+    # ... and into a conversion operator, which reads it by its parameter
+    for up, where in (("", "beside it"), ("../", "below it")):
+        for named in (None, "noise1", "noise2"):
+            x = op("x", "topto", "CHOP", inputs=[f"{up}st/sub/noise1"],
+                   **({"parameters": {"top": f"{up}st/sub/{named}"}} if named else {}))
+            out[f"loaded end/a conversion operator {where}, top {named}"] = {"operators": [
+                loads["external_tox"], op("k", "base", "COMP", operators=[x]) if up else x]}
     return out

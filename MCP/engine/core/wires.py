@@ -84,7 +84,9 @@ A palette or external_tox component is entered and left the same way, and its In
 lie directly inside it. Its name is the first in a wire's end that names such a component
 (``loaded_end``), and all that follows has to be one of those ops: ``"st/out1/out2"`` is
 none (``out_of_loaded``, ``into_loaded``; ticket 294). Of an external .tox nobody has read,
-only that is known (``not_directly_inside``).
+only that is known (``not_directly_inside``). A conversion operator is the exception: the build
+sets its source parameter from the wire, and a parameter reads any operator, so nothing is
+lost. Such a wire is built, and both tools say that nobody checked it (``not_checked``).
 
 An operator of the design's own list may name the component it goes into, ``"parent": "p"``
 (only a ``.tox`` build reads that). Its wires stand in the design's own list too, with its
@@ -666,18 +668,14 @@ def not_directly_inside(node: dict, inner: List[str]) -> bool:
     return len(inner) > 1 and not node.get("palette") and is_reference(node)
 
 
-def too_deep(lbl: str, end: str, comp: str, inner: List[str], written: str,
-             reference: Optional[str] = None) -> str:
+def too_deep(lbl: str, end: str, comp: str, inner: List[str], written: str) -> str:
     """The sentence for such an end (``"from"`` or ``"to"``). Both tools say it before the
-    .tox is read, so it names none of the ops. ``reference``: the source parameter of a
-    conversion operator the wire goes into, which may name any operator."""
-    other = (f" To read '{'/'.join(inner)}' itself, leave the wire out and give the operator "
-             f"\"{reference}\": \"{written}/{'/'.join(inner)}\".") if reference else ""
+    .tox is read, so it names none of the ops."""
     way, op = ("leaves", "Out") if end == "from" else ("enters", "In")
     return (f"Connection {lbl} names '{'/'.join(inner)}' in component '{comp}', but a wire "
             f"{way} a component only through one of its own {op} ops, which lie directly "
             f"inside it, so TouchDesigner would drop the wire. Use \"{end}\": \"{written}\": "
-            f"the build reads the .tox and takes its only {op} op, or names those it has.{other}")
+            f"the build reads the .tox and takes its only {op} op, or names those it has.")
 
 
 def into_loaded(comp: str, tox: str, in_names: List[str], index_authority: bool,
@@ -866,14 +864,21 @@ def not_an_out_op(lbl: str, comp: str, out_names: List[str],
 
 
 def not_checked(comp: str, parameter: str, labels: List[str]) -> str:
-    """The wires out of a component that ``parameter`` fills (``filled_by``)."""
+    """The wires out of a component that ``parameter`` fills (``filled_by``), or, for the
+    field ``external_tox``, those from an operator deeper inside it than its Out ops into a
+    conversion operator, which reads it by its source parameter (``not_directly_inside``)."""
+    field = parameter == "external_tox"
     way = (" Give the file in the \"external_tox\" field instead and the build reads its Out "
            "ops.") if parameter == "externaltox" else ""
-    return (f"'{comp}' gets what is inside it from its \"{parameter}\" parameter when "
-            f"TouchDesigner loads the file, so its Out ops are not known here and "
-            f"{len(labels)} wire(s) were not checked: {', '.join(labels[:5])}"
-            f"{' ...' if len(labels) > 5 else ''}. The build writes them as given; "
-            f"TouchDesigner drops a wire from an Out op that is not there.{way}")
+    written = ("The build names each source in the parameter its conversion operator reads; one "
+               "that is not there gives no data.") if field else (
+        f"The build writes them as given; TouchDesigner drops a wire from an Out op that is not "
+        f"there.{way}")
+    return (f"'{comp}' gets what is inside it from its \"{parameter}\" "
+            f"{'field' if field else 'parameter'} when TouchDesigner loads the file, so "
+            f"{'what lies deeper in it than its Out ops is' if field else 'its Out ops are'} "
+            f"not known here and {len(labels)} wire(s) were not checked: "
+            f"{', '.join(labels[:5])}{' ...' if len(labels) > 5 else ''}. {written}")
 
 
 def _who(consumer) -> str:
@@ -1353,7 +1358,8 @@ def design_wire_problems(design: dict,
     them (ticket 216).
     ``unchecked``, when given, receives one entry per component a parameter fills that has a
     wire from one of its outputs: {"component": its path below the top level, "nested",
-    "sentence": ``not_checked``}. Both tools warn (ticket 236).
+    "sentence": ``not_checked``}; so for an external_tox component whose deeper operators a
+    conversion operator reads. Both tools warn (tickets 236 and 294).
     ``reached``, when given, receives the ``id`` of each ordinary operator's object with a wire
     on its first input, as TouchDesigner places it; a wire that only sets a source parameter
     (CHOP to TOP) is on none.
@@ -1566,6 +1572,15 @@ def design_wire_problems(design: dict,
             family = (out_end(w) or ("",))[0]
             return bool(family) and family == family_at(target, w.get("home"))
 
+        def deep_inside(s, home):
+            """``not_directly_inside`` for the source ``s`` of a wire, here or above."""
+            up = ups(s)
+            if up > len(outer) or up == len(s):
+                return False
+            node = outer[-up][0].get(s[up]) if up else standing(s[0], home)
+            return s[up] not in (outer[-up][1] if up else inside) \
+                and not_directly_inside(node or {}, s[up + 1:])
+
         def sets_a_parameter(w, lim):
             """Whether the build sets a conversion operator's source parameter from this
             wire, its first, whose source lies above: then the wire itself may be dropped.
@@ -1581,9 +1596,8 @@ def design_wire_problems(design: dict,
             comp, say, target = "/".join([*above, s[up]]), "/".join(s[:up + 1]), w["to"]
             known = component_inputs(node) if component_inputs and is_reference(node or {}) \
                 else None
-            if s[up] not in made and not_directly_inside(node or {}, s[up + 1:]):
-                problems.append(with_place(too_deep(w["label"], "from", comp, s[up + 1:], say,
-                                                    lim[3]), w.get("entry"), "from"))
+            if deep_inside(s, None):
+                not_seen.setdefault((comp, "external_tox"), []).append(w["label"])
             elif s[up] in made:
                 outs = [e["name"] for e in _design.connectors(node, listed)[1]]
                 if inner and inner not in outs:
@@ -1634,8 +1648,9 @@ def design_wire_problems(design: dict,
                 there = nodes.get(s[0]) if s[0] in parents else from_parent(w) or nodes.get(s[0])
                 wired = ((home(node)[:-up] if up else home(there or {})) + s[up:]
                          + ([out_op] if out_op else []))
-                # A wire into an input of the operator's own (sets_source) is no source
-                if lim[2] and family != lim[3].upper():
+                # A wire into an input of the operator's own (sets_source) is no source; one
+                # from deep inside a .tox reaches no input (deep_inside)
+                if lim[2] and family != lim[3].upper() and not deep_inside(s, w.get("home")):
                     continue
                 if not _may_be_one(named, home(node), wired, top_names):
                     return two_sources(shown, lim[0], lim[3], named, w, out_op)
@@ -1896,12 +1911,14 @@ def design_wire_problems(design: dict,
                 if len(s) > 2 or s[1] not in outs:
                     problems.append(not_an_out_op(w["label"], path_of(s[0]), outs,
                                                   written(w, s[0])))
-            if s[0] not in inside and not_directly_inside(
-                    standing(s[0], w.get("home")), s[1:]):
+            if s[0] != ".." and deep_inside(s, w.get("home")):
                 lim = limits_of(standing(d[0], w.get("home")), scope_name)
-                problems.append(with_place(too_deep(
-                    w["label"], "from", path_of(s[0]), s[1:], written(w, s[0]),
-                    lim and lim[3]), w.get("entry"), "from"))
+                if lim and lim[3]:      # it reads the operator by its parameter
+                    not_seen.setdefault((path_of(s[0]), "external_tox"), []).append(w["label"])
+                else:
+                    problems.append(with_place(too_deep(
+                        w["label"], "from", path_of(s[0]), s[1:], written(w, s[0])),
+                        w.get("entry"), "from"))
             elif judged_here(s[0]):
                 comp_io = connectors_of(s[0])
                 problem = out_of_loaded(path_of(s[0]), comp_io[2], comp_io[3], comp_io[1],

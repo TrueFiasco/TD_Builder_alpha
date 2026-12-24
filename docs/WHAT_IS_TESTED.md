@@ -194,8 +194,8 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
       parameters go back to the file's values; with it off they stay, and a parameter only the new
       file has still arrives. A component that has the option on keeps it on, whatever the new file
       says, until it is switched off in the project.
-    - Not run: the numbered save that removes left viewers, and a reload of the bridge component
-      itself with the option off.
+    - Not run: the numbered save that removes left viewers, and the bridge component itself with
+      the option off (the copy that ran still had it on).
     - Read by script the day before (ticket 202): an empty expression text raises nothing, deletes
       the expression and makes the parameter constant; a number parameter refuses an object and a
       missing value, a text parameter takes either and then holds the text of the object, or none.

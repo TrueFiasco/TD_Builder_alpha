@@ -606,13 +606,16 @@ def merged_params(node: dict, listed: Optional[dict] = None) -> dict:
     return out
 
 
-def value_of(params: dict, code: str):
+def value_of(params: dict, code: str, codes: Optional[dict] = None):
     """What ``params`` (``merged_params``) gives for the built-in parameter ``code``, which
     the builder looks for itself, or None: the build writes a name in any letter case as
-    the parameter it is (ticket 156). Given more than once, the last one counts."""
+    the parameter it is (ticket 156). Given more than once, the last one counts.
+
+    ``codes`` is the parameter each name is written as (``param_names.codes_given``), for a
+    parameter whose label is another word: "pixelshader" is ``pixeldat`` (ticket 172)."""
     got = None
     for name, value in params.items():
-        if str(name).lower() == code:
+        if (codes or {}).get(name, str(name).lower()) == code:
             got = value
     return got
 

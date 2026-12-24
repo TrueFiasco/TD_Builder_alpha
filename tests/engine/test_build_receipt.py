@@ -29,6 +29,7 @@ pytestmark = pytest.mark.requires_kb
 
 def _build(tmp_path, *ops):
     b = ToxBuilder(str(tmp_path), verbose=False)
+    b._collapse_tox = lambda name: None     # only the unpacked folder is read
     b.build_tox({"operators": list(ops)}, "p")
     return b
 

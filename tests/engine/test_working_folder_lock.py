@@ -16,9 +16,7 @@ KB-free: an empty design builds without the KB, and toecollapse is faked.
 import errno
 import os
 import stat
-import subprocess as _sp
 import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -30,6 +28,7 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
+import stand_in_tools  # noqa: E402
 from meta_agentic.execution import output_guard as og  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution import tox_builder as tb  # noqa: E402
@@ -44,19 +43,11 @@ SECOND = b"SECOND-BUILD-OUTPUT" * 10
 
 @pytest.fixture
 def collapse(monkeypatch):
-    """toecollapse faked for both builders: writes `collapse.output` as <name>.<kind>
-    beside the .toc it is given."""
-    state = types.SimpleNamespace(output=FIRST)
-
-    def run(args, **_kw):
-        Path(args[1]).with_suffix("").write_bytes(state.output)   # p.toe.toc -> p.toe
-        return types.SimpleNamespace(returncode=0, stderr="")
-
-    for module in (bridge, tb):
-        monkeypatch.setattr(module, "resolve_td_tool", lambda *_a, **_k: "toecollapse")
-        monkeypatch.setattr(module, "subprocess",
-                            types.SimpleNamespace(run=run, TimeoutExpired=_sp.TimeoutExpired))
-    return state
+    """toecollapse and toeexpand stood in for, for both builders; `collapse.extra` marks the
+    file the next build packs."""
+    tools = stand_in_tools.install(monkeypatch)
+    tools.extra = FIRST
+    return tools
 
 
 def _build(out_dir, kind):
@@ -68,10 +59,10 @@ def _build(out_dir, kind):
 
 
 def _first_build(tmp_path, kind, collapse):
-    collapse.output = FIRST
+    collapse.extra = FIRST
     out = _build(tmp_path, kind)
-    assert out == tmp_path / f"p.{kind}" and out.read_bytes() == FIRST
-    collapse.output = SECOND
+    assert out == tmp_path / f"p.{kind}" and out.read_bytes().endswith(FIRST)
+    collapse.extra = SECOND
     return tmp_path / f"p.{kind}.dir"
 
 
@@ -87,7 +78,7 @@ def _snapshot(tmp_path, kind):
 @KINDS
 def test_a_build_leaves_its_working_folder_beside_the_output(tmp_path, collapse, kind):
     _first_build(tmp_path, kind, collapse)
-    assert _build(tmp_path, kind).read_bytes() == SECOND, "a plain rebuild must work"
+    assert _build(tmp_path, kind).read_bytes().endswith(SECOND), "a plain rebuild must work"
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
         [og.RECORD_NAME, f"p.{kind}", f"p.{kind}.dir", f"p.{kind}.toc"])
 
@@ -107,7 +98,7 @@ def test_a_read_only_working_folder_does_not_stop_the_rebuild(tmp_path, collapse
 
     out = _build(tmp_path, kind)
 
-    assert out.read_bytes() == SECOND
+    assert out.read_bytes().endswith(SECOND)
     assert d.is_dir() and not (d / "left_by_the_first_build.txt").exists()
 
 
@@ -145,7 +136,7 @@ def test_a_brief_hold_is_waited_out(tmp_path, collapse, clock, kind):
         out = _build(tmp_path, kind)
     finally:
         fh.close()
-    assert out.read_bytes() == SECOND
+    assert out.read_bytes().endswith(SECOND)
 
 
 # ---------------------------------------------------------------------------
@@ -170,7 +161,7 @@ def test_a_refusal_is_tried_again(tmp_path, collapse, monkeypatch, clock, kind):
     clock(wf)
     d = _first_build(tmp_path, kind, collapse)
     calls = _refuse(monkeypatch, times=2)
-    assert _build(tmp_path, kind).read_bytes() == SECOND
+    assert _build(tmp_path, kind).read_bytes().endswith(SECOND)
     assert calls[:3] == [d, d, d], "the folder is tried three times before it goes"
 
 
@@ -226,6 +217,8 @@ def test_a_build_asks_for_each_folder_once(tmp_path, collapse, monkeypatch, kind
     made = [d for d in work.rglob("*") if d.is_dir()]
     files = [f for f in work.rglob("*") if f.is_file()]
     assert len(made) >= 3 and len(files) > 3 * len(made)      # the count below says something
+    # The check of the packed file unpacks it in a temporary folder of its own (ticket 209).
+    asked = [p for p in asked if p.is_relative_to(tmp_path)]
     twice = sorted({p.relative_to(tmp_path).as_posix() for p in asked if asked.count(p) > 1})
     assert twice == []
 

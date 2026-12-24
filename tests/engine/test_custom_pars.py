@@ -29,6 +29,8 @@ from core.custom_pars import (STYLES, check_custom_pars, cparm_text,  # noqa: E4
                               value_entries)
 from kb_build.user_components import parse_cparm  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("no_packing")
+
 KNOTGEN = _REPO_ROOT / "eval/agent_eval/fixtures/knotgen.tox.dir/knotgen.cparm"
 
 

@@ -415,7 +415,7 @@ class FormatConverter:
         }
 
         for operator in network.operators:
-            node = self._operator_to_builder_node(operator)
+            node = self._operator_to_builder_node(operator, self._params_given(network, operator))
             builder["operators"].append(node)
 
         # Wires an operator's own `inputs` do not already carry (top-level connections,
@@ -499,14 +499,7 @@ class FormatConverter:
         name = _called(node, "container" if entry else None)
         if not _design.usable_name(name):
             return _design_parts.no_name(where)
-        label = f"{where} ('{name}')"
-        if _is_component_node(node):
-            for key in ("palette", "external_tox", "externaltox"):
-                if node.get(key) and not isinstance(node.get(key), str):
-                    return (f"{label}: \"{key}\" must be a string: a registered component name "
-                            f"for \"palette\" (e.g. {_design_parts.COMPONENT_FORM}), a .tox file path for "
-                            f"\"external_tox\".")
-        return None
+        return _design_parts.component_not_text(f"{where} ('{name}')", node)
 
     def _type_problem(self, node: Dict[str, Any], where: str) -> Optional[str]:
         """What is wrong with the type a builder node states, for a node whose form is
@@ -847,8 +840,22 @@ class FormatConverter:
             custom_data=custom_data,
         )
 
-    def _operator_to_builder_node(self, operator: Operator) -> Dict[str, Any]:
-        """Convert Operator to builder node."""
+    @staticmethod
+    def _params_given(network: TDNetwork, operator: Operator) -> Dict[str, Any]:
+        """The parameters of ``operator`` as a design gives them. Those of a network read out
+        of a file (it knows the file's own list of contents) say what the file leaves out
+        where a design that leaves it out means something else (ticket 290)."""
+        params = operator.parameters
+        if not (params and network.lossless_data and network.lossless_data.toc_order):
+            return params
+        return _menu_values.with_menu_of_a_file(params, _design.token(
+            {"type": operator.type, "family": operator.family.value}))
+
+    def _operator_to_builder_node(self, operator: Operator,
+                                  parameters: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Convert Operator to builder node, with ``parameters`` (``_params_given``) in place
+        of its own."""
+        parameters = operator.parameters if parameters is None else parameters
         # Use path as-is (already absolute)
         node = {
             "path": operator.path,
@@ -908,8 +915,8 @@ class FormatConverter:
                 node["extra_files"] = extra
 
         # Add parameters if any (non-defaults only in builder)
-        if operator.parameters:
-            node["params"] = self._serialize_parameters(operator.parameters)
+        if parameters:
+            node["params"] = self._serialize_parameters(parameters)
 
         # Add inputs if any
         if operator.inputs:
@@ -947,7 +954,7 @@ class FormatConverter:
         """(In op names in connector order, index authority, tox, Out op names) of a
         registered palette node, for the shared wire rules; None when unknown here (an
         external .tox is read only by the build)."""
-        if not node.get("palette"):
+        if not node.get("palette") or not isinstance(node["palette"], str):
             return None
         if "registry" not in registry_cache:
             try:
@@ -1091,7 +1098,7 @@ class FormatConverter:
                 operator.position.viewport if operator.position else None,  # 5: viewport
                 operator.position.tile if operator.position else None,      # 6: tile
                 self._flags_to_bitmask(operator.flags),   # 7: flags bitmask
-                self._serialize_parameters(operator.parameters)  # 8: parameters
+                self._serialize_parameters(self._params_given(network, operator))  # 8: parameters
             ]
             compressed_nodes.append(node_record)
 

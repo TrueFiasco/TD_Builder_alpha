@@ -141,7 +141,8 @@ Output:
   The packed .toe or .tox, with its unpacked folder (.toe.dir) and table of contents
   (.toe.toc) beside it. Packing needs TouchDesigner's toecollapse program.
   stdout holds the answer of td_build_project as JSON: status, output_file, operators,
-  connections, files_needed, and warnings and adjusted when there are any.
+  connections, files_needed, live_bridge for a .toe, and warnings and adjusted when there
+  are any.
   With --format lossless (the .lossless.json td_fixture_pipeline.py writes) the folder and
   the .toc are written, not packed.
 

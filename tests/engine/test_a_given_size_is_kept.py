@@ -321,6 +321,27 @@ def test_only_a_wire_on_the_first_input_counts(server, tmp_path, monkeypatch):
         ("switch", 1): 1}
 
 
+@pytest.mark.parametrize("to_input", [0, 1])
+@pytest.mark.parametrize("wired, other", [("p", "q"), ("q", "p")])
+def test_one_name_in_two_parents_is_judged_by_its_own_wire(server, tmp_path, monkeypatch, wired,
+                                                           other, to_input):
+    """Ticket 235's form of a .tox: the wire in one parent says nothing about the other. The
+    two spellings of the size tell which of the two was judged."""
+    menu = {"outputresolution": "useinput"}
+    design = {"operators": [_op("p", "base", "COMP"), _op("q", "base", "COMP"),
+                            _op("in1", "constant", parent=wired),
+                            _op("c1", "comp", parent=other, parameters={
+                                "resolutionw": 64, "resolutionh": 32, **menu}),
+                            _op("c1", "comp", parent=wired, parameters={
+                                "resolution": [64, 32], **menu})],
+              "connections": [{"from": f"{wired}/in1", "to": f"{wired}/c1", "to_input": to_input}]}
+    verdict, answer, _parm = _through_the_tools(server, monkeypatch, tmp_path / "out", design,
+                                                "tox")
+    assert answer["status"] == "SUCCESS", answer
+    said, = _said(verdict)
+    assert _said(answer) == [said] and said.startswith("'c1': resolution counts for nothing")
+
+
 # ---------------------------------------------------------------------------
 # The TOPs TouchDesigner switches the numbers off for in another way (ticket 220)
 # ---------------------------------------------------------------------------

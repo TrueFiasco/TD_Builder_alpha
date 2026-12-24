@@ -9,6 +9,7 @@ Uses ground truth for parameter validation.
 import importlib
 import importlib.util
 import math
+import posixpath
 import re
 import sys
 import json
@@ -1523,13 +1524,10 @@ end
 
         # Get inputs from connection map
         full_path = f"{container_path}/{name}"
-        inputs = []
-        input_key = None
-        for key in self._wire_keys(container_path, name):
-            if self.connections.get(key):
-                inputs = list(self.connections[key])
-                input_key = key
-                break
+        # By its place only: the wires of a "parent" form operator are kept under theirs.
+        input_key = self._wire_keys(container_path, name)[0]
+        inputs = list(self.connections.get(input_key) or [])
+        input_key = input_key if inputs else None
         # The input number each wire asked for (None = next free input), in step with
         # `inputs`; a direct call that skipped the pre-pass has none.
         infos = list(self.wire_info.get(input_key, [])) if input_key else []
@@ -2331,17 +2329,17 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             listed = _DESIGN.listed_expressions(network, self._listed_roots())[0]
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
-        missing = []    # the ends that name no operator, in td_validate's words too
+        missing, misfits = [], []   # ends that name no operator, wires between two families
         self._reached = set()     # the design's objects with a wire on their first input
         self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
         self._homes = _WIRES.parent_homes(network, self._docked) if self._as_tox else {}
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
-            docked=self._docked, as_tox=self._as_tox, reached=self._reached)
+            docked=self._docked, as_tox=self._as_tox, misfits=misfits, reached=self._reached)
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
-            m["end"]) for m in missing]
+            m.get("end")) for m in missing + misfits]
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
@@ -2389,7 +2387,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if e is None or e.get("origin") != "external_tox" or e.get("inputs") is None:
                 return None
         return ([d["name"] for d in e["inputs"]], bool(e["index_authority"]), e["tox"],
-                [d["name"] for d in e["outputs"]])
+                [d["name"] for d in e["outputs"]],
+                *({d["name"]: d["family"] for d in e[side]} for side in ("inputs", "outputs")))
 
     def _scope_of(self, container_path: str) -> str:
         """The path below the project a written container has in the design, "" for the
@@ -2404,8 +2403,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 
     def _wire_keys(self, container_path: str, name: str) -> tuple:
         """What the connection map calls an operator written in ``container_path``: its path
-        below the project. One a ``.tox`` design places with ``"parent"`` is called by its
-        name alone too."""
+        below the project, the key of its wires. One a ``.tox`` design places with
+        ``"parent"`` is called by its name alone too, in the map of loaded components."""
         key = self._scoped(self._scope_of(container_path), [name])
         return (key, name) if f"{container_path}/{name}" in self._parented else (key,)
 
@@ -2506,6 +2505,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 got, problems = _WIRES.read_op_inputs(o, f"operator '{name}'", name)
                 if problems:
                     raise ValueError(problems[0])
+                if scope_name is None:      # the "parent" form: read in its parent first
+                    got = [_WIRES.in_its_parent(o, w, self._homes) for w in got]
                 wires.extend(dict(w, entry=(f"{path}/{name}.inputs[{w['at']}]" if path
                                             else self._inputs_at(o, w["at"]))) for w in got)
         for w in wires:
@@ -2553,8 +2554,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         for parts in (s, d):
             if len(parts) > 1 and parts[0] == root and root not in names:
                 del parts[0]
+        home = None     # the parent of the "parent" form both ends stand in (ticket 235)
         if scope_name is None and self._homes:    # "p/a" to "p/b", both placed in p
-            s, d = _WIRES.in_one_parent(s, d, self._homes)[:2]
+            s, d, at, to = _WIRES.in_one_parent(s, d, self._homes)
+            home, places = _WIRES.wire_parent(at, to)
+            if places:
+                raise ValueError(_WIRES.with_place(_WIRES.which_parent(lbl, places, s, d),
+                                                   entry, "to"))
         # A wire whose two ends sit inside the same component belongs to that scope.
         node, scope = children, scope_name
         while len(s) > 1 and len(d) > 1 and s[0] == d[0] and s[0] in node:
@@ -2596,6 +2602,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             elif names.get(d[0]) == "comp" and number is not None:
                 d = [d[0], self._placeholder_input(scope, d, number, lbl)]
                 number = None
+            if home and scope is None:  # the target by its place: 'p/m' and 'q/m' are two
+                # operators; the source as the target sees it, beside it in 'p'
+                return self._scoped(home, d), self._scoped(scope, s), number
             return self._scoped(scope, d), self._scoped(scope, s), number
         pair = (self._scoped(scope, d), self._scoped(scope, s))
         rest = d[1:]
@@ -3041,10 +3050,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 
         # The wires, each with the connection-map key it came from (to name its place and
         # to mark it written). '<key>/<In op>' names an In op, '<key>' names none.
-        wires = [{"in_op": dst[len(k) + 1:], "source": s, "key": dst} for k in keys
+        wires = [{"in_op": dst[len(k) + 1:], "source": s, "key": dst} for k in keys[:1]
                  for dst, srcs in self.connections.items() if dst.startswith(k + "/")
                  for s in srcs]
-        bare_key = next((k for k in keys if self.connections.get(k)), None)
+        bare_key = next((k for k in keys[:1] if self.connections.get(k)), None)
         wires += [{"in_op": None, "source": s, "key": bare_key}
                   for s in self.connections.get(bare_key) or ()]
         if not wires:
@@ -3131,7 +3140,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         ``source`` is a path below the project, and so are the keys of both maps: a plain
         op of a component's name on another level is never rewritten (G3/G4).
         """
-        entry = self.palette_io_map.get(source)
+        # A conversion operator's source above it, "a/../shape": looked up where it is, and
+        # named the way the operator sees it.
+        at = posixpath.normpath(source) if ".." in source.split("/") else source
+        entry = self.palette_io_map.get(at)
         if entry is not None:
             outputs = entry.get("outputs")
             if outputs is None:  # manifest unavailable / wrapper unresolved
@@ -3150,11 +3162,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # design (primed before any op is written), but connector order is TD's
         # alphanumeric sort of the Out op names, so a bare source binds only a
         # single-output component — the same rule as the external_tox fix.
-        design = self.design_comp_by_rel.get(source)
+        design = self.design_comp_by_rel.get(at)
         if design is not None:
             return f"{source}/{self._design_single_output(design, source, consumer)}"
 
-        self._check_explicit_component_output(source, consumer)
+        self._check_explicit_component_output(at, consumer)
         return source
 
     @staticmethod

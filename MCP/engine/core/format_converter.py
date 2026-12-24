@@ -17,8 +17,10 @@ from .models import (
 from .operator_registry import OperatorRegistry
 from .glsl_uniforms import design_uniform_findings
 from .custom_pars import declared_names as _declared_custom_names
+from .custom_pars import loaded_names as _loaded_custom_names
 from .custom_pars import design_custom_par_findings
 from .item_lists import design_item_list_findings
+from . import built_empty as _built_empty
 from . import design as _design
 from . import design_parts as _design_parts
 from . import input_limits as _input_limits
@@ -390,6 +392,11 @@ class FormatConverter:
         network.custom_par_names = {
             place: sorted(names) for place, node in enumerate(nodes)
             for names in [_declared_custom_names(node)] if names}
+        # The names an operator that loads a .tox gives for that .tox's own custom
+        # parameters, by its place too (ticket 251): the semantic stage does not look them up.
+        network.loaded_par_names = {
+            place: sorted(names) for place, node in enumerate(nodes)
+            for names in [_loaded_custom_names(node)] if names}
         network.nested_operators = self._nested_operators(
             builder_json, nodes, metadata.root_comp, as_tox)
         # Every palette reference below the top level, for the component-wiring stage: the
@@ -416,6 +423,8 @@ class FormatConverter:
         # A parameter that names a helper DAT and holds a space or a bracket (ticket 270):
         # the same, a warning in the build's own words.
         network.link_text_findings = parts.link_texts if parts else []
+        # A text on a DAT that may not keep it: nobody has read it (ticket 296): the same.
+        network.unread_text_findings = parts.unread_texts if parts else []
         # A list with more values than its operator has fields (ticket 242): the same.
         network.left_over_findings = parts.left_over if parts else []
         # The keys at the top of the design that nothing reads (ticket 164): a warning.
@@ -428,6 +437,9 @@ class FormatConverter:
         network.retired_findings = list(parts.retired) if parts else []
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
+        # Button, Slider, Field, Table, Animation and Time COMPs that list nothing inside
+        # (core/built_empty.py, ticket 249): a warning, in the words of the build's.
+        network.empty_findings = _built_empty.design_findings(builder_json, as_tox)
         # Geometry COMPs with nothing in them to draw, flags that have no effect
         # (core/operator_flags.py, ticket 212).
         network.flag_findings = _operator_flags.design_flag_findings(builder_json, as_tox)
@@ -439,6 +451,8 @@ class FormatConverter:
         # the token the builder writes, the helpers it docks): advice, never an error.
         network.layout_findings = _node_layout.design_layout_findings(
             builder_json, as_tox=as_tox)
+        # A position that is not [x, y], in the words of the build's warning (ticket 251).
+        network.position_findings = _node_layout.position_findings(builder_json, as_tox=as_tox)
         # A size that counts for nothing, in the words the build warns in (ticket 214).
         network.size_findings = _menu_values.size_findings(
             _design.read(builder_json, as_tox=as_tox), reached)

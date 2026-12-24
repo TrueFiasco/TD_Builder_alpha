@@ -96,6 +96,22 @@
     that gives no list at all is refused as before, and the sentence shows the `null`.
   - A `palette` key at the top of a design is refused by `td_validate` in the build's
     sentence; also when it stands inside or beside `network_design`.
+- **Four more values in a design that passed as something else** (ticket 213).
+  `td_validate` called these designs valid; the build wrote something they did not say, or
+  ended with an internal error. Both tools now give one answer, at any depth.
+  - `null` or an empty text given as an expression (`"expressions": {"period": null}`, or
+    an entry of a list of expressions) wrote `period 0`. It says that no expression is
+    given: a value the design gives for that parameter stands, and with none the parameter
+    is refused by name.
+  - A list with fewer than two values for a parameter of several fields (`"t": [5]`,
+    `"t": []`) was written as text under the group's name. It is refused with the number of
+    values it needs and the names of the fields; so is an empty list for `fromrange` and
+    the other numbered parameters. Two values stay valid: `t` of a Transform TOP has two.
+  - An entry among the operators or containers that is no object (`"operators": [null]`)
+    is refused by its place, `operators[0].operators[1]`, in one sentence, before a file is
+    written.
+  - A Table DAT cell given as `null` is an empty cell; it was written as the word `None`.
+    `null` in the place of a row is an empty row.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -1358,6 +1374,74 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
+- **Live bridge, MCP API 1.20.0** (tickets 189 to 193, 197 and 218, the component's side; rebuilt
+  `mcp_webserver_base.tox`, swap or reload the component as the README says). An older
+  component does none of this, and nothing in the client says so.
+  - **Reading a script's result always ends** (ticket 189). A script whose last line was an
+    extension with two helper objects that each hold a reference to it hung TouchDesigner for
+    good, and with one such helper the answer was "Internal server error" though the script
+    had run. The same went for a method's return value and for a custom parameter that holds
+    such an object. An object is now shown once, and where it comes again the answer names the
+    place that shows it. A value is read up to 100,000 values, 1,000,000 characters of text and
+    50 levels, and the answer says how much is missing; before, a generator without an end was
+    read for ever.
+    - An operator inside a list, a dict or an object comes as `path`, `name` and `opType`. Before,
+      a list of 300 operators with 60 parameters each evaluated 18,000 of them. One operator
+      alone still comes with its parameters.
+    - A module, a class, a function and an exception are given by their text (before, a DAT
+      module with one function gave 77,331 characters, and an exception an empty object). A
+      Python object that has a `name` is shown by its attributes like any other.
+    - Numbers, texts, lists and dicts come out as before, and so does an enum member, by its
+      name: a script that ends with a parameter's `mode` gives `ParMode.EXPRESSION`. A test holds
+      42 kinds of results beside what 1.19.0 answered for them; five come out otherwise, each
+      with more than before.
+  - **An expression edit in the wrong form no longer deletes the expression** (ticket 190).
+    `{"mode": "expression", "expression": "me.time.frame"}` deleted the parameter's
+    expression and made it a constant, and the answer counted it as updated: a text under
+    another key than `expr` counted as an empty one. An object that is not understood is now
+    refused before the parameter is touched, and the reason shows the right form. The same goes
+    for a bind and a constant, a mode without its text and a text without its mode. When
+    TouchDesigner itself refuses a write, the parameter gets back the mode and the text it had.
+    What `get_td_node_parameters` gives under `_expressions` can be sent back as it is. The
+    live client's half of this ticket, an entry of its own, stops the wrong form before it is
+    sent, with an older component too.
+  - **A path in an edit names one node** (ticket 191). `create_td_node`,
+    `update_td_node_parameters`, `delete_td_node`, `wire_td_node` and `exec_node_method` took a
+    pattern and changed the first node that matched. `delete_td_node("/project1/noise*")`
+    deleted one node, answered that the delete had failed because the pattern still found
+    another, and deleted the next one when it was sent again. A path with a character of a
+    pattern or a space in it is now refused, with up to ten nodes it matches. The answer and the
+    edit record hold the node's own path, after a rename the new one. `exec_node_method` answers
+    with the `path` too. The reading tools take patterns as before.
+  - **A capture leaves no viewer in the project** (ticket 192). `capture_op_viewer` makes a
+    temporary Op Viewer TOP beside the operator and removes it with its second request. When
+    that request never came, the viewer stayed and was saved with the project. It is now removed
+    by the next `capture_op_viewer`, of whatever operator, once it is a minute old, and before
+    `save_td_project(mode="increment")` writes. The second request works only on a viewer that
+    the first one made, and a viewer that cannot be removed is written to the log.
+  - **An error in a script names its kind and its line** (ticket 193): `Script execution failed:
+    'speed' (KeyError at line 12: `x = d['speed']`)`. Before, the answer was "Script execution
+    failed: 'speed'" for that, had nothing after the colon for a bare `assert`, and never a
+    line. For a function of the script the line that called it is named too, for a module of
+    the project its DAT or file and line.
+    - A method called with `exec_node_method` that raises is answered with its name and the
+      kind of the error. "Handler argument mismatch" is said only when the arguments of a
+      request do not fit; before, every `TypeError` read like that. Every other error of a
+      request names its kind.
+    - A refused name's legal form reaches the client as a field of its own (`legalName`), not
+      only in the text.
+  - **A question about a live object does not show its values** (ticket 197).
+    `get_td_class_details("ui")` put the text of the clipboard into the conversation, and `app`,
+    `project` and `licenses` were read the same way. A live object is now listed by names, types
+    and descriptions and is not read; classes, enums and modules of constants show their values
+    as before. `get_td_module_help` about a member that is a text does not repeat the text.
+    `get_td_node_parameters` lists a password field as `<a password, not shown>`.
+  - **A reload leaves Port, Active and Follow Agent as they were set** (ticket 218). Re-Init
+    Network, the way a new version gets into an open project, put them back to the file's values:
+    TouchDesigner's option Reload Custom Parameters is on unless the `.tox` says otherwise. Ours
+    now says off. A component that is in a project already keeps its own setting of the option,
+    so switch it off there once, before the reload (README of the component, "Reloading the
+    component in an open project").
 - **Live bridge, MCP API 1.19.0: a GLSL COMP that does not compile is an error in the error
   tools, and a compiler error keeps the lines that name what is wrong** (ticket 165; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says).
@@ -1634,6 +1718,14 @@
   set while you used the live tools, make a new token: delete `~/.td_builder/api_token`
   (and clear `TD_API_TOKEN` if you set it), then restart TouchDesigner and the client.
   A TouchDesigner that was reached only through a proxy needs an SSH tunnel now.
+- **The live client reads a token file in the encodings people save it in, and names one it
+  cannot use** (ticket 198, the client's half; no component change). Saved by hand with `>` in
+  Windows PowerShell 5.1 (UTF-16) or in Notepad as "UTF-8 with BOM", the file with the right
+  token gave "UnicodeDecodeError" or "'ascii' codec can't encode character", without a word
+  about the file. The client now reads UTF-8 with and without a byte order mark and UTF-16.
+  Anything else is not sent as a token; the answer names the file (or `TD_API_TOKEN`), says
+  what is wrong and what to do, and never shows what is in it. The same for a file that is
+  empty or cannot be read. `get_td_info`, which needs no token, says it in a row of its own.
 - **The skill lint sees every file of a skill folder, and installs nothing it did not see**
   (ticket 147, code review of 23 December 2026, finding 52; lint, installer and tests, no
   guidance text). The folder rules of ticket 114 read `.md` files only, so a `.txt`,
@@ -2474,6 +2566,16 @@
   text), which both tools refused. So is what a COMP gets from its `externaltox` or `clone`
   parameter, which nobody can see in the design (`td_validate` refused that at the top
   level).
+- **The wires of the `"parent"` form of a `.tox` get one answer** (ticket 204). An
+  operator of the design's own list may name the component it goes into, `"parent": "p"`.
+  The build wrote a wire from such an operator to one outside `p`, and one into `p`, and
+  TouchDesigner drops both. `p/pal` for a palette component in `p` was written without its
+  Out op, `p/a` to `p/b` was valid and stopped the build, and `p/x` with no `x` in `p` was
+  written. Now two operators of one parent are joined whether the wire says `a` or `p/a`,
+  a wire leaves `p` as `p/out1`, and both tools refuse any other wire across its border in
+  one sentence, before a file is written. No wire can enter `p` in this form; the sentence
+  says to list the operators inside `p` instead. A `.toe` build does not read `"parent"`,
+  so there `p/a` names nothing and is refused.
 - **The root in front of a name makes no second wire** (ticket 205). `project1/c/out1` in
   the list and `c/out1` in an operator's `inputs` were two sources to `td_validate`, which
   refused the palette component they go into; the build wrote one wire. `project1/pal/out9`

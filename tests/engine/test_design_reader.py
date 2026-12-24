@@ -177,11 +177,14 @@ def test_what_is_not_an_object_is_left_out():
     assert _read("not a design") == {} == _read({"operators": "nope", "containers": 3})
 
 
-@pytest.mark.parametrize("operators", [["noise1"], [_null("n"), 7], {"name": "a"}])
-def test_a_tox_build_stops_on_an_operator_that_is_not_an_object(tmp_path, operators):
-    """The reader skips it (td_validate names it); the .tox build, which groups its
-    operators through the reader, still stops, with a sentence."""
-    with pytest.raises(ValueError, match="must be a list of objects"):
+@pytest.mark.parametrize("operators, said", [
+    (["noise1"], r"operators\[0\] is not an object"),
+    ([_null("n"), 7], r"operators\[1\] is not an object"),
+    ({"name": "a"}, "must be a list of objects")])
+def test_a_tox_build_stops_on_an_operator_that_is_not_an_object(tmp_path, operators, said):
+    """The reader skips it; the build stops with td_validate's sentence (ticket 213). What
+    is no list at all stops where the .tox build groups its operators."""
+    with pytest.raises(ValueError, match=said):
         _build(tmp_path, {"operators": operators}, tox=True)
 
 

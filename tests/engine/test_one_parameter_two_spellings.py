@@ -31,7 +31,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 from core import design as design_reader  # noqa: E402
-from core import input_limits, menu_values, param_names, wires  # noqa: E402
+from core import design_parts, input_limits, menu_values, param_names, wires  # noqa: E402
 from meta_agentic.execution import param_name_resolver as resolver  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as tb  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
@@ -253,6 +253,37 @@ def test_a_parameter_the_build_writes_another_way_is_named_too(tmp_path, fake_kb
     assert _said(b.build_warnings) == said
     assert "the last one" in (root / "t1.text").read_text(encoding="utf-8", errors="replace")
     assert _lines(root, "c1", "callbacks") == ["callbacks 0 c1_callbacks"]
+
+
+NULL = {"expr": None}
+
+
+@both
+@pytest.mark.parametrize("node", [
+    {"parameters": {"Period": 5, "period": NULL}},
+    {"parameters": {"Period": 5}, "expressions": {"period": None}},
+    {"parameters": {"Period": NULL, "period": 5}}], ids=["last", "in expressions", "first"])
+def test_a_spelling_with_no_value_is_refused_by_name(tmp_path, fake_kb, mode, node):
+    """``null`` as an expression gives none (ticket 213). The value of the other spelling is
+    not taken for it: the design is refused, in both tools by the same check."""
+    design = {"operators": [_op("n1", "TOP", "noise", **node)]}
+    name = "Period" if node["parameters"].get("period") == 5 else "period"
+    said, = design_parts.settle(copy.deepcopy(design)).problems
+    assert said.startswith(f"'n1': parameter '{name}' is {{'expr': None}}.")
+    with pytest.raises(ValueError) as stopped:
+        _build(tmp_path, design, mode)
+    assert said in str(stopped.value)
+
+
+@both
+def test_a_value_beside_a_null_expression_counts(tmp_path, fake_kb, mode):
+    root, _b = _build(tmp_path / "a", _noise(Period=5, period=dict(NULL, value=3)), mode)
+    assert _lines(root, "n1", "period") == ["period 0 3"]
+    # empty beside it: the wire sets the source, as for one spelling (ticket 174)
+    design = _sources({"SOP": "s2", "sop": dict(NULL, value="")})
+    assert _refused(design) == []
+    root, _b = _build(tmp_path / "b", design, mode)
+    assert _lines(root, "x", "sop") == ["sop 49 0 op('s')"]
 
 
 @both

@@ -193,6 +193,21 @@ errors"). Nothing in those answers shows it, so nothing is said there:
 And it calls a GLSL operator whose cooking is off ok when the last compile was, also
 after its shader was broken since. Nothing in the answer shows that either.
 
+A component older than 1.20.0 never comes back from a value that leads back to itself
+twice (see "How much of a result is read"): a script whose last line is an extension
+with two helper objects that hold a reference to it hangs TouchDesigner. It also reads
+a generator without an end for ever, and evaluates every parameter of every operator in
+a list that a script or a method returns. An edit deletes a parameter's expression when
+the new text comes under another key than `expr`; the live client refuses such an edit
+itself, an older client sends it (see "Expressions, binds and constants"). An edit also
+takes a path as a pattern: it changes the first node that matches (see "The node an edit
+names"). The viewer of a capture whose second request never came stays in the project
+and is saved with it. A failed script's error has neither the kind of the error nor its
+line (see "A script that fails"). `get_td_class_details("ui")` puts the text of the
+clipboard into the answer, and a password field is shown like any other parameter (see
+"Values that are not shown"). Nothing in the client says so: swap the component, and
+until then end a script with a text, a number or a list of names.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -210,7 +225,14 @@ Re-Init Network loads it either way. The test project was brought to MCP API 1.1
 1.14.0, 1.15.0 and 1.19.0 this way on 2025.33550 (the last on 2026-12-23), with the
 switch off in the files saved before the last three.
 
-1. Read the version that runs now: `get_td_info` ("MCP API").
+1. Read the version that runs now: `get_td_info` ("MCP API"). Switch **Reload Custom
+   Parameters** off on the component (Common page) if it is on, so that Port, Active and
+   Follow Agent stay as they are set (see "What a reload does to the switches" below):
+
+   ```python
+   op('/mcp_webserver_base').par.reloadcustom = False
+   ```
+
 2. Pulse **Re-Init Network** on the component (Common page), or type in the
    textport:
 
@@ -240,7 +262,7 @@ switch off in the files saved before the last three.
    DAT in the component's `embedded` base, named by its path with `/` and `.`
    written as `_`. The `manifest` DAT there is not in the file. At 1.19.0 all 34
    entries matched their 34 DATs.
-4. Set the component's own parameters again where they were changed (see below).
+4. Compare the component's own parameters with what they were before (see below).
 5. The reload is in memory only. To keep it in the project file, save the project
    (`save_td_project(mode="increment")`).
 
@@ -253,13 +275,20 @@ code (see "Two components in one TouchDesigner").
 
 | Switch | Where it is kept | After a reload |
 |---|---|---|
-| **Follow Agent** | the component's parameter | back to the `.tox` file's value, off (measured 2026-12-23: it was on) |
-| **Port**, **Active** | the component's parameters | not measured with a changed value; expect the file's: 9981 and on |
+| **Port**, **Active**, **Follow Agent** | the component's parameters | with **Reload Custom Parameters** off: as they were set. With it on: the file's values, which are 9981, on and off |
 | **Local-only lock** (`TD_BUILDER_LIVE_LOCAL_ONLY`), **read-only** (`TD_BUILDER_LIVE_READONLY`), undo steps, request limit, token | TouchDesigner's environment | as before: read on every call, and the reload does not write them. The lock's listen address is set again when the server starts |
 
-The table's last row is read from the code, not measured. Write the component's
-parameters down before a reload, and compare them after it. A component on another
-port than 9981 may come back on 9981.
+The `.tox` is built with Reload Custom Parameters off since MCP API 1.20.0. A component
+that is in a project already keeps its own setting of the option, which is on when it came
+from an older `.tox`: the new file does not change it, so switch it off once (step 1). After
+that, and in a project the new `.tox` was dragged into, nothing has to be done. A parameter
+that only the new file has arrives either way.
+
+Measured on 2025.33550: the bridge component's reload to 1.19.0 with the option on switched
+Follow Agent off (2026-12-23). Everything else about the option was read on two small
+components with a toggle and a number of their own (2026-12-24). The table's last row is
+read from the code, not measured. Write the component's parameters down before a reload,
+and compare them after it.
 
 ## Request size limit
 
@@ -300,6 +329,67 @@ carries the compile receipt. A name the node lacks is listed as not set with the
 reason; the node stays, and the call is marked failed. The create step took and
 reported parameters before (1.6.0 on); what is new is the tool argument, the
 count and the receipt.
+
+## Values that are not shown
+
+Since MCP API 1.20.0:
+
+- `get_td_class_details` about a live object (`ui`, `app`, `project`, `licenses`, an
+  operator) lists its members with their types and descriptions and does not read them.
+  An older component read every one and showed the texts and numbers, the text of the
+  clipboard among them. Values are shown for a class (`OPType`, `minInputs`), an enum
+  (`ParMode`) and a module of constants (`tdu`), as before. A script reads the one value
+  that is needed (`result = project.cookRate`). `get_td_module_help` about a member that
+  is a text (`td.ui.clipboard`) gives the help of `str`, not the text.
+- `get_td_node_parameters` lists a password field (a custom text parameter whose
+  `password` is on) as `<a password, not shown>`; its expression is shown. These words
+  are refused as a value, so parameters that were read can be sent back without losing the
+  password.
+
+## Expressions, binds and constants
+
+`update_td_node_parameters`, and `create_td_node` with `parameters`, take for each
+parameter a plain value or one of these objects:
+
+- `{"mode": "expression", "expr": "<text>"}`
+- `{"mode": "bind", "bindExpr": "<text>"}` (`expr` is another spelling)
+- `{"mode": "constant", "val": <value>}` (`value` is another spelling)
+- `{"mode": "export"}`: the mode alone; the source of an export is set in an Export DAT
+- `{"raw": <value>}`: the value as it is, for a menu (see "Menu values") or for a custom
+  parameter that holds a Python object
+
+Since MCP API 1.20.0 the object is read whole before the parameter is touched. One that is
+none of these is not written: the parameter is listed as not set, the reason shows the right
+form, and its mode, text and value stay as they were. That goes for a text under another key
+(`"expression"`, `"value"`, `"bind"`), a mode without its text, a text without its mode, and
+a constant that is missing, null or itself an object. An older component took a missing text
+for an empty one. TouchDesigner deletes the expression when it is given an empty text
+(measured on 2025.33550: the text is gone and the mode is constant), and the answer
+counted the parameter as updated; only the read-back in it showed the constant. An empty
+text under its own key (`"expr": ""`) is written as before, and the answer says what the
+parameter holds then. The live client refuses the same objects before it sends anything,
+whatever the version of the component, and then the whole call is not run.
+
+When TouchDesigner refuses a write, the parameter gets back the mode and the text it had;
+an older component left it in the new mode. What `_expressions` gives (see "Reading
+parameters") can be sent back as it is: `eval_error`, `exportOP` and `exportSource` are not
+looked at.
+
+## The node an edit names
+
+`create_td_node` (its parent), `update_td_node_parameters`, `delete_td_node`,
+`wire_td_node` (both ends) and `exec_node_method` change one node each, named by its path.
+TouchDesigner's `op()` takes patterns and gives the first match. Since MCP API 1.20.0 a path
+with a character of a pattern (`* ? ^ [ ] @ "`) or a space in it is refused before anything
+is changed, whatever it matches, and the answer names up to ten nodes it matches. An older
+component changed the first match and answered for the pattern; after a delete it said that
+the delete had failed when the pattern still found another node.
+
+Every spelling TouchDesigner finds works as before: `/project1//noise1`,
+`/project1/./noise1` and `/project1/level1/../noise1` are `/project1/noise1`. A path that
+ends in a slash, or has none at the start, finds nothing (read on 2025.33550). The answer,
+the edit record and the undo step hold the node's own path, after a rename the new one. The
+reading tools take patterns as before.
 
 ## Menu values
 
@@ -439,6 +529,25 @@ against TouchDesigner's `families`: an unknown family is refused with the list,
 an unknown type with the nearest names and the types under the parent. A
 filtered answer adds `filter` and `leftOut` (matched but cut by `limit`); an
 answer without a filter is unchanged.
+
+## The temporary viewer of a capture
+
+`capture_op_viewer` shows a POP, SOP, MAT or COMP through an Op Viewer TOP it makes beside
+the operator (`temp_opviewer_capture_<name>`). That takes two requests, because the viewer
+needs a frame before it has a picture: the first makes the viewer, the second reads the
+picture and removes it. Since MCP API 1.20.0 the component remembers the viewers it made
+(`modules/utils/temp_viewers.py`):
+
+- The second request works on one of them and on nothing else.
+- A viewer nobody came back for (the client was closed, the wait ran out) is removed by the
+  next `capture_op_viewer`, of whatever operator, once it was not used for a minute. A
+  younger one is left alone, because another capture may be going on.
+- `save_td_project(mode="increment")` removes them all before it writes the file. A capture
+  that was going on is told to start again.
+
+An older component left such a viewer in the project until the same operator was captured
+again. After a reload of the component or a restart the list is empty; a viewer from before
+is removed at the next capture of the same operator, by its name.
 
 ## Overlapping nodes in the layout capture
 
@@ -661,6 +770,33 @@ timeout message names the id, so a script that finished after the client stopped
 waiting is collected instead of run again. The records live in memory and go when
 the component reloads.
 
+## A script that fails
+
+Since MCP API 1.20.0 the first line of the answer holds what Python says, the kind of the
+error and its place:
+
+```
+Script execution failed: 'speed' (KeyError at line 2 in read(): `return d['speed']`, called at line 4: `x = read({})`)
+```
+
+- For an error inside a function of the script it names the line inside and the line that
+  called it; on a longer way also the line of the script where it started.
+- For an error in a module of the project it names the module as Python does, a Text DAT by
+  its path: `KeyError at line 4 in read() of /project1/speeds, called at line 2: ...`.
+- Python's own library and the component's helpers (`place`, `set_menu`) are left out: the
+  line that called them is the one to repair.
+- `raise SystemExit` is answered with its line too. A syntax error reads as before; Python
+  puts the line into its text.
+
+What Python says stands at the front, because the live client looks for a name that is not
+defined there and adds how to import it. An older component gave that text alone: `'speed'`
+for a `KeyError`, nothing at all for a bare `assert`, and never a line.
+
+A method called with `exec_node_method` that raises is answered with its name and the kind
+of the error (`/project1/noise1.cook() raised TypeError: ...`). "Handler argument mismatch"
+now means only that: a request whose arguments do not fit. Before, every `TypeError` read
+like that, also one from deep inside a call.
+
 ## A result that cannot be read
 
 A script's `result`, and the return value of a method called with
@@ -674,6 +810,33 @@ method) ran, that what it changed is in the project, and not to run it again for
 the result. Before 1.16.0 the caller got "Handler execution error", the session
 was not marked as changed and nothing was kept, though the script's edits had
 landed.
+
+## How much of a result is read
+
+A script's `result`, a method's return value and the value of one parameter are read on
+TouchDesigner's main thread. Since MCP API 1.20.0 that always ends (`ValueReader` in
+`modules/utils/serialization.py`):
+
+- **A Python object is shown by its attributes, once.** Where it comes again the answer
+  names the place that shows it: an extension with a helper that holds a reference to it
+  reads `{"player": {"ext": "<MainExt, already shown at the top>"}}`. An older component
+  walked into it again and again. With one such helper the answer was "Internal server
+  error" for a script that had run; with two TouchDesigner never came back.
+- **There is a limit:** 100,000 values, 1,000,000 characters of text and 50 levels of
+  lists and objects inside each other. A list that was cut ends with how many items are
+  missing, a dict or a generator with the entry `<not read>`, and a long text keeps its
+  start and its end. A generator without an end is read up to the limit.
+- **An operator inside a list, a dict or an object** comes as `path`, `name` and
+  `opType`. An older component evaluated every parameter of every one:
+  `findChildren()` as the last line of a script cooked its way through the project. One
+  operator alone still comes with its parameters.
+- **A module, a class, a function, an exception and an enum member**
+  (`ParMode.EXPRESSION`) are given by their text. A module alone (`op('text1').module`
+  as the last line) gives the names it defines.
+
+Numbers, texts, lists and dicts come out as before. A custom parameter that holds an
+object nobody can read says so (`<Odd, could not be read (ValueError: ...)>`) and leaves
+the other parameters of the node readable.
 
 ## One reader for errors
 

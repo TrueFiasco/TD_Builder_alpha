@@ -132,6 +132,17 @@ def _op_name_fields(chunk):
     return [v for v in (m.get("name"), m.get("operator"), m.get("operator_name")) if v]
 
 
+def _param_codes(chunk):
+    """The parameter codes a chunk lists: a parameter group's `parameters`, stored as a
+    list or, in Chroma, joined with "|" (common.coerce_meta). The matcher used to read a
+    field `parameter` that no chunk has, so a clause with `param_code_any` never matched
+    (ticket 210)."""
+    got = _meta(chunk).get("parameters")
+    if isinstance(got, str):
+        return [c for c in got.split("|") if c]
+    return list(got) if isinstance(got, (list, tuple)) else None
+
+
 def _text(chunk) -> str:
     return str(chunk.get("content") or chunk.get("text") or "").lower()
 
@@ -144,7 +155,7 @@ FIELD_MATCHERS = {
     "python_class_any": (lambda c: _meta(c).get("python_class"), False),
     "class_any":        (lambda c: _meta(c).get("class"), False),
     "method_any":       (lambda c: _meta(c).get("method"), False),
-    "param_code_any":   (lambda c: _meta(c).get("parameter"), False),
+    "param_code_any":   (_param_codes, False),
     "meta_name_any":    (lambda c: _meta(c).get("name"), False),
     "term_any":         (lambda c: _meta(c).get("term"), False),
     "op_name_any":      (_op_name_fields, True),    # operator-identity, normalized

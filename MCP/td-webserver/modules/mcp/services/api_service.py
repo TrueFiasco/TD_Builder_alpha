@@ -26,7 +26,7 @@ import td
 import tdu  # B16 — expose tdu helpers (Color, Position, Vector, Dependency, ...) to user scripts
 from utils.logging import log_message
 from utils.result import error_result, success_result
-from utils.serialization import safe_serialize
+from utils.serialization import ValueReader, cut_middle, exception_words, read_value
 from utils.td_errors import (
 	ENGINE_BLIND_NOTE,
 	KINDS as FINDING_KINDS,
@@ -39,6 +39,7 @@ from utils.td_errors import (
 )
 from utils import follow as follow_editor
 from utils import menu_rule
+from utils import temp_viewers
 from utils import undo as undo_steps
 from utils.td_wires import wires_into
 from utils.types import LogLevel, Result
@@ -171,6 +172,52 @@ def _bridge_refusal(path, action: str, around: bool = False) -> Optional[Result]
 	)
 
 
+# --- the node an edit names (ticket 191, MCP API 1.20.0) ----------------------------
+# What ``op()`` reads as a pattern, and the space it reads as "and then": no name of a
+# node can hold one of them, so a path with one is never the path of one node.
+_PATTERN_CHARS = frozenset('*?^[]@"')
+_MATCHES_SHOWN = 10
+
+
+def _node_to_edit(path, beside=None) -> tuple:
+	"""``(node, refusal)`` for the path an edit names; both None when there is no such node.
+
+	``op()`` gives the first match of a pattern, so an edit with one changed a node nobody
+	named. Such a path is refused, whatever it matches now, with the nodes it matches. The
+	reading tools go on taking patterns. ``beside`` is the network a name without a path is
+	looked up in first (the source of a wire)."""
+	text = str(path).strip()
+	places = [td] if beside is None or text.startswith("/") else [beside, td]
+	if not any(ch in _PATTERN_CHARS or ch.isspace() for ch in text):
+		for place in places:
+			node = None
+			with contextlib.suppress(Exception):
+				node = place.op(text)
+			if node is not None and getattr(node, "valid", True):
+				return node, None
+		return None, None
+	found = []
+	for place in places:
+		with contextlib.suppress(Exception):
+			found = found or [str(node.path) for node in place.ops(text)]
+	shown = ", ".join(found[:_MATCHES_SHOWN])
+	if len(found) > _MATCHES_SHOWN:
+		shown += f" and {len(found) - _MATCHES_SHOWN} more"
+	matches = f"{len(found)} nodes: {shown}" if len(found) > 1 else shown or "no node"
+	return None, error_result(
+		f"`{text}` is a pattern, not the path of one node, and an edit takes one node by its "
+		f"path. It matches {matches}. Nothing was changed. Call again for each node you mean.")
+
+
+def _path_now(node, before: str) -> str:
+	"""The node's path after an edit, which can have renamed it; the one it had before when
+	the edit removed it."""
+	try:
+		return str(node.path) if getattr(node, "valid", True) else before
+	except Exception:  # noqa: BLE001 - a removed node raises for its path
+		return before
+
+
 # What ``allowCooking`` can be asked to be that is not "on" (ticket 79).
 _OFF_WORDS = ("", "0", "false", "off", "no")
 
@@ -220,17 +267,6 @@ def _cooking_off_refusal(path, properties) -> Optional[Result]:
 	)
 
 
-def _exception_words(error: BaseException) -> str:
-	"""``ZeroDivisionError: division by zero``; the type alone when the exception has
-	no text, or its text cannot be made."""
-	name = type(error).__name__
-	try:
-		said = str(error)
-	except BaseException:  # noqa: BLE001
-		said = ""
-	return f"{name}: {said}" if said else name
-
-
 def _legal_form(name: str) -> Optional[str]:
 	"""``tdu.legalName(name)`` when it differs from ``name``, that is when ``name``
 	holds a character a node name cannot hold (``noise 1`` -> ``noise_1``). None when
@@ -270,6 +306,19 @@ def _whole_number(value) -> Optional[int]:
 	if isinstance(value, float) and value.is_integer():
 		return int(value)
 	return None
+
+
+# --- a password field (ticket 197) ----------------------------------------------------
+_PASSWORD_WORDS = "<a password, not shown>"
+
+
+def _is_password(par) -> bool:
+	"""Whether TouchDesigner shows dots for the parameter's text (``par.password``, which a
+	custom text parameter can have on)."""
+	try:
+		return par.password is True
+	except Exception:  # noqa: BLE001 - a build without the flag
+		return False
 
 
 # --- what a parameter write really left behind (read back) ----------------------
@@ -452,30 +501,110 @@ def _same_value(asked, got) -> bool:
 	return str(asked) == str(got)
 
 
-def _read_back(target, asked):
-	"""``(same, value)`` for a parameter (or node attribute) just written.
+# --- what a write asks for (ticket 190, MCP API 1.20.0) -----------------------------
+# A parameter is written with a plain value, with ``{"raw": value}``, or with an object
+# that names the mode and holds the text or the value for it: the member of the parameter
+# it goes to, and the keys it may stand under.
+_MODE_WRITES = {
+	"EXPRESSION": ("expr", ("expr",)),
+	"BIND": ("bindExpr", ("bindExpr", "expr")),
+	"CONSTANT": ("val", ("val", "value")),
+}
 
-	A ``{"mode": ...}`` write is checked by its mode and expression text; a plain
-	value by ``par.val``; ``{"raw": value}`` as the value inside.
-	"""
-	if _is_raw(asked):
-		asked = asked["raw"]
-	if isinstance(asked, dict) and "mode" in asked:
-		mode = getattr(getattr(target, "mode", None), "name", None) or str(getattr(target, "mode", ""))
-		want = str(asked["mode"]).upper()
-		got = {"mode": mode.rsplit(".", 1)[-1].lower()}
-		same = got["mode"].upper() == want
-		key = {"EXPRESSION": "expr", "BIND": "bindExpr"}.get(want)
-		if key:
-			got[key] = _plain(getattr(target, key, None))
-			asked_text = asked.get(key, asked.get("expr", ""))
-			same = same and str(got[key]) == str(asked_text)
-		elif want == "CONSTANT":
-			got["val"] = _plain(getattr(target, "val", None))
-			same = same and _same_value(asked.get("val", asked.get("value")), got["val"])
-		return same, got
-	got = _plain(getattr(target, "val", target))
-	return _same_value(asked, got), got
+
+def _asked_write(value) -> tuple:
+	"""``(mode, member, content)``: what one write asks for. The mode is None for a value
+	written as it is, the member None for a mode alone (``export``).
+
+	Read whole before the parameter is touched, by the write and by the check after it. An
+	object that is none of the forms raises ValueError with the form it was meant as: a
+	missing text is not an empty one, which would delete the parameter's expression, and
+	TouchDesigner writes the text of any object into a text parameter without a word
+	(measured on 2025.33550)."""
+	if _is_raw(value):
+		return None, "val", value["raw"]
+	if not isinstance(value, dict):
+		return None, "val", value
+	mode = str(value.get("mode") or "").upper()
+	if mode == "EXPORT":
+		# W6.1 — par.mode = EXPORT is settable, but par.bindMaster is read-only in TD. The
+		# source of an EXPORT-mode parameter is wired by an Export DAT operator (rows from
+		# source-op.par to target-op.par), so only the mode can be set here.
+		if value.get("bindMaster"):
+			raise ValueError(
+				"EXPORT mode source binding cannot be set via par.bindMaster "
+				"(read-only in TD). Wire the source via an Export DAT "
+				"(rows: <source_op> <source_par> <target_op> <target_par>), "
+				"or use mode='bind' with bindExpr for the modern equivalent."
+			)
+		return mode, None, None
+	if mode and mode not in _MODE_WRITES:
+		raise ValueError(
+			f"unsupported mode: {mode!r}; "
+			"must be 'constant', 'expression', 'bind', or 'export'. Nothing was changed."
+		)
+	if mode:
+		member, keys = _MODE_WRITES[mode]
+		content = next((value[key] for key in keys if key in value), None)
+		if isinstance(content, str) or (
+			mode == "CONSTANT" and content is not None and not isinstance(content, dict)
+		):
+			return mode, member, content
+	raise ValueError(_right_form(mode, value))
+
+
+def _right_form(mode: str, value: dict) -> str:
+	"""Why an object is refused as a parameter's value, with the form to send instead. It
+	holds the caller's own text or value when there is no doubt which one that is."""
+	if not mode:
+		meant = {"expr": "EXPRESSION", "expression": "EXPRESSION", "bindExpr": "BIND",
+				 "bind": "BIND", "val": "CONSTANT", "value": "CONSTANT"}
+		kinds = {meant[key] for key in value if key in meant}
+		mode = kinds.pop() if len(kinds) == 1 else ""
+	member, keys = _MODE_WRITES.get(mode, ("expr", ("expr",)))
+	given = [v for key, v in value.items() if key != "mode" and v is not None]
+	mine = given[0] if len(given) == 1 and mode else None
+	if mode == "CONSTANT" and isinstance(mine, dict):
+		return (
+			"an object is not a value a parameter can hold; a custom parameter that holds "
+			f"Python objects takes {json.dumps({'raw': mine}, default=str)}. Nothing was changed."
+		)
+	if mine is None or isinstance(mine, (dict, list)):
+		shown = "<value>" if mode == "CONSTANT" else '"<text>"'
+	else:
+		shown = json.dumps(mine if mode == "CONSTANT" else str(mine), default=str)
+	form = f'{{"mode": "{(mode or "EXPRESSION").lower()}", "{member}": {shown}}}'
+	got = ", ".join(f'"{key}"' for key in value) or "nothing"
+	if mode:
+		needs = f'{"an" if mode == "EXPRESSION" else "a"} {mode.lower()} is written as {form}'
+	else:
+		needs = (
+			f'a parameter takes a plain value, {form}, {{"mode": "bind", "bindExpr": '
+			'"<text>"} or {"mode": "constant", "val": <value>}'
+		)
+	return f"{needs}; the object sent has {got}. Nothing was changed."
+
+
+def _mode_word(par) -> str:
+	"""``expression``: the parameter's mode now, in lower case."""
+	mode = getattr(par, "mode", None)
+	return str(getattr(mode, "name", None) or mode or "").rsplit(".", 1)[-1].lower()
+
+
+def _read_back(target, asked):
+	"""``(same, value)`` for a parameter just written: a mode by its name and its text or
+	value, anything else by ``par.val``."""
+	mode, member, content = _asked_write(asked)
+	if mode is None:
+		got = _plain(getattr(target, "val", target))
+		return _same_value(content, got), got
+	got = {"mode": _mode_word(target)}
+	same = got["mode"] == mode.lower()
+	if member is not None:
+		got[member] = _plain(getattr(target, member, None))
+		same = same and (
+			_same_value(content, got[member]) if member == "val" else str(got[member]) == content)
+	return same, got
 
 
 # --- menu values (ticket 108, MCP API 1.17.0) --------------------------------------
@@ -552,11 +681,10 @@ def _menu_value(name, value, menus):
 	a name the call marks raw, for ``{"raw": ...}``, and for every other mode."""
 	if name in menus.raw:
 		return False, None
-	if isinstance(value, dict):
-		if "mode" in value and str(value["mode"]).upper() == "CONSTANT":
-			return True, value.get("val", value.get("value"))
+	if _is_raw(value):
 		return False, None
-	return True, value
+	mode, _member, content = _asked_write(value)
+	return (True, content) if mode in (None, "CONSTANT") else (False, None)
 
 
 def _menu_of(node, par, name, menus):
@@ -1300,18 +1428,6 @@ _SCRIPT_HEAD_CHARS = 120
 _SCRIPT_ID_RE = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
 
 
-def _cut_middle(text: str, cap: int) -> tuple:
-	"""``(text, None)`` when it fits; else its start and end with a note between
-	them, and the original length."""
-	total = len(text)
-	if total <= cap:
-		return text, None
-	tail = cap // 8
-	head = cap - tail
-	note = f"\n[... {total - cap} of {total} characters left out here ...]\n"
-	return text[:head] + note + text[total - tail:], total
-
-
 class _NoContextSentinel:
 	"""B16 — placeholder for `me` and `parent` in exec_python_script.
 
@@ -1344,6 +1460,84 @@ class _NoContextSentinel:
 		return f"<unavailable: {self._name}>"
 
 
+# --- where a script failed (ticket 193, MCP API 1.20.0) ------------------------------
+_SCRIPT_FILE = "<exec_python_script>"  # the file name a script is compiled under
+_SOURCE_LINE_MAX = 80
+# Python's own library. The line of the project that called into it is what can be repaired.
+_LIBRARY = os.path.normcase(os.path.dirname(os.path.abspath(contextlib.__file__))) + os.sep
+
+
+def _places_of(error, namespace) -> list:
+	"""``(file, line, function)`` of the calls on the way to ``error``, the outermost first.
+
+	The file is None for the script itself, whose functions share its ``namespace``; other
+	code goes by the name Python has for it (a Text DAT's module by the DAT's path). Left
+	out are Python's own library and all that runs inside a helper of this component
+	(``place``, ``set_menu``). A line comes once in a row: a comprehension stands on its own
+	line, and a function that calls itself would fill the list."""
+	places = []
+	step = error.__traceback__.tb_next if error.__traceback__ else None  # the first is exec()
+	while step is not None and step.tb_frame.f_globals is not globals():
+		code, file = step.tb_frame.f_code, step.tb_frame.f_code.co_filename
+		if file == _SCRIPT_FILE:
+			own = step.tb_frame.f_globals is namespace
+			file = None if own else "an earlier script"
+		elif file.startswith("<") or os.path.normcase(file).startswith(_LIBRARY):
+			step = step.tb_next
+			continue
+		if not places or places[-1][:2] != (file, step.tb_lineno):
+			places.append((file, step.tb_lineno, code.co_name))
+		step = step.tb_next
+	return places
+
+
+def _shown_place(place, lines) -> str:
+	"""``line 2 in read(): `return d['speed']` `` in the script, ``line 4 in read() of
+	/project1/speeds`` elsewhere."""
+	file, number, function = place
+	text = f"line {number}" + ("" if function.startswith("<") else f" in {function}()")
+	if file is not None:
+		return f"{text} of {file}"
+	source = lines[number - 1].strip() if 0 < number <= len(lines) else ""
+	if len(source) > _SOURCE_LINE_MAX:
+		source = source[:_SOURCE_LINE_MAX].rstrip() + "..."
+	return f"{text}: `{source}`" if source else text
+
+
+def _script_error(error, script: str, namespace) -> str:
+	"""The error text of a script that raised: what Python says, then the kind of the error
+	and its place, on the first line.
+
+	``Script execution failed: 'speed' (KeyError at line 2 in read(): `return d['speed']`,
+	called at line 4: `x = read({})`)``. What Python says stays at the front: the live client
+	looks there for a name that is not defined, also a client older than this component."""
+	places = _places_of(error, namespace)
+	lines = re.split(r"\r\n|\r|\n", script)  # as Python counts them; splitlines() knows more ends
+	where = ""
+	if places:
+		where = f"at {_shown_place(places[-1], lines)}"
+	if len(places) > 1:
+		where += f", called at {_shown_place(places[-2], lines)}"
+	if len(places) > 2:
+		where += (f", {'called' if len(places) == 3 else 'started'} at "
+				  f"{_shown_place(places[0], lines)}")
+	if not isinstance(error, Exception):  # SystemExit, KeyboardInterrupt
+		return (
+			f"Script execution failed: the script raised {error!r}. That only stopped the "
+			"script: TouchDesigner was not closed and the connection still works."
+			+ (f" (A{where[1:]})" if where else "")
+		)
+	kind = f"{type(error).__name__} {where}".rstrip()
+	try:
+		said = str(error)
+	except BaseException:  # noqa: BLE001 - an exception whose text cannot be made
+		said = ""
+	if not said:  # a bare ``assert``
+		return f"Script execution failed: {kind}"
+	first, line_end, rest = said.partition("\n")
+	return f"Script execution failed: {first} ({kind}){line_end}{rest}"
+
+
 _PLAIN_VALUE_TYPES = (str, int, float, bool, type(None))
 _PLAIN_STRING_MAX = 200
 
@@ -1361,6 +1555,22 @@ def _plain_value(member):
 	if isinstance(member, tuple) and all(isinstance(v, _PLAIN_VALUE_TYPES) for v in member):
 		return True, list(member)
 	return False, None
+
+
+_UNREAD = object()  # a member only reading the object would tell
+
+
+def _listed_members(obj) -> list:
+	"""``(name, what the class holds under it)`` for the members of a live object, which is
+	not read (ticket 197): the property, not its value. A value can be the user's (the text
+	of the clipboard, ``ui.clipboard``) and reading one runs code of TouchDesigner."""
+	members = []
+	for name in dir(obj):
+		try:
+			members.append((name, inspect.getattr_static(obj, name)))
+		except AttributeError:  # made up on demand, as a component's promoted members are
+			members.append((name, _UNREAD))
+	return members
 
 
 def _own_description(member) -> str:
@@ -1903,9 +2113,10 @@ class TouchDesignerApiService(IApiService):
 		beside it, and the project moves to that file (owner ruling: intended). Only a
 		save that cannot raise a dialog is attempted: an explicit path that does not
 		exist, with the next number up free too. Refuses an untitled project, a missing
-		folder, and a target that exists. Pre-save checks only warn. After saving, the
-		file really written is read back from project.name/project.folder; if it is
-		not on disk, the save failed.
+		folder, and a target that exists. Pre-save checks only warn. The viewers of
+		captures still going on are taken out first, so they are not saved. After
+		saving, the file really written is read back from project.name/project.folder;
+		if it is not on disk, the save failed.
 		"""
 		try:
 			folder = td.project.folder
@@ -1940,6 +2151,7 @@ class TouchDesignerApiService(IApiService):
 				"overwrite dialog. Nothing was saved."
 			)
 
+		temp_viewers.remove_all()
 		warnings, complete = _pre_save_warnings(_SAVE_CHECK_SECONDS)
 
 		def same(a, b):
@@ -2098,7 +2310,7 @@ class TouchDesignerApiService(IApiService):
 			for name, text in texts.items():
 				if not text:
 					continue
-				shown, total = _cut_middle(text, SCRIPT_FIELD_CAPS[name])
+				shown, total = cut_middle(text, SCRIPT_FIELD_CAPS[name])
 				if total is not None:
 					cut[name] = {"kept": SCRIPT_FIELD_CAPS[name], "of": total}
 					kept[name] = shown
@@ -2202,7 +2414,8 @@ class TouchDesignerApiService(IApiService):
 		  "full": every member with its description, inherited ones included
 		    (the old answer; about 80 KB for containerCOMP).
 		A module or other non-class object has no chain: all its members are
-		its own.
+		its own. A live object (no class, module or function: ``ui``, ``project``) is
+		listed without being read, in every mode.
 		"""
 		mode = (mode or "own").strip().lower()
 		if mode not in ("own", "chain", "full"):
@@ -2247,7 +2460,8 @@ class TouchDesignerApiService(IApiService):
 		groups = {c.__name__: {"methods": [], "properties": []} for c in mro}
 		groups.setdefault(class_name, {"methods": [], "properties": []})
 
-		for name, member in inspect.getmembers(obj):
+		live = not (inspect.isclass(obj) or inspect.ismodule(obj) or inspect.isroutine(obj))
+		for name, member in (_listed_members(obj) if live else inspect.getmembers(obj)):
 			if name.startswith("_"):
 				continue
 
@@ -2263,12 +2477,13 @@ class TouchDesignerApiService(IApiService):
 				].append(name)
 				if mode == "chain" or (mode == "own" and owner != class_name):
 					continue
-				info = {"name": name, "type": type(member).__name__}
-				plain, value = (False, None) if is_method else _plain_value(member)
+				info = {"name": name,
+						"type": "unknown" if member is _UNREAD else type(member).__name__}
+				plain, value = (False, None) if is_method or live else _plain_value(member)
 				if plain:
 					info["value"] = value
 				else:
-					info["description"] = _own_description(member)
+					info["description"] = "" if member is _UNREAD else _own_description(member)
 				if is_method:
 					methods.append(info)
 				else:
@@ -2291,6 +2506,12 @@ class TouchDesignerApiService(IApiService):
 			"description": inspect.getdoc(obj) or "",
 			"inherits": inherits,
 		}
+		if live:
+			class_details["more"] = (
+				f"`{class_name}` is a live object, not a class: its members are listed and "
+				"not read, so no value is shown. Read the one you need with "
+				f"execute_python_script (`result = {class_name}.<member>`)."
+			)
 		# An Enum's members are what a caller needs (ParMode.CONSTANT, ...).
 		try:
 			if inspect.isclass(obj) and issubclass(obj, enum.Enum):
@@ -2369,8 +2590,11 @@ class TouchDesignerApiService(IApiService):
 				)
 				help_text = "\n".join(lines)
 			elif mode_norm == "full":
-				# No cap — caller has explicitly opted in.
-				help_text = self._normalize_help_text(pydoc.render_doc(target))
+				# No cap — caller has explicitly opted in. A text (td.ui.clipboard) is
+				# documented by its type: pydoc would look for a module of that name, and
+				# say the text in its error.
+				help_text = self._normalize_help_text(
+					pydoc.render_doc(str if isinstance(target, str) else target))
 			else:
 				return error_result(
 					f"Invalid mode {mode!r}; must be 'summary' or 'full'"
@@ -2601,8 +2825,10 @@ class TouchDesignerApiService(IApiService):
 			coords[label] = whole
 
 		self._ensure_restore_point_tracked()
-		parent_node = td.op(parent_path)
-		if parent_node is None or not parent_node.valid:
+		parent_node, refused = _node_to_edit(parent_path)
+		if refused is not None:
+			return refused
+		if parent_node is None:
 			return error_result(
 				f"Parent node not found at path: {parent_path}",
 			)
@@ -2739,29 +2965,29 @@ class TouchDesignerApiService(IApiService):
 		"""Delete the node at the specified path"""
 
 		self._ensure_restore_point_tracked()
-		node = td.op(node_path)
-		if node is None or not node.valid:
+		node, refused = _node_to_edit(node_path)
+		if refused is not None:
+			return refused
+		if node is None:
 			return error_result(f"Node not found at path: {node_path}")
-		refused = _bridge_refusal(getattr(node, "path", node_path), "deleting", around=True)
+		path = str(getattr(node, "path", node_path))
+		refused = _bridge_refusal(path, "deleting", around=True)
 		if refused is not None:
 			return refused
 
 		node_info = self._get_node_summary(node)
-		with undo_steps.step(
-			td.ui, "delete_td_node", getattr(node, "path", node_path)
-		) as undo_report:
+		with undo_steps.step(td.ui, "delete_td_node", path) as undo_report:
 			node.destroy()
 
-		if td.op(node_path) is None:
-			log_message(f"Node deleted successfully: {node_path}", LogLevel.DEBUG)
-			return success_result(self._stamp_mutation(
-				{"deleted": True, "node": node_info, "undo": undo_report},
-				"delete_td_node", node_path))
-		else:
-			log_message(
-				f"Failed to verify node deletion: {node_path}", LogLevel.WARNING
-			)
-			return error_result(f"Failed to delete node: {node_path}")
+		# The node itself is asked, not its path: a callback can have made another node
+		# there already.
+		if getattr(node, "valid", True):
+			log_message(f"Failed to verify node deletion: {path}", LogLevel.WARNING)
+			return error_result(f"Failed to delete node: {path}")
+		log_message(f"Node deleted successfully: {path}", LogLevel.DEBUG)
+		return success_result(self._stamp_mutation(
+			{"deleted": True, "node": node_info, "undo": undo_report},
+			"delete_td_node", path))
 
 	def wire_node(
 		self,
@@ -2795,8 +3021,10 @@ class TouchDesignerApiService(IApiService):
 		i_in, i_out = indexes["input_index"], indexes["output_index"]
 
 		self._ensure_restore_point_tracked()
-		target = td.op(node_path)
-		if target is None or not getattr(target, "valid", True):
+		target, refused = _node_to_edit(node_path)
+		if refused is not None:
+			return refused
+		if target is None:
 			return error_result(f"Node not found at path: {node_path}. Nothing was wired.")
 		target_path = str(getattr(target, "path", node_path))
 		refused = _bridge_refusal(target_path, "wiring")
@@ -2826,7 +3054,12 @@ class TouchDesignerApiService(IApiService):
 			return error_result(
 				"source_path is needed to connect (the node whose output feeds the input). "
 				"Nothing was wired.")
-		source = self._resolve_source(target, str(source_path))
+		beside = None
+		with contextlib.suppress(Exception):
+			beside = target.parent()
+		source, refused = _node_to_edit(source_path, beside)
+		if refused is not None:
+			return refused
 		if source is None:
 			return error_result(
 				f"Source node not found: {source_path} (a path, or the name of a node beside "
@@ -2890,22 +3123,6 @@ class TouchDesignerApiService(IApiService):
 			"wire_td_node", target_path, target)
 
 	@staticmethod
-	def _resolve_source(target, source_path: str):
-		"""A path, or a name beside the target (``parent().op(name)``)."""
-		if source_path.startswith("/"):
-			found = td.op(source_path)
-		else:
-			found = None
-			with contextlib.suppress(Exception):
-				found = target.parent().op(source_path)
-			if found is None:
-				with contextlib.suppress(Exception):
-					found = td.op(source_path)
-		if found is None or not getattr(found, "valid", True):
-			return None
-		return found
-
-	@staticmethod
 	def _wire_answer(target, action, i_in, source, i_out, changed, before, undo_report) -> dict:
 		answer = {
 			"action": action,
@@ -2929,15 +3146,18 @@ class TouchDesignerApiService(IApiService):
 		"""Call method on the specified node"""
 
 		self._ensure_restore_point_tracked()
-		node = td.op(node_path)
-		if node is None or not node.valid:
+		node, refused = _node_to_edit(node_path)
+		if refused is not None:
+			return refused
+		if node is None:
 			return error_result(f"Node not found at path: {node_path}")
+		path = str(getattr(node, "path", node_path))
 
 		if not hasattr(node, method):
-			return error_result(f"Method {method} not found on node {node_path}")
+			return error_result(f"Method {method} not found on node {path}")
 		if method in _BRIDGE_UNSAFE_METHODS:
 			refused = _bridge_refusal(
-				getattr(node, "path", node_path), f"calling {method}() on", around=(method == "destroy"))
+				path, f"calling {method}() on", around=(method == "destroy"))
 			if refused is not None:
 				return refused
 
@@ -2946,24 +3166,27 @@ class TouchDesignerApiService(IApiService):
 		if not callable(method):
 			return error_result(f"{method} is not a callable method")
 
+		raised = None
 		with undo_steps.step(
-			td.ui, "exec_node_method", f"{getattr(node, 'path', node_path)}.{method_name}()"
+			td.ui, "exec_node_method", f"{path}.{method_name}()"
 		) as undo_report:
 			try:
 				result = method(*args, **kwargs)
-			except Exception:
-				# R1: the method may have mutated the graph before raising — flag the
-				# session dirty (NO seq bump) so recovery state stays honest, then let
-				# the exception propagate to the controller's error path unchanged.
-				# The undo block closes on the way out (utils/undo.py).
-				self._record_failed_mutation("exec_node_method", node_path)
-				raise
+			except BaseException as e:  # noqa: BLE001 - SystemExit too: it would leave no answer
+				raised = e
+		if raised is not None:
+			# The method may have changed the graph before it raised: flag the session
+			# dirty (NO seq bump) so recovery state stays honest.
+			self._record_failed_mutation("exec_node_method", _path_now(node, path))
+			return error_result(
+				f"{path}.{method_name}() raised {exception_words(raised)}"
+				+ undo_steps.failure_note(undo_report))
 
 		# Ticket 79: the method has run. Whatever reading its return value does (a
 		# generator with a fault in it raises there), the edit is recorded.
 		processed_result, unread = self._read_result(result)
 		log_message(
-			f"Method: {method_name}, args: {args}, kwargs: {kwargs}, result: {processed_result}",
+			f"Method: {method_name}, args: {args}, kwargs: {kwargs}",
 			LogLevel.DEBUG,
 		)
 		log_message(
@@ -2971,11 +3194,12 @@ class TouchDesignerApiService(IApiService):
 			LogLevel.DEBUG,
 		)
 
-		data = {"result": processed_result}
+		path = _path_now(node, path)
+		data = {"path": path, "result": processed_result}
 		if unread:
 			data["resultError"] = unread
 		data["undo"] = undo_report
-		return self._done_edit(data, "exec_node_method", node_path, lambda: td.op(node_path))
+		return self._done_edit(data, "exec_node_method", path, lambda: td.op(path))
 
 	def exec_python_script(self, script: str, script_id=None) -> Result:
 		"""Execute a Python script directly in TouchDesigner
@@ -3113,7 +3337,7 @@ class TouchDesignerApiService(IApiService):
 			ast.fix_missing_locations(tree)
 
 		try:
-			code = compile(tree, "<exec_python_script>", "exec")
+			code = compile(tree, _SCRIPT_FILE, "exec")
 		except SyntaxError as exec_error:
 			return error_result(f"Script execution failed: {str(exec_error)}")
 
@@ -3154,14 +3378,7 @@ class TouchDesignerApiService(IApiService):
 				# it is the only field guaranteed to reach the client on an error path.
 				partial_stdout = stdout_capture.getvalue()
 				partial_stderr = stderr_capture.getvalue()
-				if isinstance(exec_error, Exception):
-					message = f"Script execution failed: {str(exec_error)}"
-				else:
-					message = (
-						f"Script execution failed: the script raised {exec_error!r}. "
-						"That only stopped the script: TouchDesigner was not closed "
-						"and the connection still works."
-					)
+				message = _script_error(exec_error, script, local_vars)
 				message += undo_steps.failure_note(undo_report)
 				self._keep_script_result(
 					script_id, script, started, time.perf_counter() - clock, "error",
@@ -3263,13 +3480,14 @@ class TouchDesignerApiService(IApiService):
 
 		W6.1 (B33) — accept dict-shape values for mode-aware parameter writes:
 
-		  {"mode": "constant",   "val": <scalar>}     # explicit constant assignment
+		  {"mode": "constant",   "val": <scalar>}     # explicit constant assignment (or "value")
 		  {"mode": "expression", "expr": "<text>"}    # Python expression (e.g. "absTime.frame * 0.1")
 		  {"mode": "bind",       "bindExpr": "<text>"}  # bind expression (or "expr" as alias)
-		  {"mode": "export",     "bindMaster": "/op/path:par_name"}  # bind to another op's Par
+		  {"mode": "export"}                          # the mode alone; the source is an Export DAT's
 
-		Scalar values (anything not a dict-with-mode) pass through to par.val
-		unchanged — backwards-compatible with pre-W6.1 callers.
+		Any other object is refused before the parameter is touched, with the right form
+		in the reason (``_asked_write``, ticket 190). Everything that is no object passes
+		through to par.val unchanged — backwards-compatible with pre-W6.1 callers.
 
 		Round-trip-compatible with Wave 3 B23's _expressions sidecar: the read
 		side emits {mode: 'expression', expr: '...', eval_error?: '...'} and
@@ -3285,47 +3503,40 @@ class TouchDesignerApiService(IApiService):
 		Raises ValueError for unsupported modes or malformed `bindMaster`.
 		TD raises its own exceptions when a param doesn't support the requested
 		mode (e.g. menu-int params can't take expressions) — those propagate
-		up to update_node's failed[] list.
+		up to update_node's failed[] list, with the mode and the texts put back.
 
 		``{"raw": value}`` (MCP API 1.17.0) is the value itself, written as it is.
 		"""
-		if _is_raw(value):
-			value = value["raw"]
-		if isinstance(value, dict) and "mode" in value:
-			ParMode = type(par.mode)
-			mode_name = str(value["mode"]).upper()
-			if mode_name == "EXPRESSION":
-				par.mode = ParMode.EXPRESSION
-				par.expr = value.get("expr", "")
-			elif mode_name == "CONSTANT":
-				par.mode = ParMode.CONSTANT
-				par.val = value.get("val", value.get("value"))
-			elif mode_name == "BIND":
-				par.mode = ParMode.BIND
-				par.bindExpr = value.get("bindExpr", value.get("expr", ""))
-			elif mode_name == "EXPORT":
-				# W6.1 — par.mode = EXPORT is settable, but par.bindMaster is
-				# read-only in TD. The source for an EXPORT-mode param must be
-				# wired via an Export DAT operator (rows mapping source-op.par
-				# to target-op.par). We can set the mode flag here; the source
-				# is the caller's responsibility. If the caller supplied
-				# `bindMaster` expecting us to wire it, raise an actionable error.
-				if value.get("bindMaster"):
-					raise ValueError(
-						"EXPORT mode source binding cannot be set via par.bindMaster "
-						"(read-only in TD). Wire the source via an Export DAT "
-						"(rows: <source_op> <source_par> <target_op> <target_par>), "
-						"or use mode='bind' with bindExpr for the modern equivalent."
-					)
-				par.mode = ParMode.EXPORT
-			else:
-				raise ValueError(
-					f"unsupported mode: {mode_name!r}; "
-					f"must be 'constant', 'expression', 'bind', or 'export'"
-				)
+		mode, member, content = _asked_write(value)
+		if mode is None:
+			par.val = content
 			return
-		# Scalar path — existing behavior, unchanged.
-		par.val = value
+		before = par.mode
+		texts = {name: getattr(par, name, None) for name in ("expr", "bindExpr")}
+		try:
+			par.mode = getattr(type(before), mode)
+			if member is not None:
+				setattr(par, member, content)
+		except Exception as refused:
+			stuck = self._put_back(par, before, texts)
+			if stuck:
+				raise ValueError(f"{refused} {stuck}") from refused
+			raise
+
+	@staticmethod
+	def _put_back(par, mode, texts) -> str:
+		"""Give a parameter back the mode and the texts it had before a write that failed.
+		Writing a text can change the mode, so the mode comes last. Says in words what
+		could not be put back, else ``""``."""
+		try:
+			for name, text in texts.items():
+				if text is not None and getattr(par, name, None) != text:
+					setattr(par, name, text)
+			if par.mode != mode:
+				par.mode = mode
+			return ""
+		except Exception as stuck:  # noqa: BLE001
+			return f"And its mode is now {_mode_word(par)}: the one before could not be put back ({stuck})."
 
 	def _write_properties(self, node, properties, menus=None) -> tuple:
 		"""Write ``{name: value}`` onto a node's parameters (or plain attributes).
@@ -3371,6 +3582,12 @@ class TouchDesignerApiService(IApiService):
 			if hasattr(node.par, prop_name):
 				par = getattr(node.par, prop_name)
 				if hasattr(par, "val"):
+					asked = _asked_write(prop_value)[2]  # raises for an object that is none of the forms
+					if isinstance(asked, str) and asked == _PASSWORD_WORDS:
+						raise ValueError(
+							f"`{_PASSWORD_WORDS}` stands for a password in what "
+							"get_td_node_parameters gives; it is not written as a value. "
+							"Nothing was changed.")
 					verdict, plain, refusal = _menu_verdict(node, par, prop_name, prop_value, menus)
 					if refusal is not None:
 						if again is not None:
@@ -3397,6 +3614,10 @@ class TouchDesignerApiService(IApiService):
 					return
 			elif hasattr(node, prop_name):
 				prop = getattr(node, prop_name)
+				if isinstance(prop_value, dict):
+					raise ValueError(
+						f"`{prop_name}` is no parameter but an attribute of the node, and takes a "
+						"plain value, not an object. Nothing was changed.")
 				if isinstance(prop, (int, float, str)):
 					setattr(node, prop_name, prop_value)
 					updated.append(prop_name)
@@ -3420,6 +3641,8 @@ class TouchDesignerApiService(IApiService):
 			else:
 				# Against what was written: after a repair that is the menu's word.
 				same, got = _read_back(target, written)
+				if _is_password(target):
+					got = _PASSWORD_WORDS
 			if not same:
 				differs[prop_name] = got
 		except Exception as e:  # noqa: BLE001 - a read-back must not undo a write
@@ -3433,21 +3656,21 @@ class TouchDesignerApiService(IApiService):
 		``_MenuWrites``); both are optional."""
 
 		self._ensure_restore_point_tracked()
-		node = td.op(node_path)
-
-		if node is None or not node.valid:
+		node, refused = _node_to_edit(node_path)
+		if refused is not None:
+			return refused
+		if node is None:
 			return error_result(f"Node not found at path: {node_path}")
-		refused = _bridge_refusal(getattr(node, "path", node_path), "changing parameters on")
+		path = str(getattr(node, "path", node_path))
+		refused = _bridge_refusal(path, "changing parameters on")
 		if refused is None:
-			refused = _cooking_off_refusal(getattr(node, "path", node_path), properties)
+			refused = _cooking_off_refusal(path, properties)
 		if refused is not None:
 			return refused
 
 		# One undo step: every parameter written, and the GLSL receipt's docked
 		# `<name>_info` DAT when it makes one (utils/undo.py).
-		with undo_steps.step(
-			td.ui, "update_td_node_parameters", getattr(node, "path", node_path)
-		) as undo_report:
+		with undo_steps.step(td.ui, "update_td_node_parameters", path) as undo_report:
 			menus = _MenuWrites(menu_hints, menu_raw)
 			updated_properties, failed_properties, differs = self._write_properties(
 				node, properties, menus
@@ -3460,8 +3683,9 @@ class TouchDesignerApiService(IApiService):
 				_run_glsl_receipt(node, properties) if updated_properties else None
 			)
 
+		path = _path_now(node, path)  # `name` is an attribute this tool can write
 		result = {
-			"path": node_path,
+			"path": path,
 			"updated": updated_properties,
 			"failed": failed_properties,
 			"message": f"Updated {len(updated_properties)} properties",
@@ -3482,7 +3706,7 @@ class TouchDesignerApiService(IApiService):
 			)
 			if glsl_receipt is not None:
 				result["glslStatus"] = glsl_receipt
-			return self._done_edit(result, "update_td_node_parameters", node_path, node)
+			return self._done_edit(result, "update_td_node_parameters", path, node)
 		else:
 			log_message(
 				f"No properties were updated. Failed: {failed_properties}",
@@ -3518,9 +3742,13 @@ class TouchDesignerApiService(IApiService):
 			eval_error = None
 			try:
 				value = par.eval()
-				if isinstance(value, td.OP):
-					value = value.path
-				params_dict[par.name] = value
+				if _is_password(par):
+					params_dict[par.name] = _PASSWORD_WORDS
+				else:
+					# A custom parameter can hold any Python object (ticket 189).
+					params_dict[par.name] = (
+						value.path if isinstance(value, td.OP) else read_value(value, td)
+					)
 			except Exception as e:
 				eval_error = str(e)
 				params_dict[par.name] = f"<Error: {eval_error}>"
@@ -3713,113 +3941,25 @@ class TouchDesignerApiService(IApiService):
 		try:
 			return self._process_method_result(result), None
 		except BaseException as unread:  # noqa: BLE001
-			return None, _exception_words(unread)
+			return None, exception_words(unread)
 
 	def _process_method_result(self, result: Any) -> Any:
+		"""A script's ``result`` or a method's return value as data JSON can carry, read
+		by ``ValueReader`` up to its limits (``utils/serialization.py``).
+
+		Two things are said of the value itself and not of one inside it: an operator
+		comes with its parameters, and what can be stepped through (a generator, a range,
+		an Enum class) is read step by step, each under its name or number.
 		"""
-		Process method result based on its type to make it JSON serializable
-
-		Args:
-		    result: Result value to process
-
-		Returns:
-		    Processed value that can be serialized to JSON
-		"""
-		if isinstance(result, (int, float, str, bool)) or result is None:
-			return result
-
-		if isinstance(result, (list, tuple)):
-			processed_list = []
-			for item in result:
-				processed_list.append(self._process_item(item))
-			return processed_list
-
-		if isinstance(result, dict):
-			processed_dict = {}
-			for key, value in result.items():
-				processed_dict[key] = self._process_item(value)
-			return processed_dict
-
-		try:
-			result_dict = {}
-			for item in result:
-				processed = self._process_item(item)
-				if hasattr(item, "name"):
-					result_dict[item.name] = processed
-				else:
-					result_dict[f"item_{len(result_dict)}"] = processed
-			return result_dict
-		except TypeError:
-			return self._process_item(result)
-
-	def _process_item(self, item: Any) -> Any:
-		"""
-		Process individual item from a result for JSON serialization
-
-		Args:
-		    item: Item to process
-
-		Returns:
-		    Processed item that can be serialized to JSON
-		"""
-		if isinstance(item, (int, float, str, bool)) or item is None:
-			return item
-
-		# Containers recurse FIRST. They must never reach td.op(): from the webserver's
-		# context td.op(<dict/list/tuple>) resolves to an unrelated operator.
-		if isinstance(item, dict):
-			return {
-				(k if isinstance(k, str) else str(k)): self._process_item(v)
-				for k, v in item.items()
-			}
-		if isinstance(item, (list, tuple, set, frozenset)):
-			return [self._process_item(v) for v in item]
-
-		# numpy: scalars -> plain numbers, arrays -> shape/dtype (no text dump).
-		if type(item).__module__ == "numpy" or type(item).__module__.startswith("numpy."):
-			if hasattr(item, "shape") and getattr(item, "ndim", 0) > 0:
-				return f"<ndarray shape={tuple(item.shape)} dtype={item.dtype}>"
-			if hasattr(item, "item"):
-				try:
-					return item.item()
-				except Exception:
-					pass
-
-		# An operator is only ever recognised by type, never by asking td.op().
-		if hasattr(td, "OP") and isinstance(item, td.OP):
-			if getattr(item, "valid", True):
-				return self._get_node_summary(item)
-			return str(item)
-
-		if hasattr(td, "Par") and isinstance(item, td.Par):
-			try:
-				value = item.eval()
-				if hasattr(td, "OP") and isinstance(value, td.OP):
-					return value.path
-				return self._process_item(value)
-			except Exception as e:
-				return f"<Error: {str(e)}>"
-
-		if not callable(item) and hasattr(item, "name"):
-			return str(item)
-
-		if hasattr(item, "eval") and callable(item.eval):
-			try:
-				value = item.eval()
-				if hasattr(td, "OP") and isinstance(value, td.OP):
-					return value.path
-				return value
-			except Exception as e:
-				log_message(
-					f"Error evaluating parameter {item.name if hasattr(item, 'name') else 'unknown'}: {str(e)}",
-					LogLevel.DEBUG,
-				)
-				return f"<Error: {str(e)}>"
-
-		try:
-			return safe_serialize(item)
-		except Exception:
-			return str(item)
+		reader = ValueReader(td)
+		if result is None or isinstance(result, (int, float, str, list, tuple, dict)):
+			return reader.read(result)
+		steps = reader.steps_of(result)
+		if steps is not None:
+			return reader.read_steps(steps)
+		if reader.is_a(result, "OP") and getattr(result, "valid", True):
+			return self._get_node_summary(result)
+		return reader.read(result)
 
 
 api_service = TouchDesignerApiService()

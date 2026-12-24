@@ -277,6 +277,32 @@ def test_a_sop_of_the_parent_form_is_an_input_too(tmp_path):
     assert _lines(root, "a/s", "chop") == [] and _inputs(root, "a/s") == ["0\tg"]
 
 
+@pytest.mark.parametrize("order", [1, -1], ids=["a first", "b first"])
+@pytest.mark.parametrize("family,lines", [("SOP", []), ("CHOP", ["chop 49 0 op('{}')"])])
+def test_a_source_of_the_parent_form_is_looked_up_in_its_parent(tmp_path, family, lines, order):
+    """``a/out1``, and an operator whose name another parent uses too: the family is the
+    one of the operator the wire comes from."""
+    other = "CHOP" if family == "SOP" else "SOP"
+    ops = [_op("out1", family, "out", parent="a"), _op("out1", other, "out", parent="b")][::order]
+    comps = _op("a", "COMP", "base"), _op("b", "COMP", "base")
+    for at, wire, source, node in (
+            ("s", "a/out1", "a/out1", _op("s", "SOP", "SOP:chopto")),
+            ("a/s", "a/out1", "out1", _op("s", "SOP", "SOP:chopto", parent="a"))):
+        target = "s" if at == "s" else "a/s"
+        design = _top(*comps, *ops, node, conns=[(wire, target)])
+        root = _write(tmp_path / at.replace("/", "_"), design, "tox")
+        assert _lines(root, at, "chop") == [ln.format(source) for ln in lines], at
+        assert _inputs(root, at) == [f"0\t{source}"], at
+        notes = []
+        assert wires.design_wire_problems(design, None, input_limits.limits_for_node,
+                                          notes=notes, as_tox=True) == []
+        # td_validate gives no note at all about an operator that names a parent
+        assert len(notes) == (family == "SOP" and at == "s"), at
+        node["parameters"] = {"chop": source}   # the wire's own source, and no other one
+        assert wires.design_wire_problems(design, None, input_limits.limits_for_node,
+                                          as_tox=True) == [], at
+
+
 # ---------------------------------------------------------------------------
 # The note about an operator with no source
 # ---------------------------------------------------------------------------

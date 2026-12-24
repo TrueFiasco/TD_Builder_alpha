@@ -164,6 +164,39 @@ def test_reports_the_file_really_written_not_the_one_asked(setup, tmp_path):
 
 # ---- refusals ---------------------------------------------------------------------
 
+class _Viewer:
+    """The Op Viewer TOP a capture made and did not take away yet."""
+    path, valid = "/project1/temp_opviewer_capture_pts", True
+
+    def __init__(self, proj):
+        self.proj = proj
+
+    def destroy(self):
+        self.valid, self.saves_before = False, len(self.proj.calls)
+
+
+def test_the_viewers_of_captures_are_gone_before_the_file_is_written(setup, monkeypatch):
+    """Ticket 192: one nobody came back for was saved with the project."""
+    svc, proj = setup()
+    from utils import temp_viewers
+    monkeypatch.setattr(temp_viewers, "_viewers", {})
+    viewer = _Viewer(proj)
+    handle = temp_viewers.remember(viewer)
+    assert svc.save_project(mode="increment")["success"] is True
+    assert viewer.valid is False and viewer.saves_before == 0
+    assert temp_viewers.find(handle) is None
+
+
+def test_a_save_that_is_refused_leaves_the_viewers_alone(setup, monkeypatch):
+    svc, proj = setup(name="untitled.toe", files=())
+    from utils import temp_viewers
+    monkeypatch.setattr(temp_viewers, "_viewers", {})
+    viewer = _Viewer(proj)
+    handle = temp_viewers.remember(viewer)
+    assert svc.save_project(mode="increment")["success"] is False
+    assert temp_viewers.find(handle) is viewer
+
+
 def test_refuses_an_untitled_project(setup):
     svc, proj = setup(name="NewProject.toe", files=())
     r = svc.save_project(mode="increment")

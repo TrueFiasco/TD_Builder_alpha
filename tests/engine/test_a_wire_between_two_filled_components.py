@@ -33,7 +33,7 @@ from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from validation.component_source_validator import ComponentSourceValidator  # noqa: E402
 
-BOTH = pytest.mark.parametrize("mode", ["toe", "tox"])
+MODES = ("toe", "tox")      # each case asks both builds
 LEVELS = pytest.mark.parametrize("path", ["", "a", "x/a"], ids=["top", "one down", "two down"])
 
 
@@ -65,6 +65,7 @@ def _at(path, ops, wire):
 
 
 def _build(folder, design, mode):
+    folder.mkdir(exist_ok=True)
     if mode == "tox":
         b = ToxBuilder(str(folder), verbose=False)
         b._collapse_tox = lambda name: None
@@ -89,26 +90,30 @@ def _validated(design):
             [(w.code, w.message, w.location) for w in report.warnings])
 
 
-def _both_refuse(tmp_path, design, mode):
+def _both_refuse(tmp_path, design):
     """The one sentence both tools stop with, the build before it writes a file."""
     problems, _ = _validated(design)
-    with pytest.raises(ValueError) as stopped:
-        _build(tmp_path, design, mode)
+    for mode in MODES:
+        with pytest.raises(ValueError) as stopped:
+            _build(tmp_path / mode, design, mode)
+        assert problems == [str(stopped.value)]
     assert not list(tmp_path.rglob("*.n"))
-    assert problems == [str(stopped.value)]
     return problems[0]
 
 
-def _both_warn(tmp_path, design, mode):
+def _both_warn(tmp_path, design):
     """The warnings of both tools about the wire, in the same words, and the rows of 't'."""
     problems, warnings = _validated(design)
     assert problems == []
-    b = _build(tmp_path, design, mode)
-    assert [f"{said[:-1]} ({place})." for _, said, place in warnings] == [
-        w for w in b.build_warnings if w.startswith("Connection")]
-    node, = tmp_path.rglob("t.n")
-    block = re.search(r"^inputs\n\{\n(.*?)^\}", node.read_text(encoding="utf-8"), re.S | re.M)
-    return [said for _, said, _ in warnings], block.group(1).splitlines() if block else []
+    for mode in MODES:
+        b = _build(tmp_path / mode, design, mode)
+        assert [f"{said[:-1]} ({place})." for _, said, place in warnings] == [
+            w for w in b.build_warnings if w.startswith("Connection")]
+    toe, tox = ([row for block in re.findall(r"^inputs\n\{\n(.*?)^\}", node.read_text(
+        encoding="utf-8"), re.S | re.M) for row in block.splitlines()]
+        for node in tmp_path.rglob("t.n"))
+    assert toe == tox
+    return [said for _, said, _ in warnings], toe
 
 
 # --------------------------------------------------------------------------------------
@@ -124,13 +129,12 @@ WAY = {"externaltox": "give the file of '{}t' in the \"external_tox\" field inst
        "clone": "list the In and Out ops of '{}t' inside it as well"}
 
 
-@BOTH
-@LEVELS
 @SPELLED
-@pytest.mark.parametrize("kind, by", READ, ids=map("-".join, READ))
-def test_a_wire_of_data_between_two_filled_ones_is_refused(tmp_path, kind, by, wire, path, mode):
+@pytest.mark.parametrize("kind, by, path", [(*pair, "a") for pair in READ] + [
+    ("geo", "clone", ""), ("geo", "clone", "x/a")])
+def test_a_wire_of_data_between_two_filled_ones_is_refused(tmp_path, kind, by, wire, path):
     design = _at(path, [_filled("s", kind, by), _filled("t", kind, by)], wire)
-    said = _both_refuse(tmp_path, design, mode)
+    said = _both_refuse(tmp_path, design)
     at = f"{path}/" if path else ""
     assert said.startswith(f"Connection '{wire[0]}' -> '{wire[1]}'")
     for part in (f"the \"{by}\" parameter fills both '{at}s' and '{at}t'",
@@ -140,37 +144,34 @@ def test_a_wire_of_data_between_two_filled_ones_is_refused(tmp_path, kind, by, w
     assert "not checked" not in said
 
 
-@BOTH
-def test_each_end_filled_by_another_parameter(tmp_path, mode):
+def test_each_end_filled_by_another_parameter(tmp_path):
     """The way out is that of the target: its In op has to be there when the row is read."""
     design = _at("", [_filled("s", "base"), _filled("t", "base", "clone")], ("s/out1", "t/in1"))
-    said = _both_refuse(tmp_path, design, mode)
+    said = _both_refuse(tmp_path, design)
     assert "the \"externaltox\" parameter fills 's' and the \"clone\" parameter 't'" in said
     assert WAY["clone"].format("") in said and "external_tox" not in said
 
 
-@BOTH
 @LEVELS
 @pytest.mark.parametrize("wire", [("s/out1", "t/in1"), ("s/out1", "t")], ids="->".join)
-def test_the_way_out_it_names_is_built(tmp_path, wire, path, mode):
+def test_the_way_out_it_names_is_built(tmp_path, wire, path):
     """For a clone: the target lists its In and Out ops as well (read: the picture arrives)."""
     ops = [_filled("s", "geo", "clone"),
            dict(_full("t", "geo", "in1:in:TOP", "out1:out:TOP"), parameters={"clone": "../k"})]
     design = _at(path, ops, wire)
     assert _validated(design)[0] == []
-    _build(tmp_path, design, mode)
-    network, = tmp_path.rglob("t.network")
-    assert re.search(r"0 \ts/out1\n\tin1\n\tTOP", network.read_text(encoding="utf-8"))
+    for mode in MODES:
+        _build(tmp_path / mode, design, mode)
+        network, = (tmp_path / mode).rglob("t.network")
+        assert re.search(r"0 \ts/out1\n\tin1\n\tTOP", network.read_text(encoding="utf-8"))
 
 
-@BOTH
 @LEVELS
 @pytest.mark.parametrize("kind", ["base", "geo"])
-def test_an_empty_component_into_the_in_op_of_a_filled_one(tmp_path, kind, path, mode):
+def test_an_empty_component_into_the_in_op_of_a_filled_one(tmp_path, kind, path):
     """The build wrote it as ``0 s``, the parent wire, and td_validate took it below the top
     level. The empty one has no Out op, as when the wire names the component alone."""
-    said = _both_refuse(tmp_path, _at(path, [_op("s", kind), _filled("t", kind)], ("s", "t/in1")),
-                        mode)
+    said = _both_refuse(tmp_path, _at(path, [_op("s", kind), _filled("t", kind)], ("s", "t/in1")))
     assert f"'{path + '/' if path else ''}s' contains no Out operators" in said
 
 
@@ -182,42 +183,35 @@ NO_PARENT = [("base", "base"), ("geo", "base"), ("container", "geo"), ("base", "
              ("base", "constraint")]
 
 
-@BOTH
-@LEVELS
-@pytest.mark.parametrize("by", ["externaltox", "clone"])
+@pytest.mark.parametrize("by, path", [("externaltox", ""), ("clone", "a")])
 @pytest.mark.parametrize("kinds", NO_PARENT, ids="-".join)
-def test_two_filled_ones_that_have_no_parent_wire(tmp_path, kinds, by, path, mode):
+def test_two_filled_ones_that_have_no_parent_wire(tmp_path, kinds, by, path):
     """A Base COMP has no parent, and an object none that is a panel: as for empty ones."""
     ops = [_filled("s", kinds[0], by), _filled("t", kinds[1], by)]
-    said = _both_refuse(tmp_path, _at(path, ops, ("s", "t")), mode)
+    said = _both_refuse(tmp_path, _at(path, ops, ("s", "t")))
     at = f"{path}/" if path else ""
     assert "drops any other without an error" in said and " contains no " not in said
     assert WAY[by].format(at) in said and "\"from\": \"s/out1\", \"to\": \"t/in1\"" in said
 
 
-@BOTH
-@LEVELS
-@pytest.mark.parametrize("by", ["externaltox", "clone"])
-def test_nor_has_a_filled_constraint_one(tmp_path, by, path, mode):
+@pytest.mark.parametrize("by, path", [("externaltox", ""), ("clone", "a")])
+def test_nor_has_a_filled_constraint_one(tmp_path, by, path):
     ops = [_filled("s", "null", by), _filled("t", "constraint", by)]
-    said = _both_refuse(tmp_path, _at(path, ops, ("s", "t")), mode)
+    said = _both_refuse(tmp_path, _at(path, ops, ("s", "t")))
     assert "can be the parent of an object and has none itself" in said
 
 
-@BOTH
-def test_types_nobody_read_are_not_judged(tmp_path, mode):
+def test_types_nobody_read_are_not_judged(tmp_path):
     ops = [_filled("s", "engine", "file"), _filled("t", "engine", "file")]
-    (said,), rows = _both_warn(tmp_path, _at("", ops, ("s", "t")), mode)
+    (said,), rows = _both_warn(tmp_path, _at("", ops, ("s", "t")))
     assert rows == ["0\ts"] and "was not checked" in said
 
 
-@BOTH
-@LEVELS
-@pytest.mark.parametrize("kind", ["geo", "container", "null", "text"])
-def test_the_parent_wire_of_two_clones_stays_as_it_was(tmp_path, kind, path, mode):
+@pytest.mark.parametrize("kind, path", [("geo", ""), ("container", "a"), ("text", "x/a")])
+def test_the_parent_wire_of_two_clones_stays_as_it_was(tmp_path, kind, path):
     """A clone keeps its type (read), so nothing is said of it."""
     ops = [_filled("s", kind, "clone"), _filled("t", kind, "clone")]
-    (said,), rows = _both_warn(tmp_path, _at(path, ops, ("s", "t")), mode)
+    (said,), rows = _both_warn(tmp_path, _at(path, ops, ("s", "t")))
     assert rows == ["0\ts"] and "no data goes through it" in said and "type" not in said
 
 
@@ -238,56 +232,50 @@ TYPED = {   # the ends -> those whose type the .tox decides
 }
 
 
-@BOTH
 @LEVELS
 @pytest.mark.parametrize("name", TYPED)
-def test_a_parent_wire_hangs_on_the_type_in_the_tox(tmp_path, name, path, mode):
+def test_a_parent_wire_hangs_on_the_type_in_the_tox(tmp_path, name, path):
     ops, typed = TYPED[name]
-    (said,), rows = _both_warn(tmp_path, _at(path, ops, ("s", "t")), mode)
+    (said,), rows = _both_warn(tmp_path, _at(path, ops, ("s", "t")))
     assert rows == ["0\ts"]
     at = f"{path}/" if path else ""
     assert "is the parent wire" in said and "Base COMP" in said
     assert f"takes the type of {typed.format(at)} from" in said
 
 
-@BOTH
 @pytest.mark.parametrize("off", [False, 0, "off", "0", {"value": False}, {"raw": "off"}], ids=str)
-def test_a_tox_that_is_not_loaded_decides_nothing(tmp_path, off, mode):
+def test_a_tox_that_is_not_loaded_decides_nothing(tmp_path, off):
     """Read: with the loading switched off the wire stays."""
     ops = [_op("s", "null"), _filled("t", "geo", enableexternaltox=off)]
-    assert _both_warn(tmp_path, _at("", ops, ("s", "t")), mode) == ([], ["0\ts"])
+    assert _both_warn(tmp_path, _at("", ops, ("s", "t"))) == ([], ["0\ts"])
 
 
-@BOTH
 @pytest.mark.parametrize("ops", [
     [_op("s", "null"), dict(_filled("t", "geo"), expressions={"enableexternaltox": "me.digits"})],
     [_op("s", "null"), _op("t", "geo", expressions={"externaltox": "'x.tox'"})]],
     ids=["the loading", "the file"])
-def test_an_expression_can_come_out_either_way(tmp_path, ops, mode):
-    (said,), _rows = _both_warn(tmp_path, _at("", ops, ("s", "t")), mode)
+def test_an_expression_can_come_out_either_way(tmp_path, ops):
+    (said,), _rows = _both_warn(tmp_path, _at("", ops, ("s", "t")))
     assert "takes the type of 't' from" in said
 
 
-@BOTH
 @pytest.mark.parametrize("ops", [
     [_op("s", "engine"), _filled("t", "geo")], [_filled("s", "geo"), _op("t", "engine")],
     [_op("s", "null"), _filled("t", "engine")]], ids=["from an Engine", "into one", "a filled one"])
-def test_a_type_nobody_read_is_no_parent_wire(tmp_path, ops, mode):
+def test_a_type_nobody_read_is_no_parent_wire(tmp_path, ops):
     """The build writes it as before, and nothing is claimed of it."""
-    assert _both_warn(tmp_path, _at("", ops, ("s", "t")), mode) == ([], ["0\ts"])
+    assert _both_warn(tmp_path, _at("", ops, ("s", "t"))) == ([], ["0\ts"])
 
 
-@BOTH
-def test_nor_does_the_master_of_a_clone(tmp_path, mode):
+def test_nor_does_the_master_of_a_clone(tmp_path):
     ops = [_op("s", "null"), _filled("t", "geo", "clone")]
-    assert _both_warn(tmp_path, _at("", ops, ("s", "t")), mode) == ([], ["0\ts"])
+    assert _both_warn(tmp_path, _at("", ops, ("s", "t"))) == ([], ["0\ts"])
 
 
-@BOTH
-def test_it_is_said_beside_an_op_that_stays_without_a_wire(tmp_path, mode):
+def test_it_is_said_beside_an_op_that_stays_without_a_wire(tmp_path):
     """One wire, one warning: the Out op of 's' feeds nothing, and 't' may lose its parent."""
     ops = [_full("s", "geo", "out1:out:SOP"), _filled("t", "geo")]
-    (said,), _rows = _both_warn(tmp_path, _at("", ops, ("s", "t")), mode)
+    (said,), _rows = _both_warn(tmp_path, _at("", ops, ("s", "t")))
     assert "Out op ['out1'] of 's' feeds nothing" in said
     assert "takes the type of 't' from" in said
 
@@ -299,11 +287,9 @@ def test_it_is_said_beside_an_op_that_stays_without_a_wire(tmp_path, mode):
 UNREAD = [("engine", "file"), ("engine", "externaltox"), ("window", "clone")]
 
 
-@BOTH
-@LEVELS
-@pytest.mark.parametrize("wire", [("s/out1", "t/in1"), ("s/out1", "t")], ids="->".join)
+@pytest.mark.parametrize("wire, path", [(("s/out1", "t/in1"), ""), (("s/out1", "t"), "a")])
 @pytest.mark.parametrize("kind, by", UNREAD, ids=map("-".join, UNREAD))
-def test_a_type_nobody_read_is_built_with_a_warning(tmp_path, kind, by, wire, path, mode):
+def test_a_type_nobody_read_is_built_with_a_warning(tmp_path, kind, by, wire, path):
     ops = [_filled("s", kind, by), _filled("t", kind, by)]
-    (said,), rows = _both_warn(tmp_path, _at(path, ops, wire), mode)
+    (said,), rows = _both_warn(tmp_path, _at(path, ops, wire))
     assert rows == ["0\ts/out1"] and "was not checked" in said

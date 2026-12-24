@@ -275,6 +275,8 @@ _ITEM_LISTS = _import_engine_core("item_lists", "take")
 _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 # What a build of a design has to write, and the check that it did (ticket 78).
 _PARTS = _import_engine_core("design_parts", "settle")
+# The last look at the parameter lines it has written (ticket 247).
+_PARM_LINES = _import_engine_core("parm_lines", "findings")
 # The names TouchDesigner takes for an operator (ticket 209).
 _OP_NAMES = _import_engine_core("op_names", "legal_name")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
@@ -1027,6 +1029,8 @@ class ToeBuilderBridge:
         self._say_what_is_switched_off()
         self._say_what_the_flags_do()
         comps = getattr(self, "external_components", None)
+        # The last one: it leaves out what another check has said (ticket 247).
+        self._say_which_lines_are_lost()
         if not comps:
             return
         lines = [f"# {project_name} — external components ({len(comps)})", ""]
@@ -2894,6 +2898,20 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             f"enters a component through one of its In ops (\"to\": \"<comp>/<In op>\", "
             f"declared beside the component) and leaves through an Out op "
             f"(\"from\": \"<comp>/<Out op>\").")
+
+    def _say_which_lines_are_lost(self):
+        """A warning for each parameter line TouchDesigner cannot use, read out of the files
+        just written, whichever step wrote it (core/parm_lines.py, ticket 247). What another
+        check has said by then is left out, so this one is asked last."""
+        try:
+            lost = _PARM_LINES.findings(getattr(self, "_parts", None), self.project_dir,
+                                        said_already=self.build_warnings,
+                                        resolve=resolve_param_name)
+        except Exception:  # noqa: BLE001 -- advice must never stop a build
+            logger.exception("The look at the finished parameter lines stopped (ticket 247)")
+            return
+        for said in lost:
+            self._warn(said)
 
     def _palette_io_entry(self, component_name: str, op_name: str = None) -> dict:
         """Registry-backed io_map entry for a `palette` reference (raises the unknown-name

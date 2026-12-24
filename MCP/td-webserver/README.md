@@ -766,6 +766,11 @@ The copy made by itself before the first edit of a session goes to
   component gives them are (`<project>.<16 hex digits>.toe`, and the `.tmp` of one cut short);
   a checkpoint that was asked for stays.
 
+A program that runs this component's code outside TouchDesigner, with a stand-in for `td`, does
+all this for real: its first edit or script copies a file into that folder and removes the old
+copies there. So it sets `TD_RESTORE_DIR` to a temporary folder before it calls anything. The
+tests under `tests/` get that from `tests/conftest.py`; a program started by hand does not.
+
 ## Saving to the next numbered file
 
 `save_td_project(mode="increment")` saves the open project to `<name>.<N>.toe`,
@@ -795,10 +800,11 @@ error or a dialog that stops every later request, is not measured.
 opens a dialog when a value in it cannot be: a lock, a thread, an open file, a function made in
 place, or an object that holds one of these. Since MCP API 1.24.0 the stored values are looked
 at before each save, by `save_td_project(mode="increment")` and by every `project.save(...)` of
-a script. When one cannot be saved nothing is, and the answer names the operator, the key, what
-the value is and what Python says about it.
+a script. When one cannot be saved nothing is, and the answer names the operator, the key and the
+type of the value, and gives a line that takes it out: `op('/project1/logger').storage.pop('held')`.
+Not `unstore`, which takes patterns: with the key `cache*` it would take `cache_a` along.
 
-- The test is Python's `pickle`, tried on each value. The bytes are thrown away. Read on
+- The test is Python's `pickle`, tried on each value once. The bytes are thrown away. Read on
   2025.33550: it takes operators, parameters, `tdu.Dependency`, the `DependDict` of a
   `StorageManager`, vectors and matrices, numpy arrays, and instances of a class in a DAT. It
   refuses locks, events, threads, sockets, open files, generators, lambdas, modules, an instance
@@ -807,11 +813,18 @@ the value is and what Python says about it.
 - A startup value (`storeStartupValue`) is, by TouchDesigner's help, saved in place of the
   stored one. Nothing on an operator tells whether an entry has one, so such an entry is refused
   too. Then the user can save the project from the menu.
+- Not known: what `pickle` does with a stored reference to an operator that was deleted since.
+- Of Python's words about a value only its own are given, which hold names of types and
+  functions. An error a class raises itself can hold a part of the value, so of that one the
+  answer has the type alone.
 - In a script the look comes at the moment of the save, so a script may take the value out
   and save right after. A save that is refused raises a `ValueError` in the script; what the
   script did before that line is done.
-- It is one of the checks before a save and stops with them after 2 seconds. What was not
-  reached by then is not refused; `save_td_project` says that the checks stopped.
+- It is one of the checks before a save and stops with them after 2 seconds, also between the
+  values of one operator and in the middle of a large one. One value whose class takes long to
+  describe itself is waited for. What was not reached by then is not refused, and neither is an
+  operator that cannot be read: `save_td_project` says so in its warnings (with
+  `checks_complete` false), a script's save in the error output of the script.
 - Not looked at: a save called through another name, a component saved to a `.tox`, and a save
   the user makes from the menu.
 

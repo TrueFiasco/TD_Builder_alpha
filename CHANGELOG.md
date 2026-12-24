@@ -2327,7 +2327,8 @@
   `mode="increment"` and every `project.save` in a script now look first. When there is such a
   value nothing is saved, and the answer names the operator, the key and what the value is. In
   a script the look comes at the moment of the save, so a script can take the value out and
-  save in one go.
+  save in one go. The look ends after 2 seconds. When it did not see everything, the answer of
+  the save, or the error output of the script, says so.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
   (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where

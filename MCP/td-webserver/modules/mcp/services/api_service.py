@@ -21,8 +21,9 @@ import pickle
 import pydoc
 import re
 import shutil
+import sys
 import time
-from typing import Any, Optional, Protocol
+from typing import Any, NamedTuple, Optional, Protocol
 
 import td
 import tdu  # B16 — expose tdu helpers (Color, Position, Vector, Dependency, ...) to user scripts
@@ -803,9 +804,10 @@ _SAVE_CHECK_SECONDS = 2.0
 # storage is saved inside the .toe (a long real-world build shipped 35 MB of bench
 # frames that way).
 _STORAGE_WARN_BYTES = 1024 * 1024
-# Stored values that cannot be saved: how many a refusal names, and how much of what
-# Python says about one it gives.
+# Stored values that cannot be saved: how many a refusal names, how much of a key or of the
+# name of a type it shows, and how much of what Python says.
 _NOT_SAVED_SHOWN = 5
+_NAME_MAX = 80
 _WHY_NOT_SAVED_MAX = 200
 _NUMBERED_TOE = re.compile(r"^(?P<base>.+?)(?:\.(?P<n>\d+))?\.toe$", re.IGNORECASE)
 
@@ -904,46 +906,91 @@ def _remove_old_restore_copies(folder: str) -> int:
 	return removed
 
 
-def _pickled_bytes(value) -> int:
-	return len(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL))
+class _TimeIsUp(Exception):
+	"""The time for the look before a save is over."""
 
 
-def _read_storage(storage) -> tuple:
-	"""About how much an operator's storage adds to the file, and the entries that cannot be
-	saved: ``(key, what it is and why)``. Both by Python's ``pickle``.
+class _Scale:
+	"""A file for ``pickle`` that keeps nothing: it counts the bytes, and ends the pickling
+	when the time is up. pickle writes a large value piece by piece, so one is left in the
+	middle; a class that takes long to describe itself is not."""
+
+	def __init__(self, seconds: float):
+		self.bytes, self._deadline = 0, time.monotonic() + seconds
+
+	def in_time(self) -> None:
+		if time.monotonic() >= self._deadline:
+			raise _TimeIsUp
+
+	def write(self, data) -> None:
+		self.bytes += memoryview(data).nbytes  # an array comes as a buffer without len()
+		self.in_time()
+
+
+# What pickle itself says about a value: names of types and functions only. Any other words
+# of an error are left out, because a class can put a part of the value into them.
+_PICKLE_SAYS = re.compile(
+	r"cannot pickle '[\w.<>]+' object|Can't pickle local object '[\w.<>]+'"
+	r"|(?:attribute lookup \S+ on \S+ failed|import of module \S+ failed"
+	r"|it's not (?:found as|the same object as) \S+)\Z")
+
+
+def _cut(text: str, most: int) -> str:
+	return text if len(text) <= most else text[:most].rstrip() + "..."
+
+
+def _why_not_saved(value, error: Exception) -> str:
+	"""``_thread.lock, TypeError: cannot pickle '_thread.lock' object``."""
+	kind = type(value)
+	name = (kind.__qualname__ if kind.__module__ == "builtins"
+			else f"{kind.__module__}.{kind.__qualname__}")
+	try:
+		said = _PICKLE_SAYS.search(str(error))
+	except Exception:  # noqa: BLE001 - it can hold an object that has no text
+		said = None
+	return (f"{_cut(name, _NAME_MAX)}, {_cut(type(error).__name__, _NAME_MAX)}"
+			+ (f": {_cut(said[0], _WHY_NOT_SAVED_MAX)}" if said else ""))
+
+
+def _look_at_storage(path: str, storage, scale: _Scale, cannot: list) -> None:
+	"""Weigh an operator's stored values, and add to ``cannot`` those that cannot be saved:
+	what the answer says about each, and the code that takes it out.
 
 	Read on TouchDesigner 2025.33550 (ticket 230): pickle takes operators, parameters,
 	``tdu.Dependency``, the ``DependDict`` a StorageManager keeps, numpy arrays and instances
 	of a class in a DAT. It refuses locks, threads, sockets, open files, generators, lambdas,
 	modules, and whatever holds one. Whether an entry has a startup value, which the help says
 	is saved in its place, nothing on an operator tells."""
-	values = dict(storage)
-	try:
-		return _pickled_bytes(values), []
-	except Exception:  # noqa: BLE001 - one of them: which?
-		pass
-	size, cannot = 0, []
-	for key, value in values.items():
+	for place, (key, value) in enumerate(dict(storage).items()):
+		what = ""
 		try:
-			size += _pickled_bytes(value)
+			scale.in_time()
+			if type(key) is not str:
+				what, thing = "the key itself: ", key
+				pickle.Pickler(scale, protocol=pickle.HIGHEST_PROTOCOL).dump(key)
+			what, thing = "", value
+			pickle.Pickler(scale, protocol=pickle.HIGHEST_PROTOCOL).dump(value)
+		except _TimeIsUp:
+			raise
 		except Exception as e:  # noqa: BLE001 - whatever the value raises, it is not saved
-			kind = type(value)
-			name = (kind.__qualname__ if kind.__module__ == "builtins"
-					else f"{kind.__module__}.{kind.__qualname__}")
-			why = exception_words(e).splitlines()[0]
-			if len(why) > _WHY_NOT_SAVED_MAX:
-				why = why[:_WHY_NOT_SAVED_MAX].rstrip() + "..."
-			cannot.append((key, f"{name}, {why}"))
-	return size, cannot
+			try:
+				shown = repr(key)
+			except Exception:  # noqa: BLE001
+				shown = f"a {type(key).__name__}"
+			# ``unstore`` would take a pattern: with the key "cache*" also "cache_a".
+			literal = type(key) is str and len(shown) <= _NAME_MAX
+			held = f"op({path!r}).storage"
+			cannot.append((
+				f"{path}, key {_cut(shown, _NAME_MAX)} ({what}{_why_not_saved(thing, e)})",
+				f"{held}.pop({shown if literal else f'list({held})[{place}]'})"))
 
 
 def _stored_value_refusal(cannot: list) -> Optional[str]:
 	"""Why nothing is saved while operators hold values that cannot be saved (ticket 230):
-	``cannot`` has (path, key, what it is and why). None when there are none."""
+	``cannot`` as ``_look_at_storage`` fills it. None when it is empty."""
 	if not cannot:
 		return None
-	path, key, _why = cannot[0]
-	shown = "; ".join(f"{p}, key {k!r} ({why})" for p, k, why in cannot[:_NOT_SAVED_SHOWN])
+	shown = "; ".join(said for said, _out in cannot[:_NOT_SAVED_SHOWN])
 	if len(cannot) > _NOT_SAVED_SHOWN:
 		shown += f"; and {len(cannot) - _NOT_SAVED_SHOWN} more"
 	many = len(cannot) > 1
@@ -952,24 +999,31 @@ def _stored_value_refusal(cannot: list) -> Optional[str]:
 		f"cannot be written to the file, and TouchDesigner opens a dialog for "
 		f"{'them' if many else 'it'} that stops every later request until someone clicks it: "
 		f"{shown}. Take {'each' if many else 'it'} out of the operator's storage, for example "
-		f"op({path!r}).unstore({key!r}), then save again. Keep such an object in a variable of "
-		"an extension or a module, not in storage. If it has a startup value "
-		"(storeStartupValue), which cannot be seen from here, ask the user to save the project."
+		f"{cannot[0][1]}, then save again. Keep such an object in a variable of "
+		"an extension or a module, not in storage. If it was given a startup value "
+		"(storeStartupValue), TouchDesigner's help says that one is saved in its place; nothing "
+		"that can be read shows whether it was, so then ask the user to save from the menu."
 	)
 
 
-def _look_before_save(seconds: float) -> tuple:
-	"""What a save would write: ``(warnings, complete, refusal)``. Never raises.
+class _Look(NamedTuple):
+	"""What a look before a save found."""
+	warnings: list           # they stop nothing
+	unsure: list             # what was not looked at, in sentences
+	refusal: Optional[str]   # why this save is not made
 
-	Warnings, which stop nothing: components with cooking switched off, large operator
-	storage (the biggest named), and the webserver component itself being part of the
-	project. The refusal (None without one) is for a stored value that cannot be saved,
-	because only a save that cannot open a dialog is attempted (ticket 230). Stops after
-	``seconds``: what was not reached by then is not refused, and a warning says so.
+
+def _look_before_save(seconds: float) -> _Look:
+	"""What a save would write. Never raises.
+
+	Warnings: components with cooking switched off, large operator storage (the biggest
+	named), and the webserver component itself being part of the project. The refusal is for
+	a stored value that cannot be saved, because only a save that cannot open a dialog is
+	attempted (ticket 230). The look stops after ``seconds``. What was not reached by then,
+	and an operator that cannot be read, is not refused: ``unsure`` says so.
 	"""
-	warnings = []
-	deadline = time.monotonic() + seconds
-	complete = True
+	warnings, unsure = [], []
+	scale = _Scale(seconds)
 	try:
 		host = td.parent()
 		host_path = getattr(host, "path", None)
@@ -980,32 +1034,43 @@ def _look_before_save(seconds: float) -> tuple:
 			)
 	except Exception:  # noqa: BLE001
 		pass
-	cooking_off = []
-	storage = []
-	cannot = []
+	cooking_off, storage, cannot, unread = [], [], [], []
 	checked = total = 0
 	try:
 		root = td.op("/")
 		ops = [root, *root.findChildren()] if root is not None else []
 		total = len(ops)
 		for o in ops:
-			if time.monotonic() >= deadline:
-				complete = False
-				break
-			checked += 1
+			path, before = "an operator without a path", scale.bytes
 			try:
+				scale.in_time()
+				path = o.path
 				if getattr(o, "isCOMP", False) and getattr(o, "allowCooking", True) is False:
-					cooking_off.append(o.path)
+					cooking_off.append(path)
 				st = getattr(o, "storage", None)
 				if st:
-					size, not_saved = _read_storage(st)
-					storage.append((size, o.path))
-					cannot += [(o.path, key, why) for key, why in not_saved]
-			except Exception:  # noqa: BLE001
-				continue
+					_look_at_storage(path, st, scale, cannot)
+			except _TimeIsUp:
+				unsure.append(
+					f"Pre-save checks stopped after {seconds:g} s ({checked} of {total} operators "
+					"checked, also for stored values that cannot be saved); the save went ahead."
+				)
+				break
+			except Exception as e:  # noqa: BLE001
+				unread.append(f"{path} ({type(e).__name__})")
+			finally:
+				if scale.bytes > before:
+					storage.append((scale.bytes - before, path))
+			checked += 1
 	except Exception as e:  # noqa: BLE001
-		warnings.append(f"Pre-save checks could not run: {e}")
-		complete = False
+		unsure.append(f"Pre-save checks could not run: {e}")
+	if unread:
+		shown = ", ".join(unread[:_NOT_SAVED_SHOWN])
+		more = f" and {len(unread) - _NOT_SAVED_SHOWN} more" if len(unread) > _NOT_SAVED_SHOWN else ""
+		unsure.append(
+			f"{_count(len(unread), 'operator')} could not be read before the save: {shown}{more}. "
+			"A stored value there that cannot be saved was not found; the save went ahead."
+		)
 	if cooking_off:
 		shown = ", ".join(cooking_off[:5])
 		more = f" and {len(cooking_off) - 5} more" if len(cooking_off) > 5 else ""
@@ -1013,20 +1078,14 @@ def _look_before_save(seconds: float) -> tuple:
 			f"Cooking is switched off on {len(cooking_off)} component(s): {shown}{more}. "
 			"They are saved that way."
 		)
-	stored = sum(b for b, _ in storage)
-	if stored > _STORAGE_WARN_BYTES:
+	if scale.bytes > _STORAGE_WARN_BYTES:
 		storage.sort(reverse=True)
 		biggest = ", ".join(f"{p} ({b // 1024} KB)" for b, p in storage[:3])
 		warnings.append(
-			f"Operator storage totals about {stored // 1024} KB and is saved in the file. "
+			f"Operator storage totals about {scale.bytes // 1024} KB and is saved in the file. "
 			f"Biggest: {biggest}."
 		)
-	if not complete and total:
-		warnings.append(
-			f"Pre-save checks stopped after {seconds:g} s ({checked} of {total} operators "
-			"checked, also for stored values that cannot be saved); the save went ahead."
-		)
-	return warnings, complete, _stored_value_refusal(cannot)
+	return _Look(warnings, unsure, _stored_value_refusal(cannot))
 
 
 # The name under which a script's ``project.save`` finds ``_looked_before``.
@@ -1036,10 +1095,13 @@ _LOOKED_BEFORE = "__looked_before_save__"
 def _looked_before(save):
 	"""``save`` itself, after the look every save takes (ticket 230). A script's
 	``project.save(...)`` is run as ``_looked_before(project.save)(...)``, so the look is at
-	the moment of the save: a script may take the value out, or put one in, before it."""
-	_warnings, _complete, refusal = _look_before_save(_SAVE_CHECK_SECONDS)
-	if refusal:
-		raise ValueError(refusal)
+	the moment of the save: a script may take the value out, or put one in, before it.
+	What was not looked at goes to the script's error output, which the answer shows."""
+	look = _look_before_save(_SAVE_CHECK_SECONDS)
+	if look.refusal:
+		raise ValueError(look.refusal)
+	for said in look.unsure:
+		print(f"project.save: {said}", file=sys.stderr)
 	return save
 
 
@@ -2549,9 +2611,9 @@ class TouchDesignerApiService(IApiService):
 				"then retry."
 			)
 
-		warnings, complete, refusal = _look_before_save(_SAVE_CHECK_SECONDS)
-		if refusal:
-			return error_result(refusal)
+		look = _look_before_save(_SAVE_CHECK_SECONDS)
+		if look.refusal:
+			return error_result(look.refusal)
 		temp_viewers.remove_all()
 
 		def same(a, b):
@@ -2618,8 +2680,8 @@ class TouchDesignerApiService(IApiService):
 			"unnumbered_existed": before[0],
 			"unnumbered_rewritten": unnumbered_rewritten,
 			"increment_preference": pref,
-			"warnings": warnings,
-			"checks_complete": complete,
+			"warnings": look.warnings + look.unsure,
+			"checks_complete": not look.unsure,
 			"mutation_seq": self._mutation_seq,
 			"message": message,
 		}

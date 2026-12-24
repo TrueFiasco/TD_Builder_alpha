@@ -235,7 +235,8 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     rebuilt offline and has not run in TouchDesigner. What it rests on was read there on
     2026-12-24, in 2025.33550 with MCP API 1.22.0: which of 39 kinds of values Python's `pickle`
     takes. Not tried: whether TouchDesigner's own saving refuses the same ones, because that
-    opens the dialog, and what it does with a startup value.
+    opens the dialog, what it does with a startup value, and what `pickle` does with a stored
+    reference to an operator that was deleted since.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

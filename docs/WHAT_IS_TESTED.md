@@ -44,9 +44,9 @@ decide how far to rely on it. Every line comes from the test suite, the CI lanes
   compare because the list of live tools changed after its baseline was stamped; the last
   comparison ran on 2026-12-19. The rest of the nightly passed on those nights.
 
-Each lane also has a floor, the fewest tests it must collect or pass. In the two lanes of every
-pull request the floor sees only a lane that is nearly empty; there a test file that ran no test
-fails the lane too, and is named. The floors, how to measure them and this check are in
+Each lane also has a floor, the fewest tests it must collect or pass. In the two test lanes of
+every pull request the floor sees only a lane that is nearly empty; there a test file that ran no
+test fails the lane too, and is named. The floors, how to measure them and this check are in
 [docs/CI.md](CI.md) ("Floors").
 
 Sources: `.github/workflows/ci.yml`, `kb-full.yml`, `fresh-install.yml`, `retrieval-pr.yml`;

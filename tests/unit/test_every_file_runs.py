@@ -1,8 +1,9 @@
 """No test file drops out of GitHub's lanes without a sound (ticket 292).
 
 ``--every-file-runs`` (tests/every_file_runs.py) names the files of a lane that ran nothing.
-It sees only what the lane was given, so the last test here looks at the workflows: a test
-file lies in a folder that one of them runs, and is called ``test_*.py``.
+It sees only what the lane was given, so the last two tests here look at the workflows: the
+lanes ask for the check, and a test file lies in a folder that one of them runs and is called
+``test_*.py``.
 """
 from __future__ import annotations
 
@@ -79,22 +80,25 @@ def test_a_run_that_was_stopped_names_nothing(pytester, monkeypatch):
     assert _run(pytester, files, "--every-file-runs", "-x") == (1, [])
 
 
-def _lanes():
-    """The folders and files that the workflows' pytest commands run."""
-    found = set()
+def _commands():
+    """The words of each pytest command in the workflows, without those that only count tests."""
     for path in (REPO / ".github" / "workflows").glob("*.y*ml"):
         for job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values():
             for step in job.get("steps", []):
                 for command in re.findall(r"^(?!\s*#).*-m pytest ([^|\n]*)", step.get("run", ""), re.M):
-                    if "--co" not in command.split():               # that only counts them
-                        found |= set(re.findall(r"(?:tests|eval)/[\w./]+", command))
-    return found
+                    if "--co" not in command.split():
+                        yield command.split()
+
+
+def test_the_lanes_ask_for_the_check():
+    lanes = [command for command in _commands() if "tests/unit" in command]
+    assert lanes and all("--every-file-runs" in command for command in lanes), lanes
 
 
 def test_every_test_file_is_run_by_a_workflow():
     git = subprocess.run(["git", "grep", "-l", "-E", r"^\s*(async )?def test_", "--", "*.py"],
                          cwd=REPO, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    files, lanes = git.stdout.split(), _lanes()
+    files, lanes = git.stdout.split(), {word for command in _commands() for word in command}
     assert len(files) > 1 and {"tests/engine", "tests/unit"} <= lanes, (git.stderr, lanes)
     assert {
         "no workflow runs their folder": [

@@ -374,6 +374,13 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     Texture SOP) give those channels; without `renamescope` they are `p0 p1 p2 n0 n1 n2`; with
     `position` on as well the position comes twice (`tx1 ty1 tz1`). `P uv` with `u v` only is an error
     and gives no channel. One name too many, and `Cd`, were not loaded.
+  - What a uniform holds that no page assigns (ticket 302, from the reading for ticket 268): four
+    GLSL TOPs of a built `.tox`, each writing one number of its three uniforms into a pixel, read
+    twice. In three of them the unassigned uniforms were 0; in the fourth, two were 0.5 and 1, the
+    same both times. Every one compiled successfully, and `warnings()` named each such uniform as
+    not assigned. What decides the value is not known. Not read there: a uniform assigned on the
+    wrong page (Constants instead of Vectors), and a GLSL POP. On a GLSL MAT an unassigned colour
+    was not 0 either (ticket 44).
   - Wires from a DAT that carries its link's name (ticket 204, pull request 278): beside a
     `pixel_shader` text, `"pixeldat": "shade"` on a GLSL TOP gives a DAT `shade` with that text and no
     `g_pixel`. The shader compiles and draws its colour, and a wire from `shade` arrives, at the top
@@ -486,6 +493,8 @@ outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written 
 `swap-1-20-0.md` (MCP API 1.20.0), `live-names-in-parameters-24-dec.md` (ticket 219),
 `live-readings-223-225-227.md` (ticket 223) and `t246-live-check.md` with its answer (ticket 246),
 `range20-live-answer.md` (ticket 289) and `t297-live-check.md` with its answer (ticket 297).
+
+For the unassigned uniforms (ticket 302): `ticket268-live` with its answers.
 
 For MCP API 1.22.0: `swap-1-22-0.md` with its two lists, `ticket184-live-list.md` and
 `ticket198-199-201-live-list.md`.

@@ -58,6 +58,8 @@ defines stays the reference stage's, PR #57):
   * an unknown palette name        → ERROR with the nearest names (the build refuses it,
                                      wired or not);
   * parameter values on a palette  → WARNING: the builder does not apply them.
+  * a COMP one of its own parameters fills (``externaltox``, ``clone``), at any depth → one
+    WARNING for the wires out of it, the build's own (core/wires.py ``not_checked``).
 Those two hold at every depth, as in the build (ticket 217): a palette reference inside a
 component is judged by them too, with the path the build gives it as the location
 (``FormatConverter.from_builder`` keeps them as ``nested_palettes``). Its wires are judged
@@ -416,6 +418,10 @@ class ComponentSourceValidator:
                 f"exist then); register it with register_component to have them checked here.",
                 head)
 
+        # A component one of its own parameters fills, at any depth: the sentence the build
+        # says too (core/wires.py, ticket 236).
+        for found in getattr(network_json, "unchecked_sources", None) or []:
+            add("warning", "COMPONENT_NOT_CHECKED", found["sentence"], found["location"])
         # A parent wire beside an In or Out op that stays without a wire, and a wire between
         # two components nobody can see into, at any depth: the sentence the build says too
         # (core/wires.py ``no_data`` and ``both_filled``, ticket 231).

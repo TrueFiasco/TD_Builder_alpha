@@ -2402,6 +2402,15 @@
   moment was lost. Now one at a time may fill it, and looks again right before it writes. The
   same holds on a drive that can neither move nor link a file. On one that knows no file locks,
   the last look alone has to do.
+- **A stored value that cannot be saved is found before the save** (ticket 230; MCP API 1.24.0,
+  rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner yet). An operator's storage is
+  saved in the file, and a value in it that cannot be (a lock, a thread, an open file) opens a
+  dialog that stops every later request until someone clicks it. `save_td_project` with
+  `mode="increment"` and every `project.save` in a script now look first. When there is such a
+  value nothing is saved, and the answer names the operator, the key and what the value is. In
+  a script the look comes at the moment of the save, so a script can take the value out and
+  save in one go. The look ends after 2 seconds. When it did not see everything, the answer of
+  the save, or the error output of the script, says so.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
   (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where
@@ -3458,6 +3467,38 @@
   text), which both tools refused. So is what a COMP gets from its `externaltox` or `clone`
   parameter, which nobody can see in the design (`td_validate` refused that at the top
   level).
+- **`c/out1` stays `c/out1` when a parameter fills the component `c`** (ticket 236).
+  `noise1/out1` is `noise1`, and the build shortened the name the same way for a COMP whose
+  `externaltox` or `clone` parameter gives it its content. `c/out1` and `c/out2` were both
+  written as `c`, which is no output; `td_validate` said valid, the build SUCCESS. Only
+  `out1`, `out2` and so on were hit, the names Out operators have by default: `c/picOut` was
+  right. Now each output is written as given, at every level, and into a conversion
+  operator's parameter (`op('c/out1')`, also `op('../c/out1')`, which both tools refused).
+  Both tools warn that the wires were not checked, in one sentence that names the parameter.
+  The `file` parameter of an Engine COMP counts too. The `external_tox` field, whose file
+  the build reads, is as it was.
+  *Into an empty component* such a wire is refused, `c/out1` to `d` and to `d/in1`, as every
+  wire of data into one is: the family of an output nobody can see kept both tools quiet.
+  *Into another component that a parameter fills* it is written as given, and both tools say
+  that nobody checked it: the rule of ticket 231, which this ticket had refused at first. No
+  file with such a wire was read in TouchDesigner. That warning, and the one about a parent
+  wire that may have been meant for data, name the parameter that fills each end now (they
+  said `"externaltox", "clone"` of any), and a clone or an Engine COMP is told to list its In
+  and Out ops inside it, no longer to name a `.tox` in a field it cannot use.
+  *One name in two parents* of the `"parent"` form of a `.tox`: a Noise TOP `q/c` beside a
+  filled component `p/c` stays an operator without outputs of its own, and the other way
+  round. A component `q/c` that lists its Out op, beside a `p/c` that lists nothing, is judged
+  by that Out op, whichever of the two the design lists first; `q/c` alone was refused when
+  `p/c` came first. Two that both list operators are ticket 284's.
+  *A Slider, Button, Field, Table, Animation or Time COMP* is filled by TouchDesigner when it
+  makes one, and empty in a built file. Named as a source it was refused with "Add an Out op
+  inside", which was then valid, SUCCESS, and carried nothing. The sentence says so and gives
+  the palette's widget (`sliderVert`, `buttonToggle`, `fieldString`, each with `valueOut`), or
+  for the other three what to list. *A wire into a clone or an Engine COMP* is refused with the
+  way that works: list its In and Out ops inside it as well, as TouchDesigner's own files do.
+  *A component that nothing fills has no outputs*: `c/out1` from an empty Base or Camera
+  COMP was valid and written as `c`. Both tools refuse it now, as they refuse `c` alone,
+  except as the parent wire of a 3D scene (ticket 231).
 - **The wires of the `"parent"` form of a `.tox` get one answer** (ticket 204). An
   operator of the design's own list may name the component it goes into, `"parent": "p"`.
   The build wrote a wire from such an operator to one outside `p`, and one into `p`, and

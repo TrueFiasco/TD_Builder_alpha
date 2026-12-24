@@ -2702,7 +2702,10 @@
     as given twice (both were written without a word: one ran, one did not). A list there
     is never read as the script. `callbacks`, `callback` and `script` are read as before
     (`script` is still written into both DATs), and Text, Table and Clip DAT and the seven
-    Execute DATs keep their text.
+    Execute DATs keep their text. `"script"` beside `"callbacks"` with another text was
+    built without a word as well, one script in the callbacks DAT and the other in the
+    operator's own text; it is refused as given twice, as on a Script CHOP. With the same
+    text in both it is built as before.
   - A text field on an operator that is no DAT was refused with "has no DAT for it ... Put
     it in a Text DAT", also for the 45 kinds of operator that have a helper DAT for a text.
     The refusal now names the field of each helper, as a field beside `"name"`: "a
@@ -2735,7 +2738,10 @@
   are refused in the new words; 1 built design gets the new warning, and 5 more would get
   it if both tools did not refuse them for another reason. 150 of the other 9,384, drawn at
   random, come out of `td_validate` and both builds the same, file for file. 386 new
-  designs of this ticket's shapes, 78 of them in `handwritten.py`, were sent with them.
+  designs of this ticket's shapes, 78 of them in `handwritten.py`, were sent with them. The
+  refusal of `script` beside `callbacks` came after an independent read: the shared reader
+  answers none of those 10,300 designs differently for it, only the two new designs that
+  show it (three more in `handwritten.py`).
 - **A build no longer leaves a part of the design out and answers SUCCESS** (ticket 78).
   In the second skills A/B round (48 model trials) 11 of the 12 failed trials, in every
   arm, had one cause: the design named the right part, `td_build_project` left it out

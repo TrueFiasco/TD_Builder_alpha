@@ -951,10 +951,18 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
         if not is_dat(node):
             continue
         is_table = "table" in written_token(node).lower()
-        field, script = dat_script(node.raw, script_in_callbacks(written_token(node), specs))
+        in_callbacks = script_in_callbacks(written_token(node), specs)
+        field, script = dat_script(node.raw, in_callbacks)
         rows_field, rows = dat_rows(node.raw, table_data, node.name)
         has_script = isinstance(script, str) and is_text(script)
         has_rows = isinstance(rows, list) and is_text(rows)
+        # Of a DAT that keeps its script in a callbacks DAT, "script" is that script and
+        # the operator's own text as well. Beside "callbacks" with another text there
+        # would be two scripts, and nothing runs the operator's own: it is no text of
+        # this DAT then, and step 3 names it as given twice (ticket 270).
+        before = rivals.get(id(node), {}).get(field) if in_callbacks and has_script else None
+        if before and not same_text(script, node.raw.get(before)):
+            has_script = False
         if has_rows:
             chose(node, ROWS_FIELDS, rows_field)
             if rows_field == "table_data":

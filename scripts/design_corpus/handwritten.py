@@ -1625,7 +1625,12 @@ def _scripts_for_a_callbacks_dat():
         op("d1", "script", "DAT", callbacks=script, content=script)]}
     out["callbacks dat/script and another text in content"] = {"operators": [
         op("d1", "script", "DAT", script=script, content=other)]}
-    out["callbacks dat/a list in content stays rows"] = {"operators": [
+    for kind in ("script", "webserver"):       # two scripts, one of which nothing ran
+        out[f"callbacks dat/{kind}: script and another text in callbacks"] = {"operators": [
+            op("d1", kind, "DAT", script=script, callbacks=other)]}
+    out["callbacks dat/the same text in script and callbacks"] = {"operators": [
+        op("d1", "script", "DAT", script=script, callbacks=script)]}
+    out["callbacks dat/a list in content"] = {"operators": [
         op("d1", "script", "DAT", content=[["a", "b"], ["1", "2"]])]}
     out["callbacks dat/rows beside the script"] = {"operators": [
         op("d1", "script", "DAT", callbacks=script, rows=[["a", "b"], ["1", "2"]])]}

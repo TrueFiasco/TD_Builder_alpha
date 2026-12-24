@@ -1762,6 +1762,32 @@ def _component_wire_shapes():
     for path in ("/project1/m", "m", "/project1/c", "/project1", "/project1/a/", "/", 5):
         out[f"there and back/the path {path!r} of an operator called a"] = {
             "operators": [dict(a, path=path), c], "connections": [{"from": "a", "to": "c"}]}
+    # --- the place of an operator in its "path" or its name (tickets 256, 266) -----------
+    fx, n = {"name": "fx", "type": "COMP:base"}, {"name": "n", "type": "TOP:noise"}
+    last, geo = {"name": "l", "type": "TOP:null"}, {"name": "geo1", "type": "COMP:geometry"}
+    ball = {"name": "sphere1", "type": "SOP:sphere"}
+    for label, ops, src, dst in (
+            ("its path", (fx, dict(n, path="/project1/fx/n"), dict(last, path="/project1/fx/l")),
+             "n", "l"),
+            ("a name with a slash", (fx, dict(n, name="fx/n"), dict(last, name="fx/l")),
+             "fx/n", "fx/l"),
+            ("two levels", (fx, dict(fx, name="fx/a"), dict(n, name="fx/a/n"),
+                            dict(last, name="fx/a/l")), "fx/a/n", "fx/a/l"),
+            ("the root in front", (fx, dict(n, name="/project1/fx/n"),
+                                   dict(last, path="fx/l", name="l")),
+             "/project1/fx/n", "/project1/fx/l"),
+            ("no such component", (dict(n, path="/project1/viz/n"), last), "n", "l"),
+            ("two places", (fx, geo, dict(n, name="fx/n", parent="geo1"), last), "n", "l"),
+            ("inside each other", (dict(fx, path="geo1/fx"), dict(geo, path="fx/geo1"), n, last),
+             "n", "l")):
+        out[f"place/{label}"] = {
+            "operators": list(ops), "connections": [{"from": src, "to": dst}]}
+    for label, entry in (("its path", {"path": "/project1/geo1"}),
+                         ("its parent", {"parent": "geo1"}), ("nothing", {})):
+        out[f"place/a containers entry that gives {label}"] = {
+            "operators": [geo], "containers": [{**entry, "operators": [ball]}]}
+    out["place/containers as an object"] = {
+        "operators": [geo], "containers": {"geo1": {"operators": [ball]}}}
     out["there and back/a wire that gives the path, not the name"] = {
         "operators": [dict(a, path="/project1/m"), c], "connections": [{"from": "m", "to": "c"}]}
     out["there and back/two operators, each with the other's path"] = {

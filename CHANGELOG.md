@@ -970,7 +970,8 @@
   Canonical to builder turned these files into a design that builds something else, without a word:
   - *Operators inside a component* (`/project1/b/n`, or a `parent` that says so) came back side by side
     with it at the top level. The refusal names them and where each belongs, in the words the other
-    direction uses.
+    direction uses. *Since ticket 266* they are built in it, and only one whose component the file
+    does not list is refused.
   - *A `name` that is not the end of its `path`*: a build reads the name and a wire the path, so a wire
     could leave another operator than the file says.
   - *The root listed as an operator* (`/project1` beside `/project1/n`) built an empty component of that
@@ -978,6 +979,28 @@
   - In the other direction one path changes: an operator called like the root is written with the root
     in front (`/project1/project1`), since `/project1` beside `/project1/a` is a file that lists its
     root. An older file with both is refused; any other `td_convert` wrote is read as before.
+- **An operator placed by its path is built in that component** (tickets 256, 266).
+  `"path": "/project1/fx/noise1"` and `"name": "fx/noise1"` say which component an operator is
+  in, as `"parent": "fx"` does. A build read neither: the first landed at the top level behind
+  SUCCESS, its wires with it, and the second was refused with "Name it 'fx_noise1'", advice that
+  puts the operator at the top level too.
+  - Both forms are read as the `"parent"` they say, before anything else reads the design
+    (`parent_form.with_parents`), so the wires, the refusals and the files are those of the
+    design that lists the operator inside.
+  - *A path makes nothing up.* A component that is not in the design is refused by both tools,
+    with the entry to add, the path of a component of that name elsewhere, or both. (`"parent"`
+    makes a Base COMP and says so.) Two places for one operator are refused with the way to
+    give one.
+  - *A `containers` entry with a `"path"` and no name* is the component of that path. It became a
+    component called `container` beside it, and `geo1` stayed empty.
+  - A `path` that ends in another name than the operator's is built as before, or in the component
+    the path names, and both tools say which.
+  - *Other forms that do not work say what does.* `"containers": {"geo1": {...}}` got
+    "\"containers\" must be a list." and now gets an entry to copy. A path as the name of an
+    operator inside a component, and a path as a key of `table_data`, get the name to write. The
+    descriptions of `td_build_project` and `td_validate` show a component with an operator in it.
+  - `td_convert` carries operators inside a component both ways, by their `path`; it refused them.
+    A nested list and `"parent"` are refused still, with the `path` to write.
 - **`td_validate` knows the root of a path by both of its names** (ticket 298). A build never reads
   an operator's `path`, and its root is `project1` whatever `meta.root_comp` says. A design with
   `"root_comp": "show"` and `"path": "/project1/a"` builds and converts, and was refused: "Parent

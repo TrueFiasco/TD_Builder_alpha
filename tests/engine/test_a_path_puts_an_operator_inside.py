@@ -464,7 +464,7 @@ def test_the_tools_refuse_it_in_the_same_sentences(server, tmp_path):
     cases = [case for case in REFUSED if "as an object" not in case and "root" not in case]
     said = refused(server, tmp_path, joined(
         {f"k{i}_": REFUSED[case][0] for i, case in enumerate(cases)}))
-    said = re.sub(r"\bk\d+_", "", said)
+    said = re.sub(r"k\d+_", "", said)
     for case in cases:
         for word in REFUSED[case][1]:
             assert re.sub(r"^\w+\[\d+\] ", "", word) in said, (case, word)     # (moved)

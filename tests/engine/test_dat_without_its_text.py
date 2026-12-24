@@ -418,9 +418,13 @@ def test_it_is_the_dats_parameter(form):
 def test_an_object_is_taken_as_under_parameters(tmp_path, form, type, kind):
     beside = _design(_dat("d1", type, file=FORMS[form]))
     under = _design(_dat("d1", type, parameters={"file": FORMS[form]}))
-    want = _whole_answer(tmp_path / "under", under, kind)
+    want, found = _whole_answer(tmp_path / "under", under, kind), _validate(under)
+    if type == "null" and not isinstance(want, str):    # beside the name it is said as well
+        said = f"'d1' (DAT:null) {NO_PARAMETER}"
+        want[1].append(said)
+        found["FILE_NOT_READ"] = [said]
     assert _whole_answer(tmp_path / "beside", beside, kind) == want
-    assert _validate(beside) == _validate(under)
+    assert _validate(beside) == found
     if form == "an expression":
         parm = (_root(tmp_path / "beside", kind) / "d1.parm").read_text(encoding="utf-8")
         assert "file 49 " in parm

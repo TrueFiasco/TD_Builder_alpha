@@ -113,7 +113,7 @@ def fields_of(td_type: str) -> Dict[str, tuple]:
     return _by_token()[2].get(td_type, {})
 
 
-def one_word(label) -> str:
+def _one_word(label) -> str:
     """"Callbacks DAT" -> "callbacksdat": a label as a design gives it for a name."""
     return str(label or "").lower().replace(' ', '').replace('-', '').replace('_', '')
 
@@ -140,7 +140,7 @@ def _by_token() -> Tuple[Dict[str, Dict[str, tuple]], ...]:
                     fields.setdefault(code.lower(), tuple(its_fields))
                 if code and code not in codes.get(code.lower(), ()):
                     codes[code.lower()] = codes.get(code.lower(), ()) + (code,)
-                label = one_word(param.get('display_name'))
+                label = _one_word(param.get('display_name'))
                 if code and label and code not in labels.get(label, ()):
                     labels[label] = labels.get(label, ()) + (code,)
         _codes_by_token, _labels_by_token, _codes_from = found, found_labels, kb
@@ -201,7 +201,7 @@ def _build_param_map(op_name: str, family: str) -> Dict[str, str]:
                 display_name = param.get('display_name', '')
                 if not code or not display_name:
                     continue
-                norm = one_word(display_name)
+                norm = _one_word(display_name)
                 if norm and norm not in param_map:
                     param_map[norm] = code
                 # Also add without trailing numbers for user convenience (gap-fill only).

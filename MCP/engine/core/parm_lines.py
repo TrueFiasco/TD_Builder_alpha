@@ -270,13 +270,13 @@ class Operator:
         ``name``: those of this name, else of this label, else all with the word in the label
         ("Font Color" and "Background Color" for ``color``) or in the name, else one spelled
         nearly so. () when there is none: a name that is only a little alike leads astray."""
-        word = _names.one_word(name)
+        word = _names._one_word(name)
         its_own = self.row(word) or self.blocks.get(word) or tuple({word} & self.types.keys())
         if its_own:
             return its_own
         near = difflib.get_close_matches(word, [code for code, *_ in self._dialog], 1, 0.85)
         found = ([names for _code, label, names in self._dialog
-                  if _names.one_word(label) == word]
+                  if _names._one_word(label) == word]
                  or [names for code, label, names in self._dialog
                      if (len(names) > 1) == several and (
                          word in label.lower().split() or len(word) > 5 and word in code)]

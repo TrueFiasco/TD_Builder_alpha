@@ -572,7 +572,7 @@ def meant(pars, params, token=""):
             continue
         fits = [n for n in by_name if n.lower() == key.lower()]
         fits += [p["name"] for p in pars if p["name"] not in fits
-                 and _names.one_word(p["label"]) == _names.one_word(key)]
+                 and _names._one_word(p["label"]) == _names._one_word(key)]
         multi = next((p for p in pars if p["n"] > 1 and len(key) == len(p["name"]) + 1
                       and key.lower().startswith(p["name"].lower())), None)
         if not fits and not multi:

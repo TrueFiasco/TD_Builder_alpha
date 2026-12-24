@@ -82,7 +82,7 @@ from core import design as _design  # noqa: E402
 from core.component_registry import (  # noqa: E402
     connectors, load_registry, palette_param_drop_message, unknown_component_message)
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
-from core.wires import connection_place, into_loaded, out_of_loaded, two_wires  # noqa: E402
+from core.wires import connection_place, into_loaded, loaded_end, out_of_loaded, two_wires  # noqa: E402
 
 _OUT_ALNUM = "out"
 _INPUT_CODES = {"no_inputs": "COMPONENT_HAS_NO_INPUTS", "unknown": "UNKNOWN_COMPONENT_INPUT",
@@ -379,7 +379,7 @@ class ComponentSourceValidator:
                         sev, msg, sugg = found
                         add(sev, "COMPONENT_AS_SOURCE", msg, place(i, "from"), sugg)
             elif src and "/" in src:
-                head, rest = src.split("/", 1)
+                head, rest = loaded_end(src, components)
                 iface = components.get(head)
                 if iface is not None and iface.get("kind") == "external_tox":
                     unchecked.setdefault(head, []).append(label)

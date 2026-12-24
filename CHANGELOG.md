@@ -2163,6 +2163,20 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A wire that names more than an In or Out op of a palette or external_tox component is
+  refused by both tools** (ticket 294). `"from": "st/out1/out2"` was built at the top level
+  and written as given, and TouchDesigner has no such operator to take the wire from:
+  `td_validate` read `st` as the component, the build cut the path at its last slash and knew
+  no component `st/out1`.
+  - Where a component's name ends in a wire is one rule, `core/wires.loaded_end`, read by
+    both.
+  - The build checks the Out op and the In op a wire names as it reads the wires, whatever
+    stands at the other end and before it writes a file. An Out op that is not there
+    (`"st/nope"`) was built too when the wire went into a component the design defines.
+  - Of an `external_tox` component both tools say it without reading the file: its In and Out
+    ops lie directly inside it (`core/wires.too_deep`). `td_validate` called such a wire
+    valid, at every level. The advice is the component's own name, `"from": "st"`: the build
+    reads the .tox and takes its only Out op, or names those it has.
 - **A refusal's advice works when it is followed word by word** (ticket 251, from ticket
   175's hunt). Each sentence below sent the caller to a design that lost something without a
   word, or to the next refusal; each is said once, for both tools.

@@ -1785,4 +1785,21 @@ def _scripts_for_a_callbacks_dat():
         op("cb", "text", "DAT", content=script),
         op("u1", "udpout", "DAT", parameters={"callbacks": "cb"}),
         op("m1", "moviefilein", "TOP", parameters={"callbacks": "cb"})]}
+
+    # an end that names more than an In or Out op of a palette or external_tox component
+    # (ticket 294), and the ends beside it that are right
+    loads = {"palette": {"name": "st", "palette": "stoner"},
+             "external_tox": op("st", "base", "COMP", external_tox="missing/a.tox")}
+    for kind, st in loads.items():
+        for src, dst in (("st/out1/out2", "x"), ("st/sub/out1", "x"), ("st/out2", "x"),
+                         ("st/out1/out2", "c"), ("st/nope", "c"), ("st/out2", "c/in1"),
+                         ("n", "st/in1/in2")):
+            held = {"operators": [st, op("n", "noise", "TOP"), op("x", "null", "TOP"),
+                                  op("c", "base", "COMP", operators=[op("in1", "in", "TOP")])],
+                    "connections": [{"from": src, "to": dst}]}
+            out[f"loaded end/{kind}: {src} to {dst}"] = held
+            out[f"loaded end/{kind}: {src} to {dst}, in a component"] = {
+                "operators": [op("box", "base", "COMP", **held)]}
+            out[f"loaded end/{kind}: {src} to {dst}, in containers"] = {
+                "containers": [{"name": "box", "type": "base", **held}]}
     return out

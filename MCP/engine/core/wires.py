@@ -68,6 +68,11 @@ the build in one sentence (ticket 88; the build said these alone before):
   * a wire from a component into itself (``into_itself``).
 A component with nothing listed inside it (a Geometry COMP wired to a Render TOP) is not
 judged here.
+A palette or external_tox component is entered and left the same way, and its In and Out ops
+lie directly inside it. Its name is the first in a wire's end that names such a component
+(``loaded_end``), and all that follows has to be one of those ops: ``"st/out1/out2"`` is
+none (``out_of_loaded``, ``into_loaded``; ticket 294). Of an external .tox nobody has read,
+only that is known (``not_directly_inside``).
 A number into such a component counts its In ops in connector order. Where that is another
 In op than the list has in that place, because the names settled it, the caller is told which
 one was reached (``counted_by_name``; ticket 277): a warning in both tools, for the wire is
@@ -608,6 +613,37 @@ def component_input(comp: str, tox: str, in_names: List[str], index_authority: b
                       f"which is '{name}' on component {what}. Give one of them, or make "
                       f"them agree.")
     return name, None
+
+
+def loaded_end(path: str, loaded) -> Tuple[Optional[str], str]:
+    """``(component, what the wire names inside it)`` for one end of a wire: the first of
+    the components ``loaded`` on the way down ``path``, and all that follows it, which is ""
+    when the end is the component itself. ``(None, "")`` when the path meets none. What
+    follows is never cut a second time: ``st/out1/out2`` names ``out1/out2`` in ``st``, and
+    not ``out2`` in a component ``st/out1`` nobody knows (ticket 294)."""
+    parts = path.split("/")
+    for i in range(1, len(parts) + 1):
+        comp = "/".join(parts[:i])
+        if comp in loaded:
+            return comp, "/".join(parts[i:])
+    return None, ""
+
+
+def not_directly_inside(node: dict, inner: List[str]) -> bool:
+    """Whether ``inner``, what a wire names inside an external_tox component, is none of its
+    In or Out ops whatever the .tox holds: they lie directly inside it. A palette component's
+    are registered, so ``into_loaded`` and ``out_of_loaded`` name them instead."""
+    return len(inner) > 1 and not node.get("palette") and is_reference(node)
+
+
+def too_deep(lbl: str, end: str, comp: str, inner: List[str], written: str) -> str:
+    """The sentence for such an end (``"from"`` or ``"to"``). Both tools say it before the
+    .tox is read, so it names none of the ops."""
+    way, op = ("leaves", "Out") if end == "from" else ("enters", "In")
+    return (f"Connection {lbl} names '{'/'.join(inner)}' in component '{comp}', but a wire "
+            f"{way} a component only through one of its own {op} ops, which lie directly "
+            f"inside it, so TouchDesigner would drop the wire. Use \"{end}\": \"{written}\": "
+            f"the build reads the .tox and takes its only {op} op, or names those it has.")
 
 
 def into_loaded(comp: str, tox: str, in_names: List[str], index_authority: bool,
@@ -1418,7 +1454,10 @@ def design_wire_problems(design: dict,
             comp, say, target = "/".join([*above, s[up]]), "/".join(s[:up + 1]), w["to"]
             known = component_inputs(node) if component_inputs and is_reference(node or {}) \
                 else None
-            if s[up] in made:
+            if s[up] not in made and not_directly_inside(node or {}, s[up + 1:]):
+                problems.append(with_place(too_deep(w["label"], "from", comp, s[up + 1:], say),
+                                           w.get("entry"), "from"))
+            elif s[up] in made:
                 outs = [e["name"] for e in _design.connectors(node, listed)[1]]
                 if inner and inner not in outs:
                     problems.append(not_an_out_op(w["label"], comp, outs, say))
@@ -1684,7 +1723,11 @@ def design_wire_problems(design: dict,
                 if len(s) > 2 or s[1] not in outs:
                     problems.append(not_an_out_op(w["label"], path_of(s[0]), outs,
                                                   written(w, s[0])))
-            if judged_here(s[0]):
+            if s[0] not in inside and not_directly_inside(
+                    standing(s[0], w.get("home")), s[1:]):
+                problems.append(with_place(too_deep(w["label"], "from", path_of(s[0]), s[1:],
+                                                    written(w, s[0])), w.get("entry"), "from"))
+            elif judged_here(s[0]):
                 comp_io = connectors_of(s[0])
                 problem = out_of_loaded(path_of(s[0]), comp_io[2], comp_io[3], comp_io[1],
                                         "/".join(s[1:]) or None, d[0], written(w, s[0]))[1]
@@ -1716,6 +1759,11 @@ def design_wire_problems(design: dict,
                 if enters and len(d) > 2:       # with or without a number
                     problems.append(not_an_in_op(w["label"], path_of(d[0]), in_out(d[0])[0],
                                                  written(w, d[0])))
+                    continue
+                if d[0] not in inside and not_directly_inside(node, d[1:]):
+                    problems.append(with_place(too_deep(
+                        w["label"], "to", path_of(d[0]), d[1:], written(w, d[0])),
+                        w.get("entry"), "to"))
                     continue
                 if n is not None:
                     if d[0] in inside:

@@ -58,6 +58,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import design as _design
 from . import node_layout as _layout
+from . import op_names as _op_names
 from . import op_types as _op_types
 from . import param_names as _param_names
 from . import param_values as _values
@@ -380,6 +381,20 @@ def _form_problems(tree) -> List[str]:
     return out
 
 
+def _names_not_taken(tree) -> List[str]:
+    """One sentence for each node with a name TouchDesigner does not take
+    (``core/op_names.py``), with a name no node beside it has."""
+    taken = {scope: {n.name.lower() for n in nodes} for scope, nodes in tree.scopes().items()}
+    out: List[str] = []
+    for node in tree.in_design_order():
+        if not _design.usable_name(node.name) or _op_names.is_legal(node.name):
+            continue                     # no name: _form_problems says so
+        better = _op_names.free_name(node.name, taken[node.scope])
+        taken[node.scope].add(better.lower())
+        out.append(_op_names.problem(node.name, tree.place_of(node), better))
+    return out
+
+
 def _same_name_problems(tree) -> List[str]:
     """Two nodes that would be written to one path. An operator and one ``containers``
     entry of its name are one component, or a sentence of their own (``design.joined``)."""
@@ -489,6 +504,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     parts.problems.extend(tree.described_twice)
     try:
         parts.problems.extend(_form_problems(tree))
+        parts.problems.extend(_names_not_taken(tree))
         wrong = table_data_problem(tree.network.get("table_data"))
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_same_name_problems(tree))

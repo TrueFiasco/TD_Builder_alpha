@@ -2463,6 +2463,21 @@
   level, one and two components down: 453 were valid and not built, none is now. 405 of
   them are refused by both tools, 48 are built (one wire written twice). Five that were
   built are refused: each has a number beside a wrong name.
+- **The build refuses a wire from a node that is not in the file** (ticket 204). It took
+  any operator's name with a helper's ending for a source, and any path below an ordinary
+  operator: `n_pixel` beside a Noise TOP, `n/zzz`, and `g_pixel` where the GLSL TOP `g`
+  names a shader DAT of its own. The answer was SUCCESS, and the wire's source was nowhere
+  in the file. `td_validate` refused them at the top level and accepted them inside a
+  component. Both tools now refuse them at every level, in one sentence with the wire's
+  place, before a file is written. A helper DAT the build does dock is a source, now also
+  one that carries the name its link gives (`"pixeldat": "shade"` beside a `pixel_shader`
+  text), which both tools refused. So is what a COMP gets from its `externaltox` or `clone`
+  parameter, which nobody can see in the design (`td_validate` refused that at the top
+  level).
+- **The root in front of a name makes no second wire** (ticket 205). `project1/c/out1` in
+  the list and `c/out1` in an operator's `inputs` were two sources to `td_validate`, which
+  refused the palette component they go into; the build wrote one wire. `project1/pal/out9`
+  is now refused like `pal/out9`.
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name
@@ -2891,6 +2906,18 @@
   only a part does not show it by its size: build again any project with a space, an umlaut
   or another letter outside ASCII in the name of a container or an operator, and any `.tox`
   with one in its own name.
+- **Names TouchDesigner does not take** (ticket 209, second half). A project may have any
+  name a file can have: `My Show.tox` and `Bühne.tox` keep it, and the component inside gets
+  a name TouchDesigner takes, with an underscore for every other character (`My_Show`,
+  `B_hne`). A line under `adjusted` says so. A `.toe` holds `/project1` and needed no change.
+  A name inside the design is refused by `td_validate` and by both builds, for operators,
+  containers and palette components at every depth, in one sentence that gives the place and
+  a name that works: `Operator name 'Audio Analysis' cannot contain spaces (containers[0]).
+  ... Name it 'Audio_Analysis'`. Before, `td_validate` looked at the top level only and only
+  for spaces, and a build looked at no name. The rule is TouchDesigner's own, letters A to Z,
+  digits and underscores, and stands in `engine/core/op_names.py`. So `noise-1` and `noise.1`
+  are refused as well: they pack, but TouchDesigner makes no operator of that name. The
+  warning for a name that starts with a digit is gone, because TouchDesigner takes `1noise`.
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the

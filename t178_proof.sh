@@ -29,6 +29,12 @@ case "$LANE" in
       T178_GC=$how python -m pytest $ALL -m "$M" -q -p t178_gc -p t178_sums > "$OUT/gc-$how-$i.txt" 2>&1 || { bad=1; tail -60 "$OUT/gc-$how-$i.txt"; }
       grep -E "^SUMS| in [0-9.]+s|^t178 gc: " "$OUT/gc-$how-$i.txt" | cut -c1-700 | sed "s/^/GC $how $i: /"
     done; done ;;
+  hermopts*|opts*)   # one option of pytest after the other (FILES) on this one machine
+    case "$LANE" in hermopts*) M="$NOKB"; N=2 ;; *) M="requires_kb or not requires_kb"; N=1 ;; esac
+    for i in $(seq 1 $N); do for how in $FILES; do
+      python -m pytest $ALL -m "$M" -q -p t178_sums $how > "$OUT/opt$how-$i.txt" 2>&1 || { bad=1; tail -60 "$OUT/opt$how-$i.txt"; }
+      grep -E "^SUMS| in [0-9.]+s" "$OUT/opt$how-$i.txt" | cut -c1-300 | sed "s/^/OPT $how $i: /"
+    done; done ;;
   gc-*)       T178_GC="${LANE#*-}" python -m pytest $ALL -q -p t178_gc ; bad=$? ;;
   hermgc-*)   T178_GC="${LANE#*-}" python -m pytest $ALL -m "$NOKB" -q -p t178_gc ; bad=$? ;;
   tmpf-*)     python -m pytest $ALL -q -o tmp_path_retention_policy=failed ; bad=$? ;;

@@ -196,6 +196,7 @@ def packs(monkeypatch):
         if how == "is missing":
             for module in (bridge, tb):
                 monkeypatch.setattr(module, "resolve_td_tool", lambda *_a, **_k: None)
+    spoil.patch = monkeypatch      # to install the sound programs again
     return spoil
 
 
@@ -366,6 +367,32 @@ def test_the_folder_of_a_project_has_a_plain_name(tmp_path, packs, kind):
                      "shaders/B_hne/glsl1_pixel.glsl"]
     assert [_reads(tmp_path, f"{name}.{kind}") for name in names] == [
         _shader(f"{n},{n},{n},1") for n in range(3)]
+
+
+@pytest.mark.parametrize("kind", ["toe", "tox"])
+@pytest.mark.parametrize("how", STOPS)
+def test_a_project_with_a_space_in_its_name_fails_and_builds_like_any_other(
+        tmp_path, packs, kind, how):
+    """Tickets 208 and 209 together: a linked "My Show", which in a .tox holds a component
+    My_Show, beside another project's files. The guard goes by the file's name."""
+    name = f"My Show.{kind}"
+    _make(tmp_path, "proj_a.toe", _linked(_glsl(RED)))
+    _make(tmp_path, name, _linked(_glsl(GREEN)))
+    before = _held(tmp_path)
+    assert name in before and "shaders/My_Show/glsl1_pixel.glsl" in before
+    packs(how)
+    if STOPS[how]:
+        with pytest.raises(STOPS[how]):
+            _make(tmp_path, name, _linked(_glsl(BLUE)))
+    else:
+        assert _make(tmp_path, name, _linked(_glsl(BLUE)))[1] is None
+    assert _held(tmp_path) == before
+    stand_in_tools.install(packs.patch)
+    b, made = _make(tmp_path, name, _linked(_glsl(BLUE)))
+    assert made == tmp_path / name
+    # A linked .tox always says that shaders/ goes beside the .toe that loads it.
+    assert [w for w in b.build_warnings if not w.startswith("This .tox links")] == []
+    assert (_reads(tmp_path, "proj_a.toe"), _reads(tmp_path, name)) == (RED, BLUE)
 
 
 def test_an_operator_without_text_gets_a_stub_and_not_the_other_projects_shader(tmp_path, packs):

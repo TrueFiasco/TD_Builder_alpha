@@ -2214,6 +2214,8 @@
     says `write "palette": "bloom"`, and the grounding stage no longer sends it to `TOP:bloom`.
     A type in another letter case (`"Noise"` with `"family": "TOP"`) gets its own type first
     ("Did you mean one of: noise, ..."), never the palette component of that name.
+    Until a follow-up to pull request 341 (ticket 278), a near name can still be a type
+    TouchDesigner retired (`forcee` as a POP is offered `force`).
   - A Feedback TOP or POP with too few wires: its `top` (`targetpop`) parameter names the
     end of the loop only, so the loop's start is wired into input 0 as well; it said "Fine
     while the network is being built".

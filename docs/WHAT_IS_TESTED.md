@@ -173,9 +173,18 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     second run. It was then loaded into the open project by Re-Init Network: 34 of 34 embedded files
     matched the merged commit, no errors on the component, and the project was saved. The reload
     switched the component's Follow Agent off; it was set again before the save.
-  - Ticket 183 (a shader the operator does not run) has not run live. Its stand-ins follow the
-    replies measured for ticket 135.
-  - MCP API 1.20.0 (ticket 184) has not run live yet.
+  - A shader the operator does not run (ticket 183, pull request 256) ran live on 24 December 2026 on
+    2025.33550, with the component 1.19.0, in a scratch component that was deleted: a GLSL TOP in
+    pixel mode and in compute mode, asked by the file its compute DAT reads and after an edit of
+    that DAT. In pixel mode both answers say that this shader was not compiled and name the Mode
+    that runs it; in compute mode both give the compiler's error.
+  - MCP API 1.20.0 (tickets 189 to 193 and 197) has not run live yet. Read by script for it, in a
+    scratch container that was deleted afterwards (ticket 202, 23 December 2026): an empty
+    expression text raises nothing, deletes the expression and makes the parameter constant; a
+    number parameter refuses an object and a missing value, a text parameter takes either and then
+    holds the text of the object, or none; `password` can be set on a custom text parameter and
+    reads back `True`; TouchDesigner's own objects have no `__dict__`.
+  - MCP API 1.21.0 (ticket 184) has not run live yet.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

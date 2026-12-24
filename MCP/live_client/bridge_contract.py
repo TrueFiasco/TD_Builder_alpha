@@ -749,7 +749,59 @@ _ROWS = (
         lacks_example={"compiler_errors": ["ERROR: Types must match:"]}),
     # ---- 1.20.0 --------------------------------------------------------------
     Capability(
-        key="script_saves_nested", since="1.20.0", kind="cannot_tell",
+        key="result_always_ends", since="1.20.0", kind="cannot_tell",
+        tools=("execute_python_script", "exec_node_method", "get_td_node_parameters"),
+        shows="nothing: with an object whose two parts hold a reference to it an older "
+              'component never answers and TouchDesigner hangs, and with one such part it '
+              'answers "Internal server error" though the script ran',
+        readme="never comes back from a value that leads back to itself twice"),
+    Capability(
+        key="operators_in_a_result", since="1.20.0", kind="cannot_tell",
+        tools=("execute_python_script", "exec_node_method"),
+        shows="nothing the client says: an older component gives an operator inside a list "
+              "with every one of its parameters, each evaluated for it",
+        readme="evaluates every parameter of every operator in a list"),
+    Capability(
+        key="mode_writes_read_first", since="1.20.0", kind="cannot_tell",
+        tools=("update_td_node_parameters", "create_td_node"),
+        shows='nothing that says why: an older component takes {"mode": "expression", '
+              '"expression": ...} for an empty expression, deletes the one that is there and '
+              'counts the parameter as updated; its read-back shows a constant. The client '
+              'refuses such an object before it sends anything, whatever the component',
+        readme="deletes a parameter's expression when the new text comes under another key"),
+    Capability(
+        key="edit_names_one_node", since="1.20.0", kind="cannot_tell",
+        tools=("create_td_node", "update_td_node_parameters", "delete_td_node", "wire_td_node",
+               "exec_node_method"),
+        shows="nothing the client says: an older component changes the first node a pattern "
+              "matches and gives the path back as it was sent",
+        readme="takes a path as a pattern: it changes the first node that matches"),
+    Capability(
+        key="left_viewers_removed", since="1.20.0", kind="cannot_tell",
+        tools=("capture_op_viewer", "save_td_project"),
+        shows="nothing: the viewer an older component leaves behind is a node in the project, "
+              "and no answer names it",
+        readme="viewer of a capture whose second request never came stays"),
+    Capability(
+        key="script_error_place", since="1.20.0", kind="cannot_tell",
+        tools=("execute_python_script", "exec_node_method", "get_mutation_status"),
+        shows="nothing the client says: an older component's error text is what Python says "
+              "alone, without the kind of the error and the line",
+        readme="has neither the kind of the error nor its line"),
+    Capability(
+        key="live_object_not_read", since="1.20.0", kind="cannot_tell",
+        tools=("get_td_class_details",),
+        shows="nothing the client says: an older component shows the values a live object "
+              "holds, the text of the clipboard among them",
+        readme="puts the text of the clipboard into the answer"),
+    Capability(
+        key="password_not_shown", since="1.20.0", kind="cannot_tell",
+        tools=("get_td_node_parameters", "get_td_nodes"),
+        shows="nothing: an older component shows the text of a password field",
+        readme="a password field is shown like any other parameter"),
+    # ---- 1.21.0 --------------------------------------------------------------
+    Capability(
+        key="script_saves_nested", since="1.21.0", kind="cannot_tell",
         tools=("execute_python_script",),
         shows="nothing: the reply of a script that was let through is the same",
         readme="judges the deeper `project.save` calls of a function, a branch or a loop "

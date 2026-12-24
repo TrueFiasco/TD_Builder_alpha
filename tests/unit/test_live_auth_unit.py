@@ -657,16 +657,17 @@ def test_exec_node_method_failure_marks_dirty_no_seq_bump(
     api_service_mod, tmp_path, restore_dir
 ):
     """R1 (same contract, effectful-method path): exec_node_method's method call
-    raises -> exception propagates unchanged, seq unchanged, dirty True."""
+    raises -> an error answer that names it, seq unchanged, dirty True."""
     td = sys.modules["td"]
     _saved_project(td, tmp_path, "proj.toe", b"bytes")
     node = mock.MagicMock(name="node")
-    node.valid = True
+    node.valid, node.path = True, "/x"
     node.cook = mock.Mock(side_effect=RuntimeError("cook exploded"))
     with mock.patch.object(td, "op", return_value=node):
         svc = api_service_mod.TouchDesignerApiService()
-        with pytest.raises(RuntimeError, match="cook exploded"):
-            svc.exec_node_method("/x", "cook", [], {})
+        res = svc.exec_node_method("/x", "cook", [], {})
+    assert res["success"] is False
+    assert res["error"] == "/x.cook() raised RuntimeError: cook exploded"
     assert svc._mutation_seq == 0
     assert svc._dirty_since_snapshot is True
     lm = svc._last_mutation

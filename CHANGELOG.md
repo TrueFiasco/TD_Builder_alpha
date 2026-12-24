@@ -3750,6 +3750,21 @@
   both builds refuse it at every level, whatever the source parameter says: `Connection 'c'
   -> 's' … would take input 0 of 's' (soptoCHOP), which takes no inputs`. CHOP to SOP and
   TOP to CHOP have an input for such a wire and keep it.
+- **A conversion operator's check knows what a palette component gives out** (ticket 238). A
+  wire from one operator and a source parameter that names another are refused, for the wire
+  would do nothing. Out of a palette component into a TOP to CHOP or a CHOP to SOP that was
+  valid and built, because the check took the family of its output for unknown: `splitter`
+  (a TOP output) beside `"top": "n"`, `sliderVert` (a CHOP output) beside `"chop": "n"`.
+  - `td_validate` and both builds go by the family the component is registered with, at every
+    level: `Connection 'b' -> 'x' and the "top" parameter of 'x' (toptoCHOP) name two
+    operators, 'b/out_source' and 'n'`. The sentence names the Out op a wire takes when the
+    wire does not, for a component of the design too.
+  - Another Out op of the same component is another operator, into each of the seven:
+    `"top": "b/out_uvs"` beside a wire from `b/out_source`.
+  - A wire into the operator's own input stays valid (`superFormula`, a SOP output, into a CHOP
+    to SOP), and with no `chop` beside it `td_validate` notes that the operator has no source.
+  - An external `.tox` counts where the build can read its Out ops. `td_validate` does not open
+    the file, and a component whose Out ops are not known is not refused.
 - **A parameter given in two spellings gets one answer** (ticket 211). `td_validate` and
   both builds go by the last one, the one that is written, and name every spelling in the
   same words: `'x': the parameter sop is given more than once: "SOP": "s2", "sop": "s". Only

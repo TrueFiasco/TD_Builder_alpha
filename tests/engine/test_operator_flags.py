@@ -59,6 +59,9 @@ def _flags(root, path="geo1"):
     return line.group(1).strip()
 
 
+GEO = "render on display on pickable on"       # what a new Geometry COMP has on
+
+
 # ---- what the design leaves out -------------------------------------------------------
 
 PLACES = {
@@ -80,26 +83,29 @@ PLACES = {
 def test_a_geometry_comp_starts_with_render_and_display_on(tmp_path, place, kind):
     design, path = PLACES[place]
     _, root = _build(tmp_path, design, kind)
-    assert _flags(root, path) == "render on display on"
+    assert _flags(root, path) == GEO
 
 
 def test_a_geometry_comp_that_operators_name_as_parent(tmp_path):
     _, root = _build(tmp_path, {"operators": [_geo(), _sop(parent="geo1", flags=ON)]}, "tox")
-    assert _flags(root) == "render on display on"
+    assert _flags(root) == GEO
     assert _flags(root, "geo1/sphere1") == "render on display on"
 
 
 @pytest.mark.parametrize("flags, written", [
-    ({"viewer": True}, "viewer 1 render on display on"),
-    ({"bypass": True}, "render on display on bypass on"),
-    ({"display": False}, "render on"),
-    ({"render": False}, "display on"),
-    ({"render": False, "display": False}, ""),
-    ({"render": None}, "render on display on"),
-    ({"render": "off"}, "display on"),
-    ({"render": "on", "display": 0}, "render on"),
-    ({"Render": False}, "display on"),
-    (ON, "render on display on"),
+    ({"viewer": True}, "viewer 1 render on display on pickable on"),
+    ({"bypass": True}, "render on display on pickable on bypass on"),
+    ({"display": False}, "render on pickable on"),
+    ({"render": False}, "display on pickable on"),
+    ({"pickable": False}, "render on display on"),
+    ({"render": False, "display": False, "pickable": False}, ""),
+    ({"render": None}, GEO),
+    ({"render": "off"}, "display on pickable on"),
+    ({"render": "on", "display": 0}, "render on pickable on"),
+    ({"Render": False}, "display on pickable on"),
+    ({"expose": False}, "render on display on pickable on expose off"),
+    ({"expose": True}, GEO),
+    (ON, GEO),
 ])
 @pytest.mark.parametrize("inside", [False, True], ids=["alone", "with an operator inside"])
 def test_a_flag_the_design_gives_wins_and_the_others_keep_their_start(
@@ -122,10 +128,26 @@ def test_a_type_that_starts_with_none_is_written_as_before(tmp_path, kind, famil
     assert "\nflags =  parlanguage 0\n" in (root / "x.n").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("kind", ["camera", "light", "environmentlight", "null", "blend"])
-def test_the_other_types_read_so_far(tmp_path, kind):
-    _, root = _build(tmp_path, {"operators": [{"name": "x", "type": kind, "family": "COMP"}]})
-    assert _flags(root, "x") == "display on"
+@pytest.mark.parametrize("kinds, flags", [
+    ("actor bulletsolver fbx geotext gltfin gltfout usd", GEO),
+    ("blend bone camera camerablend environmentlight handle light null",
+     "display on pickable on"),
+    ("button slider", "viewer 1"),
+    ("annotate", "activate on display on"),
+])
+@pytest.mark.requires_kb
+def test_the_other_types_as_touchdesigner_makes_them(tmp_path, kinds, flags):
+    _, root = _build(tmp_path, {"operators": [
+        {"name": k, "type": k, "family": "COMP"} for k in kinds.split()]})
+    assert {k: _flags(root, k) for k in kinds.split()} == dict.fromkeys(kinds.split(), flags)
+
+
+def test_a_model_sop_is_not_locked(tmp_path):
+    """A new one is, with its content in a file of its own that a build does not have."""
+    _, root = _build(tmp_path, {"operators": [{"name": "m", "type": "model", "family": "SOP"}]})
+    assert _flags(root, "m") == ""
+    data = json.loads(operator_flags.DATA.read_text(encoding="utf-8"))
+    assert list(data["held_back"]) == ["SOP:model"]
 
 
 def test_the_list_names_only_flags_the_builder_writes():
@@ -134,7 +156,9 @@ def test_the_list_names_only_flags_the_builder_writes():
     for token, flags in data["starts_on"].items():
         assert re.fullmatch(r"(COMP|SOP|POP|TOP|CHOP|DAT|MAT):[a-z0-9]+", token), token
         assert flags and set(flags) <= set(operator_flags.NAMES), token
-    assert not set(data["starts_on"]) & set(data["none_on"])
+    none_on = {f"{family}:{kind}" for family, kinds in data["none_on"].items() for kind in kinds}
+    assert not none_on & {*data["starts_on"], *data["held_back"]}
+    assert len(data["starts_on"]) + len(none_on) + len(data["held_back"]) == 494
 
 
 # ---- the way through td_convert, and files that were read -----------------------------
@@ -148,17 +172,21 @@ def _again(design):
 
 @pytest.mark.parametrize("flags, on", [
     (None, {"render", "display"}), ({"render": False}, {"display"}),
-    ({"render": False, "display": False}, set()), ({"bypass": True}, {"render", "display", "bypass"})])
+    ({"render": False, "display": False}, set()), ({"bypass": True}, {"render", "display", "bypass"}),
+    ({"pickable": False}, {"render", "display"}), ({"expose": False}, {"render", "display"})])
 def test_a_converted_design_builds_with_the_same_flags(tmp_path, flags, on):
     design = {"operators": [_geo(**({} if flags is None else {"flags": flags}))]}
     back = _again(design)
     assert {k for k, v in back["operators"][0]["flags"].items() if v} == on
+    assert _again(back) == back
     _, first = _build(tmp_path / "a", design)
     _, second = _build(tmp_path / "b", back)
     assert _flags(first) == _flags(second)
 
 
-@pytest.mark.parametrize("flags", ["", "display on ", "render on display on "])
+@pytest.mark.parametrize("flags", [
+    "", "display on ", "render on display on ", "render on display on pickable on ",
+    "render on display on pickable on expose off "])
 def test_a_file_that_is_read_keeps_its_flags(tmp_path, flags):
     """A Geometry COMP that is off in the file stays off: read, written back, and also
     turned into a design and built."""
@@ -172,11 +200,21 @@ def test_a_file_that_is_read_keeps_its_flags(tmp_path, flags):
     network = LosslessParser(root.parent).parse()
     TOEBuilder(network, verbose=False).build(tmp_path / "back.toe", mode="toe")
     assert (tmp_path / "back.toe.dir" / "project1" / "geo1.n").read_bytes() == file.read_bytes()
-    geo = next(o for o in network.operators if o.name == "geo1")
-    node = FormatConverter()._operator_to_builder_node(geo)
-    _, built = _build(tmp_path / "again", {"operators": [
-        {"name": "geo1", "type": "geo", "family": "COMP", "flags": node["flags"]}]})
-    assert _flags(built) == flags.strip()
+    converter = FormatConverter()
+    canonical = json.loads(json.dumps(converter.to_canonical(network)))
+    for i, read in enumerate((network, converter.from_canonical(canonical))):
+        geo = next(o for o in read.operators if o.name == "geo1")
+        _, built = _build(tmp_path / f"again{i}", {"operators": [
+            {"name": "geo1", "type": "geo", "family": "COMP",
+             "flags": converter._operator_to_builder_node(geo)["flags"]}]})
+        assert _flags(built) == flags.strip()
+
+
+def test_an_operator_that_was_read_names_no_flag_a_new_one_has_off():
+    """The four flags td_convert has always named, and nothing about the others."""
+    back = _again({"operators": [{"name": "n1", "type": "noise", "family": "TOP"}, _geo()]})
+    assert [set(o["flags"]) for o in back["operators"]] == \
+        [{"bypass", "display", "render", "lock"}] * 2
 
 
 # ---- a Geometry COMP with nothing in it to draw ----------------------------------------
@@ -273,6 +311,6 @@ def test_the_stand_in_of_a_palette_geometry_comp(tmp_path):
         {"name": "off", "palette": "teapotExample", "flags": {"render": False}},
         {"name": "b", "palette": "bloom"}]})
     assert (root / "t.n").read_text(encoding="utf-8").startswith("COMP:geo\n")
-    assert _flags(root, "t") == "render on display on"
-    assert _flags(root, "off") == "display on"
+    assert _flags(root, "t") == GEO
+    assert _flags(root, "off") == "display on pickable on"
     assert _flags(root, "b") == ""

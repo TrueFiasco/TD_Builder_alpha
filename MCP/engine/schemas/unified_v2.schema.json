@@ -270,6 +270,21 @@
               "type": "boolean",
               "default": false,
               "description": "Current operator"
+            },
+            "pickable": {
+              "type": "boolean",
+              "default": false,
+              "description": "Can be picked in a render or a geometry viewer (object COMPs)"
+            },
+            "activate": {
+              "type": "boolean",
+              "default": false,
+              "description": "Viewer active: it takes the mouse"
+            },
+            "expose": {
+              "type": "boolean",
+              "default": true,
+              "description": "Shown in its network"
             }
           }
         },

@@ -1,9 +1,10 @@
 """Which flags a built operator has on, and a Geometry COMP that draws nothing (ticket 212).
 
 TouchDesigner reads the flags of an operator from its ``.n`` file; one the file does not
-name is off. An operator made in TouchDesigner does not start with all of them off: a new
-Geometry COMP has render and display on. The builder wrote only the flags a design gives,
-so a Render TOP that named a built Geometry COMP drew nothing, without a warning anywhere.
+name is off (``expose`` alone is on). An operator made in TouchDesigner does not start with
+all of them off: a new Geometry COMP has render, display and pickable on. The builder wrote
+only the flags a design gives, so a Render TOP that named a built Geometry COMP drew
+nothing, without a warning anywhere.
 
 ``starting_flags.json`` beside this file holds, per build token (``COMP:geo``), the flags a
 new operator has on, read in TouchDesigner. It ships with the engine, so a build needs no
@@ -14,6 +15,8 @@ knowledge base for it.
       gives in their place. Both builders write this, and the converter reads a design
       with it, so a design that goes through td_convert builds with the same flags. A file
       that was read is not a design: its flags are taken as they stand in it.
+  ``tokens(token, flags)``
+      the same as the words of the ``.n`` file's flags line.
   ``draws_nothing(design)``
       one sentence for every Geometry COMP that has nothing to draw. Both tools say it.
 
@@ -33,8 +36,10 @@ from . import param_values as _values
 logger = logging.getLogger(__name__)
 
 DATA = Path(__file__).with_name("starting_flags.json")
-# The flags a build writes, in the order TouchDesigner saves them.
-NAMES = ("current", "viewer", "render", "display", "bypass", "lock")
+# The flags a build writes when they are on. TouchDesigner saves them in this order (it
+# puts ``lock`` first, which it reads just as well here).
+NAMES = ("current", "viewer", "activate", "render", "display", "pickable", "bypass", "lock")
+SHOWN = "expose"                       # on unless the file says off
 _OFF_WORDS = {"", "0", "off", "false", "no"}
 
 _starts_on: Optional[Dict[str, tuple]] = None
@@ -55,6 +60,11 @@ def starts_on() -> Dict[str, tuple]:
     return _starts_on
 
 
+def starting(token: str) -> Dict[str, bool]:
+    """The flags a new operator of that type has on: {name: True}."""
+    return dict.fromkeys(starts_on().get(token, ()) + (SHOWN,), True)
+
+
 def is_on(value) -> bool:
     """A flag's value as the design means it: ``"off"`` is off."""
     return value.strip().lower() not in _OFF_WORDS if isinstance(value, str) else bool(value)
@@ -72,8 +82,16 @@ def given(flags) -> Dict[str, bool]:
 
 
 def settled(token: str, flags) -> Dict[str, bool]:
-    """The flags a node of a design gets: {name: on}."""
-    return {**dict.fromkeys(starts_on().get(token, ()), True), **given(flags)}
+    """The flags a node of a design gets: {name: on}; one that is not in it is off."""
+    return {**starting(token), **given(flags)}
+
+
+def tokens(token: str, flags) -> List[str]:
+    """The words a build writes for them: ``render on``, but ``viewer 1``."""
+    on = settled(token, flags)
+    return ([f"{name} 1" if name == "viewer" else f"{name} on"
+             for name in NAMES if on.get(name)]
+            + ([] if on[SHOWN] else [f"{SHOWN} off"]))
 
 
 # --------------------------------------------------------------------------------------

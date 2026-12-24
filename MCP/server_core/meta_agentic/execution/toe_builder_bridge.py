@@ -1124,8 +1124,8 @@ class ToeBuilderBridge:
     def _flags_tokens(self, node: dict, td_type: str) -> str:
         """The TD `.n` `flags` tokens of a design's node, written with the token `td_type`:
         the flags a new operator of that type has on, with the ones the design gives in their
-        place (core/operator_flags.py, ticket 212: a Geometry COMP starts with render and
-        display on). Returned trailing-space-terminated so a call site writes
+        place (core/operator_flags.py, ticket 212: a Geometry COMP starts with render,
+        display and pickable on). Returned trailing-space-terminated so a call site writes
         `flags =  {tokens}parlanguage 0`, which is `flags =  parlanguage 0` when none is on.
 
         Ground-truthed from a real TD 2025.32820 save (NewProject.toe expanded via toeexpand):
@@ -1136,10 +1136,7 @@ class ToeBuilderBridge:
         the call site. `bypass`/`lock` were not present in that sample and use the boolean `on`
         convention shared by every other boolean flag (they are not exercised by the release path).
         """
-        flags = _FLAGS.settled(td_type, node.get("flags"))
-        parts = [f"{key} 1" if key == "viewer" else f"{key} on"
-                 for key in _FLAGS.NAMES if flags.get(key)]
-        return (" ".join(parts) + " ") if parts else ""
+        return "".join(f"{word} " for word in _FLAGS.tokens(td_type, node.get("flags")))
 
     def _write_container(self, container: dict, parent_path: str):
         """Write a container and its operators."""

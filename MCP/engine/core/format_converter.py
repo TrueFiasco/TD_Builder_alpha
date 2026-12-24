@@ -34,8 +34,10 @@ from .component_registry import (
 _FAMILIES = tuple(f.value for f in OperatorFamily)
 _OPERATOR_FORM = '{"name": "noise1", "type": "TOP:noise"}'
 _COMPONENT_FORM = '{"name": "fx", "palette": "<component name>"}'
-# The flags read from a design's operator.
+# The flags to_builder always names. The others it names only when they are off and a new
+# operator has them on, so a design made from a file switches nothing on (ticket 212).
 _FLAGS_READ = ("display", "render", "bypass", "lock")
+_FLAGS_KEPT_OFF = ("viewer", "activate", "pickable", "expose")
 # What of a design the canonical form carries (``FormatConverter.not_carried``): the keys of
 # the design, of its "meta" and of a top-level operator that from_builder and to_canonical
 # keep. Whatever else a design holds is refused by name, so a key that is not here is never
@@ -693,7 +695,7 @@ class FormatConverter:
         # (ticket 212; ``"flags"`` that is no object: design_parts.settle refused it)
         on = _operator_flags.settled(
             _design.token(dict(node, family=family_str, type=type_str)), node.get("flags"))
-        flags = Flags(**{flag: on.get(flag, False) for flag in _FLAGS_READ})
+        flags = Flags(**{flag: on.get(flag, False) for flag in _FLAGS_READ + _FLAGS_KEPT_OFF})
 
         # Get parameters
         # A palette placeholder takes no parameter values (the builder drops them with a
@@ -782,6 +784,11 @@ class FormatConverter:
                 "lock": operator.flags.lock
             }
         }
+
+        starts = _operator_flags.starting(
+            _design.token({"type": operator.type, "family": operator.family.value}))
+        node["flags"].update((flag, False) for flag in _FLAGS_KEPT_OFF
+                             if starts.get(flag) and not getattr(operator.flags, flag))
 
         # Preserve layout if present (optional in builder format)
         if operator.position and (operator.position.tile or operator.position.viewport):
@@ -1197,6 +1204,12 @@ class FormatConverter:
             bitmask |= 16  # bit 4
         if flags.current:
             bitmask |= 32  # bit 5
+        if flags.pickable:
+            bitmask |= 64  # bit 6
+        if flags.activate:
+            bitmask |= 128  # bit 7
+        if not flags.expose:
+            bitmask |= 256  # bit 8: hidden
         return bitmask
 
     def _bitmask_to_flags(self, bitmask: int) -> Flags:
@@ -1207,7 +1220,10 @@ class FormatConverter:
             bypass=bool(bitmask & 4),
             lock=bool(bitmask & 8),
             viewer=bool(bitmask & 16),
-            current=bool(bitmask & 32)
+            current=bool(bitmask & 32),
+            pickable=bool(bitmask & 64),
+            activate=bool(bitmask & 128),
+            expose=not bitmask & 256
         )
 
     # =========================================================================
@@ -1287,8 +1303,9 @@ class FormatConverter:
             if not _is_component_node(raw) and node.token != _design.token(
                     dict(raw, family=family, type=kind), node.container_path, node.is_container):
                 lose('the type', node.name, f'"type": "{node.token}"')   # e.g. none is given
+            starts = _operator_flags.starting(node.token)
             for flag, on in _operator_flags.given(raw.get("flags")).items():
-                if on and flag not in _FLAGS_READ:
+                if on and flag not in _FLAGS_READ and not starts.get(flag):
                     lose(f'"flags" {flag}', node.name)
             at = raw.get("position")
             if at is not None and not (isinstance(at, dict) and set(at) <= {"tile", "viewport"}):

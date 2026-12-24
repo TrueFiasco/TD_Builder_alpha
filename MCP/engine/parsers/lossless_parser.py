@@ -419,6 +419,9 @@ class LosslessParser:
                     lock=flags_dict.get('lock', 'off') == 'on',
                     viewer=flags_dict.get('viewer', 'off') in ('on', '1', 'true', 'True'),
                     current=flags_dict.get('current', 'off') in ('on', '1', 'true', 'True'),
+                    pickable=flags_dict.get('pickable', 'off') == 'on',
+                    activate=flags_dict.get('activate', 'off') == 'on',
+                    expose=flags_dict.get('expose', 'on') != 'off',
                 )
 
                 # Store ALL flags for lossless round-trip (preserves unknown flags like 'activate')

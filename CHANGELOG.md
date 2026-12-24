@@ -82,6 +82,20 @@
     split is refused with a sentence that says how to write it.
   - Unchanged: an unknown parameter name is reported under `params` at the top level only
     (the owner's ruling of 23 December 2026).
+- **`null` and short lists in a design get one answer from `td_validate` and the build**
+  (ticket 207). `td_validate` called these designs valid; the build ended on them with an
+  internal error, or wrote the word `None` into the file.
+  - `null` for a parameter is refused in the sentence `{"value": null}` has, since both say
+    that no value was given: under `parameters` and `params`, at any depth, for a file, a
+    menu or a toggle, and for one entry of a list (`"t": [1, null, 0]` names `ty`). A
+    component's own parameters refused it already, in their own words.
+  - A `resolution` list with fewer than two numbers is refused with a sentence that asks
+    for the width and the height.
+  - `"operators"`, `"containers"` or `"connections"` given as `null` is a list the design
+    does not give: beside another list it is nothing, and the design is built. A design
+    that gives no list at all is refused as before, and the sentence shows the `null`.
+  - A `palette` key at the top of a design is refused by `td_validate` in the build's
+    sentence; also when it stands inside or beside `network_design`.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"

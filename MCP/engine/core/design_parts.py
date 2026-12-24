@@ -449,16 +449,6 @@ def _names_not_taken(tree) -> List[str]:
     return out
 
 
-def _case_twin_problems(tree) -> List[str]:
-    """Names of one place that differ only in upper and lower case (``core/op_names.py``),
-    in the order the design lists them; the place is where this reading writes them."""
-    places: Dict[tuple, list] = {}
-    for node in tree.in_design_order():
-        if _design.usable_name(node.name):    # no name: _form_problems says so
-            places.setdefault(node.scope, []).append(node.name)
-    return _op_names.case_twin_problems(places)
-
-
 def _same_name_problems(tree) -> List[str]:
     """Two nodes that would be written to one path. An operator and one ``containers``
     entry of its name are one component, or a sentence of their own (``design.joined``)."""
@@ -614,7 +604,6 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         wrong = table_data_problem(tree.network.get("table_data"))
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_same_name_problems(tree))
-        parts.problems.extend(_case_twin_problems(tree))
         parts.problems.extend(_unread_problems(tree))
         parts.problems.extend(_parent_problems(tree))
         parts.problems.extend(_value_problems(tree))

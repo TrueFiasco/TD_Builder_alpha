@@ -3563,6 +3563,8 @@
   right. Now each output is written as given, at every level, and into a conversion
   operator's parameter (`op('c/out1')`, also `op('../c/out1')`, which both tools refused).
   Both tools warn that the wires were not checked, in one sentence that names the parameter.
+  A wire that is refused is not among them: `td_validate` first said of one into an empty
+  component, or to a name that is not there, that "the build writes them as given" as well.
   The `file` parameter of an Engine COMP counts too. The `external_tox` field, whose file
   the build reads, is as it was.
   *Into an empty component* such a wire is refused, `c/out1` to `d` and to `d/in1`, as every

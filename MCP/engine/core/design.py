@@ -542,8 +542,23 @@ def joined(network):
 
 def parent_name(value) -> str:
     """The parent an operator names: the last part of what it writes
-    (``"/project1/geo1"`` is ``geo1``)."""
-    return str(value).lstrip("/").split("/")[-1]
+    (``"/project1/geo1"`` and ``"geo1/"`` are ``geo1``). A path of more parts below the top
+    level is refused before a build (``parent_path``; ticket 241)."""
+    return (parent_path(value) or [""])[-1]
+
+
+def parent_path(value) -> List[str]:
+    """The path below the top level a ``"parent"`` names, split at the slashes:
+    ``"geo1"``, ``"/project1/geo1"`` and ``"project1/geo1"`` are ``["geo1"]``, ``"p/q"`` is
+    ``["p", "q"]``. A path from ``/`` begins with the top level itself, by a name not known
+    here (``project1``, or a ``.tox``'s own name): ``"/p/geo1"`` is ``["geo1"]`` too. The
+    ``"parent"`` form puts an operator in a component of the top level only, so a path of
+    two parts or more is one the build cannot follow (ticket 241)."""
+    text = str(value)
+    parts = [p for p in text.split("/") if p]
+    if len(parts) > 1 and (text.startswith("/") or parts[0] == PROJECT_ROOT):
+        return parts[1:]
+    return parts
 
 
 def uses_parent_form(design) -> bool:

@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
@@ -319,10 +320,17 @@ def recaptured(census_path: Optional[Path] = None) -> dict[str, list[dict]]:
     with the reason when any of them cannot be read."""
     if not _CACHE:
         root = td_install_root(census_path)
-        # One short folder for all four (their names differ): the deepest
-        # snippet path is ~120 characters below it, and toeexpand cannot
-        # write past Windows' 260 (capture() then stops the build).
-        with tempfile.TemporaryDirectory(prefix="kbsn") as tmp:
-            got = {optype: capture(optype, root, Path(tmp)) for optype in sorted(RECAPTURE)}
+
+        def read(optype):
+            # A short folder: the deepest snippet path is ~120 characters below
+            # it, and toeexpand cannot write past Windows' 260 (capture() then
+            # stops the build).
+            with tempfile.TemporaryDirectory(prefix="kbsn") as tmp:
+                return capture(optype, root, Path(tmp))
+
+        # Side by side: each mostly waits for the disk (ticket 178).
+        names = sorted(RECAPTURE)
+        with ThreadPoolExecutor(len(names)) as pool:
+            got = dict(zip(names, pool.map(read, names)))
         _CACHE.update(got)
     return dict(_CACHE)

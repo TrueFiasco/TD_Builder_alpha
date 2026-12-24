@@ -368,9 +368,12 @@ class _Fold:
 
     def _can_hold(self, node) -> bool:
         """An operator that gives no type and no family is a Base COMP when it is a
-        parent; a ``containers`` entry is a component whatever it says."""
+        parent; a ``containers`` entry is a component whatever it says. A type that is no
+        text has a sentence of its own, which is no reason for a second one here."""
+        kind = node.get("type")
         return (id(node) in self.entries or _design.is_comp_type(node)
-                or (_blank(node.get("type")) and _blank(node.get("family"))))
+                or (_blank(kind) and _blank(node.get("family")))
+                or not (kind is None or isinstance(kind, str)))
 
     def _stop_circles(self, members):
         """Two nodes that name each other as ``"parent"`` have no place."""

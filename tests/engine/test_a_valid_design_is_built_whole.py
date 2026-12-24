@@ -424,6 +424,10 @@ BESIDE = {      # the value beside a text, and all that is said of the two
     "a number alone": (_op("g", "TOP:glsl", shader=5), A_NUMBER),
     "nought alone": (_op("g", "TOP:glsl", shader=0), A_NUMBER),
     "a blank text beside a number": (_op("g", "TOP:glsl", pixel=" ", shader=5), A_NUMBER),
+    "a blank text beside a list": (
+        _op("g", "TOP:glsl", shader=" ", pixel=[SHADER]),
+        "'g' gives the text of its pixel DAT in \"pixel\" as a list: no build writes it. Give it "
+        "as one string."),
     # ticket 242's rule: a DAT came out empty behind SUCCESS, or the build ended in a Python
     # error, on a design td_validate called valid (finding 90)
     "a number as the text of a DAT": (

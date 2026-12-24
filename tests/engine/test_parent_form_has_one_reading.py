@@ -666,6 +666,15 @@ def test_a_form_that_cannot_be_read_is_refused_and_not_built_flat(tmp_path, monk
     run(tmp_path / "plain", {"operators": [BASE, C]}, tox)       # nothing to read in this one
 
 
+@BOTH
+@pytest.mark.parametrize("type_", [True, 5, ["base"], {"base": 1}], ids=str)
+def test_a_parent_whose_type_is_no_text_is_answered_as_in_the_nested_design(tmp_path, type_, tox):
+    """The refusal ended in "could not be read (TypeError: ...)"."""
+    odd = {"name": "g", "type": type_}
+    named = refusal(tmp_path / "named", {"operators": [odd, *_in("g", A)]}, tox)
+    assert named == refusal(tmp_path / "nested", {"operators": [{**odd, "operators": [A]}]}, tox)
+
+
 @pytest.mark.parametrize("wire", [("g/a", "b"), ("a", "g/b")], ids=["out", "in"])
 def test_a_wire_over_the_edge_is_judged_as_in_the_nested_design(tmp_path, wire):
     named = OUT_OF_IT if wire[0] == "g/a" else INTO_IT

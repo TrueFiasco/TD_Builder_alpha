@@ -140,10 +140,11 @@ def is_no_text(value) -> bool:
 
 def _first_text(op: dict, fields) -> Tuple[Optional[str], Any]:
     """(field, value) of the first of ``fields`` that holds a text; where none does, of the
-    first that holds a list or a blank text; or (None, None). Neither of these, nor what
+    first that holds a list, then a blank text; or (None, None). None of these, nor what
     ``is_no_text``, hides the text beside it."""
     for holds in (lambda v: isinstance(v, str) and is_text(v),
-                  lambda v: bool(v) and not is_no_text(v)):
+                  lambda v: isinstance(v, list) and v,
+                  lambda v: isinstance(v, str) and v):
         for field in fields:
             if holds(op.get(field)):
                 return field, op[field]

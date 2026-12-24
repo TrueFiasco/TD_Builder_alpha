@@ -31,6 +31,10 @@ What each name is, and the proof:
 - `TDTexCoord()` gives no texture coordinates on POP geometry, with no error.
 - In a parameter, `../name` climbs out of the operator's network; a sibling is
   its bare name.
+- A SOP to CHOP takes in `renamescope` one name for each value of the attributes
+  in `attribscope`. With `tx ty tz u v` for `P uv` it fails and gives no channel
+  at all: `uv` has three values (read on 24 December 2026, ticket 220). `Cd` has
+  four by TouchDesigner's own list of attributes; that row was not run.
 """
 from __future__ import annotations
 
@@ -285,3 +289,43 @@ def test_texcoord_carries_the_pop_caveat(name):
     bad = texcoord_faults(_read(EXPERTISE / name))
     assert bad == [], ("TDTexCoord gives no UVs on POP geometry; say so:\n  "
                        + "\n  ".join(bad))
+
+
+# --- the names of a SOP to CHOP's channels -------------------------------------
+
+VALUES = {"P": 3, "N": 3, "uv": 3, "Cd": 4}     # how many numbers one point has
+
+
+def _names_too_few(attribscope: str, names: list) -> bool:
+    return len(names) != sum(VALUES[a] for a in attribscope.split())
+
+
+def test_one_name_too_few_is_found():
+    assert _names_too_few("P uv", ["tx", "ty", "tz", "u", "v"])         # as it was printed
+    assert not _names_too_few("P uv", ["tx", "ty", "tz", "u", "v", "w"])
+
+
+def test_a_sop_to_chop_gets_one_name_for_each_value():
+    options = _options(yaml.safe_load(_read(EXPERTISE / "td_network_building.yaml")))
+    rows = {scope: row["output_channels"] for scope, row in options.items()
+            if set(scope.split()) <= set(VALUES)}
+    table = re.findall(r"^\| [^|]+ \| `\"([^\"]+)\"` \| (tx, [^|]+) \|$",
+                       _read(AGENTS / "experts" / "td_designer" / "build.md"), re.M)
+    printed = {scope: names.split(", ") for scope, names in table
+               if set(scope.split()) <= set(VALUES)}
+    assert set(rows) == {"P", "P N", "P uv", "P Cd"} and set(printed) == {"P", "P N", "P uv"}
+    for where in (rows, printed):
+        assert not [scope for scope, names in where.items() if _names_too_few(scope, names)]
+
+
+def _options(tree):
+    """``attribscope_options``, wherever it stands in the file."""
+    if isinstance(tree, dict):
+        if "attribscope_options" in tree:
+            return tree["attribscope_options"]
+        tree = list(tree.values())
+    for part in tree if isinstance(tree, list) else []:
+        found = _options(part)
+        if found:
+            return found
+    return None

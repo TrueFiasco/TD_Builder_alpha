@@ -106,3 +106,17 @@ def test_a_snapshot_is_the_same_twice_and_shows_a_build(tmp_path):
     stopped = snaps[0][by_source["refused"]]["types"]
     assert compare.types_verdict(stopped) == "refused"
     assert "operators[0] ('a') has no operator family" in stopped["refused"][0]
+
+
+@pytest.mark.requires_kb
+def test_every_handwritten_design_that_converts_comes_back_the_same(tmp_path):
+    """Ticket 239: there and back through td_convert, both built, the files compared."""
+    corpus = tmp_path / "corpus.jsonl"
+    collect.add(corpus, ((label, None, d) for label, d in handwritten.designs().items()))
+    done = subprocess.run(
+        [sys.executable, str(SCRIPTS / "there_and_back.py"), str(corpus),
+         "--work", str(tmp_path / "work")], capture_output=True, text=True, timeout=900)
+    said = done.stdout.strip().splitlines()
+    assert done.returncode == 0, "\n".join(said) + done.stderr[-2000:]
+    converts = int(said[-1].split(" designs, ")[1].split()[0])
+    assert converts >= 100 and said[-1].endswith("convert, 0 do not come back the same")

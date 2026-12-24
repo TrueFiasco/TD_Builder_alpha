@@ -1242,8 +1242,9 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
       ``linked``, and on a GLSL TOP with uniforms ``pixeldat`` and ``shader_dat``
 
     Set by the build, each only where the design gives no value: ``attribscope`` "P" on a
-    SOP to CHOP, ``outputattrs`` "P" on a GLSL POP, ``outputresolution`` "custom" beside the
-    two numbers of a TOP's size (``menu_values.with_size_menu``, ticket 214), and ``own``.
+    SOP to CHOP, the point attribute "P" a GLSL POP writes (``output_attrs_default``),
+    ``outputresolution`` "custom" beside the two numbers of a TOP's size
+    (``menu_values.with_size_menu``, ticket 214), and ``own``.
 
     ``own``     what the build adds at write time and no reading of the design alone
                 gives: a conversion operator's source, taken from its first wire. It
@@ -1304,8 +1305,9 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     codes = param_names.codes_given(params, token)      # the parameter each name is written as
     if token == "CHOP:sopto" and not {"attribscope", "attscope"} & set(codes.values()):
         params["attribscope"] = "P"
-    if host == "POP" and "outputattrs" not in codes.values():
-        params["outputattrs"] = "P"
+    output = output_attrs_default(token, codes)
+    if output:
+        params[output] = "P"
     params = menu_values.with_size_menu(params, token)
     wired = set(_linked(node, parts, token, given) if linked is None else linked)
     if host == "TOP":
@@ -1313,6 +1315,31 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
         if uniforms and not problems:
             wired |= {"pixeldat", "shader_dat"}
     return {k: v for k, v in params.items() if codes.get(k, k) not in wired}
+
+
+# The parameters a GLSL Advanced POP lists the attributes its shader writes in: of the
+# points, the primitives and the vertices. A GLSL POP has one, ``outputattrs``.
+ADVANCED_OUTPUTS = ("ptoutputattrs", "primoutputattrs", "vertoutputattrs")
+
+
+def output_attrs_default(token: str, codes: dict) -> Optional[str]:
+    """The parameter a build sets to "P" on the GLSL POP it writes as ``token``, or None.
+
+    A GLSL POP made with an empty list of output attributes does not compile a shader that
+    writes ``P``, so a build names that one where the design names none. On a GLSL POP the
+    list is ``outputattrs``. A GLSL Advanced POP has no such parameter (ticket 280: the
+    build wrote it there all the same, and the shader did not compile): its points are
+    listed in ``ptoutputattrs``, and a design that lists primitives or vertices alone
+    means a shader that writes no point. ``codes`` are the parameters the design gives,
+    by the name each is written as (``param_names.codes_given``).
+
+    ``writer_params`` asks here and so does the builder's own step, which serves a direct
+    call that settled no design."""
+    from . import glsl_uniforms
+    if glsl_uniforms.uniform_host(token) != "POP":
+        return None
+    own = ADVANCED_OUTPUTS if "adv" in str(token).split(":")[-1].lower() else ("outputattrs",)
+    return None if set(own) & set(codes.values()) else own[0]
 
 
 def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:

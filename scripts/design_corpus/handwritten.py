@@ -1173,6 +1173,7 @@ def designs() -> dict:
     out.update(_object_values())
     out.update(_two_spellings())
     out.update(_scripts_for_a_callbacks_dat())
+    out.update(_helpers_of_the_right_kind())
     return out
 
 
@@ -1785,4 +1786,102 @@ def _scripts_for_a_callbacks_dat():
         op("cb", "text", "DAT", content=script),
         op("u1", "udpout", "DAT", parameters={"callbacks": "cb"}),
         op("m1", "moviefilein", "TOP", parameters={"callbacks": "cb"})]}
+    return out
+
+
+# One operator for each parameter that a helper DAT hangs on (KB/docked_dats.json): the
+# operator, the parameter, and what the build calls the helper after the operator's name.
+LINKED_HELPERS = (
+    ("ableton", "CHOP", "callbacks", "_callbacks"),
+    ("audiobinaural", "CHOP", "mappingtable", "_mappingtable"),
+    ("dmxin", "CHOP", "filterdat", "_filterdat"),
+    ("dmxout", "CHOP", "routingtable", "_routingtable"),
+    ("sequencer", "CHOP", "datlist", "_list"),
+    ("glsl", "COMP", "pixeldat", "_pixel"),
+    ("glsl", "MAT", "pdat", "_pixel"), ("glsl", "MAT", "vdat", "_vertex"),
+    ("glsl", "POP", "computedat", "_compute"),
+    ("glslcopy", "POP", "primcomputedat", "_primCompute"),
+    ("glslcopy", "POP", "vertcomputedat", "_vertCompute"),
+    ("glslcopy", "POP", "ptcomputedat", "_ptCompute"),
+    ("lsystem", "SOP", "rules", "_rules"),
+    ("convolve", "TOP", "dat", "_coefficients"),
+    ("ndiin", "TOP", "grouptable", "_grouptable"),
+    ("glsl", "TOP", "pixeldat", "_pixel"), ("ramp", "TOP", "dat", "_keys"),
+    ("timer", "CHOP", "callbacks", "_callbacks"))
+
+
+def _helpers_of_the_right_kind():
+    """Ticket 280: a link that is the helper's own name, and the operators whose helper
+    was written as another kind than TouchDesigner makes, or with a parameter the operator
+    does not have."""
+    def op(name, kind, family, **kw):
+        return {"name": name, "type": kind, "family": family, **kw}
+
+    script = "def onDone(timerOp, segment, interrupt):\n    return\n"
+    shader = ("void main() {\n\tconst uint id = TDIndex();\n\tif (id >= TDNumElements())\n"
+              "\t\treturn;\n\tP[id] = TDIn_P();\n}\n")
+    out = {}
+    for kind, family, param, suffix in LINKED_HELPERS:
+        out[f"own name/{family}:{kind}, {param} names the helper's own name"] = {"operators": [
+            op("h1", kind, family, parameters={param: "h1" + suffix})]}
+    own = {"callbacks": "timer1_callbacks"}
+    out["own name/under params"] = {"operators": [op("timer1", "timer", "CHOP", params=own)]}
+    out["own name/one level down"] = {"operators": [op("b1", "base", "COMP", operators=[
+        op("timer1", "timer", "CHOP", parameters=own)])]}
+    out["own name/in a container"] = {"containers": [{"name": "c1", "operators": [
+        op("timer1", "timer", "CHOP", parameters=own)]}]}
+    out["own name/in a linked build"] = {"standalone": False, "operators": [
+        op("timer1", "timer", "CHOP", parameters=own)]}
+    out["own name/both shaders of a GLSL MAT"] = {"operators": [
+        op("m1", "glsl", "MAT", parameters={"pdat": "m1_pixel", "vdat": "m1_vertex"})]}
+    out["own name/with a node after it"] = {"operators": [
+        op("glsl1", "glsl", "TOP", parameters={"pixeldat": "glsl1_pixel",
+                                               "computedat": "glsl1_compute"}),
+        op("null1", "null", "TOP")], "connections": [{"from": "glsl1", "to": "null1"}]}
+    # what was right before and stays
+    out["own name/no link at all"] = {"operators": [op("timer1", "timer", "CHOP")]}
+    out["own name/the design's own DAT of that name"] = {"operators": [
+        op("timer1", "timer", "CHOP", parameters=own),
+        op("timer1_callbacks", "text", "DAT", content=script)]}
+    out["own name/the text beside the link"] = {"operators": [
+        op("timer1", "timer", "CHOP", callbacks=script, parameters=own)]}
+    out["own name/an operator of that name that is no DAT"] = {"operators": [
+        op("timer1", "timer", "CHOP", parameters=own),
+        op("timer1_callbacks", "noise", "CHOP")]}
+    for label, value in (("another name", "mine"), ("with ./", "./timer1_callbacks"),
+                         ("a full path", "/project1/timer1_callbacks"),
+                         ("in capitals", "TIMER1_CALLBACKS"),
+                         ("an expression", {"expr": "op('timer1_callbacks')"})):
+        out[f"own name/a link that is {label}"] = {"operators": [
+            op("timer1", "timer", "CHOP", parameters={"callbacks": value})]}
+
+    out["helper kind/a DMX Out POP"] = {"operators": [op("dmxout1", "dmxout", "POP")]}
+    out["helper kind/a DMX Out POP one level down"] = {"operators": [
+        op("b1", "base", "COMP", operators=[op("dmxout1", "dmxout", "POP")])]}
+    out["helper kind/a DMX Out POP with its own map"] = {"operators": [
+        op("dmxout1", "dmxout", "POP"), op("dmxout1_dmxmap", "dmxmap", "DAT")]}
+    out["helper kind/a DMX Map POP, which does not exist"] = {"operators": [
+        op("x1", "dmxmap", "POP")]}
+    out["helper kind/an Engine COMP"] = {"operators": [op("engine1", "engine", "COMP")]}
+    out["helper kind/an Engine COMP with its own Info CHOP"] = {"operators": [
+        op("engine1", "engine", "COMP"),
+        op("engine1_info1", "info", "CHOP", parameters={"op": "engine1",
+                                                        "infotype": "enginestatus"})]}
+    out["helper kind/a GLSL Select POP"] = {"operators": [
+        op("g1", "glsl", "POP", shader=shader), op("sel1", "glslselect", "POP")]}
+
+    out["glsl pop output/a GLSL Advanced POP"] = {"operators": [op("g1", "glsladv", "POP")]}
+    out["glsl pop output/a GLSL Advanced POP with a shader"] = {"operators": [
+        op("grid1", "grid", "POP"), op("g1", "glsladvanced", "POP", shader=shader)],
+        "connections": [{"from": "grid1", "to": "g1"}]}
+    for param in ("ptoutputattrs", "primoutputattrs", "vertoutputattrs", "outputattrs"):
+        out[f"glsl pop output/a GLSL Advanced POP with {param}"] = {"operators": [
+            op("g1", "glsladv", "POP", parameters={param: "Cd"})]}
+    out["glsl pop output/a GLSL POP"] = {"operators": [op("g1", "glsl", "POP")]}
+    out["glsl pop output/a GLSL POP with outputattrs"] = {"operators": [
+        op("g1", "glsl", "POP", parameters={"outputattrs": "P N"})]}
+    out["glsl pop output/a GLSL Copy POP"] = {"operators": [op("g1", "glslcopy", "POP")]}
+    for field in ("ptCompute", "vertCompute", "primCompute", "shader", "compute_shader"):
+        out[f"glsl pop output/a GLSL Copy POP with {field}"] = {"operators": [
+            op("g1", "glslcopy", "POP", **{field: shader})]}
     return out

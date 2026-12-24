@@ -340,6 +340,37 @@ def test_a_printed_design_builds_as_printed(server, tmp_path, place, design):
     assert _said(server, design, tmp_path) == [], f"{place}: {json.dumps(design)[:400]}"
 
 
+def _templates(node, where=""):
+    """(place, design) of each ``network_json`` in the GLSL templates: an operator, or its
+    ``uniforms`` alone. It gets the shader printed beside it, and what that shader reads."""
+    if not isinstance(node, dict):
+        return
+    if isinstance(node.get("network_json"), dict):
+        shader = node.get("shader_code") or node["shader_usage"]
+        if "void main" not in shader:
+            shader += "\nout vec4 fragColor;\nvoid main() { fragColor = vec4(1.0); }\n"
+        op = {"name": "glsl1", "type": "glslTOP", **node["network_json"], "shader": shader}
+        beside = [{"name": n, "type": "constant", "family": "CHOP"} for n in sorted(set(
+            re.findall(r"op\('(\w+)'\)", json.dumps(node["network_json"]))))]
+        wires = []
+        if "sTD2DInputs[0]" in shader:
+            beside.append({"name": "in_picture", "type": "noise", "family": "TOP"})
+            wires.append({"from": "in_picture", "to": op["name"]})
+        yield where, {"operators": [op, *beside], "connections": wires}
+    for key, value in node.items():
+        yield from _templates(value, f"{where}/{key}")
+
+
+@pytest.mark.requires_kb
+def test_the_designs_in_the_glsl_templates_build_as_printed(server, tmp_path):
+    text = (AGENTS / "expertise" / "td_glsl_templates.yaml").read_text(encoding="utf-8")
+    found = dict(_templates(yaml.safe_load(text)))
+    assert len(found) >= 4 and text.count("network_json:") == len(found), sorted(found)
+    faults = [f"{where}: {said}" for i, (where, design) in enumerate(found.items())
+              for said in _said(server, design, tmp_path / str(i))]
+    assert faults == []
+
+
 @pytest.mark.requires_kb
 def test_the_designs_in_the_tool_descriptions_build_as_printed(server, tmp_path):
     read, faults = 0, []

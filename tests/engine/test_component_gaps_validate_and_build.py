@@ -34,7 +34,7 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
-from core import node_layout, wires  # noqa: E402
+from core import design as reader, node_layout, wires  # noqa: E402
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
 
 
@@ -157,22 +157,17 @@ def test_td_validate_does_not_refuse_it_either(design):
     assert _validate_refusal(design) == []
 
 
-_INTO_A_PARENT = {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP"},
-                                dict(_in(), parent="c")], "connections": _WIRE}
-
-
-def test_a_parent_of_the_parent_form_takes_no_wire(tmp_path):
-    """Its children are the operators that name it, here an In op, so nothing may claim it
-    has none. No build can write the wire, and both tools say so (ticket 204)."""
-    (said,) = wires.design_wire_problems(_INTO_A_PARENT, as_tox=True)
-    assert "enters component 'c' from outside" in said and "no In op" not in said
-    assert _build_refusal(tmp_path, _INTO_A_PARENT, tox=True) == said
-
-
-@pytest.mark.requires_kb
-def test_td_validate_says_so_too():
-    assert _validate_refusal(_INTO_A_PARENT) == \
-        wires.design_wire_problems(_INTO_A_PARENT, as_tox=True)
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_a_parent_of_the_parent_form_takes_a_wire_through_its_in_op(tmp_path, tox):
+    """Its inside is the operators that name it (ticket 97). The .tox build stopped on this
+    wire, and the .toe build wrote it to a component with nothing inside."""
+    design = {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP"},
+                            dict(_in(), parent="c")], "connections": _WIRE}
+    assert wires.design_wire_problems(reader.read(design).network) == []
+    b = _build(tmp_path, design, tox)
+    assert b.wires_written == 1
+    top = b.project_dir / ("p" if tox else "project1")
+    assert "compinputs" in (top / "c.network").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("design", [

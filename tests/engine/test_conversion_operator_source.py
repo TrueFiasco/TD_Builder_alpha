@@ -27,6 +27,7 @@ for _p in (str(_REPO_ROOT), str(_REPO_ROOT / "MCP" / "server_core")):
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
+from core import design as design_reader  # noqa: E402
 from core import input_limits, wires  # noqa: E402
 
 # the conversion operator, its source parameter, the family it reads, an operator of it
@@ -38,6 +39,15 @@ CONVERSIONS = [
     ("SOP", "chopto", "chop", ("CHOP", "noise")),
     ("DAT", "chopto", "chop", ("CHOP", "noise")),
     ("DAT", "sopto", "sop", ("SOP", "box")),
+    ("POP", "chopto", "chop", ("CHOP", "noise")),       # these nine since ticket 286
+    ("POP", "sopto", "sop", ("SOP", "box")),
+    ("POP", "topto", "input0top", ("TOP", "noise")),
+    ("POP", "datto", "pointsdat", ("DAT", "table")),
+    ("SOP", "datto", "pointsdat", ("DAT", "table")),
+    ("CHOP", "popto", "pop", ("POP", "box")),
+    ("SOP", "popto", "pop", ("POP", "box")),
+    ("TOP", "popto", "pop", ("POP", "box")),
+    ("DAT", "popto", "pop", ("POP", "box")),
 ]
 EACH = pytest.mark.parametrize("family,kind,parameter,source", CONVERSIONS,
                                ids=[f"{k} {f}" for f, k, _, _ in CONVERSIONS])
@@ -180,12 +190,12 @@ def test_an_absolute_path_the_design_does_not_hold_is_judged_by_its_end():
 
 @pytest.mark.parametrize("value,count", [("b", 0), ("../x/b", 0), ("b2", 1), ("../b", 1)])
 def test_operators_that_name_their_parent(value, count):
-    """The flat form of a .tox: ``b`` and ``s`` sit in ``x``, their wire beside them."""
+    """The flat form: ``b`` and ``s`` sit in ``x``, their wire beside them."""
     design = {"operators": [_op("x", "COMP", "base"), _op("b", "SOP", "box", parent="/p/x"),
                             _op("b2", "SOP", "box", parent="x"),
                             _op("s", "CHOP", "sopto", parent="x", parameters={"sop": value})],
               "connections": [_wire("b", "s")]}
-    assert len(_problems(design)) == count
+    assert len(_problems(design_reader.read(design).network)) == count
 
 
 def test_a_sop_wired_into_a_chop_to_sop_is_its_input_and_no_source():

@@ -15,6 +15,9 @@ writes it with:
       another letter case (ticket 156) or by its label in one word (ticket 172) is written
       under its own name on every operator, and with the sibling rule: a name that would
       land on another name the design gives too is kept as given
+  ``records_of(token)``
+      every parameter record the KB lists for the operator, groups and the names of
+      sequences included (``core/param_groups.py`` reads them, ticket 248)
   ``codes_given(parameters, token)``
       the parameter each name of a design is written as, for whoever asks whether the
       design has set one
@@ -43,6 +46,8 @@ _param_cache: Dict[str, Dict[str, str]] = {}
 # the same with the labels in one word.
 _codes_by_token: Dict[str, Dict[str, tuple]] = {}
 _labels_by_token: Dict[str, Dict[str, tuple]] = {}
+# {build token: [(code, record)]}: every parameter record, in the KB's order.
+_records_by_token: Dict[str, list] = {}
 _codes_from: Optional[dict] = None
 
 # Parameters new in TouchDesigner 2025.33550 that the builder has measured itself and KB
@@ -84,32 +89,47 @@ def labels_of(td_type: str) -> Dict[str, tuple]:
     return _by_token()[1].get(td_type, {})
 
 
+def records_of(td_type: str) -> list:
+    """Every parameter record the KB lists for the operator whose build token is
+    ``td_type``, as [(code, record)] in the KB's order: the parameters, the groups that
+    stand for several of them (``tuple_group``) and the names that count the blocks of a
+    sequence. The operator is found as ``codes_of`` finds it."""
+    _by_token()
+    return _records_by_token.get(td_type, [])
+
+
 def _one_word(label) -> str:
     """"Callbacks DAT" -> "callbacksdat": a label as a design gives it for a name."""
     return str(label or "").lower().replace(' ', '').replace('-', '').replace('_', '')
 
 
 def _by_token() -> Tuple[Dict[str, Dict[str, tuple]], Dict[str, Dict[str, tuple]]]:
-    """(the codes, the labels) of every operator of the KB, by build token."""
-    global _codes_by_token, _labels_by_token, _codes_from
+    """(the codes, the labels) of every operator of the KB, by build token; the records
+    (``records_of``) are read in the same pass."""
+    global _codes_by_token, _labels_by_token, _records_by_token, _codes_from
     kb = load_kb()
     if _codes_from is not kb:
         found: Dict[str, Dict[str, tuple]] = {}
         found_labels: Dict[str, Dict[str, tuple]] = {}
+        found_records: Dict[str, list] = {}
         operators = kb.get('operators', []) or []
         for op in sorted(operators, key=lambda op: not op.get('build_token')):
             token = _menu_index.entry_key(op)
             if token in found and not op.get('build_token'):
                 continue            # the name of a retired operator is another's token now
             codes, labels = found.setdefault(token, {}), found_labels.setdefault(token, {})
+            records = found_records.setdefault(token, [])
             for param in op.get('parameters', []) or []:
                 code = param.get('code')
+                if code:
+                    records.append((code, param))
                 if code and code not in codes.get(code.lower(), ()):
                     codes[code.lower()] = codes.get(code.lower(), ()) + (code,)
                 label = _one_word(param.get('display_name'))
                 if code and label and code not in labels.get(label, ()):
                     labels[label] = labels.get(label, ()) + (code,)
         _codes_by_token, _labels_by_token, _codes_from = found, found_labels, kb
+        _records_by_token = found_records
     return _codes_by_token, _labels_by_token
 
 

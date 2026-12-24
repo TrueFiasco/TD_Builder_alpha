@@ -1937,6 +1937,33 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A value given under a name that stands for several parameters is no longer lost**
+  (ticket 248). The KB lists three kinds of names in one table of an operator: parameters
+  (`radx`), groups, one row of the dialog that stands for several parameters (`rad` of the
+  Sphere SOP is `radx`, `rady`, `radz`), and the names that count the blocks of a sequence
+  (`expr` of the Expression CHOP, beside `expr0expr`). Both tools took all three for
+  parameters. A file line under a group's name sets nothing, and a text or an expression is
+  no number of blocks, so `"radius": 0.5`, `"s": 2` on a Geometry COMP, `"vec0value": 2` on
+  a GLSL TOP (the shader read 0) and `"expr": "me.inputVal*2"` were lost while both tools
+  said SUCCESS. One rule now, `core/param_groups.py`, read from the operator's own records
+  in the KB, which the parameter walk of both builds and of `td_validate` asks
+  (`core/menu_values.py`):
+  - A group: one value goes to every part where it has one meaning (a scale, a size, a
+    radius, a group of one part) and to the first part of a uniform's or an attribute's
+    value (`vec0value` is `vec0valuex`, `attr0value` is `attr0value0`); `adjusted` says
+    where it went. Anywhere else (`t`, `color`, `resolution`: `"64x32"` or one expression)
+    it is left out, and both tools name the parts in one warning.
+  - A counter: a whole number is the number of blocks and is written as given, as the
+    recorded designs give it. Any other value goes to the one field of a block that has
+    one (`expr0expr`, `merge0sop` of the Object Merge SOP, `pulse0value`, `input0pop` of
+    the Switch POP), else it is left out and both tools name the fields of block 0.
+  - A parameter of the same name wins: `scale` of a Geometry COMP is one.
+  - A list is not judged here; how a list is split is ticket 254.
+  - Under `params`, `td_validate` refused the names of every block after the first
+    (`vec1name`, `ext1object`, `attr1name`), which TouchDesigner has and the build writes
+    right: a name of block N is a parameter where block 0 has that field, and the operator
+    has the sequence (`core/repeating_blocks.py`, moved into the engine for it). The
+    registry's own `const1name` to `const9value` for the Constant CHOP are gone with it.
 - **The guidance says where a name in a parameter leads, and a text that leaves a `.tox` is
   named** (ticket 234, after ticket 219's rule: a name is looked up in the network the
   operator stands in, `../` goes one network up from there and `./` is the operator itself).

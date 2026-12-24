@@ -16,6 +16,10 @@ as one. So the walk is here once (ticket 104), moved as it is out of the builder
       for a node of a design: every (name as given, name as written, value) that reaches
       the menu step. The parameters are the ones the writer gets
       (``design_parts.writer_params``).
+  ``left_out_sentence(owner, token, entry)`` and ``stands_for_several(parts)``
+      the warning for a value given under a name that stands for several parameters and
+      left out (``core/param_groups.py``, ticket 248): the build says it as it walks the
+      parameters, td_validate for every node beforehand, in the same words
 
 This module judges nothing. The menu step itself and the two value maps are where they
 were, in the builder.
@@ -30,6 +34,7 @@ from . import custom_pars as _custom_pars
 from . import design_parts as _parts
 from . import item_lists as _item_lists
 from . import menu_index as _menu_index
+from . import param_groups as _groups
 from . import param_names as _names
 from . import param_values as _values
 
@@ -41,6 +46,9 @@ VECTOR = "vector"            # ``t: [1, 2, 3]`` -> tx, ty, tz
 INDEXED = "indexed"          # ``fromrange: [0, 1]`` -> fromrange1, fromrange2
 NO_LABEL = "no_label"        # a name with a space that is no label: left out, with a warning
 TWICE = "twice"              # given again further on: left out (``given_twice`` names it)
+# A name that stands for several parameters (core/param_groups.py, ticket 248):
+PARTS = _groups.PARTS        # ``rad: 0.5`` -> radx, rady, radz; ``expr: "..."`` -> expr0expr
+NO_PLACE = _groups.NO_PLACE  # ``t: 0.5``: left out (``stands_for_several`` names the parts)
 
 # Vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
 VECTOR_PARAMS = {
@@ -87,7 +95,10 @@ class Entry(NamedTuple):
                     with it (0 unless the design gives one)
     ``expression``  the expression it runs on, or None
     ``names``       ``RESOLUTION``, ``VECTOR``: the names of its components, in order;
-                    ``INDEXED``: the name the numbers are put behind
+                    ``INDEXED``: the name the numbers are put behind; ``PARTS``: the
+                    parameters the one value is written to; ``NO_PLACE``: the parameters
+                    to give values instead
+    ``raw``         ``PARTS``: given as ``{"raw": X}``, so written as it is
     """
     kind: str
     given: Any
@@ -95,6 +106,7 @@ class Entry(NamedTuple):
     value: Any
     expression: Optional[str]
     names: tuple = ()
+    raw: bool = False
 
 
 def is_resolution(param_name) -> bool:
@@ -215,10 +227,6 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             yield Entry(NO_LABEL, param_name, td_param_name, param_value, inline_expression)
             continue
 
-        if raw:         # {"raw": X}: written as it is (ticket 105)
-            yield Entry(RAW, param_name, td_param_name, param_value, None)
-            continue
-
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):
             # Auto-detect expression strings containing TD Python patterns; both
@@ -227,6 +235,17 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             if _values.is_expression(param_value, param_name, td_param_name):
                 inline_expression = param_value
                 param_value = 0  # Default value for expression parameters
+
+        # A name that stands for several parameters: a group's or a counter's (ticket 248).
+        where = _groups.place(td_type, td_param_name, param_value, inline_expression)
+        if where is not None:
+            yield Entry(where.kind, param_name, td_param_name, param_value, inline_expression,
+                        where.names, raw)
+            continue
+
+        if raw:         # {"raw": X}: written as it is (ticket 105)
+            yield Entry(RAW, param_name, td_param_name, param_value, None)
+            continue
 
         yield Entry(STEP, param_name, td_param_name, param_value, inline_expression)
 
@@ -255,7 +274,8 @@ def given_twice(design, *, resolve=None) -> List[str]:
             for entry in entries(given, token, op_type, node.name, resolve=resolve, strict=False):
                 names = (component_names(entry.given, entry.value)[:len(entry.value)]
                          if entry.kind in (RESOLUTION, VECTOR, INDEXED)
-                         else () if entry.kind == NO_LABEL else (entry.written,))
+                         else entry.names if entry.kind == PARTS
+                         else () if entry.kind in (NO_LABEL, NO_PLACE) else (entry.written,))
                 for name in names:
                     by_name.setdefault(name, []).append(entry.given)
         except OSError:
@@ -269,6 +289,39 @@ def given_twice(design, *, resolve=None) -> List[str]:
             said.append(f"'{node.name}': the parameter{'s' if len(codes) > 1 else ''} "
                         f"{', '.join(codes)} {'are' if len(codes) > 1 else 'is'} given more "
                         f"than once: {shown}. Only the last, \"{names[-1]}\", counts.")
+    return said
+
+
+def left_out_sentence(owner: str, td_type: str, entry: Entry) -> str:
+    """The sentence for a ``NO_PLACE`` entry of ``owner`` (of the type ``td_type``), the
+    words both builders say as they leave it out and td_validate says beforehand
+    (``stands_for_several``), from ``param_groups.sentence`` (ticket 248)."""
+    where = _groups.place(td_type, entry.written, entry.value, entry.expression)
+    return _groups.sentence(owner, entry.given, entry.written, entry.value, entry.expression,
+                            where)
+
+
+def stands_for_several(parts, *, resolve=None) -> List[str]:
+    """td_validate's sentence for each value of the design (``parts.design``) given under a
+    name that stands for several parameters where it has no place (``param_groups.place``):
+    the build leaves it out and says the same as it walks the parameters (ticket 248). The
+    parameters are the ones the writer gets (``design_parts.writer_params``), walked as the
+    writer walks them; a palette component has no type the build writes, and its parameters
+    are not written, so not judged. A value that goes to the parts is written there and named in the build's
+    ``adjusted`` lines, as a name written another way is."""
+    said = []
+    for node in parts.design.walk():
+        token = node.token if node.parent_form else _parts.written_token(node)
+        op_type = design_type(node)
+        if not token or not isinstance(op_type, str):
+            continue
+        try:
+            for entry in entries(_parts.writer_params(node, parts), token, op_type, node.name,
+                                 resolve=resolve, strict=False):
+                if entry.kind == NO_PLACE:
+                    said.append(left_out_sentence(node.name, token, entry))
+        except OSError:
+            return said
     return said
 
 
@@ -301,7 +354,7 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
         if isinstance(op_type, str):
             out |= {e.given for e in entries(_parts.writer_params(node, parts), token, op_type,
                                              node.name, resolve=resolve, strict=False)
-                    if e.kind in (NO_LABEL, TWICE)}
+                    if e.kind in (NO_LABEL, TWICE, NO_PLACE)}
         names += [f"{node.name}.{k}" for k in asked if k not in out]
     return names
 
@@ -356,6 +409,9 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     for entry in entries(params, token, op_type, node.name, resolve=resolve, strict=False):
         if entry.kind == STEP:
             yield Step(entry.given, entry.written, entry.value, entry.expression)
+        elif entry.kind == PARTS and not entry.raw:     # each part as its own parameter
+            for part in entry.names:
+                yield Step(entry.given, part, entry.value, entry.expression)
 
 
 # --- the size of a TOP (ticket 214) -----------------------------------------------------

@@ -206,13 +206,9 @@ class ComponentSourceValidator:
                 if ident not in components:
                     components[ident] = cd.get("component_interface") or self._interface(cio, op.name)
 
-            def named(path):
-                """An end of a wire. "project1/a" in the list of connections is a: the path
-                from_builder gives it says the root twice (ticket 205)."""
-                ident = self._norm_identity(path, root)
-                return ident if root in components else self._norm_identity(ident, root)
             for c in network_json.connections:
-                connections.append((named(c.source), named(c.target)))
+                connections.append((self._norm_identity(c.source, root),
+                                    self._norm_identity(c.target, root)))
             return components, connections
 
         # builder-dict form: the TOP-LEVEL operators/containers ARE the components (a nested

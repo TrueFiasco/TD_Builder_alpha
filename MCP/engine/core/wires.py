@@ -257,6 +257,15 @@ def own_level(parts: List[str], scope: Optional[str]) -> List[str]:
     return whole[len(at):] if len(whole) > len(at) and whole[:len(at)] == at else parts
 
 
+def below_root(parts: List[str], names, scope: Optional[str] = None) -> List[str]:
+    """One end of a wire listed in ``scope`` (as for ``own_level``), without the root in
+    front: ``project1/a`` at the top level is ``a``, ``box/a`` inside ``box`` is ``a``. Not
+    where a node of that list, ``names``, is called like the root: then the path goes into
+    it. The one rule for the build, td_validate and td_convert (tickets 205 and 239)."""
+    root = "project1" if scope is None else scope.rsplit("/", 1)[-1]
+    return parts[1:] if len(parts) > 1 and parts[0] == root and root not in names else parts
+
+
 def inputs_at(design) -> Callable[[dict, int], Optional[str]]:
     """A function: (a top-level node, M) -> where entry M of its ``inputs`` stands in
     ``design`` as the caller wrote it (``operators[1].inputs[0]``, ``containers[0].inputs[0]``),
@@ -927,8 +936,7 @@ def _may_be_one(named: str, home: List[str], wired: List[str], top_names) -> boo
     and where the path leaves the design: what is above it is not known here."""
     parts, at = [p for p in named.split("/") if p and p != "."], list(home)
     if named.startswith("/"):
-        if len(parts) > 1 and parts[0] == "project1" and "project1" not in top_names:
-            del parts[0]
+        parts = below_root(parts, top_names)
         if not parts or parts[0] not in top_names:
             # No path of this design. A .tox is loaded anywhere, so its end decides.
             return any(short and long[-len(short):] == short for long, short in
@@ -1465,17 +1473,14 @@ def design_wire_problems(design: dict,
         gives, takes = set(), set()     # (name, home) of the ends of all other wires
         carry: Dict[str, List[dict]] = {}
         claims: Dict[tuple, List[dict]] = {}
-        root = "project1" if top else scope_name
         for w in wires:
             s = [p for p in w["from"].split("/") if p]
             d = [p for p in w["to"].split("/") if p]
             if not s or not d:
                 uncounted.update(d)
                 continue
-            s, d = own_level(s, scope_label), own_level(d, scope_label)
-            for parts in (s, d):
-                if len(parts) > 1 and parts[0] == root and root not in nodes:
-                    del parts[0]
+            s, d = (below_root(own_level(parts, scope_label), nodes, scope_label)
+                    for parts in (s, d))
             if top and parents:
                 s, d, at, to = in_one_parent(s, d, homes)
                 home, places = wire_parent(at, to)

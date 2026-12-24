@@ -820,9 +820,9 @@ def read_table_file(path) -> List[List[str]]:
     return out
 
 
-def _holds(text: Text, folder: Path, output_dir, linked) -> bool:
+def _holds(text: Text, folder: Path, linked) -> bool:
     """The DAT ``text.dat`` holds ``text.value``: in its own file in the working folder,
-    or, in a linked build, in the file the builder linked it to."""
+    or, in a linked build, in the file the builder links it to."""
     # (paths by text, as the builder makes them: a name is not checked or cleaned here)
     as_text, as_table = folder / (text.dat + ".text"), folder / (text.dat + ".table")
     name = text.dat.rpartition("/")[2]
@@ -835,23 +835,16 @@ def _holds(text: Text, folder: Path, output_dir, linked) -> bool:
             return False
     except (OSError, ValueError, struct.error, IndexError):
         return False
-    for rel in linked or ():
-        path = Path(output_dir) / rel if output_dir else Path(rel)
-        if path.stem == name and path.is_file():
-            try:
-                if same_text(path.read_bytes().decode("utf-8", "replace"), text.value):
-                    return True
-            except OSError:
-                pass
-    return False
+    return any(Path(rel).stem == name and same_text(data.decode("utf-8", "replace"), text.value)
+               for rel, data in (linked or {}).items())
 
 
-def missing(parts: Parts, folder, output_dir=None, linked=None) -> List[str]:
+def missing(parts: Parts, folder, linked=None) -> List[str]:
     """The parts of the design that are not in the files of ``folder``, the working
     folder of a build, one phrase each: an operator with no ``.n`` file or with another
     token on its first line, a text that is not in its DAT. ``linked`` are the files a
-    linked build (``"standalone": false``) wrote under ``output_dir`` in place of
-    embedding them."""
+    linked build (``"standalone": false``) writes beside the built one in place of
+    embedding them, ``{relative path: bytes}``: they go to disk after this check."""
     folder = Path(folder)
     out: List[str] = []
     for node in parts.design.walk():
@@ -868,7 +861,7 @@ def missing(parts: Parts, folder, output_dir=None, linked=None) -> List[str]:
             out.append(f"the operator '{node.rel_path}' as a {want} (the file has "
                        f"{first.strip() or 'no type'})")
     for text in parts.texts:
-        if _holds(text, folder, output_dir, linked):
+        if _holds(text, folder, linked):
             continue
         name = text.dat.rpartition("/")[2]
         carrier = text.node.name if text.node is not None else None

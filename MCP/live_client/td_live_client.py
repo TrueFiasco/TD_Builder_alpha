@@ -2670,7 +2670,9 @@ def _answer_update_td_node_parameters(data: dict, arguments: dict, sent: dict):
     text += _read_back_note(result, sent["properties"], partial=bool(failed))
     text += _menu_notes(result, _written(sent, "properties", updated))
     if bridge_contract.has("glsl_receipt", result):
-        text += _glsl_status_note(result["glslStatus"], arguments["node_path"])
+        # The path the component gives back is the node's own; a caller can write it otherwise.
+        text += _glsl_status_note(result["glslStatus"],
+                                  result.get("path") or arguments["node_path"])
     text += _edit_notes(result)
     # Partly done is a failed call: what was asked did not all happen.
     return _fail(text) if failed else [TextContent(type="text", text=text)]

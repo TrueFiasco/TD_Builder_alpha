@@ -756,12 +756,17 @@ def into_itself(lbl: str, comp: str) -> str:
 
 
 def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
-                  more: int = 0, reference: Optional[str] = None) -> str:
-    """A wire to an input an ordinary operator does not have."""
+                  more: int = 0, reference: Optional[str] = None,
+                  family: Optional[str] = None) -> str:
+    """A wire to an input an ordinary operator does not have. ``family``: of the source,
+    when that is why the wire does not set the parameter ``reference`` either."""
     from_core = "takes no inputs" if max_inputs == 0 else (
         f"has {max_inputs} input" + ("" if max_inputs == 1 else "s")
         + f", numbered from 0 (input {max_inputs - 1} is the last)")
-    if reference and max_inputs == 0:
+    if reference and family:
+        from_core += (f" (a {family} sets nothing here: its \"{reference}\" parameter reads a "
+                      f"{reference.upper()})")
+    elif reference and max_inputs == 0:
         from_core += (f" (its first wire only sets its \"{reference}\" parameter, so it "
                       f"takes one wire, as input 0)")
     how = (f"asks for input {slot}" if w.get("input") is not None
@@ -1141,6 +1146,16 @@ def design_wire_problems(design: dict,
                 misfits.append({"entry": w.get("entry"), "nested": w.get("nested", False),
                                 "families": (source[0], target[0]), "sentence": said})
 
+        def lost(w, target, lim):
+            """Whether a wire of this level comes from a conversion operator's own family and
+            the operator has no input for it (five of the seven): it sets no parameter, and
+            TouchDesigner drops it. A parameter that names its source is no help: it does
+            not read that family (ticket 232)."""
+            if not lim or not lim[3] or lim[2] or w["source"][0] == "..":
+                return False
+            family = (out_end(w) or ("",))[0]
+            return bool(family) and family == family_at(target, w.get("home"))
+
         def sets_a_parameter(w, lim):
             """Whether the build sets a conversion operator's source parameter from this
             wire, its first, whose source lies above: then the wire itself may be dropped.
@@ -1457,6 +1472,8 @@ def design_wire_problems(design: dict,
                 named = parameter_names(node, listed.get(id(node)))
                 over = [(slot, w) for slot, w in over
                         if w["from"].rstrip("/").split("/")[-1] not in named]
+            own = [(slot, w) for slot, w in placed if lost(w, target, lim)]
+            over = own or over      # without these the others may have their place
             for slot, w in placed:
                 if (slot, w) not in over and w not in above:
                     family = family_at(target, home)
@@ -1465,7 +1482,8 @@ def design_wire_problems(design: dict,
                 continue
             if over:
                 problems.append(input_problem(shown, lim[0], lim[2], over[0][0], over[0][1],
-                                              len(over) - 1, lim[3]))
+                                              len(over) - 1, lim[3],
+                                              out_end(over[0][1])[0] if own else None))
             elif lim[3]:
                 problem = disagreement(node, shown, [w for _, w in placed], lim)
                 if problem:

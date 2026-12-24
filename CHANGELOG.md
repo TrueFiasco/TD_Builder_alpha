@@ -3690,6 +3690,13 @@
   - A palette or `external_tox` component wired into a CHOP to SOP that sets its `chop` is no
     longer refused for two sources. The rules do not know what its Out op gives, and took
     it for a CHOP.
+- **A wire into a conversion operator that has no input is refused** (ticket 232). Five of the
+  seven have none (SOP to CHOP, DAT to CHOP, CHOP to TOP, CHOP to DAT, SOP to DAT). A wire
+  of the family they read sets their source parameter; one of their own family, a CHOP into
+  a SOP to CHOP, was valid, was written, and TouchDesigner dropped it. `td_validate` and
+  both builds refuse it at every level, whatever the source parameter says: `Connection 'c'
+  -> 's' … would take input 0 of 's' (soptoCHOP), which takes no inputs`. CHOP to SOP and
+  TOP to CHOP have an input for such a wire and keep it.
 - **A parameter given in two spellings gets one answer** (ticket 211). `td_validate` and
   both builds go by the last one, the one that is written, and name every spelling in the
   same words: `'x': the parameter sop is given more than once: "SOP": "s2", "sop": "s". Only

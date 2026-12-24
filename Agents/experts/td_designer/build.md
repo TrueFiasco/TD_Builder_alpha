@@ -146,13 +146,14 @@ Sweet 16 includes: noise, math, null, constant, analyze, filter, select, merge (
 |----------|-------------------|-----------------|
 | Position only (DEFAULT) | `"P"` | tx, ty, tz |
 | Position + Normals | `"P N"` | tx, ty, tz, nx, ny, nz |
-| Position + UVs | `"P uv"` | tx, ty, tz, u, v |
-| Custom attributes | `"P customAttr"` | tx, ty, tz, customAttr |
+| Position + UVs | `"P uv"` | tx, ty, tz, u, v, w |
+| Custom attributes | `"P customAttr"` | tx, ty, tz, and one name for each value of customAttr |
 
 `attribscope` counts only with `custom: on`. With `custom` off the operator gives the position
 alone, `tx ty tz`, whatever `attribscope` says: right for the first row, wrong for the others.
 With it on, set `position: off` and write the names of the last column in `renamescope`, one for
-each value (`"tx ty tz nx ny nz"` for `"P N"`); without them a normal comes as `n0 n1 n2`.
+each value (`"tx ty tz nx ny nz"` for `"P N"`). One name too few (`u v` for `uv`, which has three
+values) and the operator fails without a channel; with no `renamescope` they are `p0 p1 p2 n0 n1 n2`.
 
 **HARD RULE**: Unless user explicitly asks for normals/UVs/other attributes, ALWAYS use `attribscope: "P"`.
 

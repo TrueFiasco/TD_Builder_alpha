@@ -978,6 +978,17 @@
   - In the other direction one path changes: an operator called like the root is written with the root
     in front (`/project1/project1`), since `/project1` beside `/project1/a` is a file that lists its
     root. An older file with both is refused; any other `td_convert` wrote is read as before.
+- **`td_validate` knows the root of a path by both of its names** (ticket 298). A build never reads
+  an operator's `path`, and its root is `project1` whatever `meta.root_comp` says. A design with
+  `"root_comp": "show"` and `"path": "/project1/a"` builds and converts, and was refused: "Parent
+  '/project1' does not exist".
+  - The stage that judges the wires of components had the same fault, hidden behind the first: it said
+    nothing of a connector a palette component does not have, and took a wire from one for a wire from
+    the component itself.
+  - A component called like the root gets the same answers as any other. Its path was taken for the
+    root.
+  - `td_validate` and `td_convert` ask one rule, `below_root` and `in_the_root` in `core/wires.py`. A
+    `path` into a component that is not there is refused as before.
 - **The skill's `offline.md` names the right script for an expanded folder** (ticket 187):
   `td_validate_expanded.py`, not `td_validate.py`, which takes a design and answered "Permission
   denied" for a folder. It has a row of its own for checking a design.
@@ -1504,6 +1515,28 @@
   - *A file that is read keeps its flags*: written back they are the same bytes, and a design
     that `td_convert` makes from the canonical form names a flag that is off where a new
     operator has it on.
+- **A Button, Slider, Field, Table, Animation or Time COMP that will be empty is named**
+  (ticket 249). TouchDesigner puts operators into a new one: the label, the knob, the tables of
+  the keys, the Out op. A build writes the component and what the design lists inside it, so a
+  panel of sliders was valid, built with SUCCESS, and opened as bare rectangles. Of 98 designs
+  of the kind models send, 18 hold 88 such Button and Slider COMPs, most with a label that is
+  never shown. TouchDesigner's own `clone` line does not help these two: read in 2025.33550, the
+  component stays empty when the file opens.
+  - *Both tools warn*, in the same words (`COMPONENT_BUILT_EMPTY` in `td_validate`): one sentence
+    per type, at every depth and in `containers`. It names what works: the palette's widget
+    (`{"name": "speed", "palette": "sliderVert"}`, and which others there are, from the palette
+    list), a Text COMP inside as the label, a component TouchDesigner saved as a `.tox`. And it
+    says what needs no change: `op('speed').panel.u` or a Panel CHOP, which is where
+    TouchDesigner's own inside takes the value from.
+  - *A wire of data out of one* is refused with the ways that have an output (a Text COMP has
+    none), now also when it stands in `containers`, has TouchDesigner's own `clone`, or is spelled
+    `Slider COMP` (ticket 236 refused the others). By its name alone into another panel it is the
+    parent wire, and stays.
+  - *Nothing is said* of one that lists something inside, that loads a `.tox`, or that clones a
+    component of the design, which was not read. A Geometry, Camera or Light COMP is there to be
+    filled. An Annotate and a Bone COMP are built empty too, which neither tool says yet.
+  - *The `control_panel` pattern* of the guidance showed such a slider and button. It shows the
+    palette's widgets now, and a test asks the rule about every pattern.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a
@@ -1612,6 +1645,9 @@
     and so has the advice for a SOP to CHOP in `td_network_building.yaml` and
     `td_problems.yaml`. The pages say what comes out without the switch (the position alone,
     so `"P N"` gave no normals), and no longer that a new SOP to CHOP may take normals or UVs.
+    The names they list for `uv` and `Cd` are one for each value now (`u v w`, `Cdr Cdg Cdb Cda`):
+    with one too few in `renamescope` the operator fails and gives no channel, as a reading in
+    TouchDesigner showed for `uv`.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or
@@ -1689,7 +1725,9 @@
     Then it is called gone only when its operator is still at its path; when it is not, the
     answer says "Moved or deleted with its operator". What a delete tool deleted is gone. At
     most 20,000 pairs of an old and a new problem are compared and ten components looked up;
-    the old problems beyond that are counted in a sentence of their own.
+    the old problems beyond that are counted in a sentence of their own, and so are those
+    that cannot be told from one that moved. A problem is known again too when its message
+    holds a relative path and its operator moves to another component.
   - The failure of a DAT's callback is not called gone while the DAT may still be there
     (ticket 297). TouchDesigner drops it as soon as the DAT's text is written, also when the
     same broken text is, and reports it again only when the callback runs. The answer now says
@@ -2163,6 +2201,51 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A type TouchDesigner retired is named by both tools, with what replaced it** (ticket 278).
+  The KB marks 19 operators with `lifecycle` (renamed, replaced or deprecated) and, for 14,
+  a `successor`. Only the lookup tools read it: `{"name": "f1", "type": "force", "family":
+  "POP"}` was valid and SUCCESS, and the file held `POP:force`. Loaded by a script into
+  TouchDesigner 2025.33550, such a `.tox` opened a "POPs Renamed:" window and the live
+  connection answered nothing for four hours, until somebody clicked OK.
+  - **Refused** by `td_validate` and `td_build_project`, the seven renamed or replaced
+    types, which have no Python class left in 2025.33550: Force POP (use Force Radial POP,
+    the name TouchDesigner's own window gave), GLSL Create POP (GLSL Advanced POP), FreeD
+    CHOP (FreeD In CHOP), Stype CHOP (Stype In CHOP), CUDA TOP (CPlusPlus TOP), Layer TOP
+    (Layer Mix TOP), Simple Render TOP (Render Simple TOP). Only the Force POP was seen in
+    TouchDesigner; the other six rest on the missing class. That is more than the ticket's
+    "a refusal only for types seen not to load": a file with a renamed type stopped a live
+    session behind TouchDesigner's own window, the refusal names the new type in one
+    sentence, and no recorded design holds one.
+  - **Built with a warning** in both tools, the twelve deprecated types, whose Python class
+    is still there (loading one was not tried; an old project may need one, and a palette
+    component holds Web DATs): Band EQ CHOP (Audio Band EQ CHOP), Parametric EQ CHOP (Audio
+    Para EQ CHOP), EtherDream CHOP and Helios DAC CHOP (Laser Device CHOP), Scan CHOP (Laser
+    CHOP), Font SOP (Text SOP), Web DAT (Web Client DAT); RealSense CHOP, SVG TOP, Indices
+    DAT, UDT In DAT and UDT Out DAT, for which the warning says the KB names no replacement
+    (for the SVG TOP it names the palette component `webSvg` that the KB's page suggests).
+  - One sentence for both: the operator by its path below the root (`'rig/f1'`), the
+    lookup tools' own words (`Force POP was renamed to Force Radial POP; TouchDesigner
+    cannot create it. Use Force Radial POP`), the word to write instead (`"type":
+    "forceradial", "family": "POP"`) and what a load can do. The rule is
+    `core/op_types.retired`, beside `in_family` and `type_judged`; the semantic stage
+    refuses with it (so the build's type check does too, ticket 84) and the design reader
+    (`core/design_parts.py`) gives the warning to `td_validate` and both builds. It reads
+    `lifecycle`, never the missing build token: Annotate, Button and Slider COMP have none
+    and are sound. Without the KB nothing is retired.
+  - `query_graph(command="family")` called names with no build token "retired or renamed;
+    do not build them", Annotate, Button and Slider COMP among them. It now lists the 19 by
+    their lifecycle under `retired`, each with its successor, and the three with the rest.
+  - The Track A gate gives a refused type the verdict `RETIRED` and builds nothing for it;
+    the release gate counts it as documented.
+  - The live guidance (`live.md`): never load a file with a retired type by script; have
+    the user drag it in.
+  - Corpus (`scripts/design_corpus`): `td_validate` over 9,146 designs and both builds over
+    507 (every one with a retired type word and 400 others at random). 100 answers differ,
+    each of a design that holds a retired type: 38 are refused (the build's type check
+    alike), 62 get the warning; the 65 builds that differ differ by the warning alone, with
+    the same files. Of the designs from before this change, 23 differ: the 19 of Track A
+    and four hand-written ones that name a family twice (`forcePOP`, `layerTOP`, `scanCHOP`,
+    `webDAT`, `fontSOP`). None of the recorded designs holds a retired type.
 - **A value given under a name that stands for several parameters is no longer lost**
   (ticket 248). The KB lists three kinds of names in one table of an operator: parameters
   (`radx`), groups, one row of the dialog that stands for several parameters (`rad` of the
@@ -2321,6 +2404,15 @@
   moment was lost. Now one at a time may fill it, and looks again right before it writes. The
   same holds on a drive that can neither move nor link a file. On one that knows no file locks,
   the last look alone has to do.
+- **A stored value that cannot be saved is found before the save** (ticket 230; MCP API 1.24.0,
+  rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner yet). An operator's storage is
+  saved in the file, and a value in it that cannot be (a lock, a thread, an open file) opens a
+  dialog that stops every later request until someone clicks it. `save_td_project` with
+  `mode="increment"` and every `project.save` in a script now look first. When there is such a
+  value nothing is saved, and the answer names the operator, the key and what the value is. In
+  a script the look comes at the moment of the save, so a script can take the value out and
+  save in one go. The look ends after 2 seconds. When it did not see everything, the answer of
+  the save, or the error output of the script, says so.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
   (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where
@@ -3251,6 +3343,38 @@
   text), which both tools refused. So is what a COMP gets from its `externaltox` or `clone`
   parameter, which nobody can see in the design (`td_validate` refused that at the top
   level).
+- **`c/out1` stays `c/out1` when a parameter fills the component `c`** (ticket 236).
+  `noise1/out1` is `noise1`, and the build shortened the name the same way for a COMP whose
+  `externaltox` or `clone` parameter gives it its content. `c/out1` and `c/out2` were both
+  written as `c`, which is no output; `td_validate` said valid, the build SUCCESS. Only
+  `out1`, `out2` and so on were hit, the names Out operators have by default: `c/picOut` was
+  right. Now each output is written as given, at every level, and into a conversion
+  operator's parameter (`op('c/out1')`, also `op('../c/out1')`, which both tools refused).
+  Both tools warn that the wires were not checked, in one sentence that names the parameter.
+  The `file` parameter of an Engine COMP counts too. The `external_tox` field, whose file
+  the build reads, is as it was.
+  *Into an empty component* such a wire is refused, `c/out1` to `d` and to `d/in1`, as every
+  wire of data into one is: the family of an output nobody can see kept both tools quiet.
+  *Into another component that a parameter fills* it is written as given, and both tools say
+  that nobody checked it: the rule of ticket 231, which this ticket had refused at first. No
+  file with such a wire was read in TouchDesigner. That warning, and the one about a parent
+  wire that may have been meant for data, name the parameter that fills each end now (they
+  said `"externaltox", "clone"` of any), and a clone or an Engine COMP is told to list its In
+  and Out ops inside it, no longer to name a `.tox` in a field it cannot use.
+  *One name in two parents* of the `"parent"` form of a `.tox`: a Noise TOP `q/c` beside a
+  filled component `p/c` stays an operator without outputs of its own, and the other way
+  round. A component `q/c` that lists its Out op, beside a `p/c` that lists nothing, is judged
+  by that Out op, whichever of the two the design lists first; `q/c` alone was refused when
+  `p/c` came first. Two that both list operators are ticket 284's.
+  *A Slider, Button, Field, Table, Animation or Time COMP* is filled by TouchDesigner when it
+  makes one, and empty in a built file. Named as a source it was refused with "Add an Out op
+  inside", which was then valid, SUCCESS, and carried nothing. The sentence says so and gives
+  the palette's widget (`sliderVert`, `buttonToggle`, `fieldString`, each with `valueOut`), or
+  for the other three what to list. *A wire into a clone or an Engine COMP* is refused with the
+  way that works: list its In and Out ops inside it as well, as TouchDesigner's own files do.
+  *A component that nothing fills has no outputs*: `c/out1` from an empty Base or Camera
+  COMP was valid and written as `c`. Both tools refuse it now, as they refuse `c` alone,
+  except as the parent wire of a 3D scene (ticket 231).
 - **The wires of the `"parent"` form of a `.tox` get one answer** (ticket 204). An
   operator of the design's own list may name the component it goes into, `"parent": "p"`.
   The build wrote a wire from such an operator to one outside `p`, and one into `p`, and

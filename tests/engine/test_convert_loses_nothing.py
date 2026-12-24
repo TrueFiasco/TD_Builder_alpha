@@ -321,15 +321,16 @@ def test_a_wire_that_names_nothing_still_names_nothing(tmp_path):
 
 
 @pytest.mark.requires_kb
-def test_a_path_into_another_component_is_refused_with_both():
-    """The build puts every one of a design's own operators at its top level, by its name."""
+@pytest.mark.usefixtures("no_packing")
+def test_a_path_into_another_component_is_converted(tmp_path):
+    """It was refused, because a build put the operator at the top level (ticket 266). ``k`` has
+    a path that ends in another name: it keeps its name, and stands in the component."""
     design = {"operators": [_op("b", "base", "COMP"), _op("n", path="/project1/b/n"),
                             _op("k", path="/project1/b/m")]}
-    with pytest.raises(DesignError) as refused:
-        FormatConverter().convert(design, "builder", "canonical")
-    said = str(refused.value)
-    assert "n at /project1/b/n" in said and "k at /project1/b/m" in said
-    assert "at the top level" in said
+    there, back = (_built(one, tmp_path / f"build{n}", False)
+                   for n, one in enumerate((design, _there_and_back(design))))
+    assert there == back
+    assert {"p.toe.dir/project1/b/n.n", "p.toe.dir/project1/b/k.n"} <= set(there)
 
 
 def test_one_rule_takes_the_root_off():
@@ -447,7 +448,7 @@ def test_a_file_with_a_component_is_built_with_what_is_in_it(tmp_path, root):
     file = json.loads(json.dumps(_file(
         BOX, *IN_BOX, wires=[("/project1/b/n", "/project1/b/m")], root=root)).replace(
             "/project1", f"/{root}"))
-    files = _built(FormatConverter().convert(file, "canonical", "builder"), tmp_path, False)
+    files = _built(FormatConverter().convert(file, "canonical", "builder"), tmp_path / "build", False)
     assert {"p.toe.dir/project1/b/n.n", "p.toe.dir/project1/b/m.n"} <= set(files)
     assert b"inputs" in files["p.toe.dir/project1/b/m.n"]
 

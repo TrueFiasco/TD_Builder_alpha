@@ -370,10 +370,11 @@ def test_such_a_wire_into_an_operator_with_several_source_parameters(ask):
 
 @pytest.mark.parametrize("named", ["st/sub/table2", "n"])
 def test_such_a_wire_beside_the_points_of_a_dat_to_sop(ask, named):
-    """It has an input of its own, and its source parameter is not called by a family."""
+    """It has an input of its own, and its source parameter is not called by a family. The
+    type is a full token: without a knowledge base `datto` alone is read as a CHOP."""
     assert "name two operators" in _refused(ask, {"operators": [
         _st("external_tox"), _op("n", "table", "DAT"),
-        _op("x", "datto", "SOP", parameters={"pointsdat": named}, inputs=["st/sub/table1"])]})
+        _op("x", "SOP:datto", "SOP", parameters={"pointsdat": named}, inputs=["st/sub/table1"])]})
 
 
 @KINDS

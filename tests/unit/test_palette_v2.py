@@ -67,13 +67,26 @@ TEST_REGISTRY = {
 }
 
 
+def _registry_in_place(monkeypatch, registry):
+    """`registry` in place of the one read from the files. With no key beside it, it counts
+    whatever user folder the builds before this one had."""
+    monkeypatch.setattr(bridge, "_PALETTE_COMPONENTS_CACHE", registry)
+    monkeypatch.setattr(bridge, "_PALETTE_COMPONENTS_CACHE_KEY", None)
+
+
 @pytest.fixture()
-def registry():
-    """Inject the test component registry; restore the real-file cache after."""
-    saved = bridge._PALETTE_COMPONENTS_CACHE
-    bridge._PALETTE_COMPONENTS_CACHE = TEST_REGISTRY
-    yield TEST_REGISTRY
-    bridge._PALETTE_COMPONENTS_CACHE = saved
+def registry(monkeypatch):
+    """Inject the test component registry; the real-file cache is back after."""
+    _registry_in_place(monkeypatch, TEST_REGISTRY)
+    return TEST_REGISTRY
+
+
+def test_the_registry_of_these_tests_counts_whatever_ran_before(monkeypatch, request):
+    """A build for another user folder leaves its key beside the cache. The registry put in
+    place here was then passed over, and the test that ran first failed (ticket 178)."""
+    monkeypatch.setattr(bridge, "_PALETTE_COMPONENTS_CACHE_KEY", ("a build", "for another folder"))
+    request.getfixturevalue("registry")
+    assert bridge._load_palette_components() is TEST_REGISTRY
 
 
 def _builder(tmp_path: Path) -> ToxBuilder:
@@ -276,18 +289,14 @@ def test_build_envelopes_surface_palette_drop_warnings(registry, tmp_path):
                for w in env_adv.get("warnings", [])), env_adv
 
 
-def test_shipped_registry_loads_and_has_audio_analysis():
+def test_shipped_registry_loads_and_has_audio_analysis(monkeypatch):
     """The committed KB/palette_components.json parses and carries the seed entry
     with the builder-required interface fields."""
-    saved = bridge._PALETTE_COMPONENTS_CACHE
-    bridge._PALETTE_COMPONENTS_CACHE = None
-    try:
-        spec = bridge._load_palette_components()
-        comp = spec.get("components", {}).get("audioAnalysis")
-        assert comp, "seed entry missing from KB/palette_components.json"
-        assert comp["inner_type"] == "COMP:container"
-        assert comp["subcompname"] == "audioAnalysis"
-        assert [o["out_op"] for o in comp["outputs"]] == ["out1", "out2"]
-        assert [i["in_op"] for i in comp["inputs"]] == ["in1"]
-    finally:
-        bridge._PALETTE_COMPONENTS_CACHE = saved
+    _registry_in_place(monkeypatch, None)
+    spec = bridge._load_palette_components()
+    comp = spec.get("components", {}).get("audioAnalysis")
+    assert comp, "seed entry missing from KB/palette_components.json"
+    assert comp["inner_type"] == "COMP:container"
+    assert comp["subcompname"] == "audioAnalysis"
+    assert [o["out_op"] for o in comp["outputs"]] == ["out1", "out2"]
+    assert [i["in_op"] for i in comp["inputs"]] == ["in1"]

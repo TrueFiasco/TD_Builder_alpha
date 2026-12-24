@@ -260,7 +260,7 @@
   read by its `points()`, not by a POP to CHOP (`live.md`). Tests:
   `tests/unit/test_guidance_menu_words.py`.
 - **Every design the guidance prints builds as printed** (ticket 262; expert prompts, pattern
-  files, one skill line and the text of `td_build_project`). A model copies these examples.
+  files, two skill lines and the text of `td_build_project`). A model copies these examples.
   Some were refused by both tools: `toIndex` on a wire (it is `to_input`), wires to operators
   the example does not list, a component without its family, `"from": "glow/out2"` on a
   component with one output, `td_validate(network_json=...)`, `get_operator_info(operator=...)`,
@@ -279,7 +279,8 @@
   chain as a wire and the END in `top`; one pattern file and a checklist asked for the end as a
   wire. Also corrected: wires between two components do work, docked helper DATs hold their
   text embedded, and a compute shader on a GLSL TOP goes in `compute_shader`, whatever `mode`
-  says. `td_network_patterns.yaml` is an input of the KB build, so its line reaches the KB with
+  says. State between two cooks of a Script operator is read with `me.storage['k']`: a read with
+  `me.fetch('k')` makes the operator cook again. `td_network_patterns.yaml` is an input of the KB build, so its line reaches the KB with
   the next one. Tests: `tests/engine/test_guidance_examples.py` puts every printed design
   through `td_validate` and both kinds of build and compares the two files, and
   `test_guidance_menu_words.py` asks the KB for every parameter name.

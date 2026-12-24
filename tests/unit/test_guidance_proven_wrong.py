@@ -88,6 +88,8 @@ WRONG = {
         r"wire input from end of chain|wire from chain output"
         r"|(composite|comp|level)1\s*(→|->)\s*feedback1 wire", re.I),
         "the source at the start is wired in; the end is named in top"),
+    "fetch() for state between cooks": (re.compile(r"me\.store\(\)` / `me\.fetch\(\)"),
+                                        "a read with fetch() cooks the operator again; storage['k']"),
     "stale through Delete POP": (re.compile(r"through (a )?Delete POP", re.I),
                                  "the lagging reader is POP to CHOP (downloadtype)"),
 }
@@ -118,6 +120,7 @@ OLD_WORDINGS = [
     "| 2. Feedback WIRED? | Wire from chain output | Only setting `top` param |\n",
     "      - \"Feedback TOP needs WIRE input from end of chain, not just 'top' parameter\"\n",
     "        fix: \"Ensure composite1→feedback1 wire exists, source provides content\"\n",
+    "| Script operator needs state between cooks | `me.store()` / `me.fetch()` in the callbacks |\n",
 ]
 
 

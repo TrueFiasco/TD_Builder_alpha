@@ -22,6 +22,7 @@ from .item_lists import design_item_list_findings
 from . import design as _design
 from . import design_parts as _design_parts
 from . import input_limits as _input_limits
+from . import menu_values as _menu_values
 from . import wires as _wires
 from . import node_layout as _node_layout
 from .component_registry import (
@@ -243,12 +244,14 @@ class FormatConverter:
                   and _design.uses_parent_form(builder_json))
         input_notes: List[str] = []
         missing_ends: List[dict] = []
+        reached: set = set()
         problems.extend(part_problems)
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
-            docked=_node_layout.docked_paths(builder_json, as_tox=as_tox)))
+            docked=_node_layout.docked_paths(builder_json, as_tox=as_tox),
+            reached=reached))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -324,6 +327,9 @@ class FormatConverter:
         # the token the builder writes, the helpers it docks): advice, never an error.
         network.layout_findings = _node_layout.design_layout_findings(
             builder_json, as_tox=as_tox)
+        # A size that counts for nothing, in the words the build warns in (ticket 214).
+        network.size_findings = _menu_values.size_findings(
+            _design.read(builder_json, as_tox=as_tox), reached)
 
         return network
 

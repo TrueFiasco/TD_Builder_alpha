@@ -995,6 +995,7 @@ class ToeBuilderBridge:
         self._raise_on_lost_parts()
         self._raise_on_unwritten_wires()
         self._say_what_is_unchecked()
+        self._say_which_size_is_lost()
         comps = getattr(self, "external_components", None)
         if not comps:
             return
@@ -2297,9 +2298,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
         missing = []    # the ends that name no operator, in td_validate's words too
+        self._reached = set()     # the design's objects a wire goes into
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
-            missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at)
+            missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
+            reached=self._reached)
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
             m["end"]) for m in missing if not m["written"]]
@@ -2673,6 +2676,13 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         said = parts and _MENU.unchecked_sentence(
             _MENU.written_unchecked(parts, resolve=resolve_param_name))
         if said:
+            self._warn(said)
+
+    def _say_which_size_is_lost(self):
+        """One warning for each TOP whose size TouchDesigner will not use, in td_validate's
+        words (core/menu_values.py, ticket 214)."""
+        parts = getattr(self, "_parts", None)
+        for said in _MENU.size_findings(parts.design, self._reached) if parts else ():
             self._warn(said)
 
     def _raise_on_lost_parts(self):

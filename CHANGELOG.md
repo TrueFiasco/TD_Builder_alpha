@@ -96,6 +96,24 @@
     that gives no list at all is refused as before, and the sentence shows the `null`.
   - A `palette` key at the top of a design is refused by `td_validate` in the build's
     sentence; also when it stands inside or beside `network_design`.
+- **A TOP that is given a size gets that size** (ticket 214). `"resolution": [64, 32]` wrote
+  the two numbers and left the Output Resolution menu at "Use Input". Behind a 16 x 16 input
+  the TOP then came out 16 x 16 (read on 2025.33550), and neither tool said a word.
+  - Both numbers and no `outputresolution`: the build writes the menu as `custom`, for
+    `resolution` and for `resolutionw` with `resolutionh`, at every depth, in a `.toe` and a
+    `.tox`, from the tool and the command line. Every TOP that has the menu gets it; the four
+    whose menu is `custom` in a new file anyway (Render, Render Simple, Script and NVIDIA
+    Flex TOP) are built as before. The size of a TOP without an input does not change.
+  - An `outputresolution` the design gives stays. Where it leaves the numbers unused (`useinput`
+    or a fraction or multiple of the input with a wire into the TOP, or the parent panel's
+    size), `td_validate` and the build say so in one and the same warning.
+  - One number without the menu stays as given: the other would be the 256 a file starts with,
+    which no design asked for. With a wire into the TOP it counts for nothing, and both tools
+    say so. The count behind it: in 2,498 recorded designs 25 TOPs give a size without the
+    menu, 24 of them both numbers; in 213 of TouchDesigner's own example files 743 TOPs hold
+    a size, none of them one number alone.
+  - Written once, in `MCP/engine/core/menu_values.py` (`with_size_menu`, `size_findings`).
+    `td_convert` and the reader of a `.toe` or `.tox` file add nothing.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"

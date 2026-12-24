@@ -26,6 +26,7 @@ import re
 from typing import Any, Iterator, List, NamedTuple, Optional
 
 from . import design_parts as _parts
+from . import menu_index as _menu_index
 from . import param_names as _names
 from . import param_values as _values
 
@@ -286,3 +287,116 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     for entry in entries(params, token, op_type, node.name, resolve=resolve, strict=False):
         if entry.kind == STEP:
             yield Step(entry.given, entry.written, entry.value, entry.expression)
+
+
+# --- the size of a TOP (ticket 214) -----------------------------------------------------
+# A TOP takes its size from the wire into it unless its Output Resolution menu says that the
+# two numbers count. A TOP with no wire has the size of the numbers at "useinput" too. Both
+# read on 2025.33550.
+SIZE_MENU, CUSTOM = "outputresolution", "custom"
+SIZE = ("resolutionw", "resolutionh")
+# The entries that leave the two numbers unused, by word or label (small letters and digits).
+# "fit" and "limit" use them, as "custom" does.
+_FROM_INPUT = frozenset(("useinput", "eighth", "quarter", "half", "2x", "4x", "8x"))
+_FROM_PANEL = frozenset(("parpanel", "parentpanelsize"))
+
+_size_menus: dict = {}          # {token: (the menu's declared default, its value left out)}
+_size_menus_from = None         # the KB they were read from
+
+
+def _size_menu(td_type: str) -> Optional[tuple]:
+    """(the declared default of the Output Resolution menu, the value it has in a built file
+    that leaves it out: ``starting_values``) of the operator with build token ``td_type``.
+    None for one without the menu, and without a KB to ask."""
+    global _size_menus, _size_menus_from
+    try:
+        kb = _names.load_kb()
+    except (OSError, ValueError):
+        return None
+    if _size_menus_from is not kb:
+        found: dict = {}
+        for op in sorted(kb.get("operators") or [], key=lambda op: not op.get("build_token")):
+            for p in op.get("parameters") or []:
+                if p.get("code") == SIZE_MENU:
+                    start = p.get("starts_at") or {}
+                    found.setdefault(_menu_index.entry_key(op),
+                                     (p.get("default"), start.get("val", p.get("default"))))
+        _size_menus, _size_menus_from = found, kb
+    return _size_menus.get(td_type)
+
+
+def _given_size(params: dict) -> tuple:
+    """(the names ``params`` give a size by, the numbers of it they give, the name they give
+    the menu by or None)."""
+    names, numbers, menu = [], set(), None
+    for name, value in params.items():
+        code = str(name).lower()
+        if is_resolution(name) and isinstance(value, (list, tuple)):
+            names.append(name)
+            numbers.update(SIZE)
+        elif code in SIZE:
+            names.append(name)
+            numbers.add(code)
+        elif "".join(code.split()) == SIZE_MENU:
+            menu = name
+    return names, numbers, menu
+
+
+def with_size_menu(params: dict, td_type: str) -> dict:
+    """``params``, and the menu at ``custom`` when they give both numbers of a size and no
+    menu: what they ask for is that size. ``writer_params`` calls it, so every build does.
+
+    One number alone gets no menu: the other would be the 256 a file starts with, a size the
+    design does not ask for (``size_findings`` names it). Nor does an operator without the
+    menu, or one whose menu is at ``custom`` in every file that leaves it out (Render TOP)."""
+    _said, numbers, menu = _given_size(params)
+    if menu is not None or len(numbers) < len(SIZE):
+        return params
+    known = _size_menu(td_type)
+    return params if known is None or known[0] == CUSTOM else {**params, SIZE_MENU: CUSTOM}
+
+
+def size_findings(design, wired) -> List[str]:
+    """One sentence for each TOP of ``design`` (``design.read``) whose size counts for
+    nothing in TouchDesigner. td_validate and both builders say it in these words.
+
+    ``wired`` holds the ``id`` of each design object a wire goes into
+    (``wires.design_wire_problems``): without a wire the numbers count at any menu value but
+    the parent panel's size. A menu that runs on an expression is not judged."""
+    said = []
+    for node in design.in_design_order():
+        token = _parts.written_token(node)
+        if node.is_palette or not token.startswith("TOP:"):
+            continue
+        params = node.params_or_none() or {}
+        names, numbers, menu = _given_size(params)
+        if not names:
+            continue
+        both, has_wire = len(numbers) == len(SIZE), id(node.raw) in wired
+        lost = (f"'{node.name}': {' and '.join(map(str, names))} "
+                f"{'count' if len(names) > 1 else 'counts'} for nothing. ")
+        if menu is None:
+            if both or not has_wire:
+                continue
+            known = _size_menu(token)
+            if known is None or known[1] == CUSTOM:
+                continue
+            other, = set(SIZE) - numbers
+            said.append(f"{lost}It is one number of a size, so {SIZE_MENU} stays at "
+                        f"\"{known[1]}\", and with a wire into it the TOP has the input's size. "
+                        f"Give {other} too, or \"resolution\": [width, height].")
+            continue
+        try:
+            value, expression, _promote = _values.value_and_expr(node.name, menu, params[menu])
+        except ValueError:          # no value: the build refuses it
+            continue
+        word = "".join(c for c in str(value).lower() if c.isalnum())
+        if expression or not (word in _FROM_PANEL or (word in _FROM_INPUT and has_wire)):
+            continue
+        whose = "the parent panel's size" if word in _FROM_PANEL else "the input's size"
+        said.append(f"{lost}{SIZE_MENU} is \"{value}\", so TouchDesigner works from {whose}. "
+                    + (f"For the size given, set {SIZE_MENU} to \"{CUSTOM}\" or leave it out "
+                       f"(the build then writes \"{CUSTOM}\")." if both else
+                       f"For a size of its own, set {SIZE_MENU} to \"{CUSTOM}\" and give both "
+                       f"numbers."))
+    return said

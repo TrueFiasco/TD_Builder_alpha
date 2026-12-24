@@ -131,11 +131,14 @@ def test_a_short_name_with_no_family_is_read_as_before(small_kb):
 
 
 def test_without_the_kb_the_rest_of_the_name_is_the_token(no_kb):
-    """No KB, no lookup: the builder has nothing better than the name it was given."""
-    assert op_types.grounded_token("geometryCOMP") is None
-    assert op_types.resolve("geometryCOMP") == "COMP:geometry"
-    assert op_types.resolve("audiospectrumCHOP") == "CHOP:audiospectrum"
-    assert op_types.resolve("camera") == "COMP:camera"
+    """No KB, no lookup: the builder has nothing better than the name it was given, or what
+    the alias table says of it (ticket 215: also when the name carries its family)."""
+    assert op_types.grounded_token("wireframeSOP") is None
+    assert op_types.resolve("wireframeSOP") == "SOP:wireframe"
+    assert op_types.resolve("evaluateDAT") == "DAT:evaluate"
+    assert op_types.resolve("camera") == op_types.resolve("cameraCOMP") == "COMP:camera"
+    assert op_types.resolve("geometry") == op_types.resolve("geometryCOMP") == "COMP:geo"
+    assert op_types.resolve("audiospectrumCHOP") == "CHOP:audiospect"
 
 
 # ---------------------------------------------------------------------------

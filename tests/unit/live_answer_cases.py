@@ -1817,6 +1817,22 @@ _IN_COMP = {"parent_path": "/project1/comp", "node_type": "mathCHOP", "node_name
 
 case("check.create_nothing_new", "create_td_node", _IN_COMP, D(CREATED),
      check={"errors": [_problems(_OLD_PROBLEM), _problems(_OLD_PROBLEM)]})
+case("check.create_clean", "create_td_node", _IN_COMP, D(CREATED), check={"errors": [_CLEAN]})
+case("check.create_problems_gone", "create_td_node", _IN_COMP, D(CREATED),
+     check={"errors": [_problems(_OLD_PROBLEM, _NEW_ERROR), _problems(_OLD_PROBLEM)]})
+case("check.timeline_paused", "create_td_node", _IN_COMP, D(CREATED),
+     check={"errors": [_CLEAN], "timeline": [{"frame": 120.0, "rate": 60.0, "playing": False}]})
+case("check.timeline_stands_still", "create_td_node", _IN_COMP, D(CREATED),
+     check={"errors": [_CLEAN], "timeline": [{"frame": 120.0, "rate": 60.0, "playing": True}]})
+case("check.timeline_plays", "create_td_node", _IN_COMP, D(CREATED),
+     check={"errors": [_CLEAN], "timeline": [{"frame": float(n), "rate": 60.0, "playing": True}
+                                             for n in (120, 123)]})
+case("check.script_failed_on_none", "execute_python_script",
+     {"script": "out = op('/project1/out1')\nop('/project1/nope').par.x = 1",
+      "check_path": "/project1"},
+     E("Script execution failed: 'NoneType' object has no attribute 'par' "
+       "(AttributeError at line 2: `op('/project1/nope').par.x = 1`)"),
+     check={"errors": [_CLEAN], "nowhere": ["/project1/nope"]})
 case("check.create_new_problems", "create_td_node", _IN_COMP, D(CREATED),
      check={"errors": [_problems(_OLD_PROBLEM),
                        _problems(_OLD_PROBLEM, _NEW_WARNING, _NEW_ERROR)]})

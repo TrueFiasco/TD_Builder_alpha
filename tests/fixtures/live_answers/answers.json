@@ -15677,6 +15677,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/nodes",
     "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
@@ -15687,6 +15693,12 @@
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
     "body": null,
     "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
    }
   ],
   "failure": false,
@@ -15694,6 +15706,314 @@
    {
     "type": "text",
     "text": "Created node: noise1 (noiseTOP) at /project1/noise1\n⚠️ Asked for the name `math1`; TouchDesigner named it `noise1` (it has characters a node name cannot hold). Use `noise1` from now on.\nPlaced at (200, -100); docked helpers moved with it."
+   },
+   {
+    "type": "text",
+    "text": "Error check: nothing new in /project1/comp. Still there from before (as of the last cook): error in /project1/comp/old1: was already there."
+   }
+  ]
+ },
+ "check.create_clean": {
+  "input": "d76964dab2b36959",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
+    "read_timeout": 60.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: noise1 (noiseTOP) at /project1/noise1\n⚠️ Asked for the name `math1`; TouchDesigner named it `noise1` (it has characters a node name cannot hold). Use `noise1` from now on.\nPlaced at (200, -100); docked helpers moved with it."
+   },
+   {
+    "type": "text",
+    "text": "Error check: nothing new in /project1/comp."
+   }
+  ]
+ },
+ "check.create_problems_gone": {
+  "input": "8840ec5f198887d8",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
+    "read_timeout": 60.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: noise1 (noiseTOP) at /project1/noise1\n⚠️ Asked for the name `math1`; TouchDesigner named it `noise1` (it has characters a node name cannot hold). Use `noise1` from now on.\nPlaced at (200, -100); docked helpers moved with it."
+   },
+   {
+    "type": "text",
+    "text": "Error check: nothing new in /project1/comp. Still there from before (as of the last cook): error in /project1/comp/old1: was already there. Gone since this edit: error in /project1/comp/math1: Error: TypeError | second line."
+   }
+  ]
+ },
+ "check.timeline_paused": {
+  "input": "d9634da1ba9d90b1",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
+    "read_timeout": 60.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: noise1 (noiseTOP) at /project1/noise1\n⚠️ Asked for the name `math1`; TouchDesigner named it `noise1` (it has characters a node name cannot hold). Use `noise1` from now on.\nPlaced at (200, -100); docked helpers moved with it."
+   },
+   {
+    "type": "text",
+    "text": "Error check: nothing new in /project1/comp.\nThe timeline is paused at frame 120, so nothing that follows time moves."
+   }
+  ]
+ },
+ "check.timeline_stands_still": {
+  "input": "54b950eec3d754b2",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
+    "read_timeout": 60.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "pause": 0.1
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "pause": 0.23
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: noise1 (noiseTOP) at /project1/noise1\n⚠️ Asked for the name `math1`; TouchDesigner named it `noise1` (it has characters a node name cannot hold). Use `noise1` from now on.\nPlaced at (200, -100); docked helpers moved with it."
+   },
+   {
+    "type": "text",
+    "text": "Error check: nothing new in /project1/comp.\nThe timeline stands still at frame 120 although it is set to play."
+   }
+  ]
+ },
+ "check.timeline_plays": {
+  "input": "f2c92125e14c0257",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
+    "read_timeout": 60.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: noise1 (noiseTOP) at /project1/noise1\n⚠️ Asked for the name `math1`; TouchDesigner named it `noise1` (it has characters a node name cannot hold). Use `noise1` from now on.\nPlaced at (200, -100); docked helpers moved with it."
+   },
+   {
+    "type": "text",
+    "text": "Error check: nothing new in /project1/comp."
+   }
+  ]
+ },
+ "check.script_failed_on_none": {
+  "input": "7cdc4dd899542c6b",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "POST",
+    "url": "/api/td/server/exec",
+    "body": "{\"script\":\"out = op('/project1/out1')\\nop('/project1/nope').par.x = 1\",\"script_id\":\"5c1d0a7e\"}",
+    "read_timeout": 120.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/nodes?parentPath=%2Fproject1%2Fnope&limit=1",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   }
+  ],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "Failed: Script execution failed: 'NoneType' object has no attribute 'par' (AttributeError at line 2: `op('/project1/nope').par.x = 1`)"
+   },
+   {
+    "type": "text",
+    "text": "op('/project1/nope') does not exist."
+   },
+   {
+    "type": "text",
+    "text": "Error check: nothing new in /project1."
    }
   ]
  },
@@ -15707,6 +16027,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/nodes",
     "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
@@ -15715,6 +16041,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -15727,7 +16059,7 @@
    },
    {
     "type": "text",
-    "text": "Error check: 2 new problems in /project1/comp since this edit:\n- error in /project1/comp/math1: Error: TypeError | second line\n- warning in /project1/comp/a1: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."
+    "text": "Error check: 2 new problems in /project1/comp since this edit:\n- error in /project1/comp/math1: Error: TypeError | second line\n- warning in /project1/comp/a1: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...\nStill there from before (as of the last cook): error in /project1/comp/old1: was already there."
    }
   ]
  },
@@ -15741,6 +16073,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/nodes",
     "body": "{\"parentPath\":\"/project1/comp/\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
@@ -15749,6 +16087,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -15775,6 +16119,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/nodes",
     "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
@@ -15783,6 +16133,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -15821,6 +16177,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/nodes",
     "body": "{\"parentPath\":\"/\",\"nodeType\":\"baseCOMP\",\"nodeName\":null}",
@@ -15843,6 +16205,12 @@
     "url": "/api/nodes/errors?nodePath=%2Fproject1",
     "body": null,
     "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
    }
   ],
   "failure": false,
@@ -15863,6 +16231,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    },
@@ -15894,6 +16268,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/nodes",
     "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
@@ -15918,6 +16298,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/nodes",
     "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
@@ -15926,6 +16312,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -15950,6 +16342,12 @@
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
     "body": null,
     "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
    }
   ],
   "failure": true,
@@ -15966,6 +16364,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    },
@@ -15998,6 +16402,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/nodes",
     "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
@@ -16026,6 +16436,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "stall_check": "timeout"
    }
   ],
@@ -16047,6 +16463,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/nodes",
     "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
@@ -16055,6 +16477,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16081,6 +16509,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/nodes",
     "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
@@ -16089,6 +16523,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16115,6 +16555,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/td/nodes/exec",
     "body": "{\"nodePath\":\"/project1/comp/math1\",\"method\":\"cook\",\"args\":[],\"kwargs\":{}}",
@@ -16123,6 +16569,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16149,6 +16601,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "PATCH",
     "url": "/api/nodes/detail",
     "body": "{\"nodePath\":\"/project1/comp/math1\",\"properties\":{\"gain\":2}}",
@@ -16157,6 +16615,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16206,6 +16670,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "PATCH",
     "url": "/api/nodes/detail",
     "body": "{\"nodePath\":\"/project1/comp/math1\",\"properties\":{\"name\":\"math2\"}}",
@@ -16226,6 +16696,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16264,6 +16740,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "PATCH",
     "url": "/api/nodes/detail",
     "body": "{\"nodePath\":\"/project1/comp/math1\",\"properties\":{\"name\":\"math2\"}}",
@@ -16286,6 +16768,12 @@
     "url": "/api/nodes/errors?nodePath=%2Fproject1",
     "body": null,
     "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
    }
   ],
   "failure": false,
@@ -16296,7 +16784,7 @@
    },
    {
     "type": "text",
-    "text": "Not covered by this check: an expression elsewhere that still uses the old name shows as an error only once its node cooks. Search for the old name to be sure."
+    "text": "Error check: nothing new in the project (without /ui and /sys).\nNot covered by this check: an expression elsewhere that still uses the old name shows as an error only once its node cooks. Search for the old name to be sure."
    }
   ]
  },
@@ -16318,6 +16806,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    },
@@ -16344,6 +16838,12 @@
     "url": "/api/nodes/errors?nodePath=%2Fproject1",
     "body": null,
     "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
    }
   ],
   "failure": false,
@@ -16351,6 +16851,10 @@
    {
     "type": "text",
     "text": "Updated 2 parameters on /project1, read back as asked."
+   },
+   {
+    "type": "text",
+    "text": "Error check: nothing new in the project (without /ui and /sys)."
    }
   ]
  },
@@ -16364,6 +16868,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "PATCH",
     "url": "/api/nodes/detail",
     "body": "{\"nodePath\":\"/project1/comp/math1\",\"properties\":{\"gain\":2,\"nope\":1}}",
@@ -16372,6 +16882,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16410,6 +16926,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "DELETE",
     "url": "/api/nodes?nodePath=%2Fproject1%2Fcomp%2Fmath1",
     "body": null,
@@ -16430,6 +16952,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16512,6 +17040,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/nodes/wire",
     "body": "{\"nodePath\":\"/project1/comp/math1\",\"inputIndex\":0,\"sourcePath\":\"noise1\",\"outputIndex\":0,\"action\":\"connect\"}",
@@ -16520,6 +17054,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16558,6 +17098,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/nodes/wire",
     "body": "{\"nodePath\":\"math1\",\"inputIndex\":0,\"sourcePath\":\"noise1\",\"outputIndex\":0,\"action\":\"connect\"}",
@@ -16580,6 +17126,12 @@
     "url": "/api/nodes/errors?nodePath=%2Fproject1",
     "body": null,
     "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
    }
   ],
   "failure": false,
@@ -16587,6 +17139,10 @@
    {
     "type": "text",
     "text": "Connected /project1/noise1 (output 0) → /project1/level1 (input 0).\nInputs of /project1/level1 read back: 0←noise1"
+   },
+   {
+    "type": "text",
+    "text": "Error check: nothing new in the project (without /ui and /sys)."
    }
   ]
  },
@@ -16600,6 +17156,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/td/nodes/exec",
     "body": "{\"nodePath\":\"/project1/comp/math1\",\"method\":\"cook\",\"args\":[],\"kwargs\":{}}",
@@ -16608,6 +17170,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16646,6 +17214,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/td/nodes/exec",
     "body": "{\"nodePath\":\"/project1/comp/math1\",\"method\":\"destroy\",\"args\":[],\"kwargs\":{}}",
@@ -16666,6 +17240,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16704,6 +17284,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/td/server/exec",
     "body": "{\"script\":\"result = 1 + 1\",\"script_id\":\"5c1d0a7e\"}",
@@ -16724,6 +17310,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16750,6 +17342,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/td/server/exec",
     "body": "{\"script\":\"pass\",\"script_id\":\"5c1d0a7e\"}",
@@ -16758,6 +17356,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16796,6 +17400,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/td/server/exec",
     "body": "{\"script\":\"pass\",\"script_id\":\"5c1d0a7e\"}",
@@ -16818,6 +17428,12 @@
     "url": "/api/nodes/errors?nodePath=%2Fproject1",
     "body": null,
     "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
    }
   ],
   "failure": false,
@@ -16825,6 +17441,10 @@
    {
     "type": "text",
     "text": "## Script Execution Result\n\n**Result**: 2\n"
+   },
+   {
+    "type": "text",
+    "text": "Error check: nothing new in the project (without /ui and /sys)."
    }
   ]
  },
@@ -16838,6 +17458,12 @@
     "read_timeout": 5.0
    },
    {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
     "method": "POST",
     "url": "/api/td/server/exec",
     "body": "{\"script\":\"boom()\",\"script_id\":\"5c1d0a7e\"}",
@@ -16846,6 +17472,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    }
@@ -16868,6 +17500,12 @@
    {
     "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
    },

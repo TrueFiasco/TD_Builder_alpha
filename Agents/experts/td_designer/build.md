@@ -974,7 +974,7 @@ Then wire: `select1 → level1` (same container connection works)
 
 ### Path Syntax
 - NO `./` prefix: Use `"container/op"` not `"./container/op"`
-- Parent reference: `"../sibling/op"`
+- One network up: `"../sibling/op"` from inside a container. An operator beside this one is its bare name (`"mat1"`), never `"../mat1"`, which finds nothing
 
 ---
 

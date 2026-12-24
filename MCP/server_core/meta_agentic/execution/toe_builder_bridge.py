@@ -2269,7 +2269,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                                     self._scoped(scope, [node.get("name", "container")]))
 
         for op, scope in walk(network.get("operators", []), network.get("containers", [])):
-            name = op.get("name")
+            name = op.get("name", "container")      # an operator without one is refused before
             if not name:
                 continue
             palette_component = op.get("palette")
@@ -2498,10 +2498,12 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             wires.append(dict(w, entry=f"{lists}[{i}]"))
         for o in carriers or ():
             if isinstance(o, dict):
-                got, problems = _WIRES.read_op_inputs(o, f"operator '{o.get('name')}'")
+                # only a "containers" entry comes here without a name (_design_tree)
+                name = o.get("name", "container")
+                got, problems = _WIRES.read_op_inputs(o, f"operator '{name}'", name)
                 if problems:
                     raise ValueError(problems[0])
-                wires.extend(dict(w, entry=(f"{path}/{o.get('name')}.inputs[{w['at']}]" if path
+                wires.extend(dict(w, entry=(f"{path}/{name}.inputs[{w['at']}]" if path
                                             else self._inputs_at(o, w["at"]))) for w in got)
         for w in wires:
             key, key_src, number = self._settle_wire(scope_name, children, names, w["from"],
@@ -2716,10 +2718,17 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self._place_root = str((meta if isinstance(meta, dict) else {}).get("root_comp")
                                or "project1")     # the root td_validate names a path from
         parts = _PARTS.settle(network, as_tox=as_tox, root=root,
-                              roots=self._listed_roots(), specs=_load_docked_dats())
+                              roots=self._listed_roots(), specs=_load_docked_dats(),
+                              toe=not as_tox)
         if parts.problems:
             raise ValueError(" ".join(parts.problems))
+        for note in parts.notes:        # a table given as null (ticket 215)
+            self._warn(note)
         self._parts = parts
+        # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
+        # warning too); the build goes ahead.
+        for w in parts.warnings:
+            self._warn(w)
         return parts.design.network
 
     def _given(self, op: dict):

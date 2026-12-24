@@ -116,6 +116,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="KEY_NOT_READ", stage="td_rules", severity="warning",
                     message=note, location=None, suggestion=None))
+            # A parameter whose text finds no operator of the built file (core/op_paths.py,
+            # ticket 219), in the words of the build's own warning: never an error.
+            for note in getattr(network_json, "operator_name_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="OPERATOR_NOT_FOUND", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # Operators wired below the inputs they need (core/wires.py, from the numbers
             # TouchDesigner reports): work in progress, so a warning, never an error.
             for note in getattr(network_json, "input_findings", None) or []:
@@ -135,6 +141,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="PARAMETER_GIVEN_TWICE", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # A table "table_data" gives null or an empty text (core/design_parts.py,
+            # ticket 215): the build writes an empty one.
+            for note in getattr(network_json, "table_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="TABLE_WITHOUT_ROWS", stage="td_rules", severity="warning",
+                    message=note, location="table_data", suggestion=None))
             # Nodes that would sit on top of each other once built, docked helper DATs
             # counted (core/node_layout.py, ticket 17): advice, never an error; none at
             # all when nothing overlaps.

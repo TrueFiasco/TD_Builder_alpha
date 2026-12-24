@@ -77,7 +77,7 @@ When a job fits more than one row:
 - **It depends on nodes already in the project:** build it live.
 - **The project is running a show:** build and test offline or in a copy. Do not touch the live project unless the user says so.
 
-**Edit tools check for new errors themselves**: the answer adds only problems new since the edit, or nothing. Give a script `check_path="/project1/piece"`. Unused nodes and stale old names stay unseen ([details](live.md#the-error-check-after-each-live-edit)), hence the check below.
+**Edit tools check for new errors themselves**: the answer says what is new, still there and gone since the edit. Give a script `check_path="/project1/piece"`. Unused nodes and stale old names stay unseen ([details](live.md#the-error-check-after-each-live-edit)), hence the check below.
 
 **Check for errors before you say a piece is done**, however it was built: once per finished piece, when it is in TouchDesigner, not after every small edit. How widely depends on what you changed:
 

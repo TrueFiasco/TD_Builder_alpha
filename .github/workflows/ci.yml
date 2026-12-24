@@ -98,6 +98,7 @@ jobs:
       # 1224 with ticket 228's 7 (added the same way);
       # 1259 with ticket 252's 35 (added the same way);
       # 1266 with 7 more of ticket 252 (added the same way).
+      # Tickets add nothing to it any more (ticket 292; docs/CI.md, "Floors").
       - name: Collection floor (hermetic, silent-shrink guard)
         shell: bash
         run: |
@@ -185,6 +186,7 @@ jobs:
       # 1643 with ticket 228's 24 (added the same way);
       # 1684 with ticket 252's 41 (added the same way);
       # 1691 with 7 more of ticket 252 (added the same way).
+      # Tickets add nothing to it any more (ticket 292; docs/CI.md, "Floors").
       - name: Collection floor (engine+unit, silent-shrink guard)
         shell: bash
         run: |

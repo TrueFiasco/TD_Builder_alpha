@@ -1,14 +1,14 @@
 """``--every-file-runs``: the run fails when a test file ran no test, and names the file.
 
 A file drops out of a lane without a sound when an import is missing that it skips itself for,
-or when a condition skips all of its tests: the lane stays green with fewer tests. GitHub's
-lanes ask for this check (docs/CI.md, "Floors"). It has no number that someone must keep.
+or when a condition skips all of its tests: the lane stays green with fewer tests. The lanes
+of ci.yml ask for this check (docs/CI.md, "Floors"). It has no number that someone must keep.
 """
 from __future__ import annotations
 
 import pytest
 
-# The files that run nothing on GitHub, and why. A file that runs a test has no place here.
+# The files that run nothing in these lanes, and why. A file that runs a test has no place here.
 RUN_NOTHING = {
     "tests/engine/test_chroma_guard.py": "needs chromadb; retrieval-pr and kb-full run it",
     "tests/engine/test_design_container_wiring_roundtrip.py": "needs TouchDesigner's toecollapse and toeexpand",
@@ -17,7 +17,7 @@ RUN_NOTHING = {
     "tests/engine/test_td_census_live.py": "asks a running TouchDesigner",
 }
 
-LAST_LINE = "A file runs a test here, or tests/every_file_runs.py says why not."
+LAST_LINE = "RUN_NOTHING in tests/every_file_runs.py lists the files that may run nothing, each with its reason."
 
 
 def pytest_addoption(parser):

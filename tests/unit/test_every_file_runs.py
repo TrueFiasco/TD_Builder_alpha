@@ -1,4 +1,4 @@
-"""No test file drops out of GitHub's lanes without a sound (ticket 178).
+"""No test file drops out of GitHub's lanes without a sound (ticket 292).
 
 ``--every-file-runs`` (tests/every_file_runs.py) names the files of a lane that ran nothing.
 It sees only what the lane was given, so the last test here looks at the workflows: a test

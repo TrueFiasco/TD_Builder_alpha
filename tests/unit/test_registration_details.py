@@ -370,7 +370,7 @@ def test_am10_lock_follows_the_registry_it_guards(tmp_path, monkeypatch):
     assert uc._lock_path(other) == tmp_path / "elsewhere" / ".locks" / "user_index.lock"
 
 
-def test_am10_cli_waits_for_a_held_lock(tmp_path, monkeypatch):
+def test_am10_cli_waits_for_a_held_lock(tmp_path, monkeypatch, clock):
     monkeypatch.setenv("TD_BUILDER_USER_DIR", str(tmp_path / "user"))
     import kb_build.register_user_component as cli
     monkeypatch.setattr(cli, "_LOCK_TIMEOUT_S", 0.3)
@@ -384,7 +384,9 @@ def test_am10_cli_waits_for_a_held_lock(tmp_path, monkeypatch):
     tox.write_text("stub", encoding="utf-8")
     reg = tmp_path / "user" / "user_components.json"
     with uc.commit_lock():
+        waited = clock(uc)
         assert cli.main([str(tox), "--registry", str(reg)]) == 1
+    assert waited.now >= 0.3
     assert not reg.exists(), "no write while another commit holds the lock"
 
 

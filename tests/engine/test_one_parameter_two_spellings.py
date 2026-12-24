@@ -10,7 +10,7 @@ The last one is written (ticket 156). Three things did not follow that:
 Now one reading (``menu_values.given_twice``, ``design.value_of``) serves td_validate and
 both builds: a line holds what one spelling gives, and both tools name the spellings and
 the one that counts in the same sentence. The tests run with a made-up knowledge base of a
-few operators; the last ones ask the tools with the one in use.
+few operators; the last ones ask td_validate, with the one in use.
 """
 from __future__ import annotations
 
@@ -30,8 +30,8 @@ import bootstrap  # noqa: E402
 
 bootstrap.setup()
 
-from core import input_limits, param_names, wires  # noqa: E402
-from core.format_converter import DesignError, FormatConverter  # noqa: E402
+from core import design as design_reader  # noqa: E402
+from core import input_limits, menu_values, param_names, wires  # noqa: E402
 from meta_agentic.execution import param_name_resolver as resolver  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as tb  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
@@ -107,9 +107,13 @@ def _said(messages):
 
 
 def _checked(design):
-    """What td_validate has to say of parameters given twice, before the stages run."""
-    network = FormatConverter().from_builder(copy.deepcopy(design))
-    return list(getattr(network, "twice_findings", None) or [])
+    """What td_validate has to say of parameters given twice (it asks the same function)."""
+    return menu_values.given_twice(design_reader.read(copy.deepcopy(design)))
+
+
+def _refused(design):
+    """The refusals of the design's wires, which td_validate and a build share."""
+    return wires.design_wire_problems(copy.deepcopy(design), None, input_limits.limits_for_node)
 
 
 # ---------------------------------------------------------------------------------------
@@ -126,6 +130,7 @@ deep = pytest.mark.parametrize("deep", [False, True], ids=["top level", "one lev
 @deep
 def test_the_wires_own_source_given_last_is_built(tmp_path, fake_kb, mode, deep):
     design = _sources(FIRST, deep=deep)
+    assert _refused(design) == []
     said, = _checked(design)
     root, b = _build(tmp_path, design, mode)
     assert _lines(root, "c/x" if deep else "x", "sop") == ["sop 0 s"]
@@ -138,9 +143,7 @@ def test_the_wires_own_source_given_last_is_built(tmp_path, fake_kb, mode, deep)
 def test_another_source_given_last_is_refused_beside_the_wire(tmp_path, fake_kb, mode, deep,
                                                               given):
     design = _sources(given, deep=deep)
-    with pytest.raises(DesignError) as refused:
-        FormatConverter().from_builder(copy.deepcopy(design))
-    problem, = refused.value.problems
+    problem, = _refused(design)
     assert "name two operators, 's' and 's2'" in problem
     with pytest.raises(ValueError) as stopped:
         _build(tmp_path, design, mode)
@@ -153,7 +156,7 @@ def test_another_source_given_last_is_refused_beside_the_wire(tmp_path, fake_kb,
     ({"SOP": "s2", "sop": {"raw": "s"}}, "s"), ({"SOP": "s2", "sop": "op('s')"}, "s")])
 def test_what_is_compared_is_what_is_written(tmp_path, fake_kb, given, compared):
     """The same parameters without the wire, built: the line names what was compared."""
-    problems = wires.design_wire_problems(_sources(given), None, input_limits.limits_for_node)
+    problems = _refused(_sources(given))
     assert bool(problems) == (compared != "s"), problems
     root, _b = _build(tmp_path, _sources(given, wired=False), "toe")
     line, = _lines(root, "x", "sop")
@@ -276,15 +279,30 @@ def _ask(server, tool, **arguments):
 
 
 @pytest.mark.requires_kb
-def test_td_validate_gives_the_builds_answer(server):
-    def answer(design):
-        return _ask(server, "td_validate", network=design)
-    good = answer(_sources(FIRST))
-    assert good["valid"] is True, good
-    said, = _said(w["message"] for w in good["warnings"])
-    assert '"SOP": "s2", "sop": "s". Only the last, "sop", counts.' in said
-    for given in (SECOND, THIRD):
-        assert answer(_sources(given))["valid"] is False, given
-    number = answer(_noise(Period=5, period=3))
-    assert number["valid"] is True, number
-    assert len(_said(w["message"] for w in number["warnings"])) == 1
+@pytest.mark.parametrize("design", [_sources(FIRST), _sources(FIRST, deep=True),
+                                    _sources({"SOP": "s2", "sop": ""})]
+                         + [_noise(**c[0]) for c in CASES])
+def test_td_validate_says_what_the_build_says(server, tmp_path, design):
+    answer = _ask(server, "td_validate", network=design)
+    assert answer["valid"] is True, answer
+    _root, b = _build(tmp_path, design, "toe")
+    said = _said(w["message"] for w in answer["warnings"])
+    assert len(said) == 1 and said == _said(b.build_warnings)
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("given", [SECOND, THIRD], ids=["a value", "an expression"])
+def test_td_validate_refuses_another_source_given_last(server, given):
+    answer = _ask(server, "td_validate", network=_sources(given))
+    assert answer["valid"] is False
+    assert "name two operators, 's' and 's2'" in answer["errors"][0]["message"]
+
+
+@pytest.mark.requires_kb
+def test_a_source_parameter_has_no_name_but_its_own():
+    """The wire rules and the build look it up by its name in any letter case. A label that
+    is another word (ticket 172) would have to be looked up as well."""
+    for token, info in input_limits.conversion_params().items():
+        code = info["required"]
+        labels = [label for label, codes in param_names.labels_of(token).items() if code in codes]
+        assert set(labels) <= {code}, (token, labels)

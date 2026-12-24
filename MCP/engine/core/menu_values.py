@@ -132,10 +132,10 @@ def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=Non
     """Each parameter of ``params`` on its way into the file, in the order written, and no
     parameter twice (ticket 156): when several names of the design are the same one
     ("Period" and "period"), the last is written (``STEP`` or ``RAW``) and the others are
-    ``TWICE``. TouchDesigner too reads the last of two equal lines in a file (2025.33550,
-    ticket 167); the builder writes one. A line holds what one name gives: the value of one
-    is never written beside the expression of the other (ticket 211). The other arguments,
-    and what ``strict`` does, are ``_walk``'s."""
+    ``TWICE``. TouchDesigner too reads the last of two equal lines in a file (measured on
+    2025.33550, ticket 167), but the builder writes one. A line holds what one name gives:
+    the value of one is never written beside the expression of the other (ticket 211). The
+    other arguments, and what ``strict`` does, are ``_walk``'s."""
     walked = list(_walk(params, td_type, op_type, owner, resolve=resolve, strict=strict))
     last = {entry.written: i for i, entry in enumerate(walked) if entry.kind in (STEP, RAW)}
     for i, entry in enumerate(walked):

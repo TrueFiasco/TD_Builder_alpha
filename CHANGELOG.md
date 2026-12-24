@@ -2068,6 +2068,36 @@
   lost its design or a part of it; 5 of the reviews' designs do so in `td_build_project`,
   for a top-level operator with no family, which it refuses without the wrapper too. The
   110 designs in a sound wrapper get the answer of the design inside, letter for letter.
+- **A key at the top of a design that nothing reads is named** (ticket 164; behaviour
+  change). `{"operator": [...]}` in place of `"operators"` was a design with no operators:
+  the build answered SUCCESS and wrote an empty project. Ticket 151 refused such an object,
+  but only when it held none of `operators`, `containers` and `connections`: an empty list
+  beside the design in another key (`{"connections": [], "network": {...}}`) passed both
+  tools again, and `{"operators": [...], "connection": [...]}` was built without its wires
+  and without a word.
+  - *A design that lists no operator and no container* beside a key nothing reads is
+    refused by `td_validate`, `td_build_project` and `td_build.py`, in ticket 151's
+    sentence, which now names the key and the one meant: `"operator" (did you mean
+    "operators"?)`.
+  - *A design with operators* is built as before, file for file, and `warnings` name the
+    key in both tools. A build that fails has the warning too: a wire to an operator under
+    `"container"` fails for that key. What stands beside `network_design` is named as well.
+  - *`operators`, `containers` or `connections` as arguments of their own* beside a
+    `design` are named in the build's answer; they were dropped without a word.
+  - `{"operators": []}` stays valid, alone and beside `meta`, a remark (`description`,
+    `notes`, ...) or a key that starts with `_`.
+  - *With ticket 207:* a list given as `null` does not hide the key either, and a design
+    with `palette` at its top gets that ticket's sentence first, alone.
+
+  The keys that are read are one list, `TOP_KEYS` in `core/design.py`; a test compares it
+  with what the reader and the builders take.
+
+  Asked of 6,606 designs before and after: 73 answers move, 68 of them of shapes written
+  for this ticket. 27 designs are refused that were not refused for this, all of them such
+  shapes. The other five are warned about: two of a review's, three with a `meta`,
+  `project` or `standalone` beside `network_design`. The 73 and 300 others also went
+  through `td_validate` and both builders: no built file of a design that is still built
+  differs, and the 300 are the same in every part.
 - **One reader for a design** (ticket 59, stages 1 and 2). A design can hold a node's
   children under `operators`, `network.operators`, `children` or the `"parent"` form, and
   its parameters under `params`, `parameters`, `expressions` or a list of expressions
@@ -3053,6 +3083,19 @@
   TouchDesigner gives a new one, and an `adjusted` line says so; it held that text when
   listed last and nothing when listed first. The table of contents of the built folder no
   longer lists the files of a replaced helper twice.
+- **A link to a design's own helper DAT holds when it is set by its label** (ticket 172). A
+  GLSL TOP with `"pixelshader": "mine"` was built with a helper DAT of the builder's own,
+  whose link stood below the design's, and TouchDesigner goes by the last line of a
+  parameter (measured on 2025.33550): the design's shader never ran. Now the label in one
+  word counts as the parameter (`pixeldat`), the build docks no helper beside it, and the
+  `adjusted` lines say `g1: pixelshader written as pixeldat`. So it is for all 69 link
+  parameters whose label is another word, for `attribscope` on a SOP to CHOP and for
+  `outputattrs` on a GLSL POP. `td_validate`'s advice on placement counts the same helpers.
+  - On an operator whose KB name has several words (Ableton Link CHOP) no label was found,
+    and `callbacksdat` went into the file as given, without a word. Now a label is found by
+    the operator's build token, for any parameter, when exactly one parameter has it.
+  - *Not changed:* a label with its spaces (`"Pixel Shader"`) is left out, and a warning
+    says so.
 - **A conversion operator wired from a component reads that component** (ticket 168, review
   finding 58). The build turns the first wire into a conversion operator (`sopto`, `topto`
   and `datto` CHOP, `chopto` TOP, SOP and DAT, `sopto` DAT) into its source parameter. It

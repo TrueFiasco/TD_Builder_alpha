@@ -195,6 +195,7 @@ class FormatConverter:
         wrapper = _design.wrapper_problems(builder_json)
         if wrapper:
             raise DesignError(wrapper)
+        unread_keys = _design.unread_notes(builder_json)
         builder_json = _design.network_of(builder_json)
         meta = builder_json.get("meta") or {}
         if not isinstance(meta, dict):
@@ -318,6 +319,8 @@ class FormatConverter:
         # Parameters given more than once: the build writes the last one, and says so in
         # the same words (core/menu_values.py, ticket 211).
         network.twice_findings = _menu_values.given_twice(parts.design) if parts else []
+        # The keys at the top of the design that nothing reads (ticket 164): a warning.
+        network.unread_key_findings = unread_keys
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
         # Nodes the builder would put on top of each other, docked helper DATs included,

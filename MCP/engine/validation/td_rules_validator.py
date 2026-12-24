@@ -108,9 +108,15 @@ class TDRulesValidator:
                 suggestion=None,
             ))
 
-        # Operators wired below the inputs they need (core/wires.py, from the numbers
-        # TouchDesigner reports): work in progress, so a warning, never an error.
         if isinstance(network_json, TDNetwork):
+            # Keys at the top of the design that neither td_validate nor a build reads
+            # (core/design.py, ticket 164), in the words of the build's own warning.
+            for note in getattr(network_json, "unread_key_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="KEY_NOT_READ", stage="td_rules", severity="warning",
+                    message=note, location=None, suggestion=None))
+            # Operators wired below the inputs they need (core/wires.py, from the numbers
+            # TouchDesigner reports): work in progress, so a warning, never an error.
             for note in getattr(network_json, "input_findings", None) or []:
                 warnings.append(ValidationError(
                     code="INPUTS_NOT_ALL_WIRED", stage="td_rules", severity="warning",

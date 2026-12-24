@@ -72,6 +72,8 @@ case "$LANE" in
         grep -E "^SUMS| in [0-9.]+s" "$OUT/$which-$i.txt" | sed "s/^/PAIR $which $i: /"
       done
     done ;;
+  kbstart*)   # what a starting server reads
+    for i in 1 2; do python "$T/t178/t178_start.py" 2>/dev/null | grep "^START" ; done ;;
   hermcommonpair*|commonpair*|hermsamepair*|samepair*)   # the commit to compare with as its lane ran then (temp folders on the drive of the user),
     # the commit to test as the lane runs now (on the drive of the checkout); the tests both have
     case "$LANE" in herm*) M="$NOKB"; N=4 ;; *) M="requires_kb or not requires_kb"; N=2 ;; esac

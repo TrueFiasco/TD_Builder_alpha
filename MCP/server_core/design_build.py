@@ -210,9 +210,10 @@ def type_refusal(design: Dict, converter, validator) -> Optional[dict]:
     (core/op_types.py), judged by the semantic stage's own rule. So td_build_project
     refuses a type exactly when td_validate does, and ``message`` is td_validate's
     sentences, each of the semantic stage's with the place it points at. A type with no
-    family is refused at the top level; inside a component the builder places it (ticket
-    257: by the KB when one family has the word, else by a guess both tools say), and it
-    is refused when the operator it becomes does not exist.
+    family is refused at the top level; inside a component the builder places it (its
+    guess; ticket 257: the KB's one family where the guess is no operator, and both tools
+    say a guess among several), and it is refused when the operator it becomes does not
+    exist.
 
     A wrapper no build would read whole comes first (``the_design_itself``, ticket 151):
     the types in it are not the fault to name.

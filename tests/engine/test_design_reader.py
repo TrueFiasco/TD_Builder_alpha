@@ -401,11 +401,7 @@ def test_the_token_is_the_one_the_builder_writes(tmp_path, spelled, want):
     assert first == want
 
 
-def test_a_word_one_family_has_and_a_container_s_own_token(tmp_path, monkeypatch):
-    """``timer`` is the Timer CHOP because the KB has it in one family (ticket 257; it was
-    a CHOP by the name "audio_in", which decides nothing now). A KB of that one operator."""
-    from core import op_types
-    monkeypatch.setattr(op_types, "_BUILD_TOKEN_INDEX", {("CHOP", "timer"): "CHOP:timer"})
+def test_the_family_guessed_from_the_container_and_a_container_s_own_token(tmp_path):
     design = {"containers": [
         {"name": "audio_in", "operators": [{"name": "t1", "type": "timer"}]},
         {"name": "g", "type": "geometry", "family": "COMP", "operators": [_null("k")]}]}

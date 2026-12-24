@@ -155,19 +155,46 @@ def test_a_text_inside_a_component(server, tmp_path):
         {"fx/title": "DAT:text"})
 
 
-@pytest.mark.parametrize("name", ["audio_visuals", "visuals"])
-def test_the_components_name_decides_nothing(server, tmp_path, name):
-    """R05: ``composite`` was a Composite CHOP in a component called ``audio_visuals`` and a
-    TOP in one called ``visuals``. Now a TOP in both, and said; ``ramp``, a TOP only, is
-    not said."""
-    design = {"containers": [{"name": name, "operators": [
+def _r05(name):
+    return {"containers": [{"name": name, "operators": [
         {"name": "noise1", "type": "noise"}, {"name": "ramp1", "type": "ramp"},
-        {"name": "comp1", "type": "composite"}],
+        {"name": "comp1", "type": "comp"}],
         "connections": [{"from": "noise1", "to": "comp1"}, {"from": "ramp1", "to": "comp1"}]}]}
-    _both_say(server, tmp_path, design, [
+
+
+def test_in_visuals_the_guess_is_said(server, tmp_path):
+    """R05: ``comp`` in a component called ``visuals`` is the Composite TOP, as on ``main``,
+    and now said; ``ramp``, a TOP only, is not."""
+    _both_say(server, tmp_path, _r05("visuals"), [
         _guess("containers[0].operators[0] ('noise1')", "noise", "TOP:noise"),
-        _guess("containers[0].operators[2] ('comp1')", "composite", "TOP:comp")],
-        {f"{name}/noise1": "TOP:noise", f"{name}/comp1": "TOP:comp"})
+        _guess("containers[0].operators[2] ('comp1')", "comp", "TOP:comp")],
+        {"visuals/noise1": "TOP:noise", "visuals/comp1": "TOP:comp"})
+
+
+def test_in_audio_visuals_the_wire_says_the_family_was_guessed(server, tmp_path):
+    """R05: in ``audio_visuals`` the component's name makes ``comp`` the Composite CHOP, as
+    on ``main``, and the wires from two TOPs into it are refused as before. The sentence now
+    says that the CHOP is a guess."""
+    verdict = _validate(server, _r05("audio_visuals"))
+    wires = [e for e in _errors(verdict) if e.startswith("Cannot connect TOP to CHOP")]
+    assert len(wires) == 2 and all("'audio_visuals/comp1' (CHOP, a guess)" in e
+                                   for e in wires), _errors(verdict)
+    for mode in MODES:
+        answer, tokens = _build(server, tmp_path, _r05("audio_visuals"), mode)
+        assert answer["status"] == "ERROR" and tokens == {}, (mode, answer)
+        assert all(e.rstrip(".") in answer["message"] for e in wires), (mode, answer["message"])
+
+
+def test_a_word_in_an_audio_component_stays_the_chop(server, tmp_path):
+    """``trail`` in a component whose name holds "audio" is the Trail CHOP, as on ``main``
+    (the review's design): valid, built, and said, for the KB has a Trail SOP and POP too."""
+    design = {"operators": [{"name": "audio_fx", "type": "base", "family": "COMP", "operators": [
+        {"name": "a", "type": "audiofilein", "family": "CHOP"}, {"name": "x", "type": "trail"},
+        {"name": "z", "type": "null", "family": "CHOP"}],
+        "connections": [{"from": "a", "to": "x"}, {"from": "x", "to": "z"}]}]}
+    _both_say(server, tmp_path, design, [
+        _guess("operators[0].operators[1] ('x')", "trail", "CHOP:trail")],
+        {"audio_fx/x": "CHOP:trail"})
 
 
 @pytest.mark.parametrize("name", ["audio_in", "visuals", "c"])
@@ -204,16 +231,23 @@ def test_an_entry_of_a_word_several_families_have_is_that_component(server, tmp_
         assert (tokens["rig"], tokens["rig/cam1"]) == (token, "COMP:cam"), (mode, tokens)
 
 
-def test_an_entry_whose_word_no_component_has_is_refused(server, tmp_path):
-    design = {"containers": [{"name": "rig", "type": "noise",
-                              "operators": [{"name": "cam1", "type": "camera", "family": "COMP"}]}]}
+@pytest.mark.parametrize("inside", [True, False])
+def test_an_entry_whose_word_no_component_has_is_built_as_before_and_said(server, tmp_path,
+                                                                          inside):
+    """``"type": "noise"`` in ``containers`` is the Noise TOP ``main`` builds, and both tools
+    say that an entry is meant to be a component."""
+    entry = {"name": "rig", "type": "noise"}
+    if inside:
+        entry["operators"] = [{"name": "cam1", "type": "camera", "family": "COMP"}]
     said = parts.no_component("containers[0] ('rig')", "noise", ("CHOP", "TOP", "SOP", "POP"),
-                              "'cam1'")
-    verdict = _validate(server, design)
-    assert _errors(verdict) == [said]
+                              "'cam1'" if inside else "", "TOP:noise")
+    verdict = _validate(server, {"containers": [entry]})
+    assert verdict["valid"] is True, _errors(verdict)
+    assert [w["message"] for w in verdict["warnings"] if "no component" in w["message"]] == [said]
     for mode in MODES:
-        answer, tokens = _build(server, tmp_path, design, mode)
-        assert (answer["status"], answer["message"], tokens) == ("ERROR", said, {}), mode
+        answer, tokens = _build(server, tmp_path, {"containers": [entry]}, mode)
+        assert answer["status"] == "SUCCESS" and said in answer.get("warnings", []), (mode, answer)
+        assert tokens["rig"] == "TOP:noise", (mode, tokens)
 
 
 def test_an_entry_without_a_type_is_a_container_comp(server, tmp_path):

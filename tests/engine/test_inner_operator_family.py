@@ -16,13 +16,15 @@ Now (``core/op_types.py``, beside ``in_family`` and ``type_judged``):
                                       Whether it is refused instead, in the top level's
                                       sentence (``no_family``), is the owner's decision:
                                       ``design_parts.REFUSE_A_GUESS``, tested both ways
-  a word one family has               is that family's operator wherever it stands
-                                      (``timer`` is the Timer CHOP in any component)
-  a word the KB does not have         TOP, as before, and the type check refuses it
-  the component's name                decides nothing
-  a ``containers`` entry              a component: its word with the family COMP unless it
-                                      names another (``null`` is the Null COMP); a word no
-                                      component has (``noise``) is refused
+  the guess itself                    as before (the table, the component's name, TOP): no
+                                      design that was built is built otherwise. Where it is
+                                      no operator and the KB has the word in one family, it
+                                      is that family's (``timer`` in a Base COMP is the
+                                      Timer CHOP, not the Timer TOP that does not exist)
+  a word the KB does not have         as before, and the type check refuses what is none
+  a ``containers`` entry              the component of its word when the KB has one
+                                      (``null`` is the Null COMP); a word no component has
+                                      (``noise``) is built as before, and said
   a wire between two families         says which family was guessed
 
 KB-free: the resolver gets a KB of a few operators. Both tools on the real KB:
@@ -129,13 +131,24 @@ def test_a_word_one_family_has_is_that_operator_in_any_component(kb, path):
     assert op_types.resolve("camera", path) == "COMP:cam"
 
 
-@pytest.mark.parametrize("path", ["project1/audio_in", "project1/AudioFX",
-                                  "project1/visuals", "project1/particle_core"])
-def test_the_components_name_decides_nothing(kb, path):
-    """A word nobody places is a TOP everywhere: the type check refuses it as a type
-    no operator has. It was a CHOP in a component whose name held "audio"."""
-    assert op_types.resolve("madeup", path) == "TOP:madeup"
-    assert op_types.resolve("XYZ:noise", path) == "TOP:XYZ:noise"
+@pytest.mark.parametrize("path, family", [
+    ("project1/audio_in", "CHOP"), ("project1/AudioFX", "CHOP"), ("project1/visuals", "TOP"),
+    ("project1/particle_core", "TOP"), ("project1/c", "TOP")])
+def test_the_components_name_guesses_as_before(kb, path, family):
+    """A word nobody else places is guessed by the component's name, as before: a CHOP in
+    one whose name holds "audio", else a TOP. The KB has none of these, and nothing changes
+    for it."""
+    assert op_types.resolve("madeup", path) == f"{family}:madeup"
+    assert op_types.resolve("XYZ:noise", path) == f"{family}:XYZ:noise"
+
+
+def test_a_guess_that_is_an_operator_is_kept(kb):
+    """The KB has a Noise CHOP: ``noise`` in an audio component stays the CHOP the name
+    gives, and elsewhere the TOP the table gives."""
+    assert op_types.resolve("noise", "project1/audio_fx") == "TOP:noise"   # the table first
+    assert op_types.resolve("out", "project1/audio_fx") == "TOP:out"
+    assert op_types.resolve("speed", "project1/audio_fx") == "CHOP:speed"
+    assert op_types.is_operator("CHOP:speed") and not op_types.is_operator("TOP:speed")
 
 
 # ---------------------------------------------------------------------------
@@ -338,17 +351,28 @@ def test_an_entry_joined_with_an_operator_keeps_the_operators_type(kb):
     assert {n.rel_path: n.token for n in reader.read(joined).walk()}["rig"] == "COMP:geo"
 
 
-def test_an_entry_whose_word_no_component_has_is_refused(kb):
-    """``noise`` is no component: the entry is refused, in words that name no family the
-    design never gave."""
+def test_an_entry_whose_word_no_component_has_is_built_as_before_and_said(kb):
+    """``noise`` is no component: the entry is the Noise TOP it was, and both tools say so
+    with what it lists inside it."""
+    settled = parts.settle({"containers": [_rig("noise")]})
+    assert settled.problems == []
+    assert settled.guesses == [parts.no_component(
+        "containers[0] ('rig')", "noise", ("CHOP", "TOP"), "'cam1'", "TOP:noise")]
+    assert settled.guesses[0] == (
+        "containers[0] ('rig'): 'noise' is no component (it is a CHOP or TOP), and a "
+        "containers entry is one: it is built as TOP:noise, with 'cam1' inside it. Give it a "
+        "component's type, e.g. \"type\": \"base\" (or no \"type\" for a Container COMP).")
+    alone = parts.settle({"containers": [{"name": "rig", "type": "noise"}]})
+    assert alone.problems == [] and len(alone.guesses) == 1
+    assert alone.guesses[0].endswith('or list it among the operators with its family, e.g. '
+                                     '"type": "TOP:noise".'), alone.guesses
+
+
+def test_with_the_refusal_an_entry_no_component_has_is_refused(kb, refused):
     problems = parts.settle({"containers": [_rig("noise")]}).problems
-    assert len(problems) == 1, problems
-    said = problems[0]
-    assert said.startswith("containers[0] ('rig')")
-    assert "'noise'" in said and "no component" in said and "'cam1'" in said
-    assert "COMP:noise" not in said and "TOP:noise" not in said
-    alone = parts.settle({"containers": [{"name": "rig", "type": "noise"}]}).problems
-    assert len(alone) == 1 and "'cam1'" not in alone[0], alone
+    assert problems == [parts.no_component("containers[0] ('rig')", "noise", ("CHOP", "TOP"),
+                                           "'cam1'")]
+    assert "TOP:noise" not in problems[0]
 
 
 # ---------------------------------------------------------------------------
@@ -414,7 +438,20 @@ def test_both_builders_write_the_entry_as_the_null_comp(kb, tmp_path, tox):
 
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
-def test_both_builders_refuse_an_entry_no_component_has(kb, tmp_path, tox):
+def test_both_builders_write_an_entry_no_component_has_as_before(kb, tmp_path, tox):
+    b = _builder(tmp_path, tox)
+    design = {"containers": [_rig("noise")]}
+    b.build_tox(copy.deepcopy(design), "p") if tox else b.build_from_design(
+        copy.deepcopy(design), "p")
+    assert any("'noise' is no component" in w for w in b.build_warnings), b.build_warnings
+    written = [f.read_text(encoding="utf-8").split()[0]
+               for f in Path(b.project_dir).rglob("rig.n")]
+    assert written == ["TOP:noise"]
+
+
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_with_the_refusal_both_builders_refuse_an_entry_no_component_has(kb, refused,
+                                                                         tmp_path, tox):
     with pytest.raises(ValueError) as stopped:
         _build(tmp_path, {"containers": [_rig("noise")]}, tox)
     assert "no component" in str(stopped.value)

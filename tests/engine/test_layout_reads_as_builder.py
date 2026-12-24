@@ -181,12 +181,9 @@ def test_a_design_that_sets_the_shader_dat_docks_no_helper_for_it_any_spelling(t
         assert "g1_pixel" not in b._placed[""] and "g2_pixel" in b._placed[""]
 
 
-def test_a_family_only_one_has_is_read_the_same(tmp_path, monkeypatch):
-    # No family and not in the alias map: the KB has the word in one family, CHOP (ticket
-    # 257; it was taken from the name "audio..."), and a Timer CHOP gets a docked callbacks
-    # DAT. A KB of that one operator.
-    from core import op_types
-    monkeypatch.setattr(op_types, "_BUILD_TOKEN_INDEX", {("CHOP", "timer"): "CHOP:timer"})
+def test_a_family_taken_from_the_container_name_is_read_the_same(tmp_path):
+    # No family and not in the alias map: the builder takes CHOP from the name "audio...",
+    # and a Timer CHOP gets a docked callbacks DAT.
     design = {"containers": [{"name": "audio_in", "operators": [
         {"name": "t1", "type": "timer"}, {"name": "t2", "type": "timer"}],
         "connections": [{"from": "t1", "to": "t2"}]}]}

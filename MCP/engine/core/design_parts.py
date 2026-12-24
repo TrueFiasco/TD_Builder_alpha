@@ -29,9 +29,6 @@ What ``settle`` refuses:
       with an empty type, a parent of the ``"parent"`` form that is no component. (An
       operator of the top level has its sentence from td_validate's own check of a type,
       which td_build_project asks too.)
-  a ``containers`` entry whose word no component has (``unplaced``, ticket 257)
-      an entry that names no family is a component (``design.entry_family``): ``"null"``
-      is the Null COMP, and ``"noise"`` is refused.
   ``"flags"`` that is no object, or a flag whose value says neither on nor off;
   ``"table_data"`` that is no object of rows.
   an operator with no name
@@ -53,8 +50,10 @@ What ``settle`` says and builds (``Parts.guesses``, ticket 257): an operator bel
 level whose type names no family and is the name of operators of more than one
 (``"null"``) is built as the family the builder takes for it, and both tools say which
 family that is and which others there are, in one sentence at every depth
-(``guessed_family``). ``REFUSE_A_GUESS`` refuses it instead, in the top level's sentence
-(``no_family``).
+(``guessed_family``). A ``containers`` entry that names no family is the component of its
+word (``design.entry_family``: ``"null"`` is the Null COMP); one whose word no component has
+(``"noise"``) is built as before, and said (``no_component``). ``REFUSE_A_GUESS`` refuses
+both instead, an operator in the top level's sentence (``no_family``).
 
 The fields a text is read from, and the order, are here once (``docked_text``,
 ``dat_script``, ``dat_rows``); the builder asks these and no longer reads the fields
@@ -251,8 +250,9 @@ class Parts:
     ``warnings``   one sentence for each parameter whose text finds no operator of the
                    built file (core/op_paths.py, ticket 219): td_validate and both builds
                    say them, and build the design
-    ``guesses``    one sentence for each operator whose family the builder took because
-                   the design names none and more than one has its word (ticket 257):
+    ``guesses``    one sentence for each node whose family the builder took because the
+                   design names none and more than one has its word, and for each
+                   ``containers`` entry whose word no component has (ticket 257):
                    td_validate and both builds say them, and build the design
     """
 
@@ -382,25 +382,30 @@ def _one_of(families) -> str:
                    else ", ".join(families[:-1]) + " or " + families[-1])
 
 
-def no_component(label: str, word: str, families, inside: str = "") -> str:
+def no_component(label: str, word: str, families, inside: str = "", token: str = "") -> str:
     """The sentence for a ``containers`` entry whose type names no family and is no
-    component's word (``"noise"``): an entry is a component (ticket 257). ``inside`` names
-    what it lists inside it."""
+    component's word (``"noise"``): an entry is meant to be a component (ticket 257).
+    ``inside`` names what it lists inside it. With ``token``, the operator the build writes
+    for it: the warning; without, the refusal (``REFUSE_A_GUESS``)."""
     head = f"{label}: '{word}' is no component (it is {_one_of(families)}), and a containers " \
            f"entry is one"
+    give = "Give it a component's type, e.g. \"type\": \"base\" (or no \"type\" for a " \
+           "Container COMP)"
+    other = "" if inside else (f", or list it among the operators with its family, e.g. "
+                               f"\"type\": \"{(token or families[0]).partition(':')[0]}:"
+                               f"{word}\"")
+    if token:
+        return (f"{head}: it is built as {token}{f', with {inside} inside it' if inside else ''}"
+                f". {give}{other}.")
     if inside:
-        return (f"{head}, so what it lists inside it would not be built: {inside}. Give it a "
-                f"component's type, e.g. \"type\": \"base\" (or no \"type\" for a "
-                f"Container COMP).")
-    return (f"{head}. Give it a component's type, e.g. \"type\": \"base\" (or no \"type\" "
-            f"for a Container COMP), or list it among the operators with its family, e.g. "
-            f"\"type\": \"{families[0]}:{word}\".")
+        return f"{head}, so what it lists inside it would not be built: {inside}. {give}."
+    return f"{head}. {give}{other}."
 
 
 def guessed_family(label: str, word: str, token: str, families) -> str:
     """The sentence for an operator below the top level whose type names no family and is
     the name of operators of more than one (ticket 257): the family the builder took, and
-    the ones there are. ``token`` is the one it writes."""
+    the ones there are. ``token`` is the one it writes, an operator of one of them."""
     taken = token.partition(":")[0]
     other = next((f for f in families if f != taken), families[0])
     return (f"{label}: '{word}' names no family, and there is {_one_of(families)} of that "
@@ -408,9 +413,11 @@ def guessed_family(label: str, word: str, token: str, families) -> str:
             f"\"type\": \"{other}:{word}\".")
 
 
-# Ticket 257: an operator below the top level whose family the builder takes from a word of
-# more than one family is built, with ``guessed_family`` in both tools. True refuses it at
-# every level in the top level's sentence (``no_family``): the owner decides which.
+# Ticket 257: what the builder guesses below the top level, where the design names no family
+# and more than one has its word, is built as before and said in both tools
+# (``guessed_family``; for a containers entry whose word no component has,
+# ``no_component``). True refuses each instead, an operator in the top level's sentence
+# (``no_family``): the owner decides which.
 REFUSE_A_GUESS = False
 
 
@@ -422,29 +429,44 @@ def _at_the_top(tree) -> set:
 
 
 def unplaced(tree) -> Dict[int, str]:
-    """{id of the node's own object: its sentence} for each node whose family nobody can
-    tell and that is refused (ticket 257): a ``containers`` entry, at any level, whose type
-    names no family and is no component's word (``no_component``), and, with
-    ``REFUSE_A_GUESS``, each operator ``guesses`` names, in the sentence the top level
-    gives (``no_family``). ``settle`` refuses each; td_validate's type check and
-    td_build_project's leave these nodes to it, and td_build_project says the same
-    sentence before it builds."""
-    out = {key: refusal for key, (_said, refusal) in guesses(tree).items()} \
-        if REFUSE_A_GUESS else {}
-    out.update(_entries_no_component(tree))
-    return out
+    """{id of the node's own object: its sentence} for each node ``guesses`` names, when
+    ``REFUSE_A_GUESS`` refuses them (ticket 257); else empty. ``settle`` refuses each;
+    td_validate's type check and td_build_project's leave these nodes to it, and
+    td_build_project says the same sentence before it builds."""
+    if not REFUSE_A_GUESS:
+        return {}
+    return {key: refusal for key, (_said, refusal) in guesses(tree).items()}
 
 
 def guesses(tree) -> Dict[int, Tuple[str, str]]:
-    """{id of the node's own object: (``guessed_family``, ``no_family``)} for each operator
-    below the top level whose type names no family and is the name of operators of more
-    than one (``core/op_types.families_to_choose``), in design order."""
+    """{id of the node's own object: (the warning, the refusal)} for each node whose family
+    the builder guesses below the top level (ticket 257), in design order:
+
+      an operator whose type names no family, is the name of operators of more than one
+      (``core/op_types.families_to_choose``) and is built as one of them
+          (``guessed_family``, ``no_family``). One that is built as no operator has the
+          type check's sentence (``... does not exist``), as before.
+      a ``containers`` entry whose type names no family and is no component's word, of
+      an operator the KB has (``"noise"``)
+          (``no_component`` with the token built, ``no_component``). An entry whose word is
+          a component's is that component (``core/design.entry_family``)."""
     top = _at_the_top(tree)
     out: Dict[int, Tuple[str, str]] = {}
     for node, label, kind, family in _typed_nodes(tree, top):
+        if node.kind == "container":
+            if _op_types.stated_family(kind, family):
+                continue
+            families = _op_types.families_of(kind)
+            if families and "COMP" not in families:
+                inside = _names([c.raw for c in node.children()]) if node.children() else ""
+                out[id(node.raw)] = (
+                    no_component(label, kind.strip(), families, inside, node.token or "?"),
+                    no_component(label, kind.strip(), families, inside))
+            continue
         families = _op_types.families_to_choose(kind, family)
-        if node.kind != "container" and families and node.token:
-            out[id(node.raw)] = (guessed_family(label, kind.strip(), node.token, families),
+        token = node.token or ""
+        if families and token.partition(":")[0] in families and _op_types.is_operator(token):
+            out[id(node.raw)] = (guessed_family(label, kind.strip(), token, families),
                                  no_family(label))
     return out
 
@@ -461,19 +483,6 @@ def _typed_nodes(tree, top):
             continue
         name = raw.get("name")
         yield node, tree.place_of(node) + (f" ('{name}')" if name else ""), kind, family
-
-
-def _entries_no_component(tree) -> Dict[int, str]:
-    out: Dict[int, str] = {}
-    for node, label, kind, family in _typed_nodes(tree, set()):
-        if node.kind != "container" or _op_types.stated_family(kind, family):
-            continue
-        families = _op_types.families_of(kind)
-        if families and "COMP" not in families:
-            out[id(node.raw)] = no_component(label, kind.strip(), families,
-                                             _names([c.raw for c in node.children()])
-                                             if node.children() else "")
-    return out
 
 
 def not_a_family(label: str, family: str, families) -> str:

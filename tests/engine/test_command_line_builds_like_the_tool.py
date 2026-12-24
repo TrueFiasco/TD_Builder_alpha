@@ -48,7 +48,8 @@ LFO_AND_COMPOSITE = {"operators": [
 
 def _run(design, output, *options, collapse=None, env=None):
     """(exit code, stdout, stderr) of the launcher on a design file, as a user starts it.
-    ``env`` is the environment to start it in; this process's own when none is given."""
+    ``env`` is the whole environment to start it in, not an addition to this process's own;
+    that one when none is given."""
     output.parent.mkdir(parents=True, exist_ok=True)
     source = output.parent.parent / f"{output.parent.name}.json"
     source.write_text(design if isinstance(design, str) else json.dumps(design),
@@ -65,8 +66,13 @@ def _run(design, output, *options, collapse=None, env=None):
 
 def _start(folder, env, design, output, *options, collapse=stand_in_tools.write_programs):
     """``_run`` as a job of ``ahead``: ``output`` is in the test's own ``folder``, and
-    ``collapse`` puts a program in toecollapse's place there."""
-    return _run(design, folder / output, *options, collapse=collapse and collapse(folder), env=env)
+    ``collapse`` puts a program in toecollapse's place there, in a folder with a space in its
+    name, as TouchDesigner's own can have."""
+    if collapse:
+        programs = folder / "stand in"
+        programs.mkdir(exist_ok=True)               # a job may start the launcher twice
+        collapse = collapse(programs)
+    return _run(design, folder / output, *options, collapse=collapse, env=env)
 
 
 def _files(folder):

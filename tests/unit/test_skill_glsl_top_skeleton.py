@@ -122,9 +122,9 @@ FACTS = {
     "a TOP declares its uniforms and sets them on a page":
         (UNIFORMS, r"does \*\*not\*\* auto-declare uniforms: declare `(uniform) <type> uName;`"
                    r"[\s\S]*?\*\*Vectors page\*\*[^`]*`vec0name`[^`]*`vec0valuex", _uniform_is_whole),
-    "an unassigned uniform reads 0 and only warnings() says so":
-        (UNIFORMS, r"reads silently as `0` — only\s+(?:> )?`op\('glsl1'\)(\.warnings\(\))` reports it",
-         lambda skill, code: f"not set on a page reads 0, and only `op{code}` says so" in section(skill, HEADING)),
+    "an unassigned uniform reads 0 or a stray value and only warnings() says so":
+        (UNIFORMS, r"reads silently as `0` or a stray value — only\s+(?:> )?`op\('glsl1'\)(\.warnings\(\))` reports it",
+         lambda skill, code: f"not set on a page reads 0 or a stray value, and only `op{code}` says so" in section(skill, HEADING)),
     "the compile result is in the Info DAT":
         (None, r"(?i)\b(info DAT)\b",
          lambda skill, code: re.search(rf"The {code} is the source of truth for compile status", skill, re.I)),
@@ -179,8 +179,9 @@ CHANGES = {
         (("Use uTDOutputInfo, NOT uTD2DInfos", "Use either"), ("uTDOutputInfo.res", "uTD2DInfos[0].res")),
     "a TOP declares its uniforms and sets them on a page":
         (("does **not** auto-declare uniforms", "auto-declares uniforms"), ("uniform float uGain;", "")),
-    "an unassigned uniform reads 0 and only warnings() says so":
-        (("reads silently as `0`", "is an error"), ("reads 0, and only", "is an error, and")),
+    "an unassigned uniform reads 0 or a stray value and only warnings() says so":
+        (("reads silently as `0` or a stray value", "reads silently as `0`"),
+         ("reads 0 or a stray value, and only", "reads 0, and only")),
     "the compile result is in the Info DAT":
         (("nfo DAT", "nfo CHOP"), ("The Info DAT is the source of truth", "`errors()` is the source of truth")),
     "the resolution is res.zw":

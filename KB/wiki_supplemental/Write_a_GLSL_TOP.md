@@ -506,7 +506,7 @@ out (each is verified by a live test session that produced a real reproducer).
 
 The GLSL TOP exposes a Constants page in its parameter UI, but **assigning a
 uniform there does not bind it**. The shader will compile clean ("Compiled
-Successfully" in the info DAT) and the uniform will silently read as 0. This
+Successfully" in the info DAT) and the uniform does not get your value. This
 is a true silent failure — the only signal is `op('<glsltop>').warnings()`,
 which reports:
 
@@ -515,6 +515,10 @@ Warning: Uniform 'X' is not assigned. Please assign it on the Colors or Vectors 
 ```
 
 The info DAT does NOT carry this warning. You only see it on `op.warnings()`.
+
+**Do not look for a 0 to find such a uniform.** It was 0 in the session behind
+this note, but that is no rule: of uniforms that no page assigned at all, two held
+0.5 and 1 in one shader, and others 0 in three more (2025.33550, 24 December 2026).
 
 **Use only the Vectors page or the Colors page for scalar/vec uniforms.** Their
 parameter codes are `vec0name` / `vec0valuex..w` (Vectors) and `color0name` /
@@ -538,4 +542,4 @@ uniform float uLfo;       // required — GLSL TOP does not auto-declare
 
 This differs from the GLSL POP (see Write_GLSL_POPs.md addendum). Confused
 behaviour between TOP and POP is a common source of "shader compiles but uniform
-reads as 0" bugs — they have opposite conventions.
+reads 0 or a stray value" bugs — they have opposite conventions.

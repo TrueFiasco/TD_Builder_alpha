@@ -31,8 +31,11 @@ with plain stand-ins.
   Script CHOP/DAT, an Execute DAT callback) raises, ``errors()`` and
   ``warnings()`` stay empty on the operator and on the DAT; the traceback is
   only in ``scriptErrors()`` of the DAT that holds the callback, once as
-  "Error:" and once more as "Warning:". It is the DAT's last failure and goes
-  away when the callback next runs cleanly or the DAT's text is edited.
+  "Error:" and once more as "Warning:". It is the DAT's last failure. It goes away when
+  the callback next runs cleanly, and with any write to the DAT's text, the same text too,
+  in the same call; it comes back when the callback fails again (read on 2025.33550 for the
+  Parameter Execute, CHOP Execute, DAT Execute and Execute DAT). A callback that a script
+  starts with a pulse does not show there.
 * ``glsl_result`` reads the Info DAT docked to a GLSL COMP. TouchDesigner reports a
   shader that does not compile as a warning on a GLSL TOP and as an error on a GLSL
   MAT, and not at all on a GLSL COMP: ``errors()``, ``warnings()`` and
@@ -280,6 +283,30 @@ def cooking_off_at(op: Any) -> Optional[str]:
 	return None
 
 
+COOKING_OFF_NOTE = (
+	"Errors and warnings there are those of the last cook, and what a script reads there is "
+	"older than the project (a TOP that never cooked is a black picture)."
+)
+
+
+def _switched_off(scope: Any, comps: List[Any]) -> List[str]:
+	"""The components whose cooking is off that a read of ``scope`` goes into (MCP API
+	1.25.0): the one ``scope`` is in, or those of ``comps`` below it, without one that lies in
+	another. Never raises."""
+	around = cooking_off_at(scope)
+	if around is not None:
+		return [around]
+	off: List[str] = []
+	for op in comps:
+		try:
+			if getattr(op, "allowCooking", True) is False:
+				off.append(str(op.path))
+		except Exception:  # noqa: BLE001
+			continue
+	return [path for path in off
+			if not any(path.startswith(other.rstrip("/") + "/") for other in off)]
+
+
 def glsl_result(op: Any) -> Dict[str, Any]:
 	"""What the Info DAT docked to ``op`` says about its shader. Reading it can compile
 	the shader (see the module's docstring).
@@ -519,6 +546,9 @@ def collect(
 	     "glsl_unread": [...],    # GLSL COMPs that were not checked, {"path", "why"}: no
 	                              # Info DAT or no compile result in it, cooking off, or
 	                              # the reads had taken GLSL_READ_LIMIT_MS
+	     "cooking_off": [...],    # components whose cooking is off, by path: what is read
+	                              # there is of the last cook. Read with the kinds
+	                              # "glsl_info" and "engine"
 	     "unread": {source: why}} # a source that raised: "errors", "warnings"
 
 	One finding, whatever its kind::
@@ -560,6 +590,7 @@ def collect(
 
 	comps = (_components(scope, td_module, recurse)
 			 if wanted & {"glsl_info", "engine"} else [])
+	cooking_off = _switched_off(scope, comps) if comps else []
 
 	# GLSL COMPs: a shader that does not compile is in none of TouchDesigner's reports.
 	glsl_unread: List[Dict[str, str]] = []
@@ -638,5 +669,7 @@ def collect(
 		"engine_comps": engine_comps,
 		"engine_unread": engine_unread,
 		"glsl_unread": glsl_unread,
+		"cooking_off": (cooking_off if include_interface else
+						[path for path in cooking_off if not is_interface_path(path)]),
 		"unread": unread,
 	}

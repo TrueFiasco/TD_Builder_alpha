@@ -222,13 +222,16 @@
     `"parameters"` is sent beside `"name"`.
   - *A GLSL TOP with nothing but a compute shader runs it* (`compute_alone`): the build writes
     `mode` as `compute` and says so under `adjusted`. A design that sets `mode`, or brings a
-    pixel or a vertex shader, stays as it is.
+    pixel or a vertex shader, stays as it is. A `pixeldat` that only says the helper's own
+    name (`g1_pixel`), with no such DAT in the design, brings none.
   - With a `type`, one number fills a uniform's vector, as `vec3(1.0)` does in GLSL; two of
-    three numbers, or one expression for three, are refused like four.
+    three numbers, or one expression for three, are refused like four. A `null` in a list of
+    expressions is a component that stays a number, also at the end of the list.
   - `pixeldat` given as a plain `op('frag')` beside `uniforms` is an expression, as it already
     was without them.
-  - The advice fits what was given: a texture's name goes to a wire (GLSL TOP) or to
-    `sampler0name` (GLSL POP), not to `expr`; an operator without uniforms is told so. One
+  - The advice fits what was given: the name of a TOP goes to a wire (GLSL TOP) or to
+    `sampler0name` (GLSL POP), not to `expr`; for a CHOP there is an expression for its first
+    channel; an operator without uniforms is told so. One
     expression for a list (`"t": [1, 2, 3]` beside `"expressions": {"t": ...}`) is no longer
     lost without a word, and a layer's `lay0opacity` is no longer called unknown to
     TouchDesigner: the build does not know its name.

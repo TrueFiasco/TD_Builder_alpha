@@ -1517,9 +1517,14 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         is_glsl_top = uniform_host == "TOP"
         is_glsl_pop = uniform_host == "POP"
         glsl_uniforms = []
+        parts = getattr(self, "_parts", None)
+        node = parts.design.node_of(op) if parts is not None else None
+        # what a name in the place of a number names: for the advice of a refusal
+        look = (_GLSL_UNIFORMS.operators_near(node, parts.design)
+                if uniform_host and node is not None else None)
         if uniform_host:
             glsl_uniforms, problems = _GLSL_UNIFORMS.check_uniforms(
-                op.get("uniforms"), name, uniform_host)
+                op.get("uniforms"), name, uniform_host, look)
             if problems:
                 raise ValueError(" ".join(problems))
         elif _GLSL_UNIFORMS.has_uniforms(op.get("uniforms")):
@@ -1643,8 +1648,6 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             self.log(f"    Auto-set {name}.outputattrs = P (GLSL POP default)")
 
         # A GLSL TOP with nothing but a compute shader runs it (ticket 276).
-        parts = getattr(self, "_parts", None)
-        node = parts.design.node_of(op) if parts is not None else None
         if node is not None and _PARTS.compute_alone(node, parts.design):
             params["mode"] = "compute"
             self._adjusted[f"{name}: mode left out, written as compute: the design gives a "
@@ -1657,7 +1660,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         # each takes, and what is written where both give a value, is decided there.
         uniform_lines = []
         if glsl_uniforms:
-            settled = _GLSL_UNIFORMS.settle(glsl_uniforms, params, td_type, op_type, name)
+            settled = _GLSL_UNIFORMS.settle(glsl_uniforms, params, td_type, op_type, name, look)
             if settled.problems:
                 raise ValueError(" ".join(settled.problems))
             params = settled.params

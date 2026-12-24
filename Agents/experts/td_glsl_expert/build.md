@@ -314,8 +314,8 @@ vec4 in the `uniforms` array goes to the Vectors page instead — both feed the 
                   {"name":"uCells","value":[8,8]},
                   {"name":"uTint","value":[0.3,0.9,1.0,1.0]} ] }
   ```
-  An expression goes in the uniform's own `"expr"`, one per component. With a `"type"`, one
-  number fills the vector. A texture is no uniform: wire it in (`sTD2DInputs[0]`).
+  An expression goes in the uniform's own `"expr"`, one per component (`null` for one that
+  stays a number). With a `"type"`, one number fills the vector. A texture is no uniform: wire it in (`sTD2DInputs[0]`).
 - **Live:** `g = op('glsl1'); g.par.vec0name = 'uGain'; g.par.vec0valuex = 1.0`
   (then `vec1name = 'uCells'; g.par.vec1valuex = 8; g.par.vec1valuey = 8`, …).
   Colour: `g.par.color0name = 'uTint'; g.par.color0rgbr = 0.3` (etc.).

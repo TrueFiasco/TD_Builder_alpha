@@ -11,6 +11,8 @@ Three rules, each in one place that td_validate and both builders ask:
 """
 import copy
 import functools
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -153,6 +155,20 @@ def test_a_compute_shader_in_the_pixel_shaders_field_is_refused(tmp_path, kind, 
     assert ("local_size" in said) == (text is COMPUTE)
 
 
+@pytest.mark.parametrize("more", [
+    {}, {"parameters": {"mode": "vertexpixel"}}, {"parameters": {"mode": "Compute Shader"}},
+    {"parameters": {"mode": "compute"}}, {"parameters": {"vertexdat": "vert"}}])
+def test_the_way_a_compute_shader_is_sent_runs_it(tmp_path, more):
+    """A design with another ``mode`` that only moved the text ran the pixel shader's example."""
+    vert = {"name": "vert", "type": "text", "family": "DAT", "text": "void main() {}\n"}
+    said = refused(tmp_path, vert, glsl(shader=COMPUTE, **more))
+    set_mode = re.search(r'"mode": "(\w+)"', said)
+    assert bool(set_mode) == (more.get("parameters", {}).get("mode") != "compute")
+    params = dict(more.get("parameters", {}), **({"mode": set_mode[1]} if set_mode else {}))
+    got = ask(tmp_path / "after", vert, glsl(compute_shader=COMPUTE, parameters=params))
+    assert got.parm["g1"]["mode"] == "0 compute" and quiet(got)
+
+
 def test_a_shader_that_can_only_be_a_compute_shader_is_refused_without_a_mode(tmp_path):
     said = refused(tmp_path, glsl(shader="// layout\n" + COMPUTE))
     assert '"compute_shader"' in said
@@ -240,6 +256,44 @@ def test_too_few_numbers_for_the_type_are_refused_like_too_many(tmp_path, entry,
     assert words in refused(tmp_path, glsl(uniforms=[{"name": "uTint", **entry}]))
 
 
+@pytest.mark.parametrize("family", ["TOP", "POP"])
+@pytest.mark.parametrize("size, entry", [
+    (3, {}), (2, {"value": 0}), (3, {"value": 0}), (4, {"value": 0.5, "expr": [SECONDS, SECONDS]})])
+def test_the_way_too_few_expressions_are_refused_with_is_taken(tmp_path, family, size, entry):
+    entry = {"name": "uTint", "type": f"vec{size}", "expr": SECONDS, **entry}
+    said = refused(tmp_path, glsl(family, uniforms=[entry]))
+    advised = json.loads(re.search(r'"expr": (\[.*?\])', said)[1])
+    got = ask(tmp_path / "after", glsl(family, uniforms=[dict(entry, expr=advised)]))
+    given = len([e for e in advised if e])
+    values = _values(got.parm["g1"])[:size]
+    assert all(v.startswith("49 ") and v.endswith(SECONDS) for v in values[:given])
+    assert values[given:] == [f"0 {entry.get('value', 0)}"] * (size - given)
+    assert quiet(got)
+
+
+def test_two_numbers_and_an_expression_are_told_to_give_every_number(tmp_path):
+    entry = {"name": "uTint", "type": "vec3", "value": [1, 2], "expr": [SECONDS, None, None]}
+    said = refused(tmp_path, glsl(uniforms=[entry]))
+    assert "holds 3" in said and "gives 2" in said and "Give 3 numbers" in said
+    assert '"expr": [' not in said          # which it has already
+    got = ask(tmp_path / "after", glsl(uniforms=[dict(entry, value=[1, 2, 3])]))
+    assert _values(got.parm["g1"])[1:3] == ["0 2", "0 3"] and quiet(got)
+
+
+@pytest.mark.parametrize("family", ["TOP", "POP"])
+@pytest.mark.parametrize("entry, want", [
+    ({"type": "vec3", "expr": {"y": SECONDS}}, ["0 0", "49", "0 0"]),      # by its name
+    ({"type": "vec3", "value": 0.5, "expr": {"y": SECONDS}}, ["0 0.5", "49", "0 0.5"]),
+    ({"type": "vec2", "expr": [SECONDS, None, None, None]}, ["49", "0 0"]),
+    ({"expr": [SECONDS, None, None]}, ["49", "0 0", "0 0"])])           # null is a component
+def test_a_component_without_an_expression_stays_a_number(tmp_path, family, entry, want):
+    got = ask(tmp_path, glsl(family, uniforms=[{"name": "uTint", **entry}]))
+    values = _values(got.parm["g1"])[:len(want)]
+    assert ["49" if v.startswith("49 ") else v for v in values] == want and quiet(got)
+    if family == "POP":
+        assert got.parm["g1"]["vec0type"] == f"0 vec{len(want)}"
+
+
 @pytest.mark.parametrize("entry", [
     {"value": 1.0}, {"value": [1, 2]},                          # no type: nothing to fill
     {"type": "vec3", "value": [1, 2, 3], "expr": {"y": SECONDS}}])
@@ -274,6 +328,72 @@ def test_only_an_expression_is_sent_to_expr(tmp_path):
         assert '"expr"' not in said and "[1, 0, 0, 1]" in said
 
 
+OTHERS = [NOISE, {"name": "lfo1", "type": "lfo", "family": "CHOP"},
+          {"name": "table1", "type": "table", "family": "DAT"},
+          {"name": "fx", "type": "base", "family": "COMP", "operators": [
+              {"name": "noise2", "type": "noise", "family": "TOP"}]}]
+
+
+def _sent(tmp_path, family, value, **more):
+    return refused(tmp_path, *OTHERS, glsl(family, uniforms=[{"name": "uL", "value": value, **more}]))
+
+
+@pytest.mark.parametrize("family", ["TOP", "POP"])
+@pytest.mark.parametrize("value", ["lfo1", "op('lfo1')", 'op("lfo1")', "/project1/lfo1"])
+def test_a_chop_is_no_texture_but_a_number_of_it_goes_in_expr(tmp_path, family, value):
+    said = _sent(tmp_path, family, value)
+    assert "is a CHOP" in said and "texture" not in said and "sampler0" not in said
+    entries = json.loads(re.search(r"'expr': (\[\{.*\}\])", said)[1])
+    got = ask(tmp_path / "after", *OTHERS, glsl(family, uniforms=entries))
+    assert got.parm["g1"]["vec0valuex"].startswith("49 0 op(") and "lfo1')[0]" in got.parm["g1"]["vec0valuex"]
+    assert quiet(got)
+
+
+@pytest.mark.parametrize("family", ["TOP", "POP"])
+@pytest.mark.parametrize("value", ["table1", "op('table1')", "fx"])
+def test_another_operator_is_neither_a_texture_nor_a_number(tmp_path, family, value):
+    said = _sent(tmp_path, family, value)
+    assert ("is a COMP" if value == "fx" else "is a DAT") in said
+    assert '"from": "' not in said and '"sampler0top"' not in said and "op('lfo1')[0]" in said
+
+
+@pytest.mark.parametrize("value", ["noise1", "op('noise1')"])
+def test_the_operator_itself_is_no_expression_for_a_number(tmp_path, value):
+    top, pop = (_sent(tmp_path, family, value) for family in ("TOP", "POP"))
+    assert '{"from": "noise1", "to": "g1"}' in top and '"sampler0top": "noise1"' in pop
+    assert "'expr'" not in top + pop
+
+
+def test_a_texture_in_another_network_comes_by_a_select_top(tmp_path):
+    said = _sent(tmp_path, "TOP", "fx/noise2")
+    select = json.loads(re.search(r'(\{"name": "select1".*?\}\})', said)[1])
+    assert select["parameters"] == {"top": "fx/noise2"}
+    wire = json.loads(re.search(r'(\{"from".*?\})', said)[1])
+    got = ask(tmp_path / "after", *OTHERS, select, glsl(), connections=[wire])
+    assert got.parm["select1"]["top"] == "0 fx/noise2" and quiet(got)
+    assert '"sampler0top": "fx/noise2"' in _sent(tmp_path, "POP", "fx/noise2")
+
+
+def test_a_name_the_design_does_not_have_is_told_both_ways(tmp_path):
+    for value in ("other", "op('other')"):
+        top, pop = (_sent(tmp_path, family, value) for family in ("TOP", "POP"))
+        assert '{"from": "other", "to": "g1"}' in top and '"sampler0top": "other"' in pop
+        for said in (top, pop):
+            assert "op('other')[0]" in said and "a CHOP" in said
+
+
+def test_a_sampler_that_names_no_top_is_told_what_it_is(tmp_path):
+    for family in ("TOP", "POP"):
+        said = _sent(tmp_path, family, "lfo1", type="sampler2D")
+        assert "'lfo1' is a CHOP" in said and "a texture comes from a TOP" in said
+        assert '"from": "lfo1"' not in said and '"sampler0top": "lfo1"' not in said
+
+
+def test_a_value_under_the_uniforms_name_gets_the_same_advice(tmp_path):
+    said = refused(tmp_path, *OTHERS, glsl(uniforms={"uL": 0}, parameters={"uL": "lfo1"}))
+    assert "is a CHOP" in said and "op('lfo1')[0]" in said
+
+
 def test_the_ways_a_texture_goes_in_are_taken(tmp_path):
     shader = "out vec4 c;\nvoid main() { c = texture(sTD2DInputs[0], vUV.st); }\n"
     assert quiet(ask(tmp_path / "a", NOISE, glsl(shader=shader),
@@ -285,7 +405,8 @@ def test_the_ways_a_texture_goes_in_are_taken(tmp_path):
 
 @pytest.mark.parametrize("family, kind, names", [
     ("MAT", "glsl", ["vec0name", "vec0valuex"]), ("COMP", "glsl", ["vec0name", "vec0valuex"]),
-    ("POP", "mathmix", ["vec0name", "vec0value0"]), ("TOP", "noise", []), ("CHOP", "lfo", [])])
+    ("POP", "mathmix", ["vec0name", "vec0value0"]), ("TOP", "noise", []), ("CHOP", "lfo", []),
+    ("POP", "glslselect", [])])
 def test_uniforms_elsewhere_are_told_what_that_operator_has(tmp_path, family, kind, names):
     got = ask(tmp_path, {"name": "g1", "type": kind, "family": family, "uniforms": {"uA": 1}})
     said, = [w for w in got.said if "`uniforms`" in w]
@@ -396,6 +517,18 @@ def test_a_vector_takes_a_list_given_under_its_name(tmp_path):
     assert quiet(got)
 
 
+@pytest.mark.parametrize("family", ["TOP", "POP"])
+@pytest.mark.parametrize("more, y", [({"value": [1, 2, 3]}, "0 2"), ({"value": 0}, "0 0"),
+                                     ({"value": 2, "type": None}, "0 0")])
+def test_one_expression_for_a_vector_that_has_its_numbers_moves_the_first(tmp_path, family, more, y):
+    """The rest is what `uniforms` gives, with a ``type`` as without one."""
+    entry = {k: v for k, v in {"name": "uTint", "type": "vec3", **more}.items() if v is not None}
+    got = ask(tmp_path, glsl(family, uniforms=[entry], expressions={"uTint": SECONDS}))
+    parm = got.parm["g1"]
+    assert parm["vec0valuex"].endswith(SECONDS) and parm.get("vec0valuey", "0 0") == y
+    assert got.adjusted == ["g1: uTint written as vec0valuex"] and quiet(got)
+
+
 def test_a_real_parameter_keeps_its_meaning(tmp_path):
     got = ask(tmp_path, glsl(uniforms={"npasses": 3, "uTime": 0}, expressions={
         "npasses": "me.digits"}))
@@ -464,6 +597,24 @@ def test_so_is_one_in_a_dat_of_the_designs_own(tmp_path, name, link):
 
 
 FRAG = {"name": "g1_pixel", "type": "text", "family": "DAT", "text": PIXEL}
+
+
+@pytest.mark.parametrize("kind", ["glsl", "glslmulti"])
+@pytest.mark.parametrize("link", ["g1_pixel", {"value": "g1_pixel"}])
+def test_a_link_to_a_helper_nobody_lists_is_no_shader(tmp_path, kind, link):
+    """The helper's own name, and no DAT of that name in the design: that is the example."""
+    got = ask(tmp_path, glsl(kind=kind, compute_shader=COMPUTE, parameters={"pixeldat": link}))
+    assert got.parm["g1"]["mode"] == "0 compute"
+    assert any("mode left out" in line for line in got.adjusted)
+    # and a compute helper nobody lists is no compute shader to run
+    op = {"name": "g1", "type": kind, "family": "TOP", "parameters": {"computedat": "g1_compute"}}
+    assert "mode" not in ask(tmp_path / "other", op).parm["g1"]
+
+
+def test_so_is_one_in_the_parent_form(tmp_path):
+    got = ask(tmp_path, {"name": "fx", "type": "base", "family": "COMP"},
+              dict(glsl(compute_shader=COMPUTE), parent="fx"))
+    assert got.parm["g1"]["mode"] == "0 compute"
 
 
 @pytest.mark.parametrize("beside, more, mode", [

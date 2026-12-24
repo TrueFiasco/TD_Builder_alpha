@@ -8,6 +8,7 @@ uniform takes, and what an operator without `uniforms` has instead, asks it.
 
   ``check_uniforms``  the value of `uniforms`, entry by entry
   ``settle``          `uniforms` and the parameters beside them as one set (ticket 272)
+  ``operators_near``  for both: which operator of the design a text names, for the advice
   ``misplaced``       `uniforms` given under ``"parameters"``
   ``design_uniform_findings``  what td_validate says about all of it
 
@@ -17,10 +18,10 @@ Accepted forms (both write one Vectors-page slot per uniform, vec{N}name/value{x
   * list form  [{"name": "uTime", "value": 0, "expr": "absTime.seconds"}, ...]
                keys: name, value, expr (or expression), type
 A value is a number or 1-4 numbers; an expression is a string (one per component as a
-list, or a {"x"/"y"/"z"/"w": ...} dict). With a ``type`` one number alone fills the vector,
-as vec3(1.0) does in GLSL; any other number of components than the type has is refused
-(ticket 268). Anything else is refused with a message that names the operator, the bad
-entry, and the right form.
+list, null for one that stays a number, or a {"x"/"y"/"z"/"w": ...} dict). With a ``type``
+one number alone fills the vector, as vec3(1.0) does in GLSL; any other number of
+components than the type has is refused (ticket 268), and a null is one of them. Anything
+else is refused with a message that names the operator, the bad entry, and the right form.
 """
 
 import ast
@@ -135,6 +136,8 @@ _SAMPLER = re.compile(r"[iu]?sampler\w*")
 # noise1, ../noise1, project1/noise1; not 1/60
 _PLACE = re.compile(r"(?=.*[A-Za-z_])(?:\w+|[\w.]*/[\w./]*)")
 _PICTURE = re.compile(r".+\.(?:png|jpe?g|tiff?|exr|hdr|bmp|gif|mov|mp4)", re.I)
+# op('noise1') and nothing behind it: the operator, and no number of it
+_OP_CALL = re.compile(r"""op\(\s*(['"])([^'"]+)\1\s*\)""")
 
 
 def _is_code(text) -> bool:
@@ -151,22 +154,90 @@ def _is_code(text) -> bool:
         and body.func.id in UNIFORM_TYPES)
 
 
-def _texture_way(name, source, op_name, host) -> str:
-    """Where a texture goes on an operator of ``host``, which is never `uniforms`."""
-    if not isinstance(source, str) or not _PLACE.fullmatch(source) or _PICTURE.fullmatch(source):
-        source = "moviefilein1"
+class Near(NamedTuple):
+    """An operator of the design that a text names (``operators_near``)."""
+    family: str
+    text: str           # the shortest text that finds it from the operator with the uniforms
+    beside: bool        # it stands in the same network, so a wire can reach it
+
+
+def operators_near(node, tree):
+    """The ``look`` ``check_uniforms`` and ``settle`` take: ``look(text)`` is the ``Near`` a
+    text finds from ``node`` (``op_paths.finds``), or None where the design (``tree``) has no
+    such operator. What to do with a name depends on what it names: a TOP is a texture, a
+    CHOP holds numbers."""
+    from . import op_paths
+    here = (op_paths.TOE_ROOT,) + node.scope + (node.name,)
+    places: dict = {}
+
+    def look(text):
+        if not places:
+            places.update(((op_paths.TOE_ROOT,) + n.scope + (n.name,), n) for n in tree.walk())
+        target = op_paths.finds(here, text)
+        found = places.get(target)
+        family = found and (found.family or ("COMP" if found.is_container else ""))
+        if not family:
+            return None
+        return Near(family, op_paths.text_for(here, target), found.scope == node.scope)
+    return look
+
+
+def _named(text):
+    """The operator a text names, noise1 for noise1 and for op('noise1'), or None."""
+    if not isinstance(text, str) or _PICTURE.fullmatch(text.strip()):
+        return None
+    call = _OP_CALL.fullmatch(text.strip())
+    place = call[2].strip() if call else text.strip()
+    return place if _PLACE.fullmatch(place) else None
+
+
+def _texture_way(name, source, op_name, host, look=None) -> str:
+    """Where a texture goes on an operator of ``host``, which is never `uniforms`: the TOP at
+    ``source``, or one the design has to name (None)."""
+    found = look(source) if look and source else None
+    if found and found.family != "TOP":
+        return (f"'{source}' is a {found.family}, and a texture comes from a TOP: "
+                + _texture_way(name, None, op_name, host))
+    source = found.text if found else source or "moviefilein1"
     if host == "POP":
         return (f"a texture goes on the Samplers page: \"parameters\": {{\"sampler0name\": "
                 f"\"{name}\", \"sampler0top\": \"{source}\"}}")
-    return (f"a texture is no uniform of a GLSL TOP: wire it in, {{\"from\": \"{source}\", "
-            f"\"to\": \"{op_name}\"}}, and read it in the shader as sTD2DInputs[0], the first "
-            f"wire")
+    bring = ""
+    if not (found.beside if found else "/" not in source):      # a wire stays in its network
+        n = 1
+        while look and look(f"select{n}"):
+            n += 1
+        select = {"name": f"select{n}", "type": "select", "family": "TOP",
+                  "parameters": {"top": source}}
+        bring, source = f"bring it beside '{op_name}', {json.dumps(select)}, and ", select["name"]
+    return (f"a texture is no uniform of a GLSL TOP: {bring}wire it in, {{\"from\": "
+            f"\"{source}\", \"to\": \"{op_name}\"}}, and read it in the shader as "
+            f"sTD2DInputs[0], the first wire")
 
 
-def _text_hint(name, text, op_name, host) -> str:
+def _operator_hint(name, source, op_name, host, look) -> str:
+    """What to write in place of the name of an operator, given as the value of a uniform."""
+    found = look(source) if look else None
+    if found and found.family == "TOP":
+        return _texture_way(name, source, op_name, host, look)
+    text = found.text if found else source
+    channel = json.dumps([{"name": name, "value": 0, "expr": f"op('{text}')[0]"}])
+    number = f"a number of it goes in 'expr': {channel}, its first channel"
+    if found and found.family == "CHOP":
+        return f"'{source}' is a CHOP, and {number}"
+    if found:
+        return (f"'{source}' is a {found.family}, neither a texture nor a number: a texture "
+                f"comes from a TOP, and a number of a CHOP goes in 'expr', as op('lfo1')[0]")
+    return (f"if '{source}' is a TOP, {_texture_way(name, source, op_name, host)}; if it is a "
+            f"CHOP, {number}")
+
+
+def _text_hint(name, text, op_name, host, look=None) -> str:
     """What to write in place of the text ``text``, given as the value of a uniform."""
-    if _PLACE.fullmatch(text.strip()) or _PICTURE.fullmatch(text.strip()):
-        return _texture_way(name, text.strip(), op_name, host)
+    if _PICTURE.fullmatch(text.strip()):
+        return _texture_way(name, None, op_name, host)
+    if _named(text):
+        return _operator_hint(name, _named(text), op_name, host, look)
     if _is_code(text):
         return (f"put an expression in 'expr': [{{\"name\": \"{name}\", \"value\": 0, "
                 f"\"expr\": {json.dumps(text)}}}]")
@@ -174,12 +245,14 @@ def _text_hint(name, text, op_name, host) -> str:
             f"expression goes in 'expr')")
 
 
-def _components(shown, entry, op_name, host="TOP"):
-    """(values, exprs) for one entry, or raise _Bad."""
+def _components(shown, entry, op_name, host="TOP", look=None, whole=True):
+    """(values, exprs, type) for one entry, or raise _Bad. ``look``: ``operators_near``'s.
+    ``whole`` is off for what the parameters say of a uniform `uniforms` lists: expressions
+    for some of its components are enough, the others stand in the list."""
     name = entry["name"]
     if isinstance(entry.get("type"), str) and _SAMPLER.fullmatch(entry["type"]):
         raise _Bad(f"operator '{op_name}': uniform {shown} is a texture, not a number; "
-                   f"{_texture_way(name, entry.get('value'), op_name, host)}.")
+                   f"{_texture_way(name, _named(entry.get('value')), op_name, host, look)}.")
     expr = entry.get("expr")
     alt = entry.get("expression")
     if expr not in (None, "") and alt not in (None, "") and expr != alt:
@@ -202,7 +275,7 @@ def _components(shown, entry, op_name, host="TOP"):
     else:
         n = _number(value)
         if n is None:
-            hint = (_text_hint(name, value, op_name, host) if isinstance(value, str)
+            hint = (_text_hint(name, value, op_name, host, look) if isinstance(value, str)
                     else f"write it as {RIGHT_FORM}")
             raise _Bad(f"operator '{op_name}': uniform {shown} has a value that is not a "
                        f"number; {hint}.")
@@ -227,6 +300,7 @@ def _components(shown, entry, op_name, host="TOP"):
     elif expr is not None:
         raise _Bad(f"operator '{op_name}': uniform '{name}' expr {_show(expr)} is not an "
                    f"expression string.")
+    spoken = len(exprs)             # a null at the end speaks of its component too
     while exprs and exprs[-1] is None:
         exprs.pop()
 
@@ -234,10 +308,14 @@ def _components(shown, entry, op_name, host="TOP"):
         raise _Bad(f"operator '{op_name}': uniform {shown} has no value. Give a number, up to "
                    f"four numbers, or an expression, e.g. {RIGHT_FORM}.")
     n = max(len(values), len(exprs))
+    one = len(values) < 2           # no list of numbers: the number of every component left
+    numbers = values
+    utype = entry.get("type")
+    if utype is None and whole and exprs and not isinstance(expr, dict):
+        n = max(n, spoken)
     values = values + [0] * (n - len(values))
     exprs = exprs + [None] * (n - len(exprs))
 
-    utype = entry.get("type")
     if utype is not None:
         size = UNIFORM_TYPES.get(utype) if isinstance(utype, str) else None
         if size is None:
@@ -248,25 +326,34 @@ def _components(shown, entry, op_name, host="TOP"):
             raise _Bad(f"operator '{op_name}': uniform '{name}' type '{utype}' holds {size} "
                        f"component(s) but the uniform gives {n}. Use a wider type or fewer "
                        f"components.")
-        if n < size and n == 1 and not any(exprs):      # as vec3(1.0) in GLSL
-            values, exprs = values * size, exprs * size
-        elif n < size:
-            each = ("an expression for each, null for one that stays a number: \"expr\": "
-                    + json.dumps([e or None for e in exprs] + [None] * (size - n))
-                    if any(exprs) else "one number, which fills them all")
+        if any(exprs) and not whole:
+            return values, exprs, utype
+        # One number alone stands for every component that has no expression, as vec3(1.0)
+        # does in GLSL. Beside a list of expressions it does so for those the list speaks of.
+        have = (len(numbers) if not one else
+                size if not any(exprs) or isinstance(expr, dict) else spoken)
+        exprs = exprs + [None] * (size - n)
+        missing = sum(1 for i in range(have, size) if not exprs[i])
+        if missing:
+            also = ("" if any(exprs) and not one else
+                    ", or an expression for each, null for one that stays a number: \"expr\": "
+                    + json.dumps(exprs) if any(exprs) else
+                    ", or one number, which fills them all")
             raise _Bad(f"operator '{op_name}': uniform '{name}' type '{utype}' holds {size} "
-                       f"component(s) but the uniform gives {n}. Give {size} numbers, or "
-                       f"{each}.")
+                       f"component(s) but the uniform gives {size - missing}. Give {size} "
+                       f"numbers{also}.")
+        values = (numbers or [0]) * size if one else values + [0] * (size - n)
     return values, exprs, utype
 
 
-def check_uniforms(uniforms, op_name, host="TOP"):
+def check_uniforms(uniforms, op_name, host="TOP", look=None):
     """Check a design operator's `uniforms` for an operator whose Vectors page the builder
     writes (``host``: ``uniform_host``'s answer). Returns (uniforms, problems): `uniforms` is a list of
     {"name", "values", "exprs", "type"} (values/exprs per component, 1-4 long; exprs hold
     None for a constant component; type None unless given) when `problems` is empty.
     `problems` is a list of messages, each naming the operator, the bad entry and the
-    right form; the builder refuses the build with them, td_validate reports them."""
+    right form; the builder refuses the build with them, td_validate reports them. With
+    ``look`` (``operators_near``) the advice for a name knows what the name is."""
     if not has_uniforms(uniforms):
         return [], []
     try:
@@ -294,7 +381,7 @@ def check_uniforms(uniforms, op_name, host="TOP"):
                 raise _Bad(f"operator '{op_name}': uniform '{name}' is given twice. Keep one "
                            f"entry per uniform name.")
             seen.add(name)
-            values, exprs, utype = _components(shown, entry, op_name, host)
+            values, exprs, utype = _components(shown, entry, op_name, host, look)
             out.append({"name": name, "values": values, "exprs": exprs, "type": utype})
         except _Bad as e:
             problems.append(str(e))
@@ -402,7 +489,7 @@ def _same(value, expr, other, other_expr) -> bool:
     return a == b if a is not None and b is not None else str(value) == str(other)
 
 
-def settle(uniforms, params, token, op_type, op_name) -> Settled:
+def settle(uniforms, params, token, op_type, op_name, look=None) -> Settled:
     """One set out of the three places a design describes a uniform in (ticket 272): its
     `uniforms` (``check_uniforms``'s list), the fields of the Vectors page among the
     parameters (``vec0name``, ``vec0valuex``) and a parameter or an expression under the
@@ -460,7 +547,8 @@ def settle(uniforms, params, token, op_type, op_name) -> Settled:
         if uni["type"]:
             entry["type"] = uni["type"]
         try:
-            values, exprs, _type = _components(_show({key: value}), entry, op_name, host)
+            values, exprs, _type = _components(_show({key: value}), entry, op_name, host, look,
+                                               whole=False)
         except _Bad as e:
             problems.append(str(e))
             continue
@@ -532,11 +620,10 @@ def _instead(token) -> str:
         value = "vec0valuex" if "vec0valuex" in listed else "vec0value0"
         return (f"Set this operator's uniform parameters by name in `parameters` "
                 f"(e.g. \"vec0name\", \"{value}\").")
-    if listed and "glsl" not in str(token).lower():
+    if listed:
         return ("This operator has no uniforms: set its own parameters, which "
                 "get_operator_info lists.")
-    return ("Set this operator's uniform parameters by name in `parameters`; "
-            "get_operator_info lists them.")
+    return "get_operator_info lists the parameters this operator has."
 
 
 def no_effect_message(op_name, op_type, token=None) -> str:
@@ -569,7 +656,8 @@ def design_uniform_findings(builder_json, as_tox: bool = False):
     ones the builder writes, each judged by the token it writes (core/design.py; ``as_tox``
     reads the ``"parent"`` form as the .tox builder does)."""
     findings = []
-    for node in _design.read(builder_json, as_tox=as_tox).in_design_order():
+    tree = _design.read(builder_json, as_tox=as_tox)
+    for node in tree.in_design_order():
         raw = node.raw
         if "uniforms" not in raw:
             continue
@@ -578,9 +666,10 @@ def design_uniform_findings(builder_json, as_tox: bool = False):
         host = None if raw.get("palette") else uniform_host(node.token)
         if host:
             from . import menu_values
-            listed, problems = check_uniforms(uniforms, name, host)
+            look = operators_near(node, tree)
+            listed, problems = check_uniforms(uniforms, name, host, look)
             settled = settle(listed, node.params_or_none() or {}, node.token,
-                             str(menu_values.design_type(node)), name)
+                             str(menu_values.design_type(node)), name, look)
             findings.extend(("error", p) for p in problems + settled.problems)
             findings.extend(("warning", said) for said in settled.lost)
         elif has_uniforms(uniforms):

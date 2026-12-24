@@ -938,11 +938,16 @@ def _has_both_shaders(op_specs) -> bool:
 def _brings(node, role: str, op_specs, params: dict, codes: dict, beside) -> bool:
     """The design gives ``node`` the shader of ``role``: as a text, by the parameter that
     names its DAT, or as a DAT of its own with the helper's name (``beside``: the names in
-    the same network)."""
+    the same network). A link that says the helper's own name, with no DAT of that name in
+    the design, gives none: what stands there is the helper's example or nothing."""
     spec = next(spec for spec in op_specs if spec.get("role") == role)
-    link = _design.value_of(params, spec["host_param"], codes)
-    return is_text(docked_text(node.raw, role)[1]) or not _values.is_empty(link) \
-        or f"{node.name}{spec.get('suffix', '')}" in beside
+    helper = f"{node.name}{spec.get('suffix', '')}"
+    if is_text(docked_text(node.raw, role)[1]) or helper in beside:
+        return True
+    link = _values.plain(_design.value_of(params, spec["host_param"], codes))
+    if isinstance(link, dict) and not (link.get("expr") or link.get("expression")):
+        link = link.get("value")
+    return not _values.is_empty(link) and link != helper
 
 
 def compute_alone(node, tree, specs: Optional[dict] = None) -> bool:
@@ -977,13 +982,14 @@ def _for_compute(node, field: str, text, op_specs, params: dict, codes: dict,
     mode = _values.plain(_design.value_of(params, "mode", codes))
     if isinstance(mode, dict):
         mode = None if mode.get("expr") or mode.get("expression") else mode.get("value")
+    set_it = "" if mode == "compute" else ", with \"parameters\": {\"mode\": \"compute\"}"
     declares = _THREADS.search(_COMMENT.sub(" ", text))
     if not declares and "".join(str(mode).lower().split()) not in _COMPUTE_MODE:
         return None
     why = ("The text is a compute shader: it declares local_size_x." if declares else
            "\"mode\" is set to run the compute shader, and the design gives none.")
     return (f"'{node.name}' gives a text in \"{field}\", which is the pixel shader of a "
-            f"{written_token(node)}. {why} Give a compute shader in \"compute_shader\""
+            f"{written_token(node)}. {why} Give a compute shader in \"compute_shader\"{set_it}"
             + ("." if declares else ", or leave \"mode\" out for a pixel shader."))
 
 

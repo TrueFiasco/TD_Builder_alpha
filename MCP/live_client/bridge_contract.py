@@ -747,6 +747,13 @@ _ROWS = (
         readme="leaves them out of the receipt after an edit",
         has_example={"compiler_errors": ["ERROR: Types must match:\nvertex stage: vec2 v"]},
         lacks_example={"compiler_errors": ["ERROR: Types must match:"]}),
+    # ---- 1.20.0 --------------------------------------------------------------
+    Capability(
+        key="script_saves_nested", since="1.20.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: the reply of a script that was let through is the same",
+        readme="judges the deeper `project.save` calls of a function, a branch or a loop "
+               "after all the others in it"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

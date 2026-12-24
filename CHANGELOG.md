@@ -116,12 +116,16 @@
     list. A list goes over the components (`"vec0valuex": 1, "vec0valuey": 2`), and so do
     `x` and `y`; a key no field takes is named. Each example, followed as printed, is valid
     and builds every value.
-  - A list for a parameter that takes one menu word or one text of operator names is
-    refused with the form it takes, `{"chops": "a b"}` or `{"operand": "over"}`, where the
-    KB says what the parameter takes. Several names in one text only where the KB says the
-    parameter takes several (a label "CHOPs", "Camera(s)", or TouchDesigner's Pattern
-    Matching): a Select TOP's `top` gets one name, and the sentence says the KB does not tell. `"operand": ["over"]` ended the build in an internal
-    error. A list the build still writes as text gets advice that fits it.
+  - A list for a parameter that takes one menu word or one text of operator names, where
+    the build writes it as the Python text `"['over']"`, is warned of by both tools in one
+    sentence (the owner's ruling of 24 December: only warn). The build goes ahead. The
+    sentence says what the file holds and gives the form to write, `{"operand": "over"}`;
+    followed, it is said no more. Several names in one text only where the KB says the
+    parameter takes several (#337's `MenuIndex.takes_several`); a Select TOP's `top` takes
+    one operator, in #337's words. The builder's own warning for a list written as text
+    (`list_left_as_text`, #337) is silent where this one is said. Names the build writes
+    as one text (`"chops": ["a", "b"]` -> `"a b"`, #337) are right and get no sentence.
+    `"operand": ["over"]` ended the build in an internal error.
   - `td_validate` no longer ends in a Python error on an operator whose parameters are named
     like the keys of a value object (an Examine DAT's `"params": {"expression": ...}`), and
     the schema it prints offers the modes `constant` and `expression` only.

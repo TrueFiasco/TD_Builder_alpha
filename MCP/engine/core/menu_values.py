@@ -278,11 +278,18 @@ def split_list(param_name, value, token: str) -> Optional[tuple]:
 _FIELD_ENDS = frozenset("xyzwrgbauv1234")
 
 
-def list_left_as_text(owner: str, given, token: str, code: str, text) -> str:
+def list_left_as_text(owner: str, given, token: str, code: str, text) -> Optional[str]:
     """The build's warning for a list it writes as one text (``split_list`` has no form for
     it, and it is no list of operators for a parameter that takes them): it names the
     fields to set when the KB lists them, and says that the parameter takes one value when
-    the KB knows it as one, or one operator (a Select TOP's "top"; ticket 251)."""
+    the KB knows it as one, or one operator (a Select TOP's "top"; ticket 251). None for a
+    parameter of one menu word or of operator names: both tools say ``list_for_one`` of it
+    (ticket 253)."""
+    try:
+        if _one_of(token, code)[0] is not None:
+            return None
+    except Exception:  # noqa: BLE001 -- no KB: the sentence below stands
+        pass
     index = _menu_index.installed()
     codes = index.codes(token)
     fields = [c for c in codes if len(c) == len(code) + 1 and c.startswith(code)
@@ -331,40 +338,54 @@ def block_fields(token: str, param_name) -> tuple:
         for other in fields))
 
 
+def _one_of(token: str, written) -> tuple:
+    """-> (the KB record of parameter ``written`` when it takes one word of a menu or one
+    text of operator names, else None; whether it takes several operators). Raises without
+    a KB, and for a node no lookup can read."""
+    index = _menu_index.installed()
+    found = index.find(token, written)
+    if not found or found.menu.get("type") not in ("menu", "op"):
+        return None, False
+    return found, index.takes_several(token, written)
+
+
 def list_for_one(param_name, value, token: str, op_type: str, given_lower) -> Optional[str]:
-    """The end of a sentence for a list given for a parameter that takes one word of a menu
-    or one text of operator names, as the KB says, or None (ticket 253). No build splits
-    such a list: it would be written as the Python text ``['a', 'b']``, which is no word of
-    the menu and names no operator. ``given_lower``: all names the design gives the
-    operator, in lower case (``param_names.written_name``). Nothing is said without a KB,
-    or for a parameter it does not know, and nothing raises: it runs inside
-    ``design_parts.settle``, where an error would hide every later sentence."""
+    """The end of the warning for a list given for a parameter that takes one word of a menu
+    or one text of operator names, as the KB says, or None (ticket 253). Such a list is
+    written as the Python text ``['a', 'b']``, which is no word of the menu and names no
+    operator; names the build writes as one text (``op_paths.names_as_text``) are left
+    alone. The build goes ahead, and td_validate and the build say this
+    sentence (the owner's ruling, 24 Dec); the builder's own ``list_left_as_text`` is then
+    silent. ``given_lower``: all names the design gives the operator, in lower case
+    (``param_names.written_name``). Nothing is said without a KB, or for a parameter it
+    does not know, and nothing raises: it runs inside ``design_parts.settle``, where an
+    error would hide every later sentence."""
     if split_list(param_name, value, token) is not None:
         return None
     try:
         written = _names.written_name(str(op_type or ""), token, param_name, given_lower)
-        index = _menu_index.installed()
-        found = index.find(token, written)
-        several = index.takes_several(token, written)
+        found, several = _one_of(token, written)
+        joined = found is not None and found.menu.get("type") == "op" \
+            and _op_paths.names_as_text(token, written, value) is not None
     except Exception:  # noqa: BLE001 -- no KB, or a node no lookup can read (type null)
         return None
-    kind = found.menu.get("type") if found else None
+    if found is None or joined:     # names the build writes as one text (ticket 251)
+        return None
     words = [one for one in value if isinstance(one, str)]
-    if kind == "menu":
+    head = f"It is written as the text {json.dumps(str(list(value)))}, which "
+    if found.menu.get("type") == "menu":
         word = (words[0] if words else
                 str(found.menu.get("default") or (found.menu.get("menuNames") or ("word",))[0]))
-        return (f"It is a menu, which takes one of its words, not a list: "
+        return (f"{head}is no word of the menu. A menu takes one of its words, not a list: "
                 f"{{\"{param_name}\": {json.dumps(word)}}}.")
-    if kind == "op" and several:
+    if several:
         names = " ".join(words) if words and len(words) == len(value) else "a b"
-        return (f"It takes one text, not a list: the name of an operator, or several with a "
-                f"space between them, {{\"{param_name}\": {json.dumps(names)}}}.")
-    if kind == "op":
-        name = words[0] if words else "a"
-        return (f"It takes one text, not a list: the name of an operator, "
-                f"{{\"{param_name}\": {json.dumps(name)}}}. The knowledge base does not say "
-                f"whether it takes more than one.")
-    return None
+        return (f"{head}names no operator. It takes one text, not a list: the name of an "
+                f"operator, or several with a space between them, "
+                f"{{\"{param_name}\": {json.dumps(names)}}}.")
+    name = words[0] if words else "a"           # one operator: ticket 251's reading
+    return (f"{head}names no operator. '{written}' takes one operator: give it one name. "
+            f"Write {{\"{param_name}\": {json.dumps(name)}}}.")
 
 
 def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,

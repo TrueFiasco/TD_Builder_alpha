@@ -841,9 +841,9 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
             names = menu_values.component_names(pname, value, token)
             one = None if expr or names is not None else menu_values.list_for_one(
                 pname, value, token, menu_values.design_type(node), given_lower)
-            if one:
-                said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
-                            f"{one}")
+            if one:     # a warning, the owner's ruling (24 Dec): the build goes ahead
+                left_over.append(f"'{node.name}': parameter '{pname}' is "
+                                 f"{str(list(value))[:80]}. {one}")
                 continue
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):

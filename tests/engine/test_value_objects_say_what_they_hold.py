@@ -361,39 +361,78 @@ def small_kb(monkeypatch):
 
 # label -> (type, family, the parameters, the parameter named, the form the sentence gives)
 LISTS = {
-    "operator names": ("select", "CHOP", {"chops": ["a", "b"]}, "chops", '{"chops": "a b"}'),
-    "one operator name": ("select", "CHOP", {"chops": ["a"]}, "chops", '{"chops": "a"}'),
+    "operator names with a pattern": ("select", "CHOP", {"chops": ["geo*", "b"]}, "chops",
+                                      '{"chops": "geo* b"}'),
     "a menu word": ("noise", "CHOP", {"type": ["random"]}, "type", '{"type": "random"}'),
     "names for one operator": ("select", "TOP", {"top": ["a", "b"]}, "top", '{"top": "a"}'),
 }
+# label -> (type, family, the parameters, the line written): names the build writes as one
+# text, as TouchDesigner does (ticket 251), are right, and nothing is said of them.
+JOINED = {
+    "operator names": ("select", "CHOP", {"chops": ["a", "b"]}, 'chops 0 "a b"'),
+    "one operator name": ("select", "CHOP", {"chops": ["a"]}, "chops 0 a"),
+    "one name for one operator": ("select", "TOP", {"top": ["a"]}, "top 0 a"),
+}
 
 
+@pytest.mark.parametrize("label", list(JOINED))
+def test_names_written_as_one_text_are_said_nothing_of(small_kb, tmp_path, label):
+    kind, family, params, line = JOINED[label]
+    design = PLACES["parameters"](kind, family, params)
+    assert _warned(design) == []
+    lines, warned = _built(tmp_path, design, "toe")
+    assert line in lines, lines
+    assert not [w for w in warned if "list" in w], warned
+
+
+def _warned(design):
+    """-> the warnings settle gives a design it does not refuse."""
+    parts = design_parts.settle(copy.deepcopy(design))
+    assert parts.problems == [], parts.problems
+    return parts.left_over
+
+
+# A list for one word or one text is no refusal: the owner ruled, 24 Dec, "Only warn". The
+# build goes ahead, and both tools say what is written into the file and what to write.
 @pytest.mark.parametrize("place", list(PLACES))
 @pytest.mark.parametrize("label", list(LISTS))
-def test_a_list_for_one_word_or_one_text_is_refused_with_its_form(small_kb, label, place):
+def test_a_list_for_one_word_or_one_text_is_warned_with_its_form(small_kb, label, place):
     kind, family, params, named, form = LISTS[label]
-    problem, = _refused(PLACES[place](kind, family, params))
-    assert problem.startswith(f"'n1': parameter '{named}' is "), problem
-    assert form in problem, problem
-    assert "own name" not in problem, problem
+    design = PLACES[place](kind, family, params)
+    said, = _warned(design)
+    assert said.startswith(f"'n1': parameter '{named}' is "), said
+    assert f"It is written as the text {json.dumps(str(params[named]))}" in said, said
+    assert form in said, said
+    assert "own name" not in said, said
+    assert said in _converted(design).left_over_findings
 
 
 @BOTH_MODES
 @pytest.mark.parametrize("label", list(LISTS))
-def test_no_builder_writes_the_list_as_python_text(small_kb, tmp_path, label, mode):
-    kind, family, params, _named, _form = LISTS[label]
+def test_the_builder_writes_the_list_as_said_and_says_it_once(small_kb, tmp_path, label, mode):
+    kind, family, params, named, _form = LISTS[label]
     design = PLACES["parameters"](kind, family, params)
-    assert _refused_by_the_builder(tmp_path, design, mode) == _refused(design)[0]
+    said, = _warned(design)
+    lines, warned = _built(tmp_path, design, mode)
+    assert [w for w in warned if f"'{named}'" in w] == [said], warned
+    assert any(line.startswith(f"{named} 0 ") and str(params[named]) in line
+               for line in lines), lines
+
+
+@pytest.mark.parametrize("label", list(LISTS))
+def test_the_form_of_the_warning_followed_is_said_no_more(small_kb, label):
+    kind, family, params, _named, form = LISTS[label]
+    assert _warned(PLACES["parameters"](kind, family, json.loads(form))) == []
 
 
 def test_only_what_the_kb_says_of_several_operators_is_said(small_kb):
     """Several names in one text only where the KB says the parameter takes several (a
-    label "CHOPs"); for "TOP", the one name given first, and that the KB does not say."""
-    one, = _refused(PLACES["parameters"]("select", "TOP", {"top": ["a", "b"]}))
+    label "CHOPs"); for "TOP", one operator, the name given first, as ticket 251 reads it."""
+    one, = _warned(PLACES["parameters"]("select", "TOP", {"top": ["a", "b"]}))
     assert '"a b"' not in one, one
-    assert "does not say whether it takes more than one" in one, one
-    several, = _refused(PLACES["parameters"]("select", "CHOP", {"chops": ["a", "b"]}))
-    assert "does not say" not in several, several
+    assert "'top' takes one operator: give it one name" in one, one
+    several, = _warned(PLACES["parameters"]("select", "CHOP", {"chops": ["geo*", "b"]}))
+    assert "takes one operator" not in several and "several" in several, several
 
 
 # Two expressions for one parameter, in one object or as the design's "expressions" beside
@@ -447,14 +486,15 @@ def test_a_list_for_a_parameter_of_another_kind_is_left_to_the_build(small_kb):
 
 @kb
 @pytest.mark.parametrize("kind, family, params, form", [
-    ("select", "CHOP", {"chops": ["a", "b"]}, '{"chops": "a b"}'),
     ("composite", "TOP", {"operand": ["over"]}, '{"operand": "over"}'),
-    ("render", "TOP", {"geometry": ["geo1", "geo2"]}, '{"geometry": "geo1 geo2"}'),
+    ("composite", "TOP", {"operand": ["over", "add"]}, '{"operand": "over"}'),
 ])
-def test_with_the_kb_the_lists_of_the_ticket_are_refused(kind, family, params, form):
+def test_with_the_kb_the_lists_of_the_ticket_are_warned(kind, family, params, form):
     for place in PLACES:
-        problem, = design_parts.settle(PLACES[place](kind, family, params)).problems
-        assert form in problem, (place, problem)
+        parts = design_parts.settle(PLACES[place](kind, family, params))
+        assert parts.problems == [], (place, parts.problems)
+        said = [w for w in parts.left_over if form in w]
+        assert len(said) == 1, (place, parts.left_over)
 
 
 def test_the_builders_menu_table_takes_a_list_without_an_internal_error():

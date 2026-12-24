@@ -910,7 +910,7 @@ on each side, and no change to this component). The answer always says what it f
 | `Gone since this edit: ...` | it was there before the edit and is not any more |
 | `Not known to be repaired until the callback runs again: ...` | the failure of a DAT's callback is not reported any more. TouchDesigner drops it whenever the DAT's text is written, also when the same broken text is, and reports the next failure when the callback runs. Let it run, then read the errors |
 | `Moved or deleted with its operator: ...` | the operator is not at its path any more, and it may be at a place the check did not read. If it moved, look there: the problem may have gone along. After `delete_td_node` it is called gone |
-| `Of the old problems, 2 were not looked up, 60 not compared one by one.` | they are not in the list any more and nothing is known about them: see the limits below. Where the room is short: `62 old problems are left out.` |
+| `Of the old problems, 2 were not looked up, 60 not compared one by one, 299 not told from one that moved.` | they are not in the list any more and nothing is known about them: see the limits below. Where the room is short: `361 old problems are left out.` |
 | `2 GLSL COMPs were not checked (...)` | their shaders were not read, so nothing is claimed about them |
 | `The timeline is paused at frame 120, ...` or `stands still ...` | only when it is so. "Stands still" needs the same frame number four times, the last two after a wait |
 | `op('/project1/a/b') does not exist.` | a script failed on `None`; the paths written as `op('...')` on the line that failed, and on the lines that called it, were looked up, ten at most. A component before 1.20.0 names no line: then those of the whole script |
@@ -924,9 +924,14 @@ A problem is called gone only when the read after the edit looked at that place 
 has no new problem: the next error of the same shader is no repair. A problem that moved with a
 renamed operator is not gone either: it is in the list of new ones, at its new path. The two are
 compared without the names that changed, wherever they stand in the text, so a failed shader and
-a failed callback are known again as well. That takes every pair of an old and a new problem
-with the same text: 20,000 pairs in all, the rarest texts first. Old problems beyond that are
-counted as "not compared one by one": they may have moved or be gone.
+a failed callback are known again as well. When the operator moved to another component, a relative
+path may have other steps too: `../noise1` and `noise1` are the same then. Where several old
+problems fit a new one equally well, nobody can tell which of them moved: the new one stands
+for one of them, and the others are counted as "not told from one that moved".
+
+The comparison takes every pair of an old and a new problem with the same text: 20,000 pairs in
+all, the rarest texts first. Old problems beyond that are counted as "not compared one by one":
+they may have moved or be gone.
 
 A problem can also have moved to a place that was not read: out of the one component the check
 covers, into a top-level component a cut list leaves out, or, for a shader, to a GLSL COMP left

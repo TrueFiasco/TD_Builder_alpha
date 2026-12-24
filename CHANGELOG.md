@@ -102,7 +102,7 @@
     adds a line `mode 0 expression` (on a GLSL TOP the choice between pixel and compute
     shader). It now shows `{param: {"expr": "..."}}`.
   - Proof: both tools before and after on the 1,589 of 9,164 recorded designs in which a
-    text may be read otherwise, and on 200 others drawn at random. 108 change, all of them
+    text may be read otherwise, and on 200 others drawn at random. 107 change, all of them
     generated but one. A line of the built file changes in four: three `resolution` lists
     of expressions and the recorded model design with `=`. The rest gain a sentence. None
     of the 200 changes, and no test, hand-written, agent or trace design.

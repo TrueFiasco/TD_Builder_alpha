@@ -963,6 +963,21 @@ def designs() -> dict:
     out["writer/a design DAT of the helper's name before the GLSL TOP"] = {"operators": [
         op("g1_compute", "text", "DAT", text="void main(){}\n"),
         shader(parameters={"computedat": "", "outputresolution": "custom"})]}
+    # a link set by the label in one word (ticket 172)
+    mine = {"name": "mine", "type": "text", "family": "DAT", "text": "# mine"}
+    for label, host in {
+            "a Script CHOP": {"type": "CHOP:script", "parameters": {"callbacksdat": "mine"}},
+            "an Ableton Link CHOP": {"type": "CHOP:ableton",
+                                     "parameters": {"callbacksdat": "mine"}},
+            "a GLSL TOP": {"type": "TOP:glsl", "parameters": {"pixelshader": "mine"}},
+            "a GLSL TOP with uniforms": {
+                "type": "TOP:glsl", "parameters": {"PixelShader": "mine"},
+                "uniforms": [{"name": "uA", "type": "float", "value": 1.0}]},
+            "an empty link": {"type": "CHOP:ableton", "parameters": {"callbacksdat": ""}},
+            "the name beside it": {"type": "CHOP:script", "parameters": {
+                "callbacks": "mine", "callbacksdat": "mine"}}}.items():
+        out[f"writer/a helper link by its label, {label}"] = {
+            "operators": [mine, {"name": "cb", **host}]}
     out["writer/an operator of the helper's name that is no DAT, before the GLSL TOP"] = {
         "operators": [op("g1_compute", "null", "TOP"),
                       shader(parameters={"computedat": "", "outputresolution": "custom"})]}

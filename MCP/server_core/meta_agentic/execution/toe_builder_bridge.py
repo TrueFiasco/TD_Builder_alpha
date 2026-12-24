@@ -1592,14 +1592,14 @@ end
         # This prevents unwanted normal/UV channels from being generated
         # =================================================================
         if td_type == "CHOP:sopto":
-            if not {"attribscope", "attscope"} & {str(k).lower() for k in params}:
+            if not {"attribscope", "attscope"} & set(_NAMES.codes_given(params, td_type).values()):
                 params["attribscope"] = "P"
                 self.log(f"    Auto-set {name}.attribscope = P (position-only default)")
 
         # Builder-convenience: a GLSL POP imported with outputattrs='' leaves P undeclared
         # and fails to compile. Default outputattrs='P' when the design omits it (mirrors the
         # sopToCHOP attribscope default above); an explicit value is preserved.
-        if is_glsl_pop and "outputattrs" not in {str(k).lower() for k in params}:
+        if is_glsl_pop and "outputattrs" not in _NAMES.codes_given(params, td_type).values():
             params["outputattrs"] = "P"
             self.log(f"    Auto-set {name}.outputattrs = P (GLSL POP default)")
 
@@ -1647,9 +1647,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # shared with containers via _param_lines() so a geometry/base COMP applies its
         # `parameters` the same way an operator does (BUG 2).
         parm_lines = ["?"]
+        codes = _NAMES.codes_given(params, td_type)
         parm_lines += self._param_lines(
             self._writer_params(op, {k: v for k, v in params.items()
-                                     if str(k).lower() not in docked_wiring},
+                                     if codes[k] not in docked_wiring},
                                 own=own_params, linked=sorted(docked_wiring)),
             td_type, op_type, full_path, container_path, name)
         parm_lines += custom_lines + list_lines
@@ -1942,9 +1943,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         beside = parts.beside(op) if parts is not None else None
         docked = dict(_LAYOUT.docked_children(op, host_name, td_type, _load_docked_dats(),
                                               self._design_exprs.get(id(op)), beside))
+        given = self._parameters(op)
+        codes = _NAMES.codes_given(given, td_type)      # a link may be set by its label too
         for i, spec in enumerate(specs):
             hp = spec.get("host_param")
-            set_to = _DESIGN.value_of(self._parameters(op), hp) if hp else None
+            set_to = _DESIGN.value_of(given, hp, codes) if hp else None
             child = docked.get(i)
             if child is None:
                 own = host_name + spec["suffix"]
@@ -2148,8 +2151,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # builder-owned docked-DAT links (host_param -> child), which _write_docked_dats only
         # emits for children the design didn't already provide, so a plain merge is safe.
         docked_wiring = docked_wiring or {}
-        params = {k: v for k, v in params.items() if str(k).lower() not in docked_wiring}
+        codes = _NAMES.codes_given(params, td_type)
+        params = {k: v for k, v in params.items() if codes[k] not in docked_wiring}
         params.update(docked_wiring)
+        codes.update({k: k for k in docked_wiring})
         # `uniforms` arrives checked and normalised by glsl_uniforms.check_uniforms (both
         # the dict and the list form; a malformed value already failed the build):
         # [{"name", "values", "exprs", "type"}], one value/expression per component.
@@ -2157,10 +2162,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self.log(f"    Building GLSL parm with {len(uniforms)} uniforms")
 
         # Shader DAT reference (pixeldat or shader_dat)
-        shader_dat = (_DESIGN.value_of(params, "pixeldat")
+        shader_dat = (_DESIGN.value_of(params, "pixeldat", codes)
                       or _DESIGN.value_of(params, "shader_dat") or op.get("shader_dat"))
         for given in params:
-            if str(given).lower() == "pixeldat" and given != "pixeldat":
+            if codes[given] == "pixeldat" and given != "pixeldat":
                 self._say_name(op.get("name", ""), given, "pixeldat")
         if shader_dat:
             value, expr, _ = self._value_and_expr(op.get("name"), "pixeldat", shader_dat)
@@ -2171,8 +2176,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # names included.
         wired = set(docked_wiring) | {"pixeldat", "shader_dat"}
         lines += self._param_lines(
-            self._writer_params(op, {k: v for k, v in params.items()
-                                     if str(k).lower() not in wired},
+            self._writer_params(op, {k: v for k, v in params.items() if codes[k] not in wired},
                                 own=own_params, linked=sorted(docked_wiring)),
             td_type, op.get("type", "glsl"), full_path, container_path, op.get("name", ""))
         for pname in wired - {"pixeldat", "shader_dat"}:

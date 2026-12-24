@@ -2431,7 +2431,9 @@ async def list_tools() -> list[Tool]:
                 "Convert TouchDesigner network JSON between format layers. "
                 "Supports: builder (AI-friendly) <-> canonical (compact). "
                 "Conversion passes through the internal in-memory Extended representation "
-                "(TDNetwork) as hub; 'extended' is not an importable/exportable JSON layer."
+                "(TDNetwork) as hub; 'extended' is not an importable/exportable JSON layer. "
+                "Canonical holds top-level operators, their `params` and wires: a design with "
+                "more (containers, shader text) is refused and the parts are named."
             ),
             inputSchema={
                 "type": "object",
@@ -4107,17 +4109,9 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                                 "internal Extended (TDNetwork) hub; it has no JSON form to emit or ingest.",
                     }))]
 
-                # Convert source -> Extended hub (in-memory)
-                if source_layer == "builder":
-                    network = _converter.from_builder(network_json)
-                else:  # canonical
-                    network = _converter.from_canonical(network_json)
-
-                # Convert Extended hub -> target
-                if target_layer == "builder":
-                    result_json = _converter.to_builder(network)
-                else:  # canonical
-                    result_json = _converter.to_canonical(network)
+                # Through the Extended hub (in-memory); a design the canonical form cannot
+                # hold whole is refused by name, never cut down (ticket 186).
+                result_json = _converter.convert(network_json, source_layer, target_layer)
 
                 return [TextContent(type="text", text=json.dumps(result_json))]
             except Exception as e:

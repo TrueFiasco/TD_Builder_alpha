@@ -43,6 +43,8 @@ case "$LANE" in
       python -m pytest $ALL -m "$NOKB" -q -p t178_sums > "$OUT/temp-$how-$i.txt" 2>&1 || { bad=1; tail -60 "$OUT/temp-$how-$i.txt"; }
       grep -E "^SUMS| in [0-9.]+s" "$OUT/temp-$how-$i.txt" | cut -c1-300 | sed "s/^/TEMP $how $i: /"
     done; done ;;
+  hermthreads*) python -m pytest $ALL -m "$NOKB" -q -p t178_threads ; bad=$? ;;
+  threads*)   python -m pytest $ALL -q -p t178_threads ; bad=$? ;;
   gc-*)       T178_GC="${LANE#*-}" python -m pytest $ALL -q -p t178_gc ; bad=$? ;;
   hermgc-*)   T178_GC="${LANE#*-}" python -m pytest $ALL -m "$NOKB" -q -p t178_gc ; bad=$? ;;
   tmpf-*)     python -m pytest $ALL -q -o tmp_path_retention_policy=failed ; bad=$? ;;

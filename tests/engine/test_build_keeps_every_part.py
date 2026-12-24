@@ -306,7 +306,7 @@ NOT_BUILT = {
     "children under network and under operators": (
         {"containers": [{"name": "c", "operators": [_top("a")],
                          "network": {"operators": [_top("b")]}}]},
-        ["'c'", '"operators"', '"network"', "'b'"]),
+        ["'c'", '"operators"', '"network.operators"', "'b'"]),
     "children on an operator that is no component": (
         {"operators": [_top("x", operators=[_top("b")])]}, ["'x'", "TOP:null", "'b'"]),
     "children on a component that loads a file": (

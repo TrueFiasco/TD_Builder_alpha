@@ -237,6 +237,12 @@ refuses every call when the token file is saved as UTF-16 or with a byte order m
 a new token over a file it cannot read for a moment at start (see `MCP/COMM_LAYER.md`). Except
 for the capture nothing in the client says so: swap the component.
 
+A component older than 1.23.0 replaces an empty token file without looking again. When two
+TouchDesigners start at the same moment on such a file, each can end with a token of its own,
+and the one whose token is not in the file refuses every call until it is restarted. A token
+that somebody saves into the empty file at that moment is lost too. Nothing in the client says
+so. Without a token file the two use one token since 1.22.0.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version

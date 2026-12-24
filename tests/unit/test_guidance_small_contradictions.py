@@ -265,9 +265,10 @@ def test_a_tool_the_skill_gives_words_to_takes_words(tool_arguments):
     assert wrong == [], f"these tools take no words: {wrong}"
 
 
-def test_every_argument_the_skill_passes_is_one_the_tool_has(tool_arguments):
+def test_every_argument_the_guidance_passes_is_one_the_tool_has(tool_arguments):
+    """The skills and, since ticket 262, the expert prompts and their pattern files."""
     seen, wrong = 0, []
-    for p in sorted(SKILL_DIR.glob("*.md")):
+    for p in _guidance_files():
         for m in _CALL.finditer(_read(p)):
             if m.group(1) not in tool_arguments:
                 continue
@@ -275,7 +276,7 @@ def test_every_argument_the_skill_passes_is_one_the_tool_has(tool_arguments):
                 seen += 1
                 if arg not in tool_arguments[m.group(1)]:
                     wrong.append(f"{p.name}: {m.group(1)}({arg}=...)")
-    assert seen >= 15, f"the parser found only {seen} arguments: did the layout change?"
+    assert seen >= 40, f"the parser found only {seen} arguments: did the layout change?"
     assert wrong == []
 
 

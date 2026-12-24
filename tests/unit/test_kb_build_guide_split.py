@@ -11,6 +11,9 @@ chunks were longer. A section is now split into parts the model reads whole.
 """
 from __future__ import annotations
 
+import importlib.util
+import os
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -261,14 +264,30 @@ def test_a_tokenizer_that_cannot_be_loaded_stops_the_build(monkeypatch):
     chunking._tokenizer.cache_clear()
 
 
+REAL_COUNTS = """
+import sys
+sys.modules["torch"] = None
+import chunking, common as C, transformers
+try:
+    transformers.AutoTokenizer.from_pretrained(
+        f"sentence-transformers/{C.MODEL_ID}", local_files_only=True)
+except Exception:
+    sys.exit(3)
+count = chunking.token_counter()
+print(count("hello world"), count(""))
+"""
+
+
 def test_real_tokenizer_counts_without_the_models_own_marks():
-    """Only where the model is already on this machine; never downloads."""
-    transformers = pytest.importorskip("transformers")
-    try:
-        transformers.AutoTokenizer.from_pretrained(
-            f"sentence-transformers/{C.MODEL_ID}", local_files_only=True)
-    except Exception:
+    """Only where the model is already on this machine; never downloads.
+
+    In a process of its own that hides torch: where it is installed `transformers` loads it
+    along, for a tokenizer that has no use for it (ticket 178)."""
+    if importlib.util.find_spec("transformers") is None:
+        pytest.skip("transformers is not installed")
+    done = subprocess.run(
+        [sys.executable, "-c", REAL_COUNTS], capture_output=True, text=True, timeout=600,
+        env={**os.environ, "PYTHONPATH": str(REPO / "kb_build"), "HF_HUB_OFFLINE": "1"})
+    if done.returncode == 3:
         pytest.skip("embedding model not in the local cache")
-    count = chunking.token_counter()
-    assert count("hello world") == 2
-    assert count("") == 0
+    assert done.stdout.split() == ["2", "0"], done.stderr

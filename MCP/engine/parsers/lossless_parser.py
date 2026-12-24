@@ -20,7 +20,11 @@ from core.models import (
     OperatorFamily, FormatLayer, LosslessData, Statistics, ExtraFile, Input
 )
 from core.models import ParameterValue, ExpressionLanguage, ParameterMode
+from core.component_manifest import constant_and_text, parm_quoted_fields, quoted_lines
 from core.operator_registry import OperatorRegistry
+from core.unpacking import on_disk, without_number
+
+_PROJECT_FILES = ('.build', '.start', '.grps', '.root', '.parm', '.application')
 
 
 class LosslessParser:
@@ -39,6 +43,7 @@ class LosslessParser:
         toe_dir: Path,
         registry: Optional[OperatorRegistry] = None,
         unwrap_palette: bool = False,
+        name: Optional[str] = None,
     ):
         """
         Initialize lossless parser.
@@ -49,8 +54,11 @@ class LosslessParser:
             unwrap_palette: When True, unwrap the `/name/name` palette
                 wrapper structure (icon+help wrapper around the inner
                 component). Used by the palette-embedding pipeline.
+            name: The packed file's own name ("show.toe"), when the folder has
+                another one (core/unpacking.py unpacks under a short name).
         """
         self.toe_dir = Path(toe_dir)
+        self.name = (name or self.toe_dir.name).removesuffix('.dir')
         self.registry = registry
         self.unwrap_palette = unwrap_palette
 
@@ -60,6 +68,8 @@ class LosslessParser:
         self.toc_raw_lines: List[str] = []
         self.toc_disk_paths: Dict[str, str] = {}
         self.metadata: Optional[Metadata] = None
+        self.not_read: List[str] = []  # lines nothing here can take in, each with its file
+        self._listed: Dict[str, str] = {}  # a file's name in the project -> its .toc line
 
     def parse(self, verbose: bool = True) -> TDNetwork:
         """
@@ -78,7 +88,9 @@ class LosslessParser:
         # Find and parse .toc
         toc_file = self._find_toc_file()
         if not toc_file:
-            raise FileNotFoundError(f"No .toc file found for {self.toe_dir}")
+            raise FileNotFoundError(
+                f"No .toc file found for {self.toe_dir}: the list of its files, "
+                f"'{self.toe_dir.stem}.toc', has to lie beside it")
 
         if verbose:
             print(f"Reading: {toc_file}")
@@ -106,7 +118,7 @@ class LosslessParser:
         connections = self._extract_connections()
 
         # Generate statistics
-        statistics = self._generate_statistics()
+        statistics = self._generate_statistics(connections)
 
         if verbose:
             print(f"\n[OK] Parsed {len(self.operators)} operators")
@@ -125,37 +137,17 @@ class LosslessParser:
                 toc_raw_lines=self.toc_raw_lines,
                 toc_disk_paths=self.toc_disk_paths,
             ),
-            statistics=statistics
+            statistics=statistics,
+            not_read=self.not_read,
         )
 
         return network
 
     def _find_toc_file(self) -> Optional[Path]:
-        """Find the .toc file (same level as .toe.dir)."""
-        parent = self.toe_dir.parent
-        dir_name = self.toe_dir.name
-
-        # Try standard naming
-        if dir_name.endswith('.toe.dir'):
-            toc_file = parent / f"{dir_name[:-4]}.toc"
-            if toc_file.exists():
-                return toc_file
-
-        if dir_name.endswith('.tox.dir'):
-            toc_file = parent / f"{dir_name[:-4]}.toc"
-            if toc_file.exists():
-                return toc_file
-
-        if dir_name.endswith('.dir'):
-            toc_file = parent / f"{dir_name[:-4]}.toc"
-            if toc_file.exists():
-                return toc_file
-
-        # Search for any .toc in parent
-        for file in parent.glob('*.toc'):
-            return file
-
-        return None
+        """The .toc beside the folder, "x.toe.toc" for "x.toe.dir". Another one there is the
+        list of another project (ticket 252: it was taken, and half of this one was missing)."""
+        toc_file = self.toe_dir.with_suffix('.toc')
+        return toc_file if self.toe_dir.suffix == '.dir' and toc_file.exists() else None
 
     def _parse_toc(self, toc_file: Path) -> List[str]:
         """Parse .toc and preserve raw lines + duplicate filename mapping.
@@ -190,21 +182,52 @@ class LosslessParser:
         self.toc_raw_lines = toc_raw_lines
         self.toc_order = toc_order
         self.toc_disk_paths = toc_disk_paths
+        self._listed = {without_number(line): line for line in toc_order}
+        self._listed_lower = {name.lower() for name in self._listed}
         return toc_order
 
     def _toc_line_to_disk_path(self, toc_line: str) -> str:
         """Map a `.toc` entry to the on-disk file name inside `.toe.dir`."""
-        parts = toc_line.rsplit(' ', 1)
-        if len(parts) == 2 and parts[1].isdigit():
-            base_path, dup = parts[0], parts[1]
-            return f"{base_path}.{dup}"
-        return toc_line
+        return on_disk(toc_line)
+
+    def _file_of(self, path: str) -> Optional[Path]:
+        """The file the project calls `path` ("box/snare.parm"), numbered or not. None when
+        the list has that name in other capitals only: Windows would open that file, and it
+        belongs to another operator."""
+        line = self._listed.get(path)
+        if line is None and path.lower() in self._listed_lower:
+            return None
+        return self.toe_dir / self.toc_disk_paths.get(line, path)
+
+    def _read_file(self, path: Path) -> tuple:
+        """(content, is it base64) of a file, byte for byte. Reading it as text would turn the
+        byte 13 into 10, and a .table or .text holds lengths as well as letters: 13 rows came
+        back as 10 (ticket 252)."""
+        data = path.read_bytes()
+        try:
+            return data.decode('utf-8'), False
+        except UnicodeDecodeError:
+            return base64.b64encode(data).decode('ascii'), True
+
+    def _leave_out(self, line: str, file: str):
+        """Note a line that says nothing this parser knows; the answer names it."""
+        line = ' '.join(line.split())
+        self.not_read.append(f"'{line if len(line) <= 60 else line[:57] + '...'}' in '{file}'")
+
+    def _numbers(self, line: str, file: str, kind=float) -> Optional[List]:
+        """The numbers after the first word of a line, or None."""
+        try:
+            return [kind(word) for word in line.split()[1:]]
+        except ValueError:
+            self._leave_out(line, file)
+            return None
 
     def _parse_metadata(self):
         """Parse metadata from special files (.build, .start)."""
         # Determine mode
-        mode = "toe" if self.toe_dir.name.endswith('.toe.dir') else "tox"
-        project_name = self.toe_dir.name.replace('.toe.dir', '').replace('.tox.dir', '').replace('.dir', '')
+        ending = Path(self.name).suffix.lower()
+        mode = "toe" if ending == '.toe' else "tox"
+        project_name = self.name[:-4] if ending in ('.toe', '.tox') else self.name
 
         metadata_dict = {
             "project_name": project_name,
@@ -235,7 +258,11 @@ class LosslessParser:
                 parts = line.split()
                 if len(parts) >= 2:
                     if parts[0] == 'cookrate':
-                        metadata_dict['cookrate'] = int(parts[1])
+                        try:   # 59.94 and 29.97 are usual in video work
+                            rate = float(parts[1])
+                            metadata_dict['cookrate'] = int(rate) if rate.is_integer() else rate
+                        except ValueError:
+                            self._leave_out(line, '.start')
                     elif parts[0] == 'realtime':
                         metadata_dict['realtime'] = parts[1] == 'on'
 
@@ -257,21 +284,22 @@ class LosslessParser:
                 continue
 
             disk_path = self.toc_disk_paths.get(file_path) or self._toc_line_to_disk_path(file_path)
+            own_name = without_number(file_path)
 
             # Metadata files
-            if file_path in ['.build', '.start', '.grps', '.root', '.parm', '.application']:
+            if own_name in _PROJECT_FILES:
                 self._capture_raw_file(file_path, disk_path=disk_path)
                 continue
 
             # Operator definition files
-            if file_path.endswith('.n'):
+            if own_name.endswith('.n'):
                 # Capture raw .n for perfect round-trip
                 self._capture_raw_file(file_path, disk_path=disk_path)
                 self._parse_operator(file_path, disk_path=disk_path)
                 continue
 
             # Operator parameter files
-            if file_path.endswith('.parm'):
+            if own_name.endswith('.parm'):
                 # Capture raw .parm for perfect round-trip
                 self._capture_raw_file(file_path, disk_path=disk_path)
                 continue
@@ -286,13 +314,7 @@ class LosslessParser:
         if not full_path.exists():
             return
 
-        try:
-            content = full_path.read_text(encoding='utf-8')
-            is_binary = False
-        except UnicodeDecodeError:
-            content = base64.b64encode(full_path.read_bytes()).decode('ascii')
-            is_binary = True
-
+        content, is_binary = self._read_file(full_path)
         self.raw_files[toc_path] = {
             'content': content,
             'is_binary': is_binary
@@ -301,7 +323,7 @@ class LosslessParser:
     def _capture_extra_or_raw_file(self, toc_path: str, disk_path: Optional[str] = None):
         """Capture extra file (attached to operator or standalone)."""
         # Determine if this belongs to an operator
-        base_path = toc_path.rsplit('.', 1)[0]
+        base_path, _, extension = without_number(toc_path).rpartition('.')
         op_path = '/' + base_path if not base_path.startswith('/') else base_path
 
         disk_path = disk_path or toc_path
@@ -309,15 +331,7 @@ class LosslessParser:
         if not full_path.exists():
             return
 
-        # Read file
-        try:
-            content = full_path.read_text(encoding='utf-8')
-            is_binary = False
-        except UnicodeDecodeError:
-            content = base64.b64encode(full_path.read_bytes()).decode('ascii')
-            is_binary = True
-
-        extension = toc_path.split('.')[-1]
+        content, is_binary = self._read_file(full_path)
         extra_file = ExtraFile(content=content, is_binary=is_binary)
 
         # Always store in raw_files for true lossless round-trip
@@ -339,26 +353,12 @@ class LosslessParser:
             return
 
         # Extract operator name/path (ignore duplicate suffix in `.toc` line)
-        node_path_for_name = node_path
-        dup_parts = node_path_for_name.rsplit(' ', 1)
-        if len(dup_parts) == 2 and dup_parts[1].isdigit():
-            node_path_for_name = dup_parts[0]
+        op_path = without_number(node_path).removesuffix('.n')
+        full_path = f"/{op_path}"
+        parent, _, op_name = op_path.rpartition('/')
+        parent_path = f"/{parent}" if parent else None
 
-        if '/' in node_path_for_name:
-            parts = node_path_for_name.rsplit('/', 1)
-            parent_path = '/' + parts[0]
-            op_name = parts[1].replace('.n', '')
-            full_path = f"{parent_path}/{op_name}"
-        else:
-            op_name = node_path_for_name.replace('.n', '')
-            full_path = f"/{op_name}"
-            parent_path = None
-
-        content = node_file.read_text(encoding='utf-8')
-        lines = content.strip().split('\n')
-
-        if not lines:
-            return
+        lines = quoted_lines(node_file.read_bytes().decode('utf-8').strip()) or ['']
 
         # Parse operator type
         op_type_line = lines[0].strip()
@@ -373,7 +373,8 @@ class LosslessParser:
         try:
             family = OperatorFamily(family_str)
         except ValueError:
-            # Skip unknown families
+            # An operator of no family TouchDesigner has
+            self._leave_out(op_type_line, node_path)
             return
 
         # Create operator
@@ -399,11 +400,9 @@ class LosslessParser:
                 continue
 
             if line.startswith('v '):
-                parts = line.split()[1:]
-                viewport_pos = [float(x) for x in parts]
+                viewport_pos = self._numbers(line, node_path)
             elif line.startswith('tile '):
-                parts = line.split()[1:]
-                tile_pos = [int(x) for x in parts]
+                tile_pos = self._numbers(line, node_path, int)
             elif line.startswith('flags ='):
                 flags_str = line.replace('flags =', '').strip()
                 parts = flags_str.split()
@@ -434,7 +433,7 @@ class LosslessParser:
                     except ValueError:
                         operator.custom_data['parlanguage'] = flags_dict['parlanguage']
             elif line == 'inputs' or line == 'inputs:':
-                i = self._parse_inputs_block(lines, i, operator)
+                i = self._parse_inputs_block(lines, i, operator, node_path)
             elif line == 'exports' or line == 'exports:':
                 # Parse exports block - list of exported operators/parameters
                 i, exports_list = self._parse_exports_block(lines, i)
@@ -447,24 +446,23 @@ class LosslessParser:
                     operator.custom_data['dict'] = dict_data
             elif line.startswith('color '):
                 # color r g b [a] - preserve for round-trip
-                color_parts = line[6:].strip().split()
-                if color_parts:
-                    operator.custom_data['color'] = [float(c) for c in color_parts]
+                color = self._numbers(line, node_path)
+                if color:
+                    operator.custom_data['color'] = color
 
         # Set position if found
         if viewport_pos or tile_pos:
             operator.position = Position(viewport=viewport_pos, tile=tile_pos)
 
-        # Parse parameters (derive `.parm` toc-path from `.n` toc-path)
-        parm_toc_path = node_path_for_name.replace('.n', '.parm')
-        parm_disk_path = self.toc_disk_paths.get(parm_toc_path) or self._toc_line_to_disk_path(parm_toc_path)
-        parm_file = self.toe_dir / parm_disk_path
-        if parm_file.exists():
+        # Parse parameters
+        parm_file = self._file_of(f"{op_path}.parm")
+        if parm_file is not None and parm_file.exists():
             self._parse_parameters(parm_file, operator)
 
         self.operators[full_path] = operator
 
-    def _parse_inputs_block(self, lines: List[str], start_idx: int, operator: Operator) -> int:
+    def _parse_inputs_block(self, lines: List[str], start_idx: int, operator: Operator,
+                            file: str) -> int:
         """Parse inputs block."""
         i = start_idx
         while i < len(lines) and lines[i].strip() != '{':
@@ -478,13 +476,13 @@ class LosslessParser:
                 break
             if line and not line.startswith('#'):
                 parts = line.split(None, 1)
-                if len(parts) >= 2:
-                    index = int(parts[0])
-                    source = parts[1].strip()
-                    operator.inputs.append(Input(
-                        index=index,
-                        src=source
-                    ))
+                if len(parts) < 2 or not parts[0].isdigit():
+                    self._leave_out(line, file)
+                    continue
+                operator.inputs.append(Input(
+                    index=int(parts[0]),
+                    src=parts[1].strip()
+                ))
         return i
 
     def _parse_exports_block(self, lines: List[str], start_idx: int) -> tuple:
@@ -518,8 +516,8 @@ class LosslessParser:
 
     def _parse_parameters(self, parm_file: Path, operator: Operator):
         """Parse parameters from .parm file."""
-        content = parm_file.read_text(encoding='utf-8')
-        for raw_line in content.splitlines():
+        content = parm_file.read_bytes().decode('utf-8')
+        for raw_line in quoted_lines(content):
             line = raw_line.strip()
             if line == '?' or not line:
                 continue
@@ -528,25 +526,10 @@ class LosslessParser:
             #   <name> <mode:int> <value>
             #   <name> <mode:int> <const> <expr...>   (expression/bind/export-like modes)
             parts = line.split(None, 2)
-            if len(parts) < 3:
+            if len(parts) < 3 or not re.fullmatch(r'-?\d+', parts[1]):
+                self._leave_out(line, parm_file.relative_to(self.toe_dir).as_posix())
                 continue
-
-            param_name = parts[0]
-            mode_token = parts[1]
-
-            try:
-                td_mode = int(mode_token)
-            except ValueError:
-                # Legacy fallback: treat second token as a component index.
-                param_index = mode_token
-                param_value = parts[2]
-                if param_index != '0':
-                    if param_name not in operator.parameters or not isinstance(operator.parameters.get(param_name), dict):
-                        operator.parameters[param_name] = {}
-                    operator.parameters[param_name][param_index] = param_value
-                else:
-                    operator.parameters[param_name] = param_value
-                continue
+            param_name, td_mode = parts[0], int(parts[1])
 
             # TD mode 0 is a plain constant; keep it as a raw string for builder friendliness.
             if td_mode == 0:
@@ -554,10 +537,8 @@ class LosslessParser:
                 continue
 
             # Non-zero modes: preserve the TD mode integer and (when present) the expression payload.
-            parts4 = line.split(None, 3)
-            if len(parts4) >= 4:
-                const_val = parts4[2]
-                expr_val = parts4[3]
+            const_val, expr_val = constant_and_text(parts[2])
+            if expr_val:
                 operator.parameters[param_name] = ParameterValue(
                     value=const_val,
                     expression=expr_val,
@@ -567,7 +548,7 @@ class LosslessParser:
                 )
             else:
                 operator.parameters[param_name] = ParameterValue(
-                    value=parts[2],
+                    value=const_val,
                     language=ExpressionLanguage.PYTHON,
                     mode=ParameterMode.CONSTANT,
                     td_mode=td_mode,
@@ -587,21 +568,43 @@ class LosslessParser:
         connections = []
         for op in self.operators.values():
             for input_obj in op.inputs:
-                # Resolve source path
-                source_path = input_obj.src
-                if not source_path.startswith('/'):
-                    # Relative path - resolve to parent
-                    if op.parent:
-                        source_path = f"{op.parent}/{source_path}"
-                    else:
-                        source_path = f"/{source_path}"
-
                 connections.append(Connection(
-                    source=source_path,
+                    source=self._source_path(op, input_obj.src),
                     target=op.path,
                     target_input=input_obj.index
                 ))
+            connections += self._component_wires(op)
         return connections
+
+    @staticmethod
+    def _source_path(op: Operator, source: str) -> str:
+        """The path of a wire's source: a name is looked up beside the operator."""
+        return source if source.startswith('/') else f"{op.parent or ''}/{source}"
+
+    def _component_wires(self, op: Operator) -> List[Connection]:
+        """The wires into a component. Its .n file has none: TouchDesigner keeps them in
+        <component>.network, one row of three lines for each In op, `<number> <source>`, the
+        In op's name and its family. A source "" is a connector nothing is wired to."""
+        file = op.extra_files.get('network')
+        if file is None or file.is_binary:
+            return []
+        lines = [line.strip() for line in quoted_lines(file.content)]
+        if 'compinputs' not in lines:
+            return []
+        wires, rows = [], iter(lines[lines.index('compinputs') + 1:])
+        for line in rows:
+            if line in ('', '{'):
+                continue
+            if line == '}':
+                break
+            fields = [field for field, _quoted in parm_quoted_fields(line)]
+            in_op, _family = next(rows, ''), next(rows, '')
+            if len(fields) < 2 or not fields[0].isdigit():
+                self._leave_out(line, f"{op.path[1:]}.network")
+            elif fields[1]:
+                wires.append(Connection(source=self._source_path(op, fields[1]), target=op.path,
+                                        target_input=int(fields[0]), in_op=in_op))
+        return wires
 
     def _unwrap_palette_structure(self, verbose: bool = True) -> None:
         """Unwrap the /name/name palette wrapper structure.
@@ -751,7 +754,7 @@ class LosslessParser:
             print(f"  [UNWRAP] Removed wrapper extras: {removed_paths}")
             print(f"  [UNWRAP] Remapped {len(new_operators)} operators")
 
-    def _generate_statistics(self) -> Statistics:
+    def _generate_statistics(self, connections: List[Connection]) -> Statistics:
         """Generate network statistics."""
         by_family = {}
         by_type = {}
@@ -772,7 +775,7 @@ class LosslessParser:
 
         return Statistics(
             total_operators=len(self.operators),
-            total_connections=sum(len(op.inputs) for op in self.operators.values()),
+            total_connections=len(connections),
             total_parameters=total_params,
             max_depth=max_depth,
             by_family=by_family,
@@ -780,7 +783,8 @@ class LosslessParser:
         )
 
 
-def parse_toe_lossless(toe_dir: Path, registry: Optional[OperatorRegistry] = None, verbose: bool = True) -> TDNetwork:
+def parse_toe_lossless(toe_dir: Path, registry: Optional[OperatorRegistry] = None, verbose: bool = True,
+                       name: Optional[str] = None) -> TDNetwork:
     """
     Convenience function to parse .toe.dir to TDNetwork (lossless).
 
@@ -788,9 +792,10 @@ def parse_toe_lossless(toe_dir: Path, registry: Optional[OperatorRegistry] = Non
         toe_dir: Path to .toe.dir or .tox.dir
         registry: Optional OperatorRegistry
         verbose: Print progress
+        name: The packed file's own name, when the folder has another one
 
     Returns:
         TDNetwork with lossless data
     """
-    parser = LosslessParser(toe_dir, registry)
+    parser = LosslessParser(toe_dir, registry, name=name)
     return parser.parse(verbose=verbose)

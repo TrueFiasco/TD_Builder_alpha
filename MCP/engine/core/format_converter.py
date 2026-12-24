@@ -357,6 +357,8 @@ class FormatConverter:
         # Parameters given more than once: the build writes the last one, and says so in
         # the same words (core/menu_values.py, ticket 211).
         network.twice_findings = _menu_values.given_twice(parts.design) if parts else []
+        # A component's extension asked for as an expression (ticket 246), said the same way.
+        network.extension_findings = _menu_values.extension_findings(parts) if parts else []
         # A table "table_data" gives null (core/design_parts.py, ticket 215): the build
         # writes an empty one, with the same warning.
         network.table_findings = parts.notes if parts else []
@@ -411,7 +413,8 @@ class FormatConverter:
             builder["operators"].append(node)
 
         # Wires an operator's own `inputs` do not already carry (top-level connections,
-        # a canonical network's wires), each with its input number.
+        # a canonical network's wires), each with its input number. A wire into a component a
+        # file was read from names the In op instead, as the file does.
         carried = {(op.path, inp.index) for op in network.operators for inp in op.inputs}
         roots = [f"/{root}/" for root in (network.metadata.root_comp, _design.PROJECT_ROOT)]
 
@@ -420,8 +423,10 @@ class FormatConverter:
             where an operator has that name (core/wires.py ``below_root``)."""
             return next((path[len(root) - 1:] for root in roots if path.startswith(root)), path)
 
-        wires = [{"from": end(c.source), "to": end(c.target), "to_input": c.target_input}
-                 for c in network.connections if (c.target, c.target_input) not in carried]
+        wires = [{"from": end(c.source), "to": end(f"{c.target}/{c.in_op}")} if c.in_op else
+                 {"from": end(c.source), "to": end(c.target), "to_input": c.target_input}
+                 for c in network.connections
+                 if c.in_op or (c.target, c.target_input) not in carried]
         if wires:
             builder["connections"] = wires
 

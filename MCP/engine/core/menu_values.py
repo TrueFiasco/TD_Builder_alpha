@@ -548,12 +548,13 @@ def text_findings(parts, *, resolve=None) -> List[str]:
     hides no sentence of another."""
     said = []
     for node in parts.design.walk():
-        token = node.token if node.parent_form else _parts.written_token(node)
-        op_type = design_type(node)
-        if (node.is_palette and not node.parent_form) or not token \
-                or not isinstance(op_type, str):
-            continue
         try:
+            # a node of the "parent" form, where the reader still keeps that form apart
+            form = getattr(node, "parent_form", False)
+            token = node.token if form else _parts.written_token(node)
+            op_type = design_type(node)
+            if (node.is_palette and not form) or not token or not isinstance(op_type, str):
+                continue
             params = _parts.writer_params(node, parts)
             for entry in entries(params, token, op_type, node.name, resolve=resolve,
                                  strict=False):

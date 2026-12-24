@@ -340,6 +340,62 @@ def test_the_same_text_in_two_fields_is_one_text(tmp_path, tox, own):
     assert _text(where / "d1_callbacks.text") == SCRIPT and not (where / "d1.text").exists()
 
 
+# -- two scripts: "script" beside "callbacks" ----------------------------------
+@pytest.mark.parametrize("kind", KINDS)
+def test_script_beside_callbacks_with_another_text_is_refused_as_given_twice(tmp_path, kind):
+    """``"script": A`` beside ``"callbacks": B`` wrote both without a word: B into the
+    callbacks DAT, which runs, and A into the operator's own text, which nothing runs."""
+    design = _design(_op(kind, script=SCRIPT, callbacks=OTHER))
+    problems = _settle(design).problems
+    assert len(problems) == 1, problems
+    for word in ("'d1'", 'in "callbacks" and in "script"', "twice", 'only "callbacks"'):
+        assert word in problems[0], (word, problems[0])
+    for tox in (False, True):
+        assert problems[0] in _refusal(tmp_path / ("tox" if tox else "toe"), design, tox)
+
+
+@PLACES
+def test_two_scripts_are_refused_inside_a_component_too(tmp_path, nested):
+    design = _design(_op("script", script=SCRIPT, callbacks=OTHER), nested=nested)
+    for tox in (False, True):
+        problems = _settle(design, tox).problems
+        assert len(problems) == 1 and "twice" in problems[0], problems
+        assert problems[0] in _refusal(tmp_path / ("tox" if tox else "toe"), design, tox)
+
+
+@pytest.mark.parametrize("first, second", [("callbacks", "callback"), ("script", "callback")])
+def test_the_third_field_of_the_script_is_refused_alike(tmp_path, first, second):
+    design = _design(_op("script", **{first: SCRIPT, second: OTHER}))
+    problems = _settle(design).problems
+    assert len(problems) == 1, problems
+    assert f'in "{first}" and in "{second}"' in problems[0] and "twice" in problems[0]
+    assert problems[0] in _refusal(tmp_path, design)
+
+
+@pytest.mark.requires_kb
+def test_td_validate_refuses_two_scripts_in_the_same_sentence():
+    design = _design(_op("script", script=SCRIPT, callbacks=OTHER))
+    valid, errors, _warnings = _td_validate(design)
+    assert not valid and _settle(design).problems[0] in errors
+
+
+@BOTH
+def test_one_script_in_both_fields_is_built_as_before(tmp_path, tox):
+    """The same text in ``script`` and ``callbacks`` is one script: in the callbacks DAT,
+    and (``script``) in the operator's own text as well."""
+    design = _design(_op("script", script=SCRIPT, callbacks=SCRIPT))
+    assert _settle(design, tox).problems == []
+    b, where = _build(tmp_path, design, tox)
+    assert _text(where / "d1_callbacks.text") == SCRIPT and _text(where / "d1.text") == SCRIPT
+
+
+def test_a_script_chop_was_refused_so_already(tmp_path):
+    """The DAT now answers as the Script CHOP always did."""
+    design = _design(_op("script", "CHOP", "s1", script=SCRIPT, callbacks=OTHER))
+    problems = _settle(design).problems
+    assert len(problems) == 1 and 'in "callbacks" and in "script"' in problems[0], problems
+
+
 # -- with a callbacks DAT of the design's own --------------------------------
 @BOTH
 @LINKED

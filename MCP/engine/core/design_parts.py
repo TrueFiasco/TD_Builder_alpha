@@ -680,13 +680,14 @@ def _same_name_problems(tree, helpers) -> List[str]:
     in letter case (ticket 240). An operator and one ``containers`` entry of its name are one
     component, or a sentence of their own (``design.joined``). ``helpers`` are the helper
     DATs the build makes: [(scope, name, operator's name)]."""
-    out, how = [], {}       # (how: the two came together where two descriptions were read as one)
+    out, how = [], {}       # (how: they came together where two descriptions were read as one)
     at: Dict[tuple, list] = {}
     for node in tree.in_design_order():
         if not _design.usable_name(node.name):    # no name: _form_problems says so
             continue
         at.setdefault((node.scope, one_file(node.name)), []).append(node)
     for nodes in at.values():
+        said = len(out)
         names = [f"'{name}'" for name in dict.fromkeys(n.name for n in nodes)]
         if len(names) > 1:
             pair = len(names) == 2
@@ -707,7 +708,8 @@ def _same_name_problems(tree, helpers) -> List[str]:
             out.append(f"'{name}' names {len(same)} nodes {_where(same[0])} ({kinds}): each "
                        "would be written over the one before. Give every node of one place a "
                        "name of its own.")
-            how.update({k: v for k, v in tree.read_as_one.items() if k in same[0].scope[-1:]})
+        if len(out) > said:
+            how.update({k: v for k, v in tree.read_as_one.items() if k in nodes[0].scope[-1:]})
     for scope, name, host in helpers:
         for node in at.get((scope, one_file(name)), ()):
             if node.name != name:

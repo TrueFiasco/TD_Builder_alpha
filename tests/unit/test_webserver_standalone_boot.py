@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import types
 from pathlib import Path
 
 import pytest
@@ -593,6 +594,27 @@ def test_a_module_file_that_cannot_be_read_is_named(tmp_path):
 	status, body = out["route"]
 	assert out["result"]["ok"] is False and status == 503
 	assert str(target) in body["error"] and "UTF-8" in body["error"]
+
+
+def test_the_old_entry_script_answers_where_touchdesigner_reads(monkeypatch):
+	"""It wrote its error under "body"; TouchDesigner sends what is under "data"
+	(ticket 201, F23). Components from before the standalone build load this file."""
+	class Fails:
+		def onHTTPRequest(self, *args):
+			raise RuntimeError("no controller")
+	for name, attributes in (("import_modules", {"setup": lambda: None}),
+							 ("mcp", {"__path__": []}), ("mcp.controllers", {"__path__": []}),
+							 ("mcp.controllers.api_controller", {"api_controller_openapi": Fails()})):
+		module = types.ModuleType(name)
+		vars(module).update(attributes)
+		monkeypatch.setitem(sys.modules, name, module)
+	spec = importlib.util.spec_from_file_location("old_entry_script", MODULES / "mcp_webserver_script.py")
+	script = importlib.util.module_from_spec(spec)
+	spec.loader.exec_module(script)
+	response = script.onHTTPRequest(None, {}, {})
+	body = json.loads(response["data"])
+	assert response["statusCode"] == 500 and "body" not in response
+	assert body["success"] is False and "failed to handle the request" in body["error"]
 
 
 def test_callbacks_dat_serves_its_own_components_controller(tmp_path):

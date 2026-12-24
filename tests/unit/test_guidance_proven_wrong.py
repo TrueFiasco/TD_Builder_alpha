@@ -35,6 +35,10 @@ What each name is, and the proof:
   in `attribscope`. With `tx ty tz u v` for `P uv` it fails and gives no channel
   at all: `uv` has three values (read on 24 December 2026, ticket 220). `Cd` has
   four by TouchDesigner's own list of attributes; that row was not run.
+- A uniform that no page assigns does not always read 0 on a GLSL TOP: two of them
+  read 0.5 and 1 in one shader, the same in two readings, and 0 in three others
+  (read on 24 December 2026, ticket 302). Only `warnings()` tells. What a uniform
+  assigned on the wrong page holds was not read there.
 """
 from __future__ import annotations
 
@@ -329,3 +333,41 @@ def _options(tree):
         if found:
             return found
     return None
+
+
+# --- what a uniform holds that no page assigns ----------------------------------
+
+READS_0 = re.compile(r"\breads?(?: silently)?(?: as)? 0\b(?!\.\d)(?! or a stray value)")
+
+
+def zero_claims(text: str) -> list[str]:
+    """Every "reads 0" said of a uniform or a shader without "or a stray value"."""
+    flat = re.sub(r"\s+", " ", re.sub(r"[`*>]", "", text))
+    return [flat[max(0, m.start() - 90): m.end() + 20] for m in READS_0.finditer(flat)
+            if re.search(r"uniform|shader|compile", flat[max(0, m.start() - 160): m.start()], re.I)]
+
+
+@pytest.mark.parametrize("was", [
+    '"Compiled Successfully"+warnings = silent no-op (uniform on wrong page reads 0).',
+    "> A uniform declared in source but **not** assigned on a page reads silently as `0` \u2014 only\n> `op`",
+    "Mixing up the two is a common cause of \"compiles but reads 0\".",
+    "The shader runs; the uniform you assigned silently reads as 0 (GLSL TOP).",
+    "in the info DAT) and the uniform will silently read as 0. This",
+    'source of "shader compiles but uniform\nreads as 0" bugs',
+])
+def test_the_zero_check_finds_what_was_written(was):
+    assert len(zero_claims(was)) == 1
+
+
+def test_the_zero_check_leaves_the_right_words_alone():
+    assert zero_claims("A uniform no page assigns reads `0` or a stray value.") == []
+    assert zero_claims("The shader's uniform reads 0.5 there.") == []
+    assert zero_claims("A Constant CHOP with no value set reads 0.") == []
+
+
+def test_no_text_says_an_unassigned_uniform_reads_0():
+    files = [*_guidance_files(), REPO / "docs" / "NON_NEGOTIABLES.md",
+             *sorted((REPO / "KB" / "wiki_supplemental").glob("*.md")),
+             REPO / "MCP" / "live_client" / "td_live_client.py", REPO / "MCP" / "server_core" / "mcp_server.py"]
+    bad = [f"{p.relative_to(REPO).as_posix()}: {claim}" for p in files for claim in zero_claims(_read(p))]
+    assert bad == [], "it reads 0 or a stray value:\n  " + "\n  ".join(bad)

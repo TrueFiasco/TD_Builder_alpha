@@ -905,6 +905,47 @@ _ROWS = (
         shows="nothing before the save: with a stored value that cannot be saved an older "
               "component opens TouchDesigner's dialog, and the call gets no answer",
         readme="does not look at the stored values before a save"),
+    # ---- 1.25.0 --------------------------------------------------------------
+    # An answer without ``noticed`` is that of an older component, or of a new one that has
+    # nothing to say.
+    Capability(
+        key="shader_state_after_a_script", since="1.25.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows='nothing: "noticed" with "shaders" is missing also when no shader was changed',
+        readme="gives no compile state of a shader that a script changed"),
+    Capability(
+        key="ended_expression_said", since="1.25.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows='nothing: "endedExpressions" is missing also when none ended',
+        readme="when a plain value ended an expression"),
+    Capability(
+        key="connect_without_a_wire_said", since="1.25.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows='nothing: "noWire" is missing also when every wire was made',
+        readme="when a script's `connect()` made no wire"),
+    Capability(
+        key="dead_reference_said", since="1.25.0", kind="cannot_tell",
+        tools=("execute_python_script", "create_td_node", "update_td_node_parameters",
+               "delete_td_node", "exec_node_method"),
+        shows='nothing: "deadReferences" is missing also when every reference finds something',
+        readme="when a reference that TouchDesigner does not warn about finds nothing"),
+    Capability(
+        key="cooking_off_said", since="1.25.0", kind="cannot_tell",
+        tools=("execute_python_script", "get_td_node_errors", "get_cook_errors",
+               "get_error_summary"),
+        shows='nothing: "cookingOff" and "cooking_off" are missing also when all can cook',
+        readme="that cooking is off where a script or an error read goes"),
+    Capability(
+        key="loaded_from_a_file_said", since="1.25.0", kind="cannot_tell",
+        tools=("execute_python_script", "create_td_node", "update_td_node_parameters",
+               "delete_td_node", "wire_td_node", "exec_node_method"),
+        shows='nothing: "loadedFromFile" is missing also when no component is',
+        readme="that a component is loaded from a file at the next start"),
+    Capability(
+        key="save_answers_a_system_exit", since="1.25.0", kind="cannot_tell",
+        tools=("save_td_project", "execute_python_script"),
+        shows="nothing that says why: the save ends without a JSON answer",
+        readme="gave no answer to a save while a stored value raises `SystemExit`"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

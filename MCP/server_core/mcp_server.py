@@ -2783,7 +2783,8 @@ async def list_tools() -> list[Tool]:
             description=(
                 "Expand a TouchDesigner .toe/.tox file (via toeexpand.exe) and parse it OFFLINE. "
                 "mode='summary' (default) returns each node's op_type plus its NON-DEFAULT parameters "
-                "with value + mode (constant/expression/reference/bind), and the connection list — "
+                "with value + mode (constant/expression/reference/bind), how many custom parameters "
+                "it has (component='<path>' lists them), and the connection list — "
                 "ideal for understanding/explaining an existing network. A summary over the ~24 KB answer "
                 "budget comes back as an overview instead (counts, component tree with operator counts, "
                 "interface manifest); then pass component='<path>' to open one component at a time. "
@@ -3072,6 +3073,9 @@ def _summary_view(summary: dict, component: Optional[str] = None,
             "foreign_refs": [r for r in summary.get("foreign_refs", [])
                              if r.get("path") in paths],
         }
+    custom = summary.get("custom_params") or []
+    if custom:
+        view["custom_params"] = custom
 
     full_bytes = _sized(view)
     if full_bytes <= max_bytes:
@@ -3094,6 +3098,7 @@ def _summary_view(summary: dict, component: Optional[str] = None,
 
     tree_all = sorted(
         ({"path": c["path"], "op_type": c["op_type"], "operators": _under(c["path"]),
+          **{k: c[k] for k in ("custom_param_count",) if k in c},
           "_d": _depth(c["path"])} for c in comps),
         key=lambda c: (c["_d"], c["path"]))
     # Top-level operators: directly inside the scoped component, or inside the
@@ -3156,10 +3161,25 @@ def _summary_view(summary: dict, component: Optional[str] = None,
         # An opened component that is still over budget: fill what is left of
         # the budget with its operators in full detail (path order), so even a
         # leaf component full of heavy operators shows real parameters. Any
-        # operator's own path works as `component` to open it alone.
+        # operator's own path works as `component` to open it alone. Its custom
+        # parameters come first, and take half of the room at most.
         out["operators"] = []
         listed = 0
-        room = max_bytes - _sized(out) - 64  # slack for the omitted count
+        room = max_bytes - _sized(out) - 256  # slack for the omitted counts
+        if custom:
+            out["custom_params"], left = [], room // 2
+            for c in custom:
+                left -= _sized(c) + 2
+                if left < 0:
+                    break
+                out["custom_params"].append(c)
+            lost = len(custom) - len(out["custom_params"])
+            if lost:
+                out["_truncated"]["custom_params_omitted"] = lost
+                out["_truncated"]["hint"] += (
+                    f" Its custom parameters go on in mode='full': the raw file "
+                    f"'{scope[1:]}.cparm'.")
+            room -= _sized(out["custom_params"]) + 160
         for o in ops:
             cost = _sized(o) + 2
             if cost > room:
@@ -3224,7 +3244,7 @@ def _full_view(data: dict, part=1, arguments: Optional[dict] = None,
     it, the answer comes in parts of whole entries, like the KB lookups: the
     top-level fields, each toc line, each raw file, each operator record and
     each connection is one entry; a single file bigger than a part comes in
-    consecutive chunks (`_chunk: [i, n]`, concatenate `content`). Joined in
+    pieces, one in each part (`_chunk: [i, n]`, concatenate `content`). Joined in
     order (lists concatenate, dicts merge), the parts are the full JSON.
     Part 1 also lists the biggest components, to open one with `component=`.
     Returns the payload, or an ``ERROR:`` string for a part out of range.
@@ -3267,6 +3287,22 @@ def _full_view(data: dict, part=1, arguments: Optional[dict] = None,
         entries.append(("connections", i, c))
 
     parts = _pack_parts(entries, lambda e: _emitted_bytes(e[2]) + len(str(e[1])) + 8, body)
+    # The pieces of a file that share a part are one there, and its pieces are counted again:
+    # each took the place of the one before, and the numbers had gaps (ticket 252).
+    pieces_of: Dict[str, list] = {}
+    for p in parts:
+        whole: list = []
+        for sec, key, val in p:
+            if isinstance(val, dict) and "_chunk" in val:
+                if whole and whole[-1][:2] == (sec, key):
+                    whole[-1][2]["content"] += val["content"]
+                    continue
+                pieces_of.setdefault(key, []).append(val)
+            whole.append((sec, key, val))
+        p[:] = whole
+    for held in pieces_of.values():
+        for i, val in enumerate(held, 1):
+            val["_chunk"] = [i, len(held)]
     n = len(parts)
     k = _part_number(part)
     if not 1 <= k <= n:
@@ -3298,7 +3334,8 @@ def _full_view(data: dict, part=1, arguments: Optional[dict] = None,
     text = (f"Part {k} of {n}. The full lossless JSON is {full_bytes} bytes, over the "
             f"{ANSWER_MAX_BYTES}-byte answer budget, so it comes in parts of whole "
             f"entries (lists concatenate in part order, dicts merge; a file bigger than "
-            f"a part comes in consecutive `_chunk`s whose content concatenates). "
+            f"a part comes in pieces, one in each part: `_chunk`: [2, 5] is the second of "
+            f"five, and their `content` joined in order is the file). "
             + (f"Next: {nxt}. " if nxt else "This is the last part. ")
             + ("" if data.get("component") else
                "To read less, pass component='<COMP path>' for one component; "
@@ -3325,17 +3362,52 @@ def _full_view(data: dict, part=1, arguments: Optional[dict] = None,
     return {"_part": meta, "data": rebuild(parts[k - 1])}
 
 
-def _summarize_td_network(network) -> dict:
+def _user_components_engine():
+    """kb_build/user_components.py, loaded by FILE path relative to this module (the engine
+    ships with the code; it self-bootstraps its own sys.path). Lazy and memoized: never
+    imported at server boot."""
+    import importlib.util
+    eng = sys.modules.get("td_user_components_engine")
+    if eng is None:
+        # Ships-with-the-code module: physical root, not paths.REPO_ROOT
+        # (same value as the old parents[2] — pinned by the root AST guard).
+        eng_path = _REPO_PHYS / "kb_build" / "user_components.py"
+        spec = importlib.util.spec_from_file_location(
+            "td_user_components_engine", str(eng_path))
+        eng = importlib.util.module_from_spec(spec)
+        sys.modules["td_user_components_engine"] = eng
+        spec.loader.exec_module(eng)
+    return eng
+
+
+def _custom_parameters(op, not_read: list) -> list:
+    """The custom parameters an operator of a parsed file declares: name, type and page of
+    each, from its .cparm file (ticket 252). A line that cannot be read goes to `not_read`."""
+    cparm = (getattr(op, "extra_files", None) or {}).get("cparm")
+    if cparm is None or cparm.is_binary:
+        return []
+    listed, skipped = _user_components_engine().custom_parameter_list(cparm.content)
+    not_read += [f"'{line}' in '{op.path[1:]}.cparm'" for line in skipped]
+    return listed
+
+
+def _summarize_td_network(network, component: Optional[str] = None) -> dict:
     """Compact node/connection summary of a parsed TDNetwork.
 
     Lists each operator's op_type ("FAMILY:type") and only its NON-DEFAULT
     parameters (TouchDesigner writes only changed params to .parm), each with
-    its value and mode (constant/expression/reference/bind).
+    its value and mode (constant/expression/reference/bind), and how many custom
+    parameters it has. `component` is the path of the one whose custom parameters
+    are listed ("custom_params").
     """
     from core.models import ParameterValue
 
+    scope = "/" + component.strip().strip("/") if component else None
+    custom_params: list = []
     operators = []
     for op in network.operators:
+        custom = _custom_parameters(op, network.not_read)
+        own_names = {c["name"] for c in custom}
         params = []
         for pname, pval in (op.parameters or {}).items():
             if isinstance(pval, ParameterValue):
@@ -3343,15 +3415,25 @@ def _summarize_td_network(network) -> dict:
             else:
                 label, value = "constant", pval
             params.append({"name": pname, "value": value, "mode": label})
-        operators.append({
+            # TouchDesigner's own names are all lower case, and Tint is saved as Tintr, Tintg,
+            # Tintb. An Audio VST CHOP's parameters are custom ones in lower case.
+            if pname[:1].isupper() or pname in own_names:
+                params[-1]["custom"] = True
+        record = {
             "path": op.path,
             "op_type": op.op_type or (f"{op.family.value}:{op.type}" if op.family else op.type),
             "params": _collapse_seq_params(params),
-        })
+        }
+        if custom:
+            record["custom_param_count"] = len(custom)
+            if op.path == scope:
+                custom_params = custom
+        operators.append(record)
 
     connections = [
         {"from": c.source, "to": c.target,
-         "source_output": c.source_output, "target_input": c.target_input}
+         "source_output": c.source_output, "target_input": c.target_input,
+         **({"in_op": c.in_op} if c.in_op else {})}
         for c in network.connections
     ]
     by_family = network.statistics.by_family if (network.statistics and network.statistics.by_family) else {}
@@ -3365,6 +3447,7 @@ def _summarize_td_network(network) -> dict:
         "connections": connections,
         "foreign_refs": _scan_foreign_refs(network),
         "manifest": _component_manifest(network),
+        **({"custom_params": custom_params} if custom_params else {}),
     }
 
 
@@ -3526,20 +3609,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             _saved_stdout = sys.stdout
             sys.stdout = sys.stderr
             try:
-                # Engine: kb_build/user_components.py, loaded by FILE path relative to
-                # this module (the engine ships with the code; it self-bootstraps its
-                # own sys.path). Lazy + memoized — never imported at server boot.
-                import importlib.util
-                eng = sys.modules.get("td_user_components_engine")
-                if eng is None:
-                    # Ships-with-the-code module: physical root, not paths.REPO_ROOT
-                    # (same value as the old parents[2] — pinned by the root AST guard).
-                    eng_path = _REPO_PHYS / "kb_build" / "user_components.py"
-                    spec = importlib.util.spec_from_file_location(
-                        "td_user_components_engine", str(eng_path))
-                    eng = importlib.util.module_from_spec(spec)
-                    sys.modules["td_user_components_engine"] = eng
-                    spec.loader.exec_module(eng)
+                eng = _user_components_engine()
 
                 def _reg_err(kind, message):
                     return [TextContent(type="text", text=json.dumps({
@@ -4471,9 +4541,9 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             import shutil as _shutil
             import subprocess as _subprocess
             import tempfile as _tempfile
-            import glob as _glob
+            from core.unpacking import half_expanded, not_taken_in, unpack
 
-            incomplete = None     # what toeexpand left out (ticket 228)
+            incomplete = None     # what toeexpand or the parser left out (tickets 228, 252)
 
             def _expand_err(msg, hint=None):
                 err = {"message": msg}
@@ -4498,28 +4568,22 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 return _expand_err(f"Path not found: {src}",
                                    "Pass an absolute path to a .toe/.tox file or an expanded .toe.dir/.tox.dir.")
 
-            cleanup_dir = exe = None
+            cleanup_dir = exe = own_name = None
             expander_said = b""
             if src.is_dir() and src.name.endswith(".dir"):
                 toe_dir = src
             elif src.is_file() and src.suffix.lower() in (".toe", ".tox"):
-                from paths import resolve_td_tool, td_tool_flags
+                from paths import resolve_td_tool
                 exe = resolve_td_tool("toeexpand")
                 if not exe:
                     return _expand_err(
                         "toeexpand not found.",
                         "Install TouchDesigner (it provides toeexpand), set TD_TOEEXPAND/TD_BIN_DIR, "
                         "or pass an already-expanded .toe.dir.")
-                work = Path(_tempfile.mkdtemp(prefix="td_expand_"))
-                cleanup_dir = work
-                work_proj = work / src.name
-                _shutil.copy2(src, work_proj)
-                # toeexpand returns rc 1 even on success on some builds. Bytes, not text: it
-                # answers in UTF-8, which the console's code page cannot always decode.
+                cleanup_dir = work = Path(_tempfile.mkdtemp(prefix="tdb_"))
+                own_name = src.name
                 try:
-                    proc = _subprocess.run([str(exe), str(work_proj)], cwd=str(work),
-                                           capture_output=True, timeout=EXPAND_TIMEOUT_S,
-                                           creationflags=td_tool_flags())
+                    toe_dir, proc = unpack(src, exe, work, EXPAND_TIMEOUT_S)
                 except _subprocess.TimeoutExpired:
                     _shutil.rmtree(work, ignore_errors=True)
                     return _expand_err(
@@ -4527,17 +4591,12 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         "The .toe/.tox may be very large; note the MCP client's own ~45s "
                         "tool-call timeout may also fire first.")
                 expander_said = proc.stderr or b""
-                toe_dir = work / f"{src.name}.dir"
-                if not toe_dir.exists():
-                    alts = list(work.glob("*.dir"))
-                    if alts:
-                        toe_dir = alts[0]
-                    else:
-                        _shutil.rmtree(work, ignore_errors=True)
-                        return _expand_err(
-                            f"toeexpand produced no .dir output (rc={proc.returncode}).",
-                            (expander_said or proc.stdout or b"").decode(
-                                "utf-8", errors="replace").strip()[:500] or None)
+                if toe_dir is None:
+                    _shutil.rmtree(work, ignore_errors=True)
+                    return _expand_err(
+                        f"toeexpand produced no .dir output (rc={proc.returncode}).",
+                        (expander_said or proc.stdout or b"").decode(
+                            "utf-8", errors="replace").strip()[:500] or None)
             else:
                 return _expand_err(f"Unsupported input: {src}",
                                    "Expected a .toe/.tox file or an expanded .toe.dir/.tox.dir.")
@@ -4545,10 +4604,15 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             expand_truncated = False
             part_meta = None
             try:
-                from meta_agentic.execution.packing import half_expanded
-                incomplete = half_expanded(toe_dir, expander_said, exe)
+                incomplete = half_expanded(toe_dir, expander_said, exe, own_name)
                 from parsers.lossless_parser import parse_toe_lossless
-                network = parse_toe_lossless(toe_dir, registry=None, verbose=False)
+                network = parse_toe_lossless(toe_dir, registry=None, verbose=False,
+                                             name=own_name)
+                summary = (None if out_mode == "full"
+                           else _summarize_td_network(network, component_arg))
+                incomplete = " ".join(filter(None, [
+                    incomplete, not_taken_in(network.not_read)])) or None
+                room = ANSWER_MAX_BYTES - _ENVELOPE_MARGIN - len(json.dumps(incomplete or ""))
                 if out_mode == "full":
                     from core.lossless_json import to_lossless_json_dict
                     data = to_lossless_json_dict(network)
@@ -4562,7 +4626,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     # Answer budget: over it, the lossless JSON comes in
                     # parts of whole entries (never withheld); joined, the parts
                     # are the full round-trippable JSON.
-                    view = _full_view(data, arguments.get("part", 1), arguments)
+                    view = _full_view(data, arguments.get("part", 1), arguments, room)
                     if isinstance(view, str):
                         return _expand_err(view.removeprefix("ERROR: "))
                     if "_part" in view:
@@ -4572,9 +4636,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 else:
                     # Answer budget: over it, the summary becomes an overview
                     # that says how to open one component at a time.
-                    data = _summary_view(_summarize_td_network(network),
-                                         component=component_arg,
-                                         max_bytes=ANSWER_MAX_BYTES - _ENVELOPE_MARGIN)
+                    data = _summary_view(summary, component=component_arg, max_bytes=room)
                     if data is None:
                         return _expand_err(
                             f"No operator at component path '{component_arg}'.",

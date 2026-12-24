@@ -39,6 +39,15 @@ Both leave the render empty and report nothing (seen on 2025.33550 only):
 
 A field parameter of a Geometry COMP (`instancetx` and the others) takes a name its source offers. Before you set one, read the names: `op('geo1').par.instancetx.menuNames` lists them as soon as `instanceop` is set, in the same script too. The KB says what the names look like for each kind of source, not which ones yours has (seen on 2025.33550 only).
 
+## TOPs that keep pictures: Feedback, Texture 3D, Movie File Out
+
+All seen on 2025.33550 only.
+
+- **The Feedback TOP's wire comes from the start of the chain** (a source); its `top` parameter names the end. With the wire from the end the loop runs, but `reset` has no effect and the end operator warns "Cook dependency loop detected". With no `top` it only passes the picture on, without any message.
+- **A feedback loop that goes on cooking.** A loop sleeps when nobody asks for it, also behind a Switch TOP. If it goes on, look for a second reader of the Feedback TOP or of an operator in the loop.
+- **Filling a Texture 3D TOP for good:** `active` off, `replacesingle` on; for each slice set `replaceindex` and `cook(force=True)`. A copy, and one that was saved and loaded, has lost its slices: fill it again, or lock the TOP. `resetpulse` empties the slices but does not move the write position. After `active` was on, a Constant MAT adds the TOP's `newestSliceWOffset` to W; a GLSL TOP does not.
+- **A Movie File Out TOP of the type `movie` writes the same picture again** for a frame that was held up (Realtime on). For one picture per state use the type `stopframemovie` and pulse `addframe`.
+
 ## Materials and lights
 
 **A PBR or Phong render that is black or nearly black, with no warning:** check that the render has a light (with none, both materials are black), that `metallic` on the PBR MAT is 0 unless the surface is a metal (at its default 1, a point light alone leaves it nearly black), and that an Environment Light COMP has a map in `envlightmap` (without one it adds no light). Seen on 2025.33550 only; more causes: `hybrid_search('black or empty render')`.

@@ -197,8 +197,19 @@
     say so. The count behind it: in 2,498 recorded designs 25 TOPs give a size without the
     menu, 24 of them both numbers; in 213 of TouchDesigner's own example files 743 TOPs hold
     a size, none of them one number alone.
-  - Written once, in `MCP/engine/core/menu_values.py` (`with_size_menu`, `size_findings`).
-    `td_convert` and the reader of a `.toe` or `.tox` file add nothing.
+  - Ticket 290: a list in an object, `"resolution": {"value": [64, 32]}`, is that size too. A
+    text, one number or an expression for `resolution` (`"64x32"`, `512`) is refused with the
+    two names to give it by: it was written as a line for a parameter no TOP has. (The ZED SOP
+    and the ZED POP have a `resolution`, one number, and keep it.) The warning names the place
+    of the TOP (`c/l1`), and says the same thing once for all the TOPs it holds for.
+  - A design made out of a file builds what the file meant (ticket 290). A file leaves out a
+    menu that stands at its default, so its TOP with two numbers and no menu has its input's
+    size; the design read from it now says `outputresolution` `useinput`, where the build took
+    the two numbers for a wish and wrote `custom`. In 213 of TouchDesigner's own
+    example files 480 TOPs hold their size so, 10 of them behind a wire. A design somebody
+    wrote is not changed on the way through `td_convert`.
+  - Written once, in `MCP/engine/core/menu_values.py` (`with_size_menu`, `size_findings`,
+    `with_menu_of_a_file`).
 - **A component's extension is written as the text it is** (ticket 246). `"ext0object":
   "op('./MyExt').module.MyExt(me)"`, the form the guide pages give, was taken for an expression
   because of the `op(` in it and written in expression mode. TouchDesigner runs the text of
@@ -1491,6 +1502,19 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **What only TouchDesigner can make is not said to be missing** (ticket 290). The warning for
+  an operator name that finds nothing (ticket 219) spoke of two right designs: a name inside a
+  component that its `externaltox` parameter fills while the design lists something in it, and
+  the copies a Replicator COMP makes when the project runs (`item1/out1`), where it advised the
+  hidden master in their place. Now one rule says that something else fills a component, for
+  the wires, the flags and the names (`filled_elsewhere` in `MCP/engine/core/wires.py`; a
+  `clone` or `externaltox` with nothing in it, `{"value": ""}` or `" "`, fills nothing), and a
+  name that begins with a Replicator's `opprefix` in the network of its `destination` is not
+  judged; any name is not, where the design gives one of these as an expression.
+- **A component named by something that is no text is refused in one sentence at every level**
+  (ticket 290). `"palette": ["bloom"]` inside a component ended `td_validate` in a Python error,
+  and the build at every level ("internal error"); `"external_tox": ["fx.tox"]` was built with
+  the list as its file name. Both tools now say what `td_validate` said at the top level.
 - **An operator named in a parameter that finds nothing is named** (ticket 219; a warning in
   `td_validate` and in every build, no design refused). `"material": "../mat1"` on a Geometry
   COMP beside `mat1` finds nothing in TouchDesigner, which gives no error and no warning, and
@@ -1597,6 +1621,27 @@
     asks for or destroys is named only when no other one is missing.
   - All of it together adds 400 characters at most to an answer. `TD_LIVE_ERROR_CHECK=0` switches
     it off with the check.
+- **`execute_python_script` says where TouchDesigner's Python is not what one remembers**
+  (ticket 223; the live client and four skill files, no new component).
+  - The tool's own text holds eight facts, in place of a measurement of table reads and a list
+    of names that was out of date: `findChildren(depth=2)` is the second level alone,
+    `Par.page` can be `None`, an input's `connect()` takes a component's `outputConnectors[0]`,
+    `op.inputs` holds operators and `connections` holds connectors, `points('P')` on a POP is a
+    call, `.par['Name']` gives `None` where `.par.Name` raises, what a name in a parameter
+    finds (ticket 219's rule), and `me` and `parent` raise. It is 56 characters shorter than before.
+  - A script's error that one of thirteen rows explains gets one sentence under it: for
+    example `ui.performMode`, `project.cookRate`, `.owner` of a connector, the `.path` of an
+    operator that `json.dumps` refuses. Where a row needs a word of the code, only the line that
+    failed is searched, which the error names since MCP API 1.20.0; an older component gives no
+    line, and the whole script is. Any other error stays as it is. A name that is also a
+    parameter (a Perform CHOP's `cookrate` and `performmode`) is never explained as the
+    project's setting alone.
+  - The skill says how four operators behave, each read in TouchDesigner 2025.33550: where the
+    Feedback TOP's wire comes from and what keeps a loop awake, how a Texture 3D TOP is filled for
+    good, when a Movie File Out TOP writes a picture twice, and what a Panel Execute DAT's
+    callback sees; and which reads make a Script operator cook again.
+  - Tests: `tests/unit/test_script_error_table.py`, each row in both forms an error comes in, and
+    a similar error beside it that stays as it is.
 - **`wire_td_node`** (ticket 39; MCP API 1.12.0): connects or disconnects one input of
   a node as one undo step, a component at either end included, and refuses mismatched
   families and missing connectors before anything changes. Live tools 22 → 23. In the
@@ -3591,7 +3636,9 @@
   - What the reader cannot take in, an operator of an unknown family or a line without a
     value, is named in `incomplete` with its file. A `.toc` that belongs to another project
     is refused, no longer taken. `incomplete` gives the reason also where a folder's path is
-    too long, not only a file's.
+    too long, not only a file's. A damaged line is named by its first 60 characters, a missing
+    file by 300, so the answer keeps its size limit (one line gave 41,273 bytes of 24,576).
+    The tool's own text explains `incomplete` and `in_op`, for clients without the skill.
   - Proof on two of TouchDesigner's own components (1,219 and 95 operators): every operator of
     their lists is there, every file has its bytes, and 12,404 values read as before.
 - **Names TouchDesigner does not take** (ticket 209, second half). A project may have any

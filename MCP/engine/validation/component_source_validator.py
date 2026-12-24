@@ -467,6 +467,8 @@ class ComponentSourceValidator:
             self._check_inputs(head, components[head], slot, add, place, family_of)
 
         for head, labels in unchecked.items():
+            if head in told:        # with the wires of the design, below
+                continue
             iface = components[head]
             add("warning", "EXTERNAL_TOX_NOT_CHECKED",
                 _loaded.not_read(head, iface.get("tox") or "", labels), head)

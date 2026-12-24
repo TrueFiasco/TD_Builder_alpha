@@ -430,6 +430,24 @@ def test_a_file_that_is_not_there(tmp_path, mode, place):
                                            mode)
 
 
+def test_wires_nobody_checked_are_said_once_in_each_form():
+    """A component that names its ``"parent"`` stands in the design's own list and is inside
+    another one (ticket 97): its wires were named for both places."""
+    fx = _fx("nowhere/fx.tox")
+    ops = [{"name": "n", "type": "noise", "family": "TOP"}, fx,
+           {"name": "t", "type": "null", "family": "TOP"}]
+    g = {"name": "g", "type": "base", "family": "COMP"}
+    wires = [("n", "fx/in1"), ("fx/out1", "t")]
+    inside = {"operators": [{**g, "operators": ops,
+                             "connections": [{"from": a, "to": b} for a, b in wires]}]}
+    by_name = {"operators": [g, *({**op, "parent": "g"} for op in ops)],
+               "connections": [{"from": f"g/{a}", "to": f"g/{b}"} for a, b in wires]}
+    said = [[w for w in _checked(design)[1] if "were not checked" in w]
+            for design in (inside, by_name)]
+    assert len(said[0]) == len(said[1]) == 1
+    assert "2 wire(s)" in said[0][0] and "2 wire(s)" in said[1][0]
+
+
 def test_where_a_missing_file_is_looked_for(tmp_path):
     """Beside the ``.toe``. A ``.tox`` has no folder of its own: read in TouchDesigner, a
     relative path in it begins beside the project that is open."""

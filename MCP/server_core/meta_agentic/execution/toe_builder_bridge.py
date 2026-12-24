@@ -739,6 +739,7 @@ class ToeBuilderBridge:
         # The built file's name ("<project>.toe"/".tox"): keys this build's entries in the
         # output folder's record of what the builder wrote (output_guard.OutputGuard).
         self._artifact = None
+        self._as_tox = False    # a .tox is built: a path in it begins beside the project
 
     def log(self, msg: str):
         if self.verbose:
@@ -2831,7 +2832,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         has the DAT it is written in (core/design_parts.py, which td_validate shares).
         A part no build would write stops the build here, with td_validate's sentence.
         The design passed in is not written to."""
-        self._parts = None
+        self._parts, self._as_tox = None, as_tox
         if not isinstance(network, dict):
             return network
         meta = network.get("meta")

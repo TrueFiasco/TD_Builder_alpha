@@ -59,6 +59,7 @@ class FakeTD:
         self.requests = []
         self.not_checked = []                      # GLSL COMPs the component did not read
         self.why = "cooking is switched off"       # and why
+        self.listed = 200                          # so many operators the component names
         self.edit = lambda request: None          # may change self.problems / self.paths
         self.edit_response = None                  # default: a success for the route
         self.fail = None                           # (method, path, n) -> exception or Response
@@ -75,9 +76,10 @@ class FakeTD:
             if isinstance(outcome, httpx.Response):
                 return outcome
         if method == "GET" and path == "/api/nodes":
-            nodes = [{"name": name, "path": "/" + name, "opType": "baseCOMP"} for name in self.top]
-            return _ok({"nodes": nodes, "totalCount": len(nodes), "returnedCount": len(nodes),
-                        "truncated": False})
+            nodes = [{"name": name, "path": "/" + name, "opType": "baseCOMP"}
+                     for name in self.top[:self.listed]]
+            return _ok({"nodes": nodes, "totalCount": len(self.top), "returnedCount": len(nodes),
+                        "truncated": len(self.top) > len(nodes)})
         if method == "GET" and path == "/api/nodes/errors":
             where = params["nodePath"]
             if where not in self.paths:
@@ -336,6 +338,60 @@ def test_the_whole_project_leaves_out_touchdesigners_own_interface(td):
     assert report.startswith("Error check: 1 new problem in the project "
                              "(TouchDesigner's own /ui and /sys left out) since this edit:")
     assert "broken reference" in report and "interface warning" not in report
+
+
+# ---- a project with more operators at the top level than the component lists --
+
+_CUT_LINE = ("Error check: TouchDesigner listed {} of the {} operators at the top level of the "
+             "project, so {} were not checked. get_td_nodes(parent_path=\"/\", limit={}) names them "
+             "all, and get_td_node_errors reads one with everything in it.")
+
+
+def _many_at_the_top(td, names=5):
+    td.listed = 4
+    td.top = ["local", "project1", "ui", "sys"] + [f"late{n}" for n in range(names)]
+    td.paths.update("/" + name for name in td.top)
+
+
+def test_a_cut_list_of_the_project_is_said_after_every_edit_that_read_it(td):
+    """200 are listed. Without a word the answer called the others clean."""
+    _many_at_the_top(td)
+    td.edit = lambda request: td.problems.append(_problem("/late3/x", "broken reference"))
+    out = _call("delete_td_node", {"node_path": "/project1/comp"})
+    assert td.scanned() == ["/local", "/project1", "/local", "/project1"]
+    assert out[1].text.splitlines()[0] == _CUT_LINE.format(4, 9, 5, 9)
+    assert "broken reference" not in out[1].text
+
+
+def test_the_new_problems_come_before_it(td):
+    _many_at_the_top(td, 1)
+    _breaks(td, "/project1/other")
+    lines = _call("execute_python_script", {"script": "result = 1"})[1].text.splitlines()
+    assert lines[0].startswith("Error check: 1 new problem in the project")
+    assert lines[2:] == [_CUT_LINE.format(4, 5, 1, 5)]
+
+
+def test_an_operator_that_moves_into_the_list_is_not_called_broken_by_the_edit(td):
+    """After a delete the list reaches one further. What that operator had before the
+    edit is no news of this edit."""
+    _many_at_the_top(td, 1)
+    td.problems.append(_problem("/late0/x", "an old fault"))
+
+    def edit(_request):
+        td.top.remove("local")
+        td.problems.append(_problem("/project1/other", "a new fault"))
+    td.edit = edit
+    lines = _call("delete_td_node", {"node_path": "/local"})[1].text.splitlines()
+    assert lines[1:3] == [
+        "- error in /late0/x: an old fault (not checked before the edit, so it may be older)",
+        "- error in /project1/other: a new fault"]
+    assert "Error check: TouchDesigner listed" not in "\n".join(lines), "the second list was whole"
+
+
+def test_a_check_of_one_component_reads_no_list(td):
+    _many_at_the_top(td)
+    assert len(_call("update_td_node_parameters", {
+        "node_path": "/project1/comp/math1", "properties": {"gain": 2}})) == 1
 
 
 @pytest.mark.parametrize("tool,arguments", [

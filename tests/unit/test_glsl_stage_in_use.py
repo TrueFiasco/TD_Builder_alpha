@@ -183,3 +183,107 @@ def test_a_receipt_from_an_older_component_cannot_be_read_that_way(client):
     current = dict(receipt, ok=True, shader_sources=[_there("pixeldat")],
                    shader_pars=["pixeldat", "vertexdat"], unused_shader_pars=["computedat"])
     assert client._glsl_status_note(current) == "\n\n✅ GLSL compile OK on `/project1/glsl1`."
+
+
+# ---- ticket 183: the shader asked about is the one that does not run ----------------------
+# A GLSL TOP compiles only the stage its Mode names. Asked about the file of the other
+# stage, get_glsl_status said ALL SHADERS COMPILE OK, and so did the receipt of an edit.
+
+_COMPUTE_DAT = "/project1/glsl1_compute"
+
+
+def _current(node="/project1/glsl1", mode="vertexpixel", log=None, **over):
+    """A status of a component since MCP API 1.18.0 for a GLSL TOP with both DATs."""
+    used, unused = (["pixeldat"], ["computedat"]) if mode == "vertexpixel" else (
+        ["computedat"], ["pixeldat", "vertexdat"])
+    log = log or (PIXEL_LOG if mode == "vertexpixel" else COMPUTE_LOG)
+    failed = "ERROR" in log
+    return {"node_path": node, "op_type": "glslTOP", "is_glsl": True, "ok": not failed,
+            "compiled": not failed, "compile_failed": failed, "errors": [], "warnings": [],
+            "compiler_log": log,
+            "compiler_errors": [ln for ln in log.splitlines() if ln.startswith("ERROR")],
+            "shader_sources": [_there(used[0])], "shader_pars": used,
+            "unused_shader_pars": unused, **over}
+
+
+def _file_answer(client, *statuses, dats=(_COMPUTE_DAT,)):
+    data = {"file_path": "shaders/c.glsl", "matched_dats": list(dats),
+            "checked_ops": [s["node_path"] for s in statuses],
+            "ok": all(s["ok"] for s in statuses),
+            "compiled": all(s["compiled"] for s in statuses),
+            "compile_failed": any(s["compile_failed"] for s in statuses),
+            "statuses": list(statuses)}
+    return client._answer_get_glsl_status({"data": data}, {"file_path": "shaders/c.glsl"},
+                                          {})[0].text
+
+
+IDLE_LINE = (f"⚠️ NOT COMPILED: {WHERE} does not run this shader. Set its `mode` to "
+             "`compute` to run it.")
+
+
+def test_a_file_that_one_top_runs_and_another_does_not_is_said_for_each(client):
+    text = _file_answer(client, _current(), _current("/project1/glsl2", "compute"))
+    assert text.startswith("⚠️ NOT EVERY SHADER WAS COMPILED — shader file shaders/c.glsl")
+    assert IDLE_LINE in text
+    assert "\n✅ GLSL COMPILE OK: `/project1/glsl2` (glslTOP)" in text
+
+
+def test_a_failure_where_the_shader_runs_is_the_headline(client):
+    failed = COMPUTE_LOG.replace("Compiled Successfully", "ERROR: x:3: 'a' : undeclared")
+    text = _file_answer(client, _current(), _current("/project1/glsl2", "compute", failed))
+    assert text.startswith("❌ GLSL COMPILE FAILED — shader file shaders/c.glsl")
+    assert IDLE_LINE in text
+
+
+def test_a_failure_of_the_other_shader_is_not_this_file_s(client):
+    """The TOP's pixel shader is broken, and the file asked about is its compute shader."""
+    text = _file_answer(client, _current(log=PIXEL_FAILED_LOG))
+    lines = text.splitlines()
+    assert lines[0] == "⚠️ THIS SHADER WAS NOT COMPILED — shader file shaders/c.glsl"
+    assert lines[lines.index(IDLE_LINE) + 1:][:2] == [
+        "  What it does run:", f"  ❌ GLSL COMPILE FAILED: {WHERE}"]
+
+
+def test_a_dat_that_both_stages_name_runs(client):
+    status = _current(shader_sources=[dict(_there("pixeldat"), dat=_COMPUTE_DAT)])
+    assert _file_answer(client, status).startswith("✅ ALL SHADERS COMPILE OK")
+
+
+def test_an_older_component_s_file_answer_is_read_from_the_info_dat_text(client):
+    both = [_there("pixeldat"), _there("computedat")]
+    text = _file_answer(client, _older(both, PIXEL_LOG))
+    assert text.startswith("⚠️ THIS SHADER WAS NOT COMPILED") and IDLE_LINE in text
+    pixel = _file_answer(client, _older(both, COMPUTE_LOG), dats=["/project1/glsl1_pixel"])
+    assert "Set its `mode` to `vertexpixel` to run it." in pixel
+
+
+@pytest.mark.parametrize("log", ["", "Compiled Successfully", PIXEL_LOG + COMPUTE_LOG])
+def test_an_older_component_s_text_that_names_no_stage_says_nothing_new(client, log):
+    text = _file_answer(client, _older([_there("pixeldat"), _there("computedat")], log))
+    assert "NOT COMPILED: " not in text and "THIS SHADER" not in text
+
+
+def _receipt(status):
+    return dict({k: v for k, v in status.items() if k not in ("node_path", "compiler_log",
+                                                              "errors")},
+                checked_node=status["node_path"])
+
+
+def test_the_receipt_says_what_the_running_shader_reports_beside_it(client):
+    note = client._glsl_status_note(_receipt(_current(log=PIXEL_FAILED_LOG)), _COMPUTE_DAT)
+    assert note.index("⚠️ NOT COMPILED: ") < note.index("❌ GLSL COMPILE FAILED on ")
+
+
+@pytest.mark.parametrize("edited", [
+    "/project1/glsl1_pixel", "/project1/glsl1_pixel/", "/project1//glsl1_pixel",
+    "/project1/glsl1",                  # the operator itself
+    "glsl1_pixel", None])               # nothing that can be compared
+def test_a_receipt_for_anything_else_is_as_before(client, edited):
+    assert client._glsl_status_note(_receipt(_current()), edited) == (
+        "\n\n✅ GLSL compile OK on `/project1/glsl1`.")
+
+
+def test_an_older_component_s_receipt_says_nothing_new(client):
+    status = _older([_there("pixeldat"), _there("computedat")], PIXEL_LOG)
+    assert client._glsl_status_note(_receipt(status), _COMPUTE_DAT) == (
+        "\n\n✅ GLSL compile OK on `/project1/glsl1`.")

@@ -402,6 +402,89 @@ def component_input(comp: str, tox: str, in_names: List[str], index_authority: b
     return name, None
 
 
+def into_loaded(comp: str, tox: str, in_names: List[str], index_authority: bool,
+                wires: List[dict], written: Optional[str] = None):
+    """How the wires INTO a palette or external_tox component are bound to its In ops: the
+    one rule the build writes them by and td_validate judges them by. Each wire is a dict
+    with ``"in_op"`` (the In op it names, or None) and ``"source"``. Returns
+    ``(bound, refused)``:
+      bound    {In op name: its wires}, in connector order (two wires on one are the
+               caller's to refuse, ``two_wires``);
+      refused  [(kind, sentence, wire, the In op to name or None)].
+    A wire that names an In op takes it. One that names none takes the first free one
+    where the In ops' order is known (index authority), else the only one. One wire
+    written twice is one wire: a source that names an In op in another wire, or that
+    comes again when no In op is left for it, is not counted a second time.
+    ``written``: the component as the wire names it, for the advice."""
+    say = written or comp
+    if not in_names:
+        first = next((w for w in wires if w["in_op"] is None), wires[0])
+        return {}, [("no_inputs", f"Cannot wire '{first['source']}' into component '{comp}': "
+                     f"'{comp}' ({tox}) contains no in operators; it accepts no wired inputs.",
+                     first, None)]
+    bound: Dict[str, List[dict]] = {n: [] for n in in_names}
+    refused, unknown = [], set()
+    for w in wires:
+        if w["in_op"] in bound:
+            if all(w["source"] != other["source"] for other in bound[w["in_op"]]):
+                bound[w["in_op"]].append(w)
+        elif w["in_op"] is not None and w["in_op"] not in unknown:
+            unknown.add(w["in_op"])
+            refused.append(("unknown", f"Connection targets '{comp}/{w['in_op']}', but '{comp}' "
+                            f"({tox}) has no in op named '{w['in_op']}'. Its in ops: {in_names}. "
+                            f"Use \"to\": \"{say}/{in_names[0]}\".", w, in_names[0]))
+    named = {w["source"] for w in wires if w["in_op"] is not None}
+    bare = [w for w in wires if w["in_op"] is None and w["source"] not in named]
+    free = [n for n in in_names if not bound[n]]
+    if len(bare) > len(free):
+        bare = list({w["source"]: w for w in reversed(bare)}.values())[::-1]
+    if not bare:
+        return bound, refused
+    if index_authority and len(bare) <= len(free):
+        for n, w in zip(free, bare):
+            bound[n].append(w)
+    elif index_authority:
+        refused.append(("too_many", f"Cannot wire {len(bare)} bare input(s) into component "
+                        f"'{comp}': '{comp}' ({tox}) has {len(free)} unclaimed in op(s) {free} "
+                        f"of {in_names}. Name each target explicitly, e.g. \"to\": "
+                        f"\"{say}/{(free or in_names)[0]}\".", bare[0], None))
+    elif len(in_names) == 1 and len(bare) == 1 and not named:
+        bound[in_names[0]].append(bare[0])
+    else:
+        refused.append(("ambiguous", f"Cannot wire '{bare[0]['source']}' into component '{comp}': "
+                        f"'{comp}' ({tox}) has {len(in_names)} in ops: {in_names}. Name the "
+                        f"target explicitly, e.g. \"to\": \"{say}/{in_names[0]}\".",
+                        bare[0], in_names[0]))
+    return bound, refused
+
+
+def out_of_loaded(comp: str, tox: str, out_names: List[str], index_authority: bool,
+                  out_op: Optional[str], consumer, written: Optional[str] = None
+                  ) -> Tuple[Optional[str], Optional[str]]:
+    """``(Out op, None)``: the one a wire out of a palette or external_tox component comes
+    from, the one it names (``out_op``) or, when it names none, the first where their order
+    is known, else the only one; or ``(None, sentence)``."""
+    who, say = _who(consumer), written or comp
+    if out_op is not None:
+        if out_op in out_names:
+            return out_op, None
+        fix = (f"Use \"from\": \"{say}/{out_names[0]}\"." if out_names
+               else f"'{comp}' has no Out ops, so nothing can be wired from it.")
+        return None, (f"Cannot wire {who} from '{comp}/{out_op}': component '{comp}' ({tox}) has "
+                      f"no out op named '{out_op}', so TouchDesigner would drop the wire. Its "
+                      f"out ops: {out_names}. {fix}")
+    if not out_names:
+        return None, (f"Cannot wire {who} from component '{comp}': a component is never itself a "
+                      f"data source, and '{comp}' ({tox}) contains no out operators. Add an Out "
+                      f"op inside the .tox, or remove this connection.")
+    if index_authority or len(out_names) == 1:
+        return out_names[0], None
+    return None, (f"Cannot wire {who} from component '{comp}': a component is never itself a data "
+                  f"source; reference its inner out op. '{comp}' ({tox}) has {len(out_names)} out "
+                  f"ops: {out_names}. Use an explicit source, e.g. \"from\": "
+                  f"\"{say}/{out_names[0]}\".")
+
+
 def no_in_ops(comp: str, lbl: str) -> str:
     """A wire that names no input, into a component the design defines with no In ops."""
     return (f"Cannot wire {lbl} into component '{comp}': '{comp}' contains no In operators, "
@@ -506,6 +589,8 @@ def source_named(value) -> Optional[str]:
     """The one operator a source parameter's value names, as the design writes it: a plain
     path, or the path in ``op('...')``. "" for a value with nothing in it, which names none.
     None when only TouchDesigner can say (any other expression, a pattern, a list)."""
+    if value is None:
+        return ""
     try:
         text, expr, promoted = _values.value_and_expr("", "", value)
     except ValueError:      # an object that is no value: the build says so itself
@@ -629,8 +714,11 @@ def design_wire_problems(design: dict,
     enters or leaves a component the design defines other than through its In and Out
     ops (see the module text), an input an ordinary operator does not have, a wire and a
     source parameter of a conversion operator that name two operators.
-    ``component_inputs(node)`` -> (In op names in connector order, index authority, tox)
-    for a palette / external_tox node, or None when its In ops are not known here.
+    ``component_inputs(node)`` -> (In op names in connector order, index authority, tox,
+    Out op names) for a palette / external_tox node, or None when they are not known here.
+    With it the wires of such a component are judged below the top level
+    (``into_loaded``, ``out_of_loaded``); those of the design's own list are the
+    component-wiring stage's.
     ``input_limits(node, scope name)`` -> (OPType, minimum, maximum inputs, reference) of
     an ordinary operator, or None when its type is not known (never judged then);
     reference names the parameter a conversion operator's first wire sets (that operator
@@ -693,6 +781,8 @@ def design_wire_problems(design: dict,
         defined = set(inside)   # ... whose children the design lists on the node itself
         no_inputs: set = set()  # components already told they have no In ops
         bare: Dict[str, List[dict]] = {}  # wires into a defined component, no In op named
+        loaded: Dict[str, Any] = {}     # palette / external_tox component -> its connectors
+        into: Dict[str, List[dict]] = {}    # ... and the wires into it, below the top level
         io: Dict[str, tuple] = {}
 
         def in_out(name):
@@ -702,6 +792,14 @@ def design_wire_problems(design: dict,
                 io[name] = tuple([e["name"] for e in found]
                                  for found in _design.connectors(nodes[name], listed))
             return io[name]
+
+        def connectors_of(name):
+            """``component_inputs`` of a palette / external_tox component of this list."""
+            node = nodes.get(name) or {}
+            if name not in loaded:
+                known = component_inputs and name not in inside and is_reference(node)
+                loaded[name] = component_inputs(node) if known else None
+            return loaded[name]
 
         def disagreement(target, shown, ws, lim):
             """The sentence for a conversion operator with a wire and a source parameter
@@ -822,6 +920,12 @@ def design_wire_problems(design: dict,
                 if len(s) > 2 or s[1] not in outs:
                     problems.append(not_an_out_op(w["label"], path_of(s[0]), outs,
                                                   written(w, s[0])))
+            comp_io = None if top else connectors_of(s[0])
+            if comp_io is not None:
+                problem = out_of_loaded(path_of(s[0]), comp_io[2], comp_io[3], comp_io[1],
+                                        "/".join(s[1:]) or None, d[0], written(w, s[0]))[1]
+                if problem:
+                    problems.append(with_place(problem, w.get("entry"), "from"))
             node = nodes.get(d[0])
             if node is None:
                 if d[0] not in guests:
@@ -852,11 +956,11 @@ def design_wire_problems(design: dict,
                         ins = _design.connectors(node, listed)[0]
                         comp_io = ([e["name"] for e in ins], True, "")
                     else:
-                        comp_io = component_inputs(node) if component_inputs else None
+                        comp_io = connectors_of(d[0])
                     if comp_io is not None:
                         named, problem = component_input(
-                            path_of(d[0]), comp_io[2], comp_io[0], comp_io[1], n, named,
-                            w["label"], written(w, d[0]))
+                            path_of(d[0]), comp_io[2], comp_io[0], comp_io[1], n,
+                            "/".join(d[1:]) or None, w["label"], written(w, d[0]))
                         if problem:
                             problems.append(problem)
                             continue
@@ -871,6 +975,12 @@ def design_wire_problems(design: dict,
                     continue
                 elif enters and len(d) == 1:
                     bare.setdefault(d[0], []).append(w)
+                if not top and connectors_of(d[0]) is not None:
+                    plain = len(s) == 2 and out_suffix(s[1]) and s[0] not in inside \
+                        and connectors_of(s[0]) is None     # noise1/out1 is noise1
+                    into.setdefault(d[0], []).append(dict(
+                        w, source=s[0] if plain else "/".join(s),
+                        in_op=named or "/".join(d[1:]) or None))
                 if named:  # an In op takes one wire
                     ws = claims.setdefault((d[0], named), [])
                     # Written twice, one wire is two to the build, except into a palette
@@ -944,6 +1054,11 @@ def design_wire_problems(design: dict,
             if len(ins) != 1 or len(ws) != 1 or claims.get((comp, ins[0])):
                 problems.append(which_in_op(path_of(comp), ins, ws[0]["label"],
                                             written(ws[0], comp)))
+        for comp, ws in into.items():
+            comp_io = connectors_of(comp)
+            for _kind, problem, w, _in_op in into_loaded(path_of(comp), comp_io[2], comp_io[0],
+                                                         comp_io[1], ws, written(ws[0], comp))[1]:
+                problems.append(with_place(problem, w.get("entry"), "to"))
         for (comp, in_op), ws in claims.items():
             if len(ws) > 1:
                 shown = comp if top else f"{scope_label}/{comp}"

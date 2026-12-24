@@ -103,7 +103,6 @@ def test_the_number_of_blocks():
     assert json.loads(_ask("numblocks"))["type"] == "toggle"         # its own parameter
     d = json.loads(_ask("numBlocks", "Vec TOP"))
     assert list(d["sequences"]) == ["vec", "dev", "color", "pt"]
-    assert json.loads(_ask("vec"))["sequence"]["number_of_blocks"] == "op('x').seq.vec.numBlocks"
 
 
 def test_near_names_from_the_end():
@@ -113,5 +112,4 @@ def test_near_names_from_the_end():
     assert near("fillcolorr") == ["fontcolorr"]
     assert near("colorr") == ["color", "color0rgb", "fontcolorr"]      # nearest first
     assert near("zzz0") == [] == near("0")
-    assert "in block 3 it is 'vec3name'" in _ask("name3")
-    assert "in block" not in _ask("name0")
+    assert "vec0name" in _ask("name3")

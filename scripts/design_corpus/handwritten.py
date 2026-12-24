@@ -1435,6 +1435,29 @@ def _component_wire_shapes():
                  "customPars": [{"name": "Size"}], "params": {"Size": 3}}]}
     out["parent form/one name twice in one parent"] = {"operators": two + [
         _null("a", parent="p"), _null("a", parent="p")]}
+    # ... and their wires: each stays in its parent (ticket 235)
+    pair = [{"name": "n", "type": "noise", "family": "TOP", "parent": "p"},
+            {"name": "m", "type": "composite", "family": "TOP", "parent": "p"},
+            {"name": "n", "type": "ramp", "family": "TOP", "parent": "q"},
+            {"name": "m", "type": "null", "family": "TOP", "parent": "q"}]
+    out["parent form wires/one name in two parents, by path"] = {
+        "operators": pair, "connections": [{"from": f"{p}/n", "to": f"{p}/m"} for p in "pq"]}
+    out["parent form wires/one name in two parents, by inputs"] = {"operators": [
+        dict(o, inputs=["n"]) if o["name"] == "m" else o for o in pair]}
+    out["parent form wires/one name in two parents, numbered"] = {
+        "operators": pair, "connections": [{"from": f"{p}/n", "to": f"{p}/m", "to_input": 0}
+                                           for p in "pq"]}
+    out["parent form wires/only one of two lists an input"] = {"operators": [
+        dict(o, inputs=["n"]) if o["name"] == "m" and o["parent"] == "q" else o for o in pair]}
+    out["parent form wires/a bare wire two parents could mean"] = {
+        "operators": pair, "connections": [{"from": "n", "to": "m"}]}
+    out["parent form wires/a bare wire its source settles"] = {"operators": [
+        pair[0], pair[1], {"name": "m", "type": "null", "family": "TOP"}],
+        "connections": [{"from": "n", "to": "m"}]}
+    out["parent form wires/one name at the top level and in a parent"] = {"operators": [
+        {"name": "n", "type": "noise", "family": "TOP"},
+        {"name": "m", "type": "composite", "family": "TOP", "inputs": ["n"]},
+        pair[0], dict(pair[1], inputs=["n"])]}
     # a palette reference below the top level: a name nobody registered, and parameter
     # values the build does not apply (ticket 217)
     for label, value in (("an unregistered name", {"palette": "nosuchthing"}),

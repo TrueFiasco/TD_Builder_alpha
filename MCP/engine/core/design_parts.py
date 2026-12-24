@@ -380,7 +380,7 @@ def _form_problems(tree) -> List[str]:
     return out
 
 
-def _name_problems(tree) -> List[str]:
+def _names_not_taken(tree) -> List[str]:
     """One sentence for each node with a name TouchDesigner does not take
     (``core/op_names.py``), with a name no node beside it has."""
     taken = {scope: {n.name.lower() for n in nodes} for scope, nodes in tree.scopes().items()}
@@ -503,7 +503,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     parts.problems.extend(tree.described_twice)
     try:
         parts.problems.extend(_form_problems(tree))
-        parts.problems.extend(_name_problems(tree))
+        parts.problems.extend(_names_not_taken(tree))
         wrong = table_data_problem(tree.network.get("table_data"))
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_same_name_problems(tree))

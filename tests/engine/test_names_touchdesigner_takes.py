@@ -276,6 +276,7 @@ def test_a_toe_needs_no_other_name(tmp_path, monkeypatch, project):
     assert "project1/viz/noise2.n" in _inside(tmp_path / f"{project}.toe")
 
 
+@pytest.mark.requires_kb                # it writes a parameter
 @pytest.mark.parametrize("root", ["My Show", "My_Show", "project1"])
 def test_an_expression_may_name_the_project_either_way(tmp_path, monkeypatch, root):
     """A list of expressions names an operator by its path from the project."""

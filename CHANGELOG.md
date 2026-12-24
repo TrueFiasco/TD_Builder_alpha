@@ -3583,7 +3583,9 @@
   - What the reader cannot take in, an operator of an unknown family or a line without a
     value, is named in `incomplete` with its file. A `.toc` that belongs to another project
     is refused, no longer taken. `incomplete` gives the reason also where a folder's path is
-    too long, not only a file's.
+    too long, not only a file's. A damaged line is named by its first 60 characters, a missing
+    file by 300, so the answer keeps its size limit (one line gave 41,273 bytes of 24,576).
+    The tool's own text explains `incomplete` and `in_op`, for clients without the skill.
   - Proof on two of TouchDesigner's own components (1,219 and 95 operators): every operator of
     their lists is there, every file has its bytes, and 12,404 values read as before.
 - **Names TouchDesigner does not take** (ticket 209, second half). A project may have any

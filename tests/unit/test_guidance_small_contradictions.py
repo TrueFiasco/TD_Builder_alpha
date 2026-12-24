@@ -28,9 +28,9 @@ And one that keeps a new line true (ticket 148):
 And two for the sentences of ticket 188:
 
   8. live.md gives the form in which a node tool sets an expression and a bind; the webserver
-     component must write the text of both (under another key it writes an empty one).
-  9. live.md says never to end a script with an extension object; python.md may not send the
-     reader to do it with ``comp.extensions``, a list of them.
+     component must write the text of both (a text under another key is refused).
+  9. live.md says that an extension object at the end of a script can hang an older component;
+     python.md may not send the reader to do it with ``comp.extensions``, a list of them.
 
 Hermetic: reads files, and the two servers' own tool lists (no KB, no TouchDesigner).
 """

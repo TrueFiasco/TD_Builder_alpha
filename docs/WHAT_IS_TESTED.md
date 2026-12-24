@@ -388,6 +388,23 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
       off, on a palette component; viewer, display and bypass on with an `externaltox`).
     - Not tried: `lock` beside an `externaltox`, and a flag the design switches off that the loaded
       file has on.
+  - What becomes of a parameter line that no parameter can take (ticket 247): 67 operators in
+    three built `.tox` files, loaded and read back. The name of a row that stands for several
+    parameters sets none of them (19 rows on 14 types); a row of one parameter takes the value
+    (7 rows on five POP types). TouchDesigner makes no block from a line for the
+    number of blocks of a sequence: `expr` of an Expression CHOP with `3` or an expression gave
+    the parameter that number and left one block, also after it had cooked (an Object Merge
+    SOP's `merge` with `0.5` the same). No other sequence was read. A switch goes on with `2`,
+    off with `-1`, `0.2`, `0.5`, `0.9` and an empty text, and stays as on a new operator with
+    `yes`, `no` or another word. A number is 0 with a text (`loud`, `on`, `1,5`, `50%`, `0x10`,
+    `about 3`, an empty one) and 60 with `60 frames`. A text with a backslash before a quote mark
+    ends there, an expression that begins with a quote mark ends at the next one
+    (`"clip"+str(7)` was `clip`), and the line after either is lost. TouchDesigner names a name
+    or a word it cannot use while it loads the file: an Error DAT made before the load holds it
+    (with `clamp` off, all of them), and the warning on the operator is gone after its first
+    cook. It says nothing of a number on a switch, a text in a number and a sequence's number.
+    The build says each of these in its warnings (`MCP/engine/core/parm_lines.py`), and its tests
+    hold what the sentences say TouchDesigner does. Not read on 2025.33070.
   - Which operator a text in a parameter finds (ticket 219): 25 texts set on a Geometry COMP's
     `material` and on a Select TOP's `top`, beside each other and one level down, each read back
     with `par.eval()`. A name is looked up in the network the operator stands in, `../` goes one
@@ -446,7 +463,7 @@ proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", 
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with
 2025.33070; ticket 92's report `report-declared-vs-starting-2025.33550.md`; the session notes of
 2026-12-23 `sync-and-live-checks-70-71-72.md` (tickets 70 and 72) and `ticket124-live-read.md`
-(the ten calls), and of 2026-12-24 `live-wires-24-dec.md`,
+(the ten calls), and of 2026-12-24 `ticket247-to-load` (ticket 247), `live-wires-24-dec.md`,
 `live-acceptance-24-dec.md` and `live-acceptance-round-2.md` (the 37 built files),
 `live-flags-24-dec.md` and `t212-starting-flags` (ticket 212), `ticket189-197-live-results.md` and
 `swap-1-20-0.md` (MCP API 1.20.0), `live-names-in-parameters-24-dec.md` (ticket 219),

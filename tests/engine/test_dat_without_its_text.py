@@ -20,7 +20,7 @@ bootstrap.setup()
 from meta_agentic.execution.toe_builder_bridge import (  # noqa: E402
     ToeBuilderBridge, _table_text)
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
-from core import dat_files, design as design_reader, design_parts  # noqa: E402
+from core import dat_files, design as design_reader, design_parts, node_layout  # noqa: E402
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
 from validation.td_rules_validator import TDRulesValidator  # noqa: E402
 
@@ -317,6 +317,72 @@ def test_a_dat_without_a_file_may_be_empty(tmp_path, kind):
     assert _by_the_rule(_design(_dat())) == {}
 
 
+# ---- a "file" that names no file -------------------------------------------------------
+
+def _refused(file, why, name="f"):
+    return (f"operator '{name}': file path '{file}' refused ({why}). Give a path relative to the "
+            f"output folder with forward slashes, e.g. 'shaders/{name}.glsl'.")
+
+
+NO_FILE = {
+    "https://example.com/a.glsl": "it is an address, not a path",
+    "file:///C:/a.glsl": "it is an address, not a path",
+    "shaders/": "it names a folder",
+    "shaders\\": "it names a folder",
+    "shaders/.": "it names a folder",
+}
+
+
+@pytest.mark.parametrize("more", [{}, {"text": "x"}, {"type": "table", "rows": [["a"]]}])
+@pytest.mark.parametrize("standalone", [True, False])
+@pytest.mark.parametrize("file", NO_FILE)
+def test_an_address_or_a_folder_is_refused_by_both_tools(tmp_path, file, standalone, more):
+    """A linked build ended with "WinError 123" on an address, and said of a folder that it
+    puts an empty file there."""
+    said = [_refused(file, NO_FILE[file])]
+    for op in (_dat(**{"file": file, **more}), _dat(**{"parameters": {"file": file}, **more})):
+        design = _design(op, standalone=standalone)
+        assert design_parts.settle(copy.deepcopy(design)).problems == said
+        for kind in ("toe", "tox"):
+            with pytest.raises(ValueError) as refusal:
+                _build(tmp_path, design, kind)
+            assert said[0] in str(refusal.value)
+        assert _files(tmp_path) == {}, "refused before anything is written"
+
+
+@needs_kb
+@pytest.mark.parametrize("file", NO_FILE)
+def test_td_validate_refuses_it_in_the_same_words(file):
+    assert _validate(_design(_dat(file=file))) == [_refused(file, NO_FILE[file])]
+
+
+@KINDS
+@pytest.mark.parametrize("more, standalone", [({}, True), ({}, False), ({"text": "x"}, False)])
+def test_a_folder_that_is_there_is_no_file(tmp_path, more, standalone, kind):
+    _put(tmp_path, "shaders/mine.glsl", "mine")
+    with pytest.raises(ValueError) as refusal:
+        _build(tmp_path, _design(_dat(file="shaders", **more), standalone=standalone), kind)
+    assert str(refusal.value) == _refused("shaders", "there is a folder of that name")
+    assert {k: v for k, v in _files(tmp_path).items() if ".dir/" not in k} == {
+        "shaders/mine.glsl": b"mine"}
+
+
+@KINDS
+def test_a_folder_is_in_nobodys_way_when_the_file_is_not_used(tmp_path, kind):
+    """The text is embedded, and the build neither reads nor writes the file."""
+    _put(tmp_path, "shaders/mine.glsl", "mine")
+    b = _build(tmp_path, _design(_dat(file="shaders", text="x")), kind)
+    assert (_root(tmp_path, kind) / "f.text").read_bytes().endswith(b"x")
+    assert len(_said(b)) == 1 and "text embedded" in _said(b)[0]
+
+
+@pytest.mark.parametrize("file", ["https/a.glsl", "http.txt", "a.b/c", "notes//a.txt", "./a.txt"])
+def test_a_path_that_only_looks_like_one_is_taken(tmp_path, file):
+    _put(tmp_path, file, "x")
+    assert (_build(tmp_path, _design(_dat(file=file))) and
+            (_root(tmp_path, "toe") / "f.text").read_bytes().endswith(b"x"))
+
+
 # ---- "file" beside "name", as an object -----------------------------------------------
 
 FORMS = {"an expression": {"expr": "app.name + '.txt'"}, "a value": {"value": "a.txt"},
@@ -370,24 +436,90 @@ def test_a_file_that_is_left_out_stays_left_out(tmp_path, nothing):
 
 # ---- "file" beside "name" that no build reads -----------------------------------------
 
+NO_PARAMETER = "has no parameter \"file\", so \"file\" beside \"name\" has no effect here."
+UNDER = ("\"file\" beside \"name\" is read on a DAT only, so it has no effect here. Give it "
+         "under \"parameters\".")
 NOT_READ = {
     "a Movie File In TOP": (
         {"name": "m", "type": "moviefilein", "family": "TOP", "file": "media/a.mov"},
-        "'m' (TOP:moviefilein)"),
+        f"'m' (TOP:moviefilein): {UNDER}"),
+    "one that writes its file": (
+        {"name": "m", "type": "moviefileout", "family": "TOP", "file": "media/a.mov"},
+        f"'m' (TOP:moviefileout): {UNDER}"),
+    "a GLSL TOP": (_glsl(file=FILE), (
+        f"'g' (TOP:glsl) {NO_PARAMETER} Give its text as \"shader\" or \"compute\", or the "
+        f"file to a Text DAT named 'g_pixel' or 'g_compute' beside it.")),
+    "a GLSL TOP that names its DAT": (_glsl(file=FILE, parameters={"pixeldat": "sim"}), (
+        f"'g' (TOP:glsl) {NO_PARAMETER} Give its text as \"shader\" or \"compute\", or the "
+        f"file to a Text DAT named 'sim' or 'g_compute' beside it.")),
+    "a Script CHOP": (
+        {"name": "s", "type": "script", "family": "CHOP", "file": "scripts/s.py"},
+        f"'s' (CHOP:script) {NO_PARAMETER} Give its text as \"callbacks\", or the file to a "
+        f"Text DAT named 's_callbacks' beside it."),
+    "a Script DAT": (_dat("s", "script", file="scripts/s.py"), (
+        f"'s' (DAT:script) {NO_PARAMETER} Give its text as \"callbacks\", or the file to a "
+        f"Text DAT named 's_callbacks' beside it.")),
+    "a Ramp TOP": (
+        {"name": "r", "type": "ramp", "family": "TOP", "file": "data/keys.tsv"},
+        f"'r' (TOP:ramp) {NO_PARAMETER} Give its rows as \"keys\", or the file to a Table DAT "
+        f"named 'r_keys' beside it."),
+    "a component from a .tox": (
+        {"name": "c", "type": "base", "family": "COMP", "file": "parts/a.TOX"},
+        f"'c' (COMP:base) {NO_PARAMETER} To load the component from that file give it as "
+        f"\"external_tox\"."),
     "a component": ({"name": "c", "type": "base", "family": "COMP", "file": {"value": "a"}},
-                    "'c' (COMP:base)"),
+                    f"'c' (COMP:base) {NO_PARAMETER}"),
+    "one with no file and no text": (_dat("n", "null", file="a.txt"),
+                                     f"'n' (DAT:null) {NO_PARAMETER}"),
 }
 
 
+@pytest.mark.parametrize("case", NOT_READ)
+def test_a_file_that_is_not_read_is_named_with_what_works(case):
+    op, said = NOT_READ[case]
+    assert _by_the_rule(_design(op)) == {"FILE_NOT_READ": [said]}
+
+
+@needs_kb
 @KINDS
 @pytest.mark.parametrize("case", NOT_READ)
-def test_a_file_on_an_operator_that_is_no_dat_is_named(tmp_path, case, kind):
-    op, who = NOT_READ[case]
-    said = [f"{who}: \"file\" beside \"name\" is read on a DAT only, so it has no effect here. "
-            f"If it is the value of a parameter, give it under \"parameters\"."]
-    b = _build(tmp_path, _design(op), kind)
-    assert _said(b) == said
-    assert _by_the_rule(_design(op)) == {"FILE_NOT_READ": said}
+def test_the_build_says_it_too(tmp_path, case, kind):
+    op, said = NOT_READ[case]
+    assert [w for w in _build(tmp_path, _design(op), kind).build_warnings
+            if "beside \"name\"" in w] == [said]
+
+
+HELPERS = [(token, spec) for token, specs in node_layout.load_docked_specs().items()
+           for spec in specs if spec["dat"] in ("text", "table")]
+
+
+@needs_kb
+@pytest.mark.parametrize("token, spec", HELPERS, ids=[t + s["suffix"] for t, s in HELPERS])
+def test_the_advice_works_for_every_operator_with_a_helper(tmp_path, token, spec):
+    """Followed to the letter, the text of the file is in the DAT the operator reads."""
+    family, type_ = token.split(":")
+    host = {"name": "h", "type": type_, "family": family}
+    said = _by_the_rule(_design(dict(host, file="a.txt")))["FILE_NOT_READ"][0]
+    if "under \"parameters\"" in said:
+        return                              # it has a parameter "file" of its own
+    table = spec["dat"] == "table"
+    fields = re.findall(r'"(\w+)"', said.split("Give its ")[1].split(", or the file")[0])
+    dats = re.findall(r"'(\w+)'", said.split("named ")[1])
+    name = f"h{spec['suffix']}"
+    field = fields[dats.index(name)]
+    given = [["mine", "x"]] if table else "mine\tx"
+    _put(tmp_path / "file", "a.txt", "mine\tx")
+    designs = {"field": _design(dict(host, **{field: given})),
+               "file": _design(host, _dat(name, spec["dat"], file="a.txt"))}
+    for way, design in designs.items():
+        _build(tmp_path / way, design)
+        held = _root(tmp_path / way, "toe") / name
+        if table:
+            assert design_parts.read_table_file(f"{held}.table") == [["mine", "x"]], way
+        else:
+            assert design_parts.read_text_file(f"{held}.text") == "mine\tx", way
+        if spec.get("host_param"):
+            assert f"{spec['host_param']} 0 {name}" in (held.parent / "h.parm").read_text(), way
 
 
 @needs_kb

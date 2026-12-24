@@ -1,5 +1,6 @@
-"""The file a design names for a DAT: what is said when the DAT comes out empty, and when
-the name is not read (ticket 237). td_validate and both builders ask here.
+"""The file a design names for a DAT: what is said when the DAT comes out empty, when the
+name is not read, and when it is no file's (ticket 237). td_validate and both builders ask
+here.
 
 A Text DAT, a Table DAT and the Execute DATs keep their own text in ``file``
 (``param_names.text_file``). A design may name the file and give no text: the build then takes
@@ -9,19 +10,29 @@ and the answer said "text embedded" and "self-contained" of it.
 ``left_to_a_file(parts)``  the DATs whose text the design leaves to a file. td_validate has no
                            output folder, so it can say no more than that
 ``empty_message(...)``     the build's sentence for one of them that came out empty
-``not_read(parts)``        ``file`` beside the name of an operator where nothing reads it
+``unusable(tree)``         the refusals of an address and of a folder, for
+                           ``design_parts.settle``, which both tools ask
+``not_read(parts)``        ``file`` beside the name of an operator where nothing reads it,
+                           each with the way that works
 ``findings(parts)``        td_validate's warnings: the first and the third
 """
 from __future__ import annotations
 
 import json
 import posixpath
-from typing import Any, List, Tuple
+import re
+from typing import Any, List, Optional, Tuple
 
 from . import design as _design
 from . import design_parts as _parts
+from . import file_parameters as _files
+from . import node_layout as _layout
 from . import operator_flags as _flags
 from . import param_names as _names
+from . import param_values as _values
+
+# "https://...", "file:///...": no path, although only the first letters say so.
+_ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+://")
 
 
 def text_given(raw: dict, given, table_data, name):
@@ -37,9 +48,9 @@ def text_given(raw: dict, given, table_data, name):
     return rows if isinstance(rows, list) else None
 
 
-def _dats(parts):
+def _dats(tree):
     """(node, its token) of every DAT the build writes as one."""
-    for node in parts.design.in_design_order():
+    for node in tree.in_design_order():
         if not (node.is_container or node.is_palette or node.is_external):
             token = _parts.written_token(node)
             if token.startswith("DAT:"):
@@ -52,7 +63,7 @@ def left_to_a_file(parts) -> List[Tuple[Any, str]]:
     (``"standalone": false``) a file that another DAT of the design gives its text is filled."""
     found, filled = [], set()
     network = parts.design.network
-    for node, token in _dats(parts):
+    for node, token in _dats(parts.design):
         file = _names.text_file(node.params_or_none() or {}, node.raw.get("file"), token)
         if not file:
             continue
@@ -71,6 +82,26 @@ def _one_spelling(file: str) -> str:
     """The same text for the spellings of one file, as the build tells files apart
     (``output_guard._key``)."""
     return posixpath.normpath(file.replace("\\", "/")).casefold()
+
+
+def refused(name: str, file: str, why: str) -> str:
+    """The refusal of a path outside the output folder (toe_builder_bridge), in its words."""
+    return (f"operator '{name}': file path '{file}' refused ({why}). Give a path relative to the "
+            f"output folder with forward slashes, e.g. 'shaders/{name}.glsl'.")
+
+
+def unusable(tree) -> List[str]:
+    """One sentence for each DAT whose own text is to come from an address or a folder, also
+    when the design gives the text: a linked build would write it there. A folder that shows
+    only on disk is the build's to refuse."""
+    said = []
+    for node, token in _dats(tree):
+        file = _names.text_file(node.params_or_none() or {}, node.raw.get("file"), token)
+        if file and _ADDRESS.match(file):
+            said.append(refused(node.name, file, "it is an address, not a path"))
+        elif file and re.search(r"(^|[^.])[\\/]\.?$", file):
+            said.append(refused(node.name, file, "it names a folder"))
+    return said
 
 
 def _held(token: str) -> str:
@@ -110,25 +141,57 @@ def _shown(value, most: int = 80) -> str:
     return text if len(text) <= most else text[:most - 3] + "..."
 
 
+def _or(words) -> str:
+    return " or ".join([", ".join(words[:-1]), words[-1]] if len(words) > 1 else words)
+
+
+def _way(node, token: str, file) -> str:
+    """What does what a ``file`` on this operator, which has no such parameter, may have
+    meant: a sentence with a space before it, or "" when nothing does."""
+    if isinstance(file, str) and file.lower().endswith(".tox") and \
+            _files.style(token, "externaltox"):
+        return " To load the component from that file give it as \"external_tox\"."
+    params = {str(k).lower(): v for k, v in (node.params_or_none() or {}).items()}
+    fields, dats, kinds = [], [], []
+    specs = _layout.load_docked_specs().get(token) or []
+    for spec in sorted(specs, key=lambda spec: spec.get("role") != "pixel"):
+        if spec.get("dat") not in ("text", "table"):
+            continue
+        # The DAT the design links itself takes the helper's place (design_parts).
+        link = _values.plain(params.get(str(spec.get("host_param")).lower()))
+        fields.append(f"\"{_parts.role_fields(spec['role'])[0]}\"")
+        dats.append(f"'{link}'" if _parts.plain_name(link) else f"'{node.name}{spec['suffix']}'")
+        kinds.append(spec["dat"])
+    if not fields:
+        return ""
+    held, kind = ("rows", "Table DAT") if set(kinds) == {"table"} else ("text", "Text DAT")
+    return (f" Give its {held} as {_or(fields)}, or the file to a {kind} named {_or(dats)} "
+            f"beside it.")
+
+
 def not_read(parts) -> List[str]:
     """One sentence for each ``file`` beside the name of an operator that no build reads: on
-    an operator that is no DAT, and one of two that differ (``design.merged_params`` and
-    ``param_names.take_file_link`` say which one stands)."""
+    an operator that has no such parameter or is no DAT, and one of two that differ
+    (``design.merged_params`` and ``param_names.take_file_link`` say which one stands)."""
     said = []
     for node in parts.design.in_design_order():
         own = node.raw.get("file")
         if own is None or own is False or own == "" or node.kind == "parent":
             continue
+        token = _parts.written_token(node)
+        who = f"'{node.rel_path}' ({token or 'a palette component'})"
+        if not _files.has(token, "file"):
+            said.append(f"{who} has no parameter \"file\", so \"file\" beside \"name\" has no "
+                        f"effect here.{_way(node, token, own)}")
+            continue
         if not _design.is_dat(node.raw):
-            what = _parts.written_token(node) or "a palette component"
-            said.append(f"'{node.rel_path}' ({what}): \"file\" beside \"name\" is read on a DAT "
-                        f"only, so it has no effect here. If it is the value of a parameter, "
-                        f"give it under \"parameters\".")
+            said.append(f"{who}: \"file\" beside \"name\" is read on a DAT only, so it has no "
+                        f"effect here. Give it under \"parameters\".")
             continue
         under = [v for k, v in (node.params_or_none() or {}).items() if str(k).lower() == "file"]
         if not under or under[-1] == own:
             continue
-        used = _names.text_file({"file": under[-1]}, own, _parts.written_token(node)) or under[-1]
+        used = _names.text_file({"file": under[-1]}, own, token) or under[-1]
         lost = under[-1] if used == own else own
         said.append(f"'{node.rel_path}' gives \"file\" twice, beside \"name\" and under "
                     f"\"parameters\": {_shown(used)} is used, {_shown(lost)} is not read. Give "

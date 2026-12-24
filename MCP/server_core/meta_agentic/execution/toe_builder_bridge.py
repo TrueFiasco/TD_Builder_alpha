@@ -1899,6 +1899,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if text is None:
             node = self._parts.design.node_of(op) if getattr(self, "_parts", None) else None
             self._left_to_a_file.append((node.rel_path if node else name, td_type, rel))
+        if (text is None or not self.standalone) and fpath.is_dir():
+            raise ValueError(_DAT_FILES.refused(name, rel, "there is a folder of that name"))
         if self.standalone:
             if text is None and fpath.is_file():
                 # bytes -> str with no newline translation: CRLF/tabs survive as-is

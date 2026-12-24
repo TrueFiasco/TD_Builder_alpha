@@ -601,6 +601,8 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     try:
         parts.problems.extend(_form_problems(tree))
         parts.problems.extend(_names_not_taken(tree))
+        from . import dat_files                      # it reads this module
+        parts.problems.extend(dat_files.unusable(tree))
         wrong = table_data_problem(tree.network.get("table_data"))
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_same_name_problems(tree))

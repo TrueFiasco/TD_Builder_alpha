@@ -784,8 +784,14 @@
   - `file` beside `name` on a DAT, given as `{"expr": ...}`, `{"value": ...}` or
     `{"raw": ...}`, was dropped without a word. It is written as under `parameters`, and what
     is refused there is refused here.
-  - `file` beside `name` on an operator that is no DAT (a Movie File In TOP), and one of two
-    that differ, are still not read: both tools now name them.
+  - `file` beside `name` on an operator that is no DAT, or that has no parameter `file`, and
+    one of two that differ, are still not read: both tools now name them, with what works
+    there: `parameters` for a Movie File In TOP; for a GLSL TOP or a Script CHOP the field that
+    takes its text, or a Text DAT with the name of its helper; `external_tox` for a component.
+  - An address (`https://...`) and a folder as the `file` of such a DAT are refused by both
+    tools like a path that leaves the output folder. A linked build ended with a bare
+    "WinError 123" on an address, and an address or a folder was taken for a missing file. A
+    folder that shows only on disk is refused by the build when it needs the file.
   - The rule is in one place, `MCP/engine/core/dat_files.py`, which both tools ask.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files

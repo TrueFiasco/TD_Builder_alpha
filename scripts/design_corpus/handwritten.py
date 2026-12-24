@@ -619,6 +619,15 @@ def designs() -> dict:
             out[f"files/{label} in table_data" + ", linked" * (not standalone)] = {
                 "operators": [left["table"]], "standalone": standalone,
                 "table_data": {"d1": rows}}
+    for label, file in (("an address", "https://example.com/a.glsl"), ("a folder", "shaders/")):
+        for standalone in (True, False):
+            out[f"files/{label}" + ", linked" * (not standalone)] = {
+                "operators": [dict(left["text"], file=file)], "standalone": standalone}
+        out[f"files/{label}, text"] = {"operators": [dict(left["text"], file=file, text="x")]}
+    for kind, family in (("glsl", "TOP"), ("script", "CHOP"), ("script", "DAT"), ("ramp", "TOP"),
+                         ("moviefileout", "TOP"), ("null", "DAT")):
+        out[f"files/file beside name on {family}:{kind}"] = {"operators": [
+            {"name": "x1", "type": kind, "family": family, "file": "a.txt"}]}
     out["files/two on one file, linked"] = {"standalone": False, "operators": [
         dict(left["text"], text="void main(){}"), dict(left["text"], name="d2")]}
     for kind in ("text", "filein"):

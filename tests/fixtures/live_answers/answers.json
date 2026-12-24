@@ -174,7 +174,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Invalid resolution '640x400': use a whole number (longest side in pixels, e.g. 640) or \"original\". Width-by-height such as \"640x400\" is not accepted."
+    "text": "Invalid resolution '640x400': use a whole number up to 4096 (longest side in pixels, e.g. 640) or \"original\". Width-by-height such as \"640x400\" is not accepted."
    }
   ]
  },
@@ -185,7 +185,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Invalid resolution 0: use a whole number (longest side in pixels, e.g. 640) or \"original\". Width-by-height such as \"640x400\" is not accepted."
+    "text": "Invalid resolution 0: use a whole number up to 4096 (longest side in pixels, e.g. 640) or \"original\". Width-by-height such as \"640x400\" is not accepted."
    }
   ]
  },
@@ -196,7 +196,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Invalid resolution True: use a whole number (longest side in pixels, e.g. 640) or \"original\". Width-by-height such as \"640x400\" is not accepted."
+    "text": "Invalid resolution True: use a whole number up to 4096 (longest side in pixels, e.g. 640) or \"original\". Width-by-height such as \"640x400\" is not accepted."
    }
   ]
  },
@@ -207,7 +207,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Invalid resolution -5: use a whole number (longest side in pixels, e.g. 640) or \"original\". Width-by-height such as \"640x400\" is not accepted."
+    "text": "Invalid resolution -5: use a whole number up to 4096 (longest side in pixels, e.g. 640) or \"original\". Width-by-height such as \"640x400\" is not accepted."
    }
   ]
  },
@@ -218,7 +218,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Invalid resolution 1.5: use a whole number (longest side in pixels, e.g. 640) or \"original\". Width-by-height such as \"640x400\" is not accepted."
+    "text": "Invalid resolution 1.5: use a whole number up to 4096 (longest side in pixels, e.g. 640) or \"original\". Width-by-height such as \"640x400\" is not accepted."
    }
   ]
  },
@@ -229,7 +229,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Invalid resolution [640]: use a whole number (longest side in pixels, e.g. 640) or \"original\". Width-by-height such as \"640x400\" is not accepted."
+    "text": "Invalid resolution [640]: use a whole number up to 4096 (longest side in pixels, e.g. 640) or \"original\". Width-by-height such as \"640x400\" is not accepted."
    }
   ]
  },

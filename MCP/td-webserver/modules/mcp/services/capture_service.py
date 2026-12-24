@@ -57,39 +57,46 @@ _PULL_MAX_ATTEMPTS = 6
 # settled one), from a different COMP than the source.
 _TEMP_SCALER_PREFIX = "temp_capture_scale_"
 
+# Upper limits of what one capture asks TouchDesigner for (ticket 199). The live client
+# names them in its tool texts and has the first two as well (live_client/td_live_client.py).
+MAX_CAPTURE_SIZE = 4096     # longest side asked for; "original" is a TOP's own size
+MAX_LAYOUT_DEPTH = 10       # levels of a network layout
+MAX_TABLE_ROWS = 100
+MAX_TABLE_COLUMNS = 50
+MAX_DAT_TEXT = 5000         # characters
+# Samples of a channel read one by one where all of them cannot be had at once.
+SINGLE_SAMPLES = 1000
+
 _SIZE_ERROR = (
-    "Invalid resolution {value!r}: use a whole number above 0 (the longest side in "
-    "pixels, e.g. 512) or \"original\"."
+    "Invalid resolution {value!r}: use a whole number up to %d (the longest side in "
+    "pixels, e.g. 512) or \"original\"." % MAX_CAPTURE_SIZE
 )
+
+
+def _whole_from_one(value, most: int) -> Optional[int]:
+    """A whole number from 1 to ``most``, given as one, as a numeric string ("512",
+    " 512 ") or as a whole float (512.0, as JSON may send); else None."""
+    if isinstance(value, str) and value.strip().isdecimal():
+        value = int(value.strip())
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= most:
+        return value
+    return None
 
 
 def _parse_capture_size(value) -> Optional[int]:
     """The longest side asked for, or None for "original".
 
-    Accepts a whole number, a numeric string ("512", " 512 ") or a whole float
-    (512.0, as JSON may send). None, "" and "original" mean the TOP's own size.
-    Anything else raises ValueError with a sentence naming what is accepted.
+    None, "" and "original" mean the TOP's own size. Anything else than a whole number
+    up to MAX_CAPTURE_SIZE raises ValueError with a sentence naming what is accepted.
     """
-    if value is None:
+    if value is None or (isinstance(value, str) and value.strip() in ("", "original")):
         return None
-    if isinstance(value, str):
-        text = value.strip()
-        if text in ("", "original"):
-            return None
-        if text.isdigit() and int(text) > 0:
-            return int(text)
+    size = _whole_from_one(value, MAX_CAPTURE_SIZE)
+    if size is None:
         raise ValueError(_SIZE_ERROR.format(value=value))
-    if isinstance(value, bool):
-        raise ValueError(_SIZE_ERROR.format(value=value))
-    if isinstance(value, int) and value > 0:
-        return value
-    if isinstance(value, float) and value.is_integer() and value > 0:
-        return int(value)
-    raise ValueError(_SIZE_ERROR.format(value=value))
-
-
-# Samples of a channel read one by one where all of them cannot be had at once.
-SINGLE_SAMPLES = 1000
+    return size
 
 
 def _channel_values(chan, num_samples: int) -> tuple:
@@ -773,7 +780,8 @@ class CaptureService:
 
         Args:
             comp_path: Path to the COMP (e.g., "/project1")
-            depth: How deep to search for children (default 1 = direct children)
+            depth: How deep to search for children (default 1 = direct children, up to
+                MAX_LAYOUT_DEPTH; anything else is refused)
 
         Returns:
             Result containing:
@@ -786,6 +794,15 @@ class CaptureService:
         """
         try:
             log_message(f"Capturing network layout: {comp_path}", LogLevel.INFO)
+
+            levels = _whole_from_one(depth, MAX_LAYOUT_DEPTH)
+            if levels is None:
+                return {
+                    'success': False,
+                    'error': f"Invalid depth {depth!r}: use a whole number from 1 to "
+                             f"{MAX_LAYOUT_DEPTH} (levels below {comp_path}). For what lies "
+                             "deeper, ask for the layout of a component inside it."
+                }
 
             comp = td.op(comp_path)
             if comp is None:
@@ -807,7 +824,7 @@ class CaptureService:
             # Collect all child nodes.
             # B14 — `depth=N` is exact-depth in TD (only nodes at level N);
             # `maxDepth=N` is inclusive (levels 1..N). The tool's contract is inclusive.
-            children = comp.findChildren(maxDepth=depth)
+            children = comp.findChildren(maxDepth=levels)
             for child in children:
                 node_info = {
                     'name': child.name,
@@ -1003,17 +1020,21 @@ class CaptureService:
             table_data = None
             if rows > 0 and cols > 0:
                 table_data = []
-                max_rows = min(rows, 100)  # Limit to 100 rows
-                for r in range(max_rows):
+                for r in range(min(rows, MAX_TABLE_ROWS)):
                     row_data = []
-                    for c in range(cols):
+                    for c in range(min(cols, MAX_TABLE_COLUMNS)):
                         try:
                             cell = dat_op[r, c].val if dat_op[r, c] else ''
                             row_data.append(str(cell))
                         except:
                             row_data.append('')
                     table_data.append(row_data)
-            
+
+            cut = [f"the first {most:,} of {there:,} {what}" for there, most, what in (
+                (rows, MAX_TABLE_ROWS, "rows"),
+                (cols, MAX_TABLE_COLUMNS, "columns"),
+                (len(text_content), MAX_DAT_TEXT, "characters of the text"),
+            ) if there > most]
             return {
                 'success': True,
                 'data': {
@@ -1023,9 +1044,10 @@ class CaptureService:
                     'dat_type': dat_op.OPType if hasattr(dat_op, 'OPType') else 'unknown',
                     'rows': rows,
                     'cols': cols,
-                    'text': text_content[:5000] if len(text_content) > 5000 else text_content,
+                    'text': text_content[:MAX_DAT_TEXT],
                     'table': table_data,
-                    'truncated': len(text_content) > 5000 or rows > 100
+                    'truncated': bool(cut),
+                    **({'cut': "; ".join(cut)} if cut else {}),
                 }
             }
         except Exception as e:

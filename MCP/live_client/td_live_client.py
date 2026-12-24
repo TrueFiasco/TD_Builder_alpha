@@ -538,6 +538,13 @@ class LiveToolError(Exception):
     is_tool_error = True
 
 
+# Upper limits of a capture (ticket 199). The webserver component has the same two
+# (MCP/td-webserver/modules/mcp/services/capture_service.py); they are refused here too,
+# since an older component takes any number.
+MAX_CAPTURE_SIZE = 4096     # longest side in pixels; "original" is a TOP's own size
+MAX_LAYOUT_DEPTH = 10
+
+
 def _normalise_top_resolution(value):
     """capture_top_output size: a whole number (longest side) or "original".
 
@@ -548,12 +555,10 @@ def _normalise_top_resolution(value):
         return "original"
     if isinstance(value, bool):
         raise ValueError
-    if isinstance(value, int):
-        if value > 0:
-            return str(value)
-        raise ValueError
-    if isinstance(value, str) and value.isdigit() and int(value) > 0:
-        return str(int(value))
+    if isinstance(value, str) and value.isdecimal():
+        value = int(value)
+    if isinstance(value, int) and 0 < value <= MAX_CAPTURE_SIZE:
+        return str(value)
     raise ValueError
 
 
@@ -1053,9 +1058,17 @@ def _top_resolution(value, arguments: dict):
     except ValueError:
         return bridge_contract.Refusal(
             f"Invalid resolution {arguments.get('resolution')!r}: use a whole number "
-            "(longest side in pixels, e.g. 640) or \"original\". Width-by-height such "
-            "as \"640x400\" is not accepted."
+            f"up to {MAX_CAPTURE_SIZE} (longest side in pixels, e.g. 640) or \"original\". "
+            "Width-by-height such as \"640x400\" is not accepted."
         )
+
+
+def _layout_depth(value, arguments: dict):
+    if isinstance(value, (int, float)) and value > MAX_LAYOUT_DEPTH:
+        return bridge_contract.Refusal(
+            f"Invalid depth {value!r}: use a whole number from 1 to {MAX_LAYOUT_DEPTH}. For "
+            "what lies deeper, ask for the layout of a component inside it.")
+    return value
 
 
 def _answer_capture_top_output(data: dict, arguments: dict, sent: dict):
@@ -1569,6 +1582,10 @@ def _answer_get_python_exceptions(data: dict, arguments: dict, sent: dict):
         "get_td_node_errors(node_path=...) for one component.")))]
 
 
+_VIEWER_CUT_ADVICE = ("Read the part you need in execute_python_script: some rows and columns of "
+                      "the DAT, some channels of the CHOP.")
+
+
 def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent]]:
     """Render a capture_op_viewer result dict (image / text / geometry_info / other).
     An image carries the POP numPoints/bounds sidecar (W-B) in its caption when present."""
@@ -1610,7 +1627,8 @@ def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent
                  f"Note: {result.get('note', 'Use capture_top_output on a Render TOP for visual')}"
         )]
     else:
-        return [TextContent(type="text", text=json.dumps(result, indent=2))]
+        return [TextContent(type="text", text=_cut_answer(
+            json.dumps(result, indent=2), advice=_VIEWER_CUT_ADVICE))]
 
 
 async def _exchange_capture_op_viewer(row: LiveTool, arguments: dict
@@ -1631,6 +1649,10 @@ async def _exchange_capture_op_viewer(row: LiveTool, arguments: dict
     best-effort stability. TOP/DAT/CHOP return their full result in phase 1.
     """
     wait = bridge_contract.read_timeout(row, {})
+    size = arguments.get("resolution")
+    if isinstance(size, (int, float)) and size > MAX_CAPTURE_SIZE:
+        return _fail(f"Invalid resolution {size!r}: use a whole number up to "
+                     f"{MAX_CAPTURE_SIZE} (longest side in pixels).")
     try:
         async with TDClient(read_timeout=wait) as client:
             send = getattr(client, row.method.lower())
@@ -3160,7 +3182,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                     {"type": "string", "enum": ["original", "256", "512", "1024"]}
                 ],
                 "default": "original",
-                "description": "Output size: a whole number (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
+                "description": "Output size: a whole number up to 4096 (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
             }, send="always", default="original", to_wire=_top_resolution),
             Arg("format", {
                 "type": "string",
@@ -3287,8 +3309,10 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("depth", {
                 "type": "integer",
                 "default": 1,
-                "description": "How deep to search for children"
-            }, send="always", default=1),
+                "minimum": 1,
+                "maximum": MAX_LAYOUT_DEPTH,
+                "description": f"How many levels of children to read, up to {MAX_LAYOUT_DEPTH}"
+            }, send="always", default=1, to_wire=_layout_depth),
         ),
         answer=_answer_capture_network_layout,
         failed="Failed to get layout",
@@ -3317,7 +3341,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
         name="capture_op_viewer",
         risk="READ_ONLY",
         operation="captureOpViewer", method="POST", route="/api/feedback/capture/op",
-        description="Universal operator viewer - captures any operator type (TOP, CHOP, SOP, DAT, MAT, COMP, POP). Returns a rendered image for visual ops (POP/SOP images carry a point/prim-count + bounds sidecar), text for DATs, channel data for CHOPs. POP/SOP/MAT/COMP captures take ~0.1s (two-phase render).",
+        description="Universal operator viewer - captures any operator type (TOP, CHOP, SOP, DAT, MAT, COMP, POP). Returns a rendered image for visual ops (POP/SOP images carry a point/prim-count + bounds sidecar), text for DATs (the first 100 rows, 50 columns and 5,000 characters; the answer says what was left out), channel data for CHOPs. POP/SOP/MAT/COMP captures take ~0.1s (two-phase render).",
         args=(
             Arg("operator_path", {
                 "type": "string",
@@ -3326,8 +3350,9 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("resolution", {
                 "type": "integer",
                 "minimum": 1,
+                "maximum": MAX_CAPTURE_SIZE,
                 "description": (
-                    "Longest side in pixels. A TOP comes back at its own size "
+                    f"Longest side in pixels, up to {MAX_CAPTURE_SIZE}. A TOP comes back at its own size "
                     "unless a smaller size is asked for (aspect kept, never "
                     "enlarged; the answer names the original size). Other "
                     "operators render a square viewer of this size, 512 when "

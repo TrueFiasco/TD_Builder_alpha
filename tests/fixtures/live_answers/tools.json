@@ -27,7 +27,7 @@
        }
       ],
       "default": "original",
-      "description": "Output size: a whole number (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
+      "description": "Output size: a whole number up to 4096 (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
      },
      "format": {
       "type": "string",
@@ -214,7 +214,9 @@
      "depth": {
       "type": "integer",
       "default": 1,
-      "description": "How deep to search for children"
+      "minimum": 1,
+      "maximum": 10,
+      "description": "How many levels of children to read, up to 10"
      }
     },
     "required": [
@@ -254,7 +256,7 @@
   },
   {
    "name": "capture_op_viewer",
-   "description": "Universal operator viewer - captures any operator type (TOP, CHOP, SOP, DAT, MAT, COMP, POP). Returns a rendered image for visual ops (POP/SOP images carry a point/prim-count + bounds sidecar), text for DATs, channel data for CHOPs. POP/SOP/MAT/COMP captures take ~0.1s (two-phase render).",
+   "description": "Universal operator viewer - captures any operator type (TOP, CHOP, SOP, DAT, MAT, COMP, POP). Returns a rendered image for visual ops (POP/SOP images carry a point/prim-count + bounds sidecar), text for DATs (the first 100 rows, 50 columns and 5,000 characters; the answer says what was left out), channel data for CHOPs. POP/SOP/MAT/COMP captures take ~0.1s (two-phase render).",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -265,7 +267,8 @@
      "resolution": {
       "type": "integer",
       "minimum": 1,
-      "description": "Longest side in pixels. A TOP comes back at its own size unless a smaller size is asked for (aspect kept, never enlarged; the answer names the original size). Other operators render a square viewer of this size, 512 when omitted."
+      "maximum": 4096,
+      "description": "Longest side in pixels, up to 4096. A TOP comes back at its own size unless a smaller size is asked for (aspect kept, never enlarged; the answer names the original size). Other operators render a square viewer of this size, 512 when omitted."
      },
      "format": {
       "type": "string",

@@ -24,6 +24,7 @@ from . import design_parts as _design_parts
 from . import input_limits as _input_limits
 from . import wires as _wires
 from . import node_layout as _node_layout
+from . import operator_flags as _operator_flags
 from .component_registry import (
     connectors as _registry_connectors,
     load_registry as _load_component_registry,
@@ -316,6 +317,8 @@ class FormatConverter:
         network.item_list_findings = design_item_list_findings(builder_json, as_tox=as_tox)
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
+        # Geometry COMPs with nothing in them to draw (core/operator_flags.py, ticket 212).
+        network.flag_findings = _operator_flags.design_flag_findings(builder_json, as_tox)
         # Nodes the builder would put on top of each other, docked helper DATs included,
         # placed by the builder's own numbers and read by its own rules (core/node_layout.py:
         # the token the builder writes, the helpers it docks): advice, never an error.
@@ -686,9 +689,11 @@ class FormatConverter:
 
         type_name = type_str
 
-        # Get flags (with defaults)
-        flags_data = node.get("flags") or {}    # no object: design_parts.settle refused it
-        flags = Flags(**{flag: flags_data.get(flag, False) for flag in _FLAGS_READ})
+        # The flags the build gives it: a new operator's, with the design's in their place
+        # (ticket 212; ``"flags"`` that is no object: design_parts.settle refused it)
+        on = _operator_flags.settled(
+            _design.token(dict(node, family=family_str, type=type_str)), node.get("flags"))
+        flags = Flags(**{flag: on.get(flag, False) for flag in _FLAGS_READ})
 
         # Get parameters
         # A palette placeholder takes no parameter values (the builder drops them with a
@@ -1282,7 +1287,7 @@ class FormatConverter:
             if not _is_component_node(raw) and node.token != _design.token(
                     dict(raw, family=family, type=kind), node.container_path, node.is_container):
                 lose('the type', node.name, f'"type": "{node.token}"')   # e.g. none is given
-            for flag, on in (raw.get("flags") or {}).items():
+            for flag, on in _operator_flags.given(raw.get("flags")).items():
                 if on and flag not in _FLAGS_READ:
                     lose(f'"flags" {flag}', node.name)
             at = raw.get("position")

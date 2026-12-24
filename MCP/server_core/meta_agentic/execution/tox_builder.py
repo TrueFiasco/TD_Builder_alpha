@@ -103,7 +103,7 @@ class ToxBuilder(ToeBuilderBridge):
                     # Write container .n file (honor the parent COMP's render/display flags — BUG-2)
                     n_content = f"""{td_type}
 tile {position[0]} {position[1]} {COMP_TILE_W} {COMP_TILE_H}
-flags =  {self._flags_tokens(parent_op.get("flags", {}) or {})}parlanguage 0
+flags =  {self._flags_tokens(parent_op, td_type)}parlanguage 0
 end
 """
                     self._write_file(f"{container_path}.n", n_content)

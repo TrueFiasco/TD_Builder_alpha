@@ -1,0 +1,13 @@
+{
+  "td_build": "099.2025.33550",
+  "note": "per build token: the flags an operator has on right after create() in a script (ticket 212). none_on: read, and none of these flags is on. A type in neither list was not read.",
+  "starts_on": {
+    "COMP:blend": ["display"],
+    "COMP:cam": ["display"],
+    "COMP:environment": ["display"],
+    "COMP:geo": ["render", "display"],
+    "COMP:light": ["display"],
+    "COMP:null": ["display"]
+  },
+  "none_on": ["COMP:ambient", "COMP:base", "COMP:container", "POP:sphere", "SOP:sphere"]
+}

@@ -277,6 +277,8 @@ _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 _PARTS = _import_engine_core("design_parts", "settle")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
+# The flags a new operator has on, and the ones a design gives (ticket 212).
+_FLAGS = _import_engine_core("operator_flags", "settled")
 # Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
 _FILES = _import_engine_core("file_parameters", "style")
 # The parameter writer's steps (ticket 104): how a value is read, the name a parameter is
@@ -1000,6 +1002,7 @@ class ToeBuilderBridge:
         self._raise_on_lost_parts()
         self._raise_on_unwritten_wires()
         self._say_what_is_unchecked()
+        self._say_what_draws_nothing()
         comps = getattr(self, "external_components", None)
         if not comps:
             return
@@ -1118,10 +1121,12 @@ class ToeBuilderBridge:
         (self.project_dir / "perform").mkdir(exist_ok=True)
         self.log("  Created /perform window COMP")
 
-    def _flags_tokens(self, flags: dict) -> str:
-        """A design operator/container `flags` dict -> the TD `.n` `flags` tokens, returned
-        trailing-space-terminated so a call site writes `flags =  {tokens}parlanguage 0` and
-        collapses to the historical `flags =  parlanguage 0` byte-for-byte when no flags are set.
+    def _flags_tokens(self, node: dict, td_type: str) -> str:
+        """The TD `.n` `flags` tokens of a design's node, written with the token `td_type`:
+        the flags a new operator of that type has on, with the ones the design gives in their
+        place (core/operator_flags.py, ticket 212: a Geometry COMP starts with render and
+        display on). Returned trailing-space-terminated so a call site writes
+        `flags =  {tokens}parlanguage 0`, which is `flags =  parlanguage 0` when none is on.
 
         Ground-truthed from a real TD 2025.32820 save (NewProject.toe expanded via toeexpand):
         node flags serialize as `<name> on` EXCEPT `viewer`, which is numeric `viewer 1`
@@ -1131,12 +1136,9 @@ class ToeBuilderBridge:
         the call site. `bypass`/`lock` were not present in that sample and use the boolean `on`
         convention shared by every other boolean flag (they are not exercised by the release path).
         """
-        if not flags:
-            return ""
-        parts = []
-        for key in ("current", "viewer", "render", "display", "bypass", "lock"):
-            if flags.get(key):
-                parts.append(f"{key} 1" if key == "viewer" else f"{key} on")
+        flags = _FLAGS.settled(td_type, node.get("flags"))
+        parts = [f"{key} 1" if key == "viewer" else f"{key} on"
+                 for key in _FLAGS.NAMES if flags.get(key)]
         return (" ".join(parts) + " ") if parts else ""
 
     def _write_container(self, container: dict, parent_path: str):
@@ -1165,7 +1167,7 @@ class ToeBuilderBridge:
             if _CUSTOM_PARS.has_custom_pars(container):
                 self._warn(_CUSTOM_PARS.no_effect_message(name, f"palette '{palette_name}'"))
             self.log(f"  Palette component '{palette_name}' as '{name}'")
-            self._embed_palette_v2(palette_name, name, parent_path, position)
+            self._embed_palette_v2(palette_name, name, parent_path, position, container)
             return
 
         # BUG 2: honour the container's type/family (e.g. type:"geometry",family:"COMP")
@@ -1180,7 +1182,7 @@ class ToeBuilderBridge:
         # Write container .n file (honor the container's render/display/... flags — BUG-2)
         self._write_file(f"{container_path}.n", f"""{td_type}
 tile {position[0]} {position[1]} {COMP_TILE_W} {COMP_TILE_H}
-flags =  {self._flags_tokens(container.get("flags", {}) or {})}parlanguage 0
+flags =  {self._flags_tokens(container, td_type)}parlanguage 0
 end
 """)
 
@@ -1405,7 +1407,7 @@ end
                 self._warn(_GLSL_UNIFORMS.no_effect_message(name, f"palette '{palette_component}'"))
             if _CUSTOM_PARS.has_custom_pars(op):
                 self._warn(_CUSTOM_PARS.no_effect_message(name, f"palette '{palette_component}'"))
-            self._embed_palette_v2(palette_component, name, container_path, position)
+            self._embed_palette_v2(palette_component, name, container_path, position, op)
             return
 
         # =================================================================
@@ -1601,7 +1603,7 @@ end
         # Build .n file content (honor the operator's render/display/... flags — BUG-2)
         n_content = f"""{td_type}
 tile {position[0]} {position[1]} {TILE_W} {TILE_H}
-flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
+flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 """
 
         if rows:
@@ -2674,6 +2676,13 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if said:
             self._warn(said)
 
+    def _say_what_draws_nothing(self):
+        """A warning for every Geometry COMP with nothing in it to draw, in td_validate's
+        words (core/operator_flags.py, ticket 212)."""
+        parts = getattr(self, "_parts", None)
+        for sentence in _FLAGS.draws_nothing(parts.design) if parts is not None else []:
+            self._warn(sentence)
+
     def _raise_on_lost_parts(self):
         """The build's own check (ticket 78), after the last file is written and before
         the answer: every operator of the design is in the working folder with its
@@ -2815,7 +2824,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             logger.warning("%s; building the placeholder unwired.", entry["unavailable_message"])
         return entry
 
-    def _embed_palette_v2(self, component_name: str, target_name: str, container_path: str, position: list) -> bool:
+    def _embed_palette_v2(self, component_name: str, target_name: str, container_path: str,
+                          position: list, node: Optional[dict] = None) -> bool:
         """Write a placeholder COMP that loads a registered pre-built component.
 
         The placeholder carries enableexternaltox + externaltox + subcompname, so the
@@ -2860,7 +2870,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # Placeholder .n: inner-type token, NO inputs block (see docstring).
         self._write_file(f"{full_path}.n",
                          f"{inner_type}\ntile {position[0]} {position[1]} {TILE_W} {TILE_H}\n"
-                         f"flags =  parlanguage 0\nend\n")
+                         f"flags =  {self._flags_tokens(node or {}, inner_type)}parlanguage 0\nend\n")
 
         # Placeholder .parm: raw = bypasses _param_lines auto-detection; serialization
         # via _parm_line (quoting-aware).

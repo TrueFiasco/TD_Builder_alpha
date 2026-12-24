@@ -8,11 +8,14 @@ ASCII in its name, and every file listed after it.
 
 Who asks: ``design_parts.settle`` for every node of a design (so td_validate and both builds
 refuse it in one sentence), ``validation/td_rules_validator`` for a parsed network, and the
-.tox build for the component it names after the project.
+.tox build for the component it names after the project. The JSON schema of td_validate
+gives ``PATTERN`` for an operator's name, and a test holds the two together.
 """
 import re
 
-_NOT_TAKEN = re.compile(r"[^A-Za-z0-9_]")
+_TAKEN = "A-Za-z0-9_"
+PATTERN = f"^[{_TAKEN}]+$"        # unified_v2.schema.json, "name" of an operator
+_NOT_TAKEN = re.compile(f"[^{_TAKEN}]")
 
 
 def is_legal(name) -> bool:

@@ -14,7 +14,6 @@ Notes:
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import shutil
 import subprocess
@@ -30,6 +29,7 @@ sys.path.insert(0, str(UNIFIED_SYSTEM_ROOT))
 
 from core.format_converter import FormatConverter
 from core.lossless_json import to_lossless_json_dict
+from core.unpacking import half_expanded
 from parsers.lossless_parser import parse_toe_lossless
 from builders.toe_builder import TOEBuilder
 
@@ -64,15 +64,23 @@ def _serialize(obj: Any) -> Any:
     return obj
 
 
-def _normalize_text(s: str) -> str:
-    return s.replace("\r\n", "\n")
+def _unpack(toeexpand, project: Path, out_dir: Path) -> Optional[str]:
+    """Unpack `project` beside itself; the sentence for what is missing then, or None."""
+    done = subprocess.run([str(toeexpand), str(project)], cwd=str(out_dir),
+                          stderr=subprocess.PIPE)
+    said = done.stderr or b""
+    print(said.decode("utf-8", errors="replace"), end="", file=sys.stderr)
+    if done.returncode not in (0, 1):
+        raise RuntimeError(f"Command failed (rc={done.returncode}): {toeexpand} {project}")
+    return half_expanded(project.with_name(project.name + ".dir"), said, toeexpand)
 
 
-def _verify_lossless_roundtrip(network, out_dir: Path):
+def _verify_lossless_roundtrip(network, toe_dir: Path, out_dir: Path):
+    """Write the parsed project back and compare the bytes of every file with those of
+    `toe_dir`, the folder it was read from."""
     toc_order = network.lossless_data.toc_order
     toc_raw_lines = network.lossless_data.toc_raw_lines
     toc_disk_paths = network.lossless_data.toc_disk_paths
-    raw_files = network.lossless_data.raw_files
 
     mode = network.metadata.mode or "toe"
     out_toc = out_dir / f"lossless_roundtrip.{mode}.toc"
@@ -91,21 +99,12 @@ def _verify_lossless_roundtrip(network, out_dir: Path):
         raise AssertionError("LOSSLESS .toc mismatch (raw lines differ)")
 
     for fp in toc_order:
-        out_file = built_dir / toc_disk_paths.get(fp, fp)
+        on_disk = toc_disk_paths.get(fp, fp)
+        out_file = built_dir / on_disk
         if not out_file.exists():
             raise FileNotFoundError(f"Missing rebuilt file: {fp}")
-
-        data = raw_files[fp]
-        if data.get("is_binary", False):
-            expected = base64.b64decode(data["content"])
-            got = out_file.read_bytes()
-            if got != expected:
-                raise AssertionError(f"Binary mismatch: {fp}")
-        else:
-            expected = _normalize_text(data["content"])
-            got = _normalize_text(out_file.read_text(encoding="utf-8"))
-            if got != expected:
-                raise AssertionError(f"Text mismatch: {fp}")
+        if out_file.read_bytes() != (Path(toe_dir) / on_disk).read_bytes():
+            raise AssertionError(f"The file written back differs from the one read: {fp}")
 
 
 def main() -> int:
@@ -139,7 +138,10 @@ def main() -> int:
 
     # toe -> toc/dir
     print(f"[1/5] toeexpand: {work_project}")
-    _run([str(toeexpand), str(work_project)], cwd=out_dir, ok_returncodes={0, 1})
+    missing = _unpack(toeexpand, work_project, out_dir)
+    if missing:
+        print(f"Error: {missing} Or give --out a folder with a shorter path.", file=sys.stderr)
+        return 2
 
     toe_dir = out_dir / f"{base}.{mode}.dir"
     if not toe_dir.exists():
@@ -160,7 +162,7 @@ def main() -> int:
     # Optional: verify lossless round-trip
     if not args.no_verify_lossless:
         print(f"[3/5] verify lossless round-trip")
-        _verify_lossless_roundtrip(network, out_dir)
+        _verify_lossless_roundtrip(network, toe_dir, out_dir)
         print("      ok")
     else:
         print(f"[3/5] verify lossless round-trip (skipped)")

@@ -363,6 +363,8 @@ class FormatConverter:
         # A table "table_data" gives null (core/design_parts.py, ticket 215): the build
         # writes an empty one, with the same warning.
         network.table_findings = parts.notes if parts else []
+        # A list with more values than its operator has fields (ticket 242): the same.
+        network.left_over_findings = parts.left_over if parts else []
         # The keys at the top of the design that nothing reads (ticket 164): a warning.
         network.unread_key_findings = unread_keys
         # Parameters whose text finds no operator of the built file (ticket 219,
@@ -417,7 +419,8 @@ class FormatConverter:
             builder["operators"].append(node)
 
         # Wires an operator's own `inputs` do not already carry (top-level connections,
-        # a canonical network's wires), each with its input number.
+        # a canonical network's wires), each with its input number. A wire into a component a
+        # file was read from names the In op instead, as the file does.
         carried = {(op.path, inp.index) for op in network.operators for inp in op.inputs}
         roots = [f"/{root}/" for root in (network.metadata.root_comp, _design.PROJECT_ROOT)]
 
@@ -426,8 +429,10 @@ class FormatConverter:
             where an operator has that name (core/wires.py ``below_root``)."""
             return next((path[len(root) - 1:] for root in roots if path.startswith(root)), path)
 
-        wires = [{"from": end(c.source), "to": end(c.target), "to_input": c.target_input}
-                 for c in network.connections if (c.target, c.target_input) not in carried]
+        wires = [{"from": end(c.source), "to": end(f"{c.target}/{c.in_op}")} if c.in_op else
+                 {"from": end(c.source), "to": end(c.target), "to_input": c.target_input}
+                 for c in network.connections
+                 if c.in_op or (c.target, c.target_input) not in carried]
         if wires:
             builder["connections"] = wires
 

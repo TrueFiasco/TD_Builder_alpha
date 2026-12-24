@@ -3446,6 +3446,38 @@
   - A question to a knowledge base that is still loading waits for it, up to 25 seconds,
     where it was refused at once. Other calls are answered meanwhile. After that the
     refusal is the old one, and says how long the call waited (`waited_seconds`).
+- **`expand_toe_file` says what its answer leaves out** (ticket 252). Eight faults, each of
+  which gave an answer that looked whole:
+  - A long script over several parts of `mode='full'` lost most of itself: of the pieces that
+    shared a part only the last one arrived. A part now holds one piece of a file, and
+    `_chunk` counts the pieces without a gap.
+  - The wires into a component were in no list. TouchDesigner keeps them in the component's
+    `.network` file; they are in `connections` and in the counts now, each with `in_op`, the
+    In operator it arrives at. In a design made from a file that was read, such a wire
+    goes to `box/in1`.
+  - A file with a long name was read in part. The tool, and the build that reads an external
+    `.tox`, unpack it under a short one. Wiring an external `.tox` of which still only a
+    part could be read is refused with that reason; it passed for a component that lacks
+    the In and Out operators of the missing part.
+  - The files of a table or a text keep their bytes. A byte 13 became a 10 and the
+    lengths beside it were wrong: 13 rows were written back as 10. `td_fixture_pipeline.py`
+    compared the damaged text with itself; it compares the bytes of both folders now, and
+    stops at a file read in part.
+  - Two operators whose names differ only in capitals (`Out1`, `out1`) are both there, each
+    with its own values. `incomplete` no longer names such a file as missing, as it did since
+    ticket 228.
+  - A value of two lines is one value. It was cut at the line end, and its second line became
+    a parameter that does not exist.
+  - A frame rate may have a fraction (59.94); the file was refused.
+  - An operator says how many custom parameters it has (`custom_param_count`), opened with
+    `component=` it lists their names, types and pages, and a custom parameter among `params`
+    has `"custom": true`.
+  - What the reader cannot take in, an operator of an unknown family or a line without a
+    value, is named in `incomplete` with its file. A `.toc` that belongs to another project
+    is refused, no longer taken. `incomplete` gives the reason also where a folder's path is
+    too long, not only a file's.
+  - Proof on two of TouchDesigner's own components (1,219 and 95 operators): every operator of
+    their lists is there, every file has its bytes, and 12,404 values read as before.
 - **Names TouchDesigner does not take** (ticket 209, second half). A project may have any
   name a file can have: `My Show.tox` and `Bühne.tox` keep it, and the component inside gets
   a name TouchDesigner takes, with an underscore for every other character (`My_Show`,

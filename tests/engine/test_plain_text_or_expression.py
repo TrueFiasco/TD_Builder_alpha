@@ -211,7 +211,9 @@ def test_a_text_too_long_or_too_deep_for_python_is_a_text_and_nothing_raises():
 
 
 # ---------------------------------------------------------------------------
-# What the build writes, and what both tools say: rows that need no KB
+# What the build writes, and what both tools say: rows the number rule does not decide.
+# The builder reads parameter names from a KB: these run with the small one below, and
+# with the KB in use in test_td_validate_says_what_the_build_says.
 # ---------------------------------------------------------------------------
 # label -> (type, family, the parameters, the lines of n1, a sentence is said)
 ROWS = {
@@ -254,7 +256,7 @@ CODES = ("text", "file", "brightness1", "period", "outputresolution", "resolutio
 @BOTH_MODES
 @pytest.mark.parametrize("place", list(PLACES))
 @pytest.mark.parametrize("label", list(ROWS))
-def test_each_row_is_written_as_it_reads(tmp_path, label, place, mode):
+def test_each_row_is_written_as_it_reads(small_kb, tmp_path, label, place, mode):
     kind, family, params, lines, said = ROWS[label]
     design = PLACES[place](kind, family, params)
     written, warnings = _lines(tmp_path, design, mode, place, CODES)
@@ -264,7 +266,7 @@ def test_each_row_is_written_as_it_reads(tmp_path, label, place, mode):
 
 @pytest.mark.parametrize("place", list(PLACES))
 @pytest.mark.parametrize("label", list(ROWS))
-def test_both_tools_say_it_in_the_same_words(tmp_path, label, place):
+def test_both_tools_say_it_in_the_same_words(small_kb, tmp_path, label, place):
     kind, family, params, _lines_, said = ROWS[label]
     design = PLACES[place](kind, family, params)
     told = _said(design)
@@ -273,7 +275,7 @@ def test_both_tools_say_it_in_the_same_words(tmp_path, label, place):
     assert _text_said(b.build_warnings) == told
 
 
-def test_the_sentence_names_the_operator_the_parameter_and_the_way_out():
+def test_the_sentence_names_the_operator_the_parameter_and_the_way_out(small_kb):
     told, = _said(PLACES["parameters"]("text", "TOP", {"text": "Trust me. It works"}))
     assert told.startswith("'n1': parameter 'text' is \"Trust me. It works\""), told
     assert "me." in told and "written as that text" in told, told
@@ -282,13 +284,13 @@ def test_the_sentence_names_the_operator_the_parameter_and_the_way_out():
     assert "op('lfo1')['chan1']" in told and "'='" in told, told
 
 
-def test_a_file_name_that_is_no_expression_is_a_file_the_project_needs(tmp_path):
+def test_a_file_name_that_is_no_expression_is_a_file_the_project_needs(small_kb, tmp_path):
     design = PLACES["parameters"]("moviefilein", "TOP", {"file": "assets/for me.mov"})
     _root, b = _build(tmp_path, design, "toe")
     assert "assets/for me.mov" in b.files_needed(), b.files_needed()
 
 
-def test_an_extension_and_an_external_component_are_still_never_said(tmp_path):
+def test_an_extension_and_an_external_component_are_still_never_said(small_kb, tmp_path):
     """A name whose text is never an expression (externaltox) is no text that is said."""
     design = {"operators": [_op("c", "base", "COMP", parameters={
         "externaltox": "lib/for me.tox"})]}
@@ -312,12 +314,14 @@ _SMALL_KB = {"operators": [
      "parameters": [{"code": c, "type": "float"} for c in ("tx", "ty", "tz")]},
     {"name": "Text TOP", "build_token": "TOP:text", "family": "TOP",
      "parameters": [{"code": "text", "type": "string"}]},
+    {"name": "Movie File In TOP", "build_token": "TOP:moviefilein", "family": "TOP",
+     "parameters": [{"code": "file", "type": "string"}]},
 ]}
 
 
 @pytest.fixture
 def small_kb(monkeypatch):
-    """The KB of four operators, for a process without one: the menu index and the codes."""
+    """The KB of five operators, for a process without one: the menu index and the codes."""
     index = menu_index.MenuIndex(_SMALL_KB)
     codes = {op["build_token"]: {p["code"]: (p["code"],) for p in op["parameters"]}
              for op in _SMALL_KB["operators"]}

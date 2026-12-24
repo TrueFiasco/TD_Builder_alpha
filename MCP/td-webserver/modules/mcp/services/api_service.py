@@ -143,8 +143,19 @@ def _bridge_component_path() -> Optional[str]:
 	return component_path(_safe_parent())
 
 
-# exec_node_method methods that delete or replace the operator they are called on.
-_BRIDGE_UNSAFE_METHODS = frozenset({"destroy", "changeType"})
+# exec_node_method methods the component's own nodes are not open to (names from
+# TouchDesigner's class help): those that delete or replace the operator, those that
+# change what a DAT holds, and those that do what the other node tools refuse there.
+# Reading ones (``cell``, ``findChildren``, ``errors``) go through.
+_BRIDGE_UNSAFE_METHODS = frozenset({
+	"destroy", "changeType",
+	"clear", "write", "load", "copy", "setSize",
+	"appendRow", "appendRows", "appendCol", "appendCols", "insertRow", "insertCol",
+	"replaceRow", "replaceCol", "deleteRow", "deleteRows", "deleteCol", "deleteCols",
+	"create", "copyOPs", "loadTox", "loadByteArray", "reload", "collapseSelected",
+	"unload", "progressiveUnload", "destroyCustomPars", "copyParameters", "resetPars",
+	"setInputs",
+})
 
 
 def _bridge_refusal(path, action: str, around: bool = False) -> Optional[Result]:
@@ -3242,6 +3253,7 @@ class TouchDesignerApiService(IApiService):
 		self, node_path: str, method: str, args: list, kwargs: dict
 	) -> Result:
 		"""Call method on the specified node"""
+
 
 		self._ensure_restore_point_tracked()
 		node, refused = _node_to_edit(node_path)

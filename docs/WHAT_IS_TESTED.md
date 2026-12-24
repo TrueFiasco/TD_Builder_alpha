@@ -231,6 +231,13 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     `polygons` it reads the value written; with both it reads the one under `polygons`. So
     TouchDesigner did not read this built-in parameter under another letter case; no other
     operator was tried.
+  - A link to a design's own helper DAT in built `.tox` files (ticket 172, pull request 266), loaded
+    on 2026-12-24. Set by its label, it leads to the design's DAT: `pixelshader` on a GLSL TOP, at
+    the top level and one level down, and `callbacksdat` on a Script CHOP; the design's shader and
+    code run. `outputattributes` on a GLSL POP and `attributescope` on a SOP to CHOP hold the
+    design's value too; with `N`, that SOP to CHOP still gave the channels `tx`, `ty`, `tz`, for a
+    reason not yet proven. In another letter case (`Callbacks` on a List COMP, `PixelDat` on a GLSL
+    TOP) the link leads to the design's DAT on both levels. No other label was loaded.
   - What a point holds that is given no value (ticket 163, the table in the description of pull
     request 259), on operators made by script in scratch containers, removed afterwards (eight
     calls shared with another ticket, cooking on, and seven on 24 December). On a Line POP a
@@ -300,7 +307,8 @@ proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", 
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with
 2025.33070; ticket 92's report `report-declared-vs-starting-2025.33550.md`; the session notes of
 2026-12-23 `sync-and-live-checks-70-71-72.md` (tickets 70 and 72) and `ticket124-live-read.md`
-(the ten calls).
+(the ten calls), and of 2026-12-24 `live-wires-24-dec.md` and
+`live-acceptance-24-dec.md` (ticket 172).
 
 ## Clients
 

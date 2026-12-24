@@ -109,5 +109,5 @@ ground truth folder of the main checkout, or every record reads `no_tox_capture`
 | `handwritten.py` | designs for shapes no test builds; add one when a change meets such a shape |
 | `snapshot.py` | runs a corpus through `td_validate` and both builders |
 | `compare.py` | names what differs between two snapshots |
-| `there_and_back.py` | converts a corpus to the canonical form and back and compares the built files |
+| `there_and_back.py` | converts a corpus to the canonical form and back, compares the built files, and converts once more |
 | `track_a.py` | Track A's designs, and Track A with its working files outside the tree |

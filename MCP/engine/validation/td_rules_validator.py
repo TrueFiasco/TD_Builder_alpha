@@ -165,8 +165,9 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="TABLE_WITHOUT_ROWS", stage="td_rules", severity="warning",
                     message=note, location="table_data", suggestion=None))
-            # A list with more values than its operator has fields (core/menu_values.py,
-            # ticket 242): a warning where only the KB says so; the build goes ahead.
+            # A list with more values than its operator has fields, or written under names it
+            # does not have (core/menu_values.py, ticket 242): a warning where only the KB
+            # says so; the build goes ahead.
             for note in getattr(network_json, "left_over_findings", None) or []:
                 warnings.append(ValidationError(
                     code="VALUES_LEFT_OVER", stage="td_rules", severity="warning",

@@ -58,6 +58,24 @@ MEASURED_CODES = {
     "POP:texturemap": ("outsidenearfaru", "outsidenearfarv", "outsidenearfarw"),
 }
 
+# Names a list is split into (menu_values.VECTOR_PARAMS) that TouchDesigner takes on these
+# operators and KB 0.2.2 does not list there (ticket 242). The records of the first eight
+# lack a page the operator has, compared with the parameters measured on 2025.33550. The last
+# are old names: sizex was read there as sizeu (ticket 43), sizey goes with it.
+_XFORM = ("tx", "ty", "tz", "rx", "ry", "rz", "sx", "sy", "sz", "px", "py", "pz")
+_LIGHT = _XFORM + ("bgcolorr", "bgcolorg", "bgcolorb", "bgcolora")
+TAKEN_BUT_NOT_LISTED = {
+    "COMP:ambient": _LIGHT,
+    "COMP:environment": _LIGHT,
+    "COMP:constraint": _XFORM,
+    "COMP:handle": _XFORM[3:],
+    "COMP:sharedmemin": _XFORM,
+    "COMP:sharedmemout": _XFORM,
+    "COMP:select": ("offsetx", "offsety"),
+    "POP:pointfilein": _XFORM[:6] + _XFORM[9:],
+    "POP:rectangle": ("sizex", "sizey"),
+}
+
 
 def load_kb(path=None) -> dict:
     """``KB/operators.json`` (or the file at ``path``), parsed once per path. Raises what

@@ -133,6 +133,15 @@
     Math CHOP, `"t": [1, 2, 3]` on a Transform TOP) is built as before, and both tools name
     the values left over in a warning. Only the knowledge base knows this number, and its
     lists of parameters do not refuse a design yet.
+  - A list is split into the same names on every operator: `size` into `sizex`, `sizey`,
+    `sizez`, also on a Blur TOP, whose one field is `size`, and on a Plane POP, which has
+    `sizeu` and `sizev`. Where the knowledge base lists none of the names for the operator,
+    both tools now say so in one warning, with the place it has for the values
+    (`{"sizeu": 1, "sizev": 2}`). The files are the same as before. Nothing is said where the
+    knowledge base is known to be behind TouchDesigner: eight operators whose record lacks a
+    page (Constraint, Handle, Select, Ambient and Environment Light, Shared Mem In and Out
+    COMP, Point File In POP), the old names `sizex` and `sizey` of a Rectangle POP, and the
+    operators whose record says nothing of any field (SVG TOP).
   - The fourth value of a colour was written as `colora` or `bgcolora` on operators that do
     not have it, so it set nothing (`"color": [1, 0, 0, 0.5]` on a Constant TOP). It goes into
     the operator's own `alpha` (Constant TOP; Constant, Point Sprite and Wireframe MAT) or

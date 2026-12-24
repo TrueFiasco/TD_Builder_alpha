@@ -159,13 +159,15 @@ def test_td_validate_does_not_refuse_it_either(design):
     assert _validate_refusal(design) == []
 
 
-def test_a_parent_of_the_parent_form_is_left_to_the_build(tmp_path):
-    """Its children are the operators that name it, which the wire rules do not read, so
-    they do not claim it has no In ops. The .tox build stops on the wire in its own words."""
+def test_a_parent_of_the_parent_form_takes_no_wire(tmp_path):
+    """Its children are the operators that name it, here an In op, so nothing may claim it
+    has none. No build can write the wire, and both tools say so (ticket 204)."""
     design = {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP"},
                             dict(_in(), parent="c")], "connections": _WIRE}
-    assert wires.design_wire_problems(design) == []
-    assert "could not be written" in _build_refusal(tmp_path, design, tox=True)
+    (said,) = wires.design_wire_problems(design, as_tox=True)
+    assert "enters component 'c' from outside" in said and "no In op" not in said
+    assert _validate_refusal(design) == [said]
+    assert _build_refusal(tmp_path, design, tox=True) == said
 
 
 @pytest.mark.parametrize("design", [

@@ -6,9 +6,11 @@ others built with SUCCESS and lost the setting without a word (``bgr`` on a Cont
 
 Here every printed design goes through ``td_validate`` and ``td_build_project`` as it stands,
 in both modes, neither may say a word, and the two files hold the same operators at the same
-places (``"parent": "geo1"`` put an operator inside in a .tox and beside it in a .toe). Nothing is added to a design; only a fragment is
-completed: one operator is put into a design, and a list of wires alone gets the operators it
-names. ``tests/unit/test_guidance_menu_words.py`` looks the parameter names up.
+places (``"parent": "geo1"`` put an operator inside in a .tox and beside it in a .toe).
+Nothing is added to a design; only a fragment is completed: one operator, or a list of them, is
+put into a design, and a list of wires alone gets the operators it names. What the tools do not
+say is asked here as well: an ``op('slider1')`` the example does not hold, a Merge CHOP that
+gets nothing. ``tests/unit/test_guidance_menu_words.py`` looks the parameter names up.
 """
 from __future__ import annotations
 
@@ -35,7 +37,8 @@ AGENTS = REPO / "Agents"
 FENCE = re.compile(r"^(?P<quote>(?:> ?)?)```(?P<lang>\w*)\n(?P<body>.*?)^(?P=quote)```",
                    re.S | re.M)
 # A block with one of these is a design, or a part of one.
-DESIGN_WORDS = re.compile(r"\"?\b(?:operators|connections|table_data|customPars|customPages)\"?\s*:"
+DESIGN_WORDS = re.compile(r"\"?\b(?:operators|connections|table_data|customPars|customPages|family"
+                          r"|palette|external_tox)\"?\s*:"
                           r"|\"?\btype\"?\s*:\s*\"?\w+(?:TOP|CHOP|SOP|POP|DAT|MAT|COMP)\b")
 # A remark that says what the lines under it are, as in "// WRONG - Missing headers".
 VERDICT = re.compile(r"^\s*(?://|#)\s*(WRONG|CORRECT|RIGHT|PREFERRED)\b.*$", re.M)
@@ -82,6 +85,10 @@ def _parts(body: str):
 
 def _designs_in(data):
     """The design ``data`` is: whole, or a fragment completed; None when it is none."""
+    if isinstance(data, list) and data and all(
+            isinstance(d, dict) and "name" in d and {"type", "palette", "external_tox"} & set(d)
+            for d in data):
+        return {"operators": data}
     if not isinstance(data, dict):
         return None
     if isinstance(data.get("design"), dict):
@@ -94,28 +101,30 @@ def _designs_in(data):
         return dict(data, operators=[{"name": n, "type": "table", "family": "DAT"}
                                      for n in data["table_data"]])
     if isinstance(data.get("connections"), list) and data["connections"]:
-        ends = {str(c.get(k)) for c in data["connections"] for k in ("from", "to")}
-        return dict(data, operators=[{"name": n, "type": "merge", "family": "CHOP"}
-                                     for n in sorted(ends)])
+        starts, ends = ({str(c.get(k)) for c in data["connections"]} for k in ("from", "to"))
+        return dict(data, operators=[
+            {"name": n, "type": "merge" if n in ends else "constant", "family": "CHOP"}
+            for n in sorted(starts | ends)])
     return None
 
 
 def examples_of(text: str, where: str):
-    """(place, "WRONG" or "", the design or None when it cannot be read) for each block of
-    ``text`` that is a design or a part of one."""
+    """(place, "WRONG", "PASSED OVER" or "", the design or None when it cannot be read) for each
+    block of ``text`` with a word of a design in it. Passed over is what cannot go through the
+    tools: code, a form to fill in, and what is read but is no design (a plan, a report)."""
     for m in FENCE.finditer(text):
         body = re.sub(r"^> ?", "", m["body"], flags=re.M) if m["quote"] else m["body"]
-        if m["lang"] not in ("", "json", "yaml") or not DESIGN_WORDS.search(body):
+        if not DESIGN_WORDS.search(body):
             continue
         above = [x for x in text[:m.start()].splitlines() if x.strip(" >")][-1:] or [""]
         for remark, part in _parts(body):
             if not DESIGN_WORDS.search(part):
                 continue
             wrong = "WRONG" if remark == "WRONG" or (not remark and "WRONG" in above[0]) else ""
-            data = _data(part)
+            data = _data(part) if m["lang"] in ("", "json", "yaml") else {}
             design = _designs_in(data)
-            if design is None and (FORM.search(part) or data is not None):
-                continue                    # a form to fill in, or no design after all
+            if design is None and not wrong and (FORM.search(part) or data is not None):
+                wrong = "PASSED OVER"
             line = text[:m.start()].count("\n") + 1
             yield f"{where}:{line}{' ' + remark if remark else ''}", wrong, design
 
@@ -165,28 +174,107 @@ def test_the_reader_reads_each_form():
             f"Both:\n{fence}json\n// CORRECT\n\"table_data\": {{\"t\": [[\"a\"]]}}  // rows\n"
             f"// WRONG\n\"table_data\": {{\"t\": []}}\n{fence}\n"
             f"{fence}yaml\noperators:\n  - name: \"n\"\n    type: \"{{{{kind}}}}\"\n   bad\n{fence}\n"
-            f"{fence}yaml\noperators:\n  - name: \"n\"\n   bad\n{fence}\n")
+            f"{fence}yaml\noperators:\n  - name: \"n\"\n   bad\n{fence}\n"
+            f"{fence}json\n{{\"name\": \"s\", \"type\": \"select\", \"family\": \"TOP\"}}\n{fence}\n"
+            f"{fence}yaml\n- name: \"s\"\n  type: \"select\"\n  family: \"TOP\"\n{fence}\n"
+            f"{fence}yaml\nplan:\n  operators: []\n{fence}\n"
+            f"{fence}python\nbuild({{\"operators\": []}})\n{fence}\n")
     got = [(place.partition(":")[2].partition(" ")[2], wrong, design)
            for place, wrong, design in examples_of(text, "x")]
     assert got == [
         ("", "WRONG", {"connections": [{"from": "a", "to": "b"}], "operators": [
-            {"name": "a", "type": "merge", "family": "CHOP"},
+            {"name": "a", "type": "constant", "family": "CHOP"},
             {"name": "b", "type": "merge", "family": "CHOP"}]}),
         ("", "", {"operators": [{"name": "n", "type": "noiseTOP"}]}),
         ("CORRECT", "", {"table_data": {"t": [["a"]]},
                          "operators": [{"name": "t", "type": "table", "family": "DAT"}]}),
         ("WRONG", "WRONG", {"table_data": {"t": []},
                             "operators": [{"name": "t", "type": "table", "family": "DAT"}]}),
+        ("", "PASSED OVER", None),
         ("", "", None),
+        ("", "", {"operators": [{"name": "s", "type": "select", "family": "TOP"}]}),
+        ("", "", {"operators": [{"name": "s", "type": "select", "family": "TOP"}]}),
+        ("", "PASSED OVER", None),
+        ("", "PASSED OVER", None),
     ]
 
 
 def test_an_example_is_called_wrong_only_here():
     """"WRONG" over an example keeps it out of the test below, so the list is held."""
-    called = sorted(place.partition(":")[0] for place, wrong, _ in _pages() if wrong)
+    called = sorted(place.partition(":")[0] for place, wrong, _ in _pages() if wrong == "WRONG")
     assert called == ["Agents/experts/td_designer/build.md",      # a table_data key of no operator
+                      "Agents/experts/td_designer/build.md",      # what both tools answer to it
                       "Agents/experts/td_designer/build.md",      # table_data without headers
                       "Agents/experts/td_glsl_expert/build.md"]   # a shader under "parameters"
+
+
+def test_a_block_is_passed_over_only_here():
+    """A block with the words of a design that no test below sees: the list is held too, so a
+    new example the reader cannot take is noticed."""
+    over = sorted(place.partition(":")[0].removeprefix("Agents/experts/")
+                  for place, wrong, _ in _pages() if wrong == "PASSED OVER")
+    assert over == ["critic/build.md",              # a check, as Python
+                    "network_builder/build.md",     # the call, with "..." for the design
+                    "network_builder/build.md",     # a report of a build
+                    "network_builder/plan.md",      # the form of a plan
+                    "td_designer/plan.md",          # the form of a plan
+                    "td_designer/self_improve.md",  # the form of a new pattern
+                    "ui_expert/plan.md",            # the form of a plan
+                    "ui_expert/plan.md"]            # a plan
+
+
+def _all(design):
+    """(operator, the operators beside it, the wires beside it) at every depth."""
+    ops = [o for o in design.get("operators") or [] if isinstance(o, dict)]
+    for op in ops:
+        yield op, ops, design.get("connections") or []
+        yield from _all(op)
+    for box in design.get("containers") or []:
+        yield box, design["containers"], design.get("connections") or []
+        yield from _all(box)
+
+
+def not_there(design) -> list[str]:
+    """What an example of more than one operator leaves open, where the tools say nothing: an
+    ``op('x')`` that is not in it, and an operator that only passes data on and gets none."""
+    found = list(_all(design))
+    if len(found) < 2:
+        return []           # one operator, a part of the reader's own design
+    names = {str(op.get("name")) for op, _, _ in found}
+    said = [f"op('{path}') is not in the example"
+            for path in re.findall(r"\bop\(\\*['\"]([^'\"\\]+)\\*['\"]\)", json.dumps(design))
+            if path.strip("./").split("/")[0] not in names]
+    for op, _, wires in found:
+        kind = re.sub(r"(TOP|CHOP|SOP|POP|DAT|MAT|COMP)$", "", str(op.get("type"))).lower()
+        wired = op.get("inputs") or any(
+            str(w.get("to")).split("/")[0] == op["name"] for w in wires if isinstance(w, dict))
+        given = {str(k).lower() for k in op.get("parameters") or {}}
+        if kind in ("merge", "out", "null", "rename") and not wired:
+            said.append(f"{op['name']}: nothing is wired into it")
+        if kind == "select" and not wired and not given & {"top", "chops", "chop", "sop", "pop",
+                                                           "dat", "mat"}:
+            said.append(f"{op['name']}: selects from nothing")
+    return said
+
+
+def test_what_an_example_leaves_open_is_found():
+    slider = {"name": "slider1", "type": "sliderCOMP"}
+    geo = {"name": "geo1", "type": "geoCOMP",
+           "parameters": {"tx": {"expr": "op('slider1').panel.u"}}}
+    noise, out = {"name": "n", "type": "noiseCHOP"}, {"name": "out1", "type": "outCHOP"}
+    select = {"name": "s", "type": "selectCHOP", "parameters": {"channames": "*"}}
+    assert not_there({"operators": [geo, slider]}) == []
+    assert not_there({"operators": [geo, noise]}) == ["op('slider1') is not in the example"]
+    assert not_there({"operators": [geo]}) == []
+    assert not_there({"operators": [noise, out], "connections": [{"from": "n", "to": "out1"}]}) == []
+    assert not_there({"operators": [noise, dict(out, inputs=["n"])]}) == []
+    assert not_there({"operators": [dict(slider, operators=[noise, out, select])]}) == [
+        "out1: nothing is wired into it", "s: selects from nothing"]
+
+
+@pytest.mark.parametrize("place, design", PAGE_EXAMPLES)
+def test_a_printed_design_leaves_nothing_open(place, design):
+    assert design is not None and not_there(design) == [], place
 
 
 # --- each example, through both tools --------------------------------------------

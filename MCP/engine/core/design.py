@@ -90,15 +90,25 @@ TOP_KEYS = _BESIDE_THE_WRAPPER + ("resolution", "project", "standalone", "meta",
 DESIGN_FORM = ('{"operators": [{"name": "noise1", "type": "noise", "family": "TOP"}], '
                '"connections": []}')
 _WRAPPERS_READ = 8  # more wrappers around one design than this are not looked through
+# The sentence for a "palette" key at the top of a design, in td_validate and in a build.
+PALETTE_AT_THE_TOP = (
+    "'palette' is a per-operator field, not a design-level key. "
+    "Use {\"operators\": [{\"name\": \"glow\", \"palette\": \"bloom\"}], ...} — "
+    "names come from KB/palette_components.json (277 registered components).")
 
 
 def network_of(design: dict) -> dict:
     """The design itself, taken out of the ``{"network_design": {...}}`` wrapper some
-    callers pass, however often it is wrapped (both builders looked through two)."""
+    callers pass, however often it is wrapped (both builders looked through two). One of
+    its lists given as ``null`` is one it does not give, so it comes back without that key
+    (ticket 207), as a copy: the design passed in is not written to."""
     for _ in range(_WRAPPERS_READ):
         if not (isinstance(design, dict) and isinstance(design.get("network_design"), dict)):
             break
         design = design["network_design"]
+    if isinstance(design, dict) and any(design.get(key, "") is None for key in DESIGN_LISTS):
+        design = {key: value for key, value in design.items()
+                  if value is not None or key not in DESIGN_LISTS}
     return design
 
 
@@ -132,9 +142,11 @@ def near_key(key: str, known) -> Optional[str]:
 
 
 def _unread(level: dict, known=TOP_KEYS) -> List[str]:
-    """The keys at the top of a design that are neither in ``known`` nor a remark."""
+    """The keys at the top of a design that are neither in ``known`` nor a remark. Not
+    ``palette``: it is refused in a sentence of its own (``PALETTE_AT_THE_TOP``), and is not
+    in ``TOP_KEYS`` either, where it would be offered as the key meant."""
     return [key for key in level if isinstance(key, str) and key not in known
-            and key not in REMARK_KEYS and not key.startswith("_")]
+            and key not in REMARK_KEYS and key != "palette" and not key.startswith("_")]
 
 
 def _with_the_key_meant(level: dict, keys: List[str]) -> str:
@@ -197,7 +209,10 @@ def wrapper_problems(design) -> List[str]:
       - a parsed .toe or .tox (``is_parsed_file``). It lists operators, in a form no
         build reads: 44 of 45 tried were refused for a fault that was not theirs, and an
         empty project was built with two operators more (ticket 185);
-      - an object that holds none of ``operators``, ``containers``, ``connections``. The
+      - a ``palette`` key where only an operator can have one (ticket 207: td_validate
+        called the design valid and the build refused it);
+      - an object that holds none of ``operators``, ``containers``, ``connections``, or
+        holds them as ``null`` only, which says that they are not given (ticket 207). The
         sentence names the key the design is inside when there is one (``"network"``, the
         name of td_validate's own argument, is the likely one). Both tools called such a
         design valid and built an empty project;
@@ -212,6 +227,8 @@ def wrapper_problems(design) -> List[str]:
         return []
     level = design
     for _ in range(_WRAPPERS_READ):
+        if "palette" in level:
+            return [PALETTE_AT_THE_TOP]
         if "network_design" not in level:
             break
         inner = level["network_design"]
@@ -231,7 +248,7 @@ def wrapper_problems(design) -> List[str]:
                 'and no build reads it as one. To write the file back as it was, run '
                 '"Tools/offline Builder tools/td_build.py" on it with --format lossless.']
     unread = _unread(level)
-    if any(key in level for key in DESIGN_LISTS) \
+    if any(level.get(key) is not None for key in DESIGN_LISTS) \
             and (level.get("operators") or level.get("containers") or not unread):
         return []
     inside = [key for key in unread if isinstance(level[key], dict)
@@ -239,8 +256,10 @@ def wrapper_problems(design) -> List[str]:
     if inside:
         return [f'The design is inside "{inside[0]}", a key neither td_validate nor a build '
                 f'reads: nothing of it would be built. Pass the design itself, {DESIGN_FORM}.']
-    held = ", ".join(f'"{key}"' for key in [k for k in level
-                                            if level[k] or k not in DESIGN_LISTS][:6])
+    # a list given as null is said to be null; an empty one is no thing the design holds
+    held = ", ".join([f'"{key}": null' if value is None else f'"{key}"'
+                      for key, value in level.items()
+                      if value or value is None or key not in DESIGN_LISTS][:6])
     lists = ('"operators" or "containers"' if level.get("connections") else
              '"operators", "containers" or "connections"')
     return [f'The design lists no {lists} ('

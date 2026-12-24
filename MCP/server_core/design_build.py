@@ -181,12 +181,8 @@ def reject_design_level_palette(design_like) -> Optional[Dict]:
     Top-level only, matching the simple path; per-operator `palette` inside
     operators/containers stays valid."""
     if isinstance(design_like, dict) and 'palette' in design_like:
-        return {
-            "status": "ERROR",
-            "message": ("'palette' is a per-operator field, not a design-level key. "
-                        "Use {\"operators\": [{\"name\": \"glow\", \"palette\": \"bloom\"}], ...} — "
-                        "names come from KB/palette_components.json (277 registered components)."),
-        }
+        from core import design as design_reader
+        return {"status": "ERROR", "message": design_reader.PALETTE_AT_THE_TOP}
     return None
 
 

@@ -16,6 +16,9 @@
   - What holds for the seven holds for the nine: a wire and a parameter that name two
     operators, a second wire and a wire from the operator's own family are refused (a DAT to
     SOP takes a SOP as its own input), and `td_validate` warns of one without a source.
+  - Read in TouchDesigner 2025.33550: each holds what its source holds, but a DAT to SOP with
+    points alone is empty, with an error, because its `build` starts at `dat`, the table of
+    primitives. `td_validate` says so and names `primsdat` and `build`.
 - **The parameter writer's steps are engine modules that a check of a design can read**
   (ticket 104, menu check slice 2; a move: no built file and no `td_validate` answer
   changes, and nothing judges a value yet). A check of a design's menu values (tickets 106

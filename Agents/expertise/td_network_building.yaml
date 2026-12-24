@@ -175,7 +175,7 @@ build_rules:
     dattoSOP:
       td_type: "SOP:datto"
       required_param: "pointsdat"
-      description: "DAT with the points; verticesdat, primsdat and detaildat name others"
+      description: "DAT with the points. Name the primitives in primsdat or set build (all, pts3 ...), or it is empty; verticesdat and detaildat name others"
     poptoCHOP:
       td_type: "CHOP:popto"
       required_param: "pop"

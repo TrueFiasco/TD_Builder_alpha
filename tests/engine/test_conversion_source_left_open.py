@@ -444,7 +444,9 @@ def test_an_operator_with_no_source_is_noted(family, kind, parameter, reads, sou
                    _levels(b, dict(s, parameters={parameter.upper(): "b"}), conns=[]),
                    _levels(b, dict(s, expressions={parameter: "op('b')"}), conns=[])):
         notes = []
-        assert _rules(design, notes) == [] and notes == []
+        assert _rules(design, notes) == []
+        # a DAT to SOP with points alone has another hint (ticket 286)
+        assert [n for n in notes if "no source" in n or kind != "SOP:datto"] == []
 
 
 @OWN_INPUT

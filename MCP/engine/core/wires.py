@@ -35,7 +35,7 @@ parameters already name (a Render TOP wired from the ``geometry`` it names), and
 conversion operator's first wire, which the builder turns into its source parameter.
 Fewer wires than an operator needs is work in progress, never refused: it is reported
 only to a caller that asks for ``notes`` (td_validate, as a warning). So is a conversion
-operator without a source.
+operator without a source, and a DAT to SOP with points and nothing that joins them.
 
 A wire that names two components and no In or Out op can be their parent wire
 (``parent_link``, ticket 231). It is no wire of data: it stands in the target's own
@@ -1184,6 +1184,33 @@ def layer_mix_note(target: str, node: dict, listed: Optional[dict] = None) -> Op
             f"layer.")
 
 
+def no_primitives_note(target: str, node: dict, listed: Optional[dict] = None) -> Optional[str]:
+    """A DAT to SOP that makes its own geometry with "build" left at "dat", the table of
+    primitives, and none named: it holds nothing and shows an error, though its table of
+    points is there (read in 2025.33550). Which shape the points make is the design's to say."""
+    try:
+        params = _design.merged_params(node, listed)
+    except ValueError:      # the build refuses it
+        return None
+    points = _design.value_of(params, "pointsdat")
+    if _values.is_raw(points) and _values.is_empty(_values.plain(points)):
+        return None         # empty on purpose
+    if not _values.is_empty(_values.plain(_design.value_of(params, "primsdat"))):
+        return None
+    build = _values.plain(_design.value_of(params, "build"))
+    if isinstance(build, dict):
+        if build.get("expr") or build.get("expression"):
+            return None     # only TouchDesigner can say what it is
+        build = build.get("value")
+    if str(build or "dat").replace(" ", "").lower() not in ("dat", "useprimitivedat"):
+        return None
+    return (f"'{target}' (dattoSOP) names no table of primitives, and its \"build\" is \"dat\" "
+            f"(the default), which makes the geometry from that table alone; TouchDesigner "
+            f"shows it empty, with an error, whatever points it has. Name the table in "
+            f"\"primsdat\", or set \"build\" to the way the points are joined (\"all\": one "
+            f"primitive through all of them).")
+
+
 def family_of(node: dict, scope_name: Optional[str]) -> str:
     """The family of the token the builder writes for an operator, or ""."""
     try:
@@ -1999,6 +2026,12 @@ def design_wire_problems(design: dict,
                                                               lim):
                     short.append((name, source_note(shown, lim[0], lim[3],
                                                     groups.get((name, None), []))))
+                elif lim is not None and lim[0] == "dattoSOP" and all(
+                        source_of(w)[0] == "DAT"    # a SOP is its geometry; "" may be one
+                        for w in groups.get((name, None), [])):
+                    hint = no_primitives_note(shown, o, listed.get(id(o)))
+                    if hint:
+                        short.append((name, hint))
                 elif lim is not None and lim[0] == "layermixTOP" and not wired:
                     hint = layer_mix_note(shown, o, listed.get(id(o)))
                     if hint:

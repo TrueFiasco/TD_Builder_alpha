@@ -1679,6 +1679,22 @@
     most are named and the rest counted. Not called gone: a problem in a place the second read
     did not reach, one on an operator that has a new problem, and one that moved with a
     renamed operator. GLSL COMPs whose shader was not read are counted with the reason.
+  - "Moved" holds for every kind of problem (ticket 289). Only the path in front of a message
+    was left out of the comparison, so a shader or a callback that failed as before was called
+    gone once its operator or a component around it had another name. Now the names that
+    changed are left out wherever they stand in the text. A problem can also have moved to
+    where the check did not read: out of the one component it covers (`check_path`), into a
+    top-level component a cut list leaves out, or, for a shader, to a GLSL COMP left unread.
+    Then it is called gone only when its operator is still at its path; when it is not, the
+    answer says "Moved or deleted with its operator". What a delete tool deleted is gone. At
+    most 20,000 pairs of an old and a new problem are compared and ten components looked up;
+    the old problems beyond that are counted in a sentence of their own.
+  - The failure of a DAT's callback is not called gone while the DAT may still be there
+    (ticket 297). TouchDesigner drops it as soon as the DAT's text is written, also when the
+    same broken text is, and reports it again only when the callback runs. The answer now says
+    "Not known to be repaired until the callback runs again". The how-to skill says it too,
+    and no longer that a failed `onCook` of a Script CHOP or Script DAT leaves `errors()`
+    empty: on 2025.33550 the traceback stands there.
   - The timeline is read with the check, and a sentence says when it is paused or stands
     still. The frame number runs in a loop, so four equal numbers are needed, the last two after
     a wait of a third of a second in all. A component older than 1.7.0 does not send the

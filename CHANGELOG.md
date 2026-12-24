@@ -150,6 +150,22 @@
     a size, none of them one number alone.
   - Written once, in `MCP/engine/core/menu_values.py` (`with_size_menu`, `size_findings`).
     `td_convert` and the reader of a `.toe` or `.tox` file add nothing.
+- **A component's extension is written as the text it is** (ticket 246). `"ext0object":
+  "op('./MyExt').module.MyExt(me)"`, the form the guide pages give, was taken for an expression
+  because of the `op(` in it and written in expression mode. TouchDesigner runs the text of
+  this parameter itself; from such an expression the component comes up without its extension,
+  and `errors()` and `warnings()` stay empty (read on 2025.33550, with the plain text beside
+  it, which works). Neither tool said a word.
+  - `ext<n>object`, and `extension<n>` as older files name it, are now written as plain text, at
+    every depth, in a `containers` entry and in the `"parent"` form, under `parameters` and
+    `params`, given by name or by the label `Object`, in a `.toe` and a `.tox`.
+  - An expression asked for by name (`{"expr": ...}`) is written as asked. When it gives the
+    extension object itself, `td_validate` (`EXTENSION_AS_EXPRESSION`, stage `td_rules`) and
+    the build warn in one and the same sentence, which gives the text to write instead. An
+    expression that gives the text (`op('./code').text`) works, and nothing is said.
+  - Written once, in `MCP/engine/core/param_values.py` (`is_extension`, which `is_expression`
+    asks); the sentence is `extension_findings` in `menu_values.py`. `python.md` says in one
+    line how a design gives an extension.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"

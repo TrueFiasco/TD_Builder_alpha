@@ -215,6 +215,12 @@ lets some scripts through whose save can land on a file that is there, and refus
 safe save in the `else` arm of an `if`. Nothing in the client says so: swap the
 component.
 
+A component older than 1.22.0 reads a relative `project.save` path in every folder the
+project can be in, however many (see "`project.save()` in a script"). Each save that may
+not have run and goes into a subfolder of its own doubles them, so a script with twenty
+such saves can stop TouchDesigner for minutes before it runs. Nothing in the client says
+so: swap the component, and until then give such saves their full path.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -747,6 +753,13 @@ each save against the disk as it was then):
   and 1.17.0 kept one folder, that of the last save they had read: a save in a
   `try` body or a handler moved it for good, and one in a branch, a loop or a
   function did not count.)
+- **At most 32 folders.** The guard runs before the script, on TouchDesigner's main
+  thread, and asks the disk in each of those folders. Since MCP API 1.22.0, when the
+  project can be in more than 32, a relative path is refused without asking, and the
+  refusal says to give the full path: that is read in one place, however many saves
+  there are. Before, saves that may not have run and go into a subfolder of their own
+  each doubled the folders: ten of them asked the disk 1,023 times, twice that with the
+  preference on. A script without a save is read once and left alone.
 - **Which saves have run.** Since MCP API 1.21.0 the same rule holds at every depth:
   the statements of one block run one after the other, so a save has run by the time
   the next one in its block does. A block that may not run, or not to its end, leaves
@@ -771,6 +784,9 @@ each save against the disk as it was then):
   project.save in this script writes` the file. A save that may not have run, or ran
   under a preference that is not known, may have written nothing or another name: the
   refusal says `another project.save in this script may write` it.
+- **A chain of hundreds of `elif` or `case` arms that save** is refused with that
+  reason: the guard reads each arm inside the one before it and stops at Python's
+  recursion limit. (1.21.0 ended in an internal error there, before the script ran.)
 - **`project.save(None)`** and `path=None` are refused as a save with no path.
   That TouchDesigner takes `None` as no path is **not measured**: if it does, the
   measurement is the save this guard exists to stop.

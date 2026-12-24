@@ -1512,6 +1512,28 @@
   - A component older than 1.21.0 judges as before, and the client cannot tell from a reply: swap the
     component. What the guard still does not see is listed in the README, and a test holds the list
     to the code.
+- **Live bridge, MCP API 1.22.0: the save guard does not hold TouchDesigner up** (ticket 221,
+  found while ticket 184 was reviewed). `execute_python_script` reads a script's `project.save`
+  calls before it runs the script, on TouchDesigner's main thread, and asks the disk whether a
+  relative path is there in every folder the project can be in by then.
+  - **A relative path is read in 32 folders at most.** With more the script is refused, and the
+    refusal says to give the full path. Since 1.18.0 each save that may not have run and goes into
+    a subfolder of its own (`if k: project.save('r1/b.7.toe')`) doubled the folders: ten such saves
+    asked the disk 1,023 times, twice that with the Increment Filename preference on, and twenty
+    would have asked it a million times. Now ten ask 63 times and are refused.
+  - **The folders for functions are worked out once.** 1.21.0 did it again for every function:
+    15 functions with such a save beside saves into 15 folders asked the disk 3,855 times. They are
+    refused now, without asking.
+  - **The price:** a script that the limit refuses went through before, after its wait. Five
+    functions that each save into a subfolder of their own, beside saves into five other folders,
+    are already too many (36 folders). With full paths they go through, in any number.
+  - **A script without a save is walked once**, whatever its length. 1.21.0 walked it several times
+    and looked for a change of the preference in every statement again: 204 walks for 300 lines. A
+    script that saves and leaves the preference alone is walked four times.
+  - **A chain of hundreds of `elif` or `case` arms that save** is refused with that reason. 1.21.0
+    ended in an internal error there, before the script ran; 1.20.0 let such an `elif` chain through.
+  - The guard refuses nothing less than before. A component older than 1.22.0 does as before, and
+    the client cannot tell from a reply: swap the component.
 - **Live bridge, MCP API 1.18.0: the folder a script's relative save is read in, and the
   GLSL stage in use** (ticket 135: findings 46 and 47 of the code review of range 8, both
   of which came in with 1.16.0; rebuilt `mcp_webserver_base.tox`, swap or reload the

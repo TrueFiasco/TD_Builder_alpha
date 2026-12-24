@@ -807,6 +807,14 @@ _ROWS = (
         shows="nothing: the reply of a script that was let through is the same",
         readme="judges the deeper `project.save` calls of a function, a branch or a loop "
                "after all the others in it"),
+    # ---- 1.22.0 --------------------------------------------------------------
+    Capability(
+        key="script_saves_folder_limit", since="1.22.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: an older component answers the same, only later, after it has asked the "
+              "disk in every folder on TouchDesigner's main thread",
+        readme="reads a relative `project.save` path in every folder the project can be in, "
+               "however many"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

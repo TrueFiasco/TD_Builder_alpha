@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import inspect
 import json
 import os
 import sys
@@ -23,7 +24,7 @@ import pytest
 from live_fakes import MODULES_DIR, load_webserver_module
 
 REPO = Path(__file__).resolve().parents[2]
-LONGEST = 2576      # the tool's text as a session gets it, before ticket 223: it may not grow
+LONGEST = 2576      # the tool's text as a session gets it (2,627 before ticket 223): it may not grow
 
 
 def _load(name="td_live_client_error_table"):
@@ -94,6 +95,8 @@ ORIGINAL = [
      "import inspect\nprint(inspect.getsource(op('mod1').module))", "op('x').text"),
     ("module 'td' has no attribute 'ParMode'",
      "import td\np = op('a').par.tx\np.mode = td.ParMode.EXPRESSION", "`ParMode`, not `td.ParMode`"),
+    ("module 'td' has no attribute 'PaneType'",
+     "import td\nui.panes[0].changeType(td.PaneType.TOPVIEWER)", "`PaneType`, not `td.PaneType`"),
     ("module 'td' has no attribute 'performMode'", "td.performMode = True", "`ui.performMode`"),
     ("'td.Project' object has no attribute 'performMode'",
      "print(project.performMode)", "`ui.performMode`"),
@@ -104,6 +107,8 @@ ORIGINAL = [
      "print(op('ui1').cookRate)", "`project.cookRate`"),
     ("'td.scriptCHOP' object has no attribute 'module' Context:/project1/script1",
      "m = op('script1').module", "callbacks DAT"),
+    ("'td.scriptTOP' object has no attribute 'module' Context:/project1/script2",
+     "m = op('script2').module", "callbacks DAT"),
     ("'td.Connector' object has no attribute 'path'",
      "print([c.path for c in op('a').inputConnectors[0].connections])", "`.owner`"),
     ("'td.outTOP' object has no attribute 'owner' Context:/project1/out1",
@@ -118,7 +123,19 @@ ORIGINAL = [
      "print(op('noise1').par.cooktime)", "op('x').par['cooktime']"),
     ("Invalid number or type of arguments. See help for details. Value:type:baseCOMP "
      "path:/project1/base1 Type:<class 'td.baseCOMP'>.",
-     "op('null1').inputConnectors[0].connect(op('base1'))", "`outputConnectors[0]`"),
+     "op('null1').inputConnectors[0].connect(op('base1'))",
+     "`inputConnectors[0].connect()` takes its `outputConnectors[0]`"),
+    # a Perform CHOP has parameters of nearly these names: never the whole program's setting alone
+    ("'td.ParCollection' object has no attribute 'performMode' Context:/project1/perform1",
+     "op('perform1').par.performMode = 1", "op('x').par['performMode']"),
+    ("'td.ParCollection' object has no attribute 'cookRate' Context:/project1/perform1",
+     "op('perform1').par.cookRate = 1", "only a Perform CHOP has a parameter `cookrate`"),
+    ("'td.performCHOP' object has no attribute 'cookRate' Context:/project1/perform1",
+     "print(op('perform1').cookRate)", "only a Perform CHOP has a parameter `cookrate`"),
+    ("'td.ParCollection' object has no attribute 'rate' Context:/project1/lfo1",
+     "op('lfo1').par.rate = 1", "op('x').par['rate']"),
+    ("'td.ParCollection' object has no attribute 'module' Context:/project1/script1",
+     "print(op('script1').par.module)", "op('x').par['module']"),
     ("Object of type nullTOP is not JSON serializable",
      "import json\nprint(json.dumps({'out': op('null1')}))", "`.path`"),
     ("Object of type geometryCOMP is not JSON serializable",
@@ -148,6 +165,27 @@ SIMILAR = [
      "Type:<class 'NoneType'>.", "op('null1').inputConnectors[0].connect(op('gone'))"),
     ("Invalid number or type of arguments. See help for details. Value:type:baseCOMP "
      "path:/project1/base1 Type:<class 'td.baseCOMP'>.", "op('table1').appendRow(op('base1'))"),
+    # the output's direction was not read in TouchDesigner: no sentence
+    ("Invalid number or type of arguments. See help for details. Value:type:baseCOMP "
+     "path:/project1/base1 Type:<class 'td.baseCOMP'>.",
+     "op('n').outputConnectors[0].connect(op('base1'))"),
+    ("Invalid number or type of arguments. See help for details. Value:type:baseCOMP "
+     "path:/project1/base1 Type:<class 'td.baseCOMP'>.",
+     "a.inputConnectors[0].disconnect(); b.outputConnectors[0].connect(op('base1'))"),
+    # an operator's `.owner` where no `.inputs` was read
+    ("'td.baseCOMP' object has no attribute 'owner' Context:/project1/base1",
+     "print(op('base1').owner)"),
+    ("'td.performCHOP' object has no attribute 'performMode' Context:/project1/perform1",
+     "print(op('perform1').performMode)"),
+    # no callbacks DAT here
+    ("'td.noiseCHOP' object has no attribute 'module' Context:/project1/noise1",
+     "print(op('noise1').module)"),
+    # a member no operator has either
+    ("'td.Connector' object has no attribute 'disconnectAll'",
+     "op('a').inputConnectors[0].disconnectAll()"),
+    # a list's method, on a list that is called points
+    ("'builtin_function_or_method' object is not subscriptable", "self.points.append[p]"),
+    ("module 'td' has no attribute 'JustifyType'", "print(td.JustifyType.CENTER)"),
     ("Object of type set is not JSON serializable", "import json\njson.dumps({1, 2})"),
     ("Object of type builtin_function_or_method is not JSON serializable",
      "import json\njson.dumps(op('pop1').numPoints)"),
@@ -187,6 +225,26 @@ def test_every_row_of_the_table_has_its_case(form):
     used = {id(live._script_hint(form(error, script, _last_line(script)), script)[0])
             for error, script, _ in ORIGINAL}
     assert used == {id(row) for row in live._SCRIPT_HINTS}
+
+
+def test_the_sentence_on_connect_names_the_direction_it_is_true_for(monkeypatch):
+    """A component before MCP API 1.20.0 says no line, so the row is asked with the whole
+    script, and the other direction may be the one that failed."""
+    script = ("op('a').inputConnectors[0].connect(op('b').outputConnectors[0])\n"
+              "op('n').outputConnectors[0].connect(op('base1'))")
+    error = ("Invalid number or type of arguments. See help for details. Value:type:baseCOMP "
+             "path:/project1/base1 Type:<class 'td.baseCOMP'>.")
+    assert "\n" not in answer_to(monkeypatch, with_its_place(error, script, 2), script)
+    told = answer_to(monkeypatch, words_alone(error, script, 2), script)
+    assert "`inputConnectors[0].connect()` takes" in told
+
+
+def test_source_code_not_available_is_pythons_own_error():
+    """Code that stands in a DAT is compiled under the DAT's path, which is no file."""
+    names = {}
+    exec(compile("def show():\n    return 1\n", "/project1/names", "exec"), names)
+    with pytest.raises(OSError, match="^source code not available$"):
+        inspect.getsource(names["show"])
 
 
 NO_NAME = "'NoneType' object has no attribute 'name'"
@@ -236,7 +294,8 @@ def test_the_tools_text_holds_the_facts_and_is_not_longer():
     text = _text()
     assert len(text) <= LONGEST, len(text)
     for fact in ("maxDepth=2", "Par.page is None", "outputConnectors[0]", "op.inputs holds operators",
-                 "numPoints() and points('P')", ".par['Name']", "../ goes one network up"):
+                 "numPoints() and points('P')", ".par['Name']", "../ goes one network up",
+                 "me and parent raise"):
         assert fact in text, fact
 
 
@@ -266,6 +325,24 @@ def test_the_facts_are_the_class_records(kb):
     assert "Perform Mode" in member("UI", "performMode")["description"]
     assert "frames processed each second" in member("Project", "cookRate")["description"]
     assert member("DAT", "text")["return_type"] == "str"
+
+
+def test_me_and_parent_raise_as_the_text_says():
+    """The component's own two sentences; both name op() with a full path."""
+    source = Path(MODULES_DIR, "mcp", "services", "api_service.py").read_text(encoding="utf-8")
+    for name in ("me", "parent"):
+        start = source.index(f'"{name}":')
+        entry = source[start:source.index("),\n", start)]
+        assert "_NoContextSentinel(" in entry and "op('/abs/path" in entry, name
+
+
+@pytest.mark.requires_kb
+def test_the_parameters_a_row_must_leave_alone(kb):
+    has = {o["name"]: {p["code"] for p in o["parameters"]} for o in kb["operators"]}
+    assert "performmode" in has["Perform CHOP"]
+    assert [n for n in has if "cookrate" in has[n]] == ["Perform CHOP"]
+    scripts = [n for n in has if n.startswith("Script ")]
+    assert len(scripts) >= 4 and [n for n in scripts if "callbacks" not in has[n]] == []
 
 
 @pytest.mark.requires_kb

@@ -378,7 +378,9 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     callback; a module of a file-synced DAT after its file changed; which reads make a Script CHOP
     cook again; and 60 pictures through a Movie File Out TOP. Mostly one set-up each. Not tried:
     Movie File Out with Realtime off. The other errors of the client's table were not made again
-    for this; they are TouchDesigner's own texts. Not read on 2025.33070.
+    for this: their texts are what earlier scripts got. `source code not available` is Python's own
+    error, and a test makes it; that `PaneType` stands alone is TouchDesigner's help (the Pane
+    class). Not read on 2025.33070.
 
 Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
 tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);

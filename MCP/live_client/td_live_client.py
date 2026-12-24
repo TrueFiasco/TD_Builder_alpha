@@ -500,7 +500,8 @@ def _why(data: dict) -> str:
 _UNBOUND_NAME = re.compile(r"Script execution failed: name '(\w+)' is not defined")
 
 
-_POP_READS = r"\.(?:points|prims|verts|bounds|numPoints|numPrims|numVerts)\b(?!\s*\()"
+# The word directly before the bracket: `self.points.append[p]` is a list's method.
+_POP_READS = r"\.(?:points|prims|verts|bounds|numPoints|numPrims|numVerts)\s*\["
 
 # Where TouchDesigner's Python differs from what a model remembers (ticket 223): the error,
 # a word that must stand in the failing line too (None: the error says enough), and the one
@@ -513,27 +514,35 @@ _SCRIPT_HINTS = tuple(
          "`Par.page` is None for some built-in parameters: test `p.page` before its name."),
         (r"source code not available", r"\bgetsource\b",
          "`inspect.getsource` cannot read the module of a DAT: its text is `op('x').text`."),
-        (r"module 'td' has no attribute '(ParMode|PaneType|JustifyType|ParChange)'", None,
+        (r"module 'td' has no attribute '(ParMode|PaneType)'", None,
          "A script has this name by itself: write `{0}`, not `td.{0}`."),
-        (r"(?:module 'td'|'td\.\w+' object) has no attribute 'performMode'", None,
+        # A Perform CHOP has parameters `performmode` and `cookrate`: no sentence may send a
+        # script that means one of them to the whole program's setting.
+        (r"(?:module 'td'|'td\.(?!ParCollection'|performCHOP')\w+' object) has no attribute "
+         r"'performMode'", None,
          "Perform mode is `ui.performMode`."),
         (r"'td\.(?:AbsTime' object has no attribute '(?:rate|fps)|"
          r"\w+' object has no attribute 'cook[rR]ate)'", None,
-         "The project's frame rate is `project.cookRate`."),
-        (r"'td\.(?!\w+DAT')\w+' object has no attribute 'module'", None,
+         "The project's frame rate is `project.cookRate`; only a Perform CHOP has a parameter "
+         "`cookrate`."),
+        (r"'td\.script(?:TOP|CHOP|SOP|POP)' object has no attribute 'module'", None,
          "`.module` belongs to a DAT. A Script operator's code is in its callbacks DAT: "
          "`op('x').par.callbacks.eval().module`."),
-        (r"'td\.Connector' object has no attribute '", None,
+        (r"'td\.Connector' object has no attribute '(?!\w*[cC]onnect)", None,
          "This is a connector, not an operator: the operator is its `.owner`. "
-         "`op('x').inputs` holds the operators themselves."),
-        (r"'td\.\w+(?:TOP|CHOP|SOP|POP|DAT|MAT|COMP)' object has no attribute 'owner'", None,
-         "`op('x').inputs` holds operators already; only a connector has `.owner`."),
+         "`op('x').inputs` and `op('x').outputs` hold the operators themselves."),
+        (r"'td\.\w+(?:TOP|CHOP|SOP|POP|DAT|MAT|COMP)' object has no attribute 'owner'",
+         r"\.inputs\b",
+         "`op('x').inputs` holds operators already, and an operator has no `.owner`."),
         (r"'builtin_function_or_method' object is not subscriptable", _POP_READS,
          "On a POP these are calls: `points('P')`, `numPoints()`, `bounds()`."),
         (r"'td\.\w+POP' object has no attribute '(?:point|vert|prim)\w*Attrib\w*'", None,
          "A POP's attributes are `pointAttributes`, `vertAttributes` and `primAttributes`."),
-        (r"Invalid number or type of arguments\..*Type:<class 'td\.\w+COMP'>", r"\.connect\(",
-         "A component has no output of its own: give `connect()` its `outputConnectors[0]`."),
+        # Read in TouchDesigner for an input's connector only, so the line must hold one.
+        (r"Invalid number or type of arguments\..*Type:<class 'td\.\w+COMP'>",
+         r"\.inputConnectors\[[^\]]*\]\.connect\(",
+         "A component has no output of its own: `inputConnectors[0].connect()` takes its "
+         "`outputConnectors[0]`."),
         (r"Object of type (?:[a-z]\w*(?:TOP|CHOP|SOP|POP|DAT|MAT|COMP)|Par|Cell) "
          r"is not JSON serializable", None,
          "JSON holds none of TouchDesigner's objects: give an operator's `.path`, a parameter's "
@@ -3762,7 +3771,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             "- findChildren(depth=2) finds exactly the second level. Down to it: maxDepth=2. "
             "All levels: neither.\n"
             "- Par.page is None for some built-in parameters.\n"
-            "- A component has no output of its own for connect(): give outputConnectors[0].\n"
+            "- inputConnectors[0].connect(): of a component give its outputConnectors[0].\n"
             "- op.inputs holds operators. inputConnectors[i].connections holds connectors; "
             "the operator is their owner.\n"
             "- On a POP numPoints() and points('P') are calls.\n"
@@ -3770,6 +3779,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             "- An operator's name in a parameter is looked up in the network the operator stands "
             "in; ../ goes one network up from there, ./ is the operator itself: mat1 for the mat1 "
             "beside it, not ../mat1.\n"
+            "- me and parent raise: use op('/path').\n"
             "\n"
             "SAVING: never ui.* (messageBox/chooseFile/chooseFolder/…), and never "
             "project.save() with no path or onto an existing file: a dialog opened by a "

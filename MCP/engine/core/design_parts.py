@@ -721,8 +721,11 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                 continue
             more = menu_values.left_over(pname, value, token)
             if more:
+                # a warning names the operator by its place below the root (c/n1), as
+                # param_groups.sentence does (ticket 254)
                 (said if more[1] else left_over).append(
-                    f"'{node.name}': parameter '{pname}' {more[0]}")
+                    f"'{node.name if more[1] else node.rel_path}': parameter '{pname}' "
+                    f"{more[0]}")
                 if more[1]:
                     continue
             names = menu_values.component_names(pname, value, token)

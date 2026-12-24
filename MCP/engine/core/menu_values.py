@@ -238,9 +238,38 @@ def left_over(param_name, value, token: str) -> Optional[tuple]:
         each = ", ".join(f'"{name}": {_short(one)}' for name, one in zip(fields, value))
         return said + ("no build splits a list into them. Give each value under its own name: "
                        f"{{{each}}}."), refuses
-    return said + (f"the list gives {len(value)} values. Left over: "
-                   f"{', '.join(_short(one) for one in rest[:5])}"
-                   + (f" and {len(rest) - 5} more." if len(rest) > 5 else ".")), refuses
+    said += (f"the list gives {len(value)} values. Left over: "
+             f"{', '.join(_short(one) for one in rest[:5])}"
+             + (f" and {len(rest) - 5} more." if len(rest) > 5 else "."))
+    return (said if refuses else said + _what_to_write(param_name, value, fields, token)), refuses
+
+
+# The KB's types of a parameter that takes names: of operators (a Render TOP's "geometry", a
+# Select CHOP's "chops") or of channels and the like (a Select CHOP's "channames").
+_NAMES = ("op", "string")
+
+
+def _what_to_write(param_name, value, fields, token: str) -> str:
+    """The advice of a warning for a list with more values than the operator has fields: the
+    list of what the build wrote, or the one value; for a list of names under a parameter of
+    one field that takes names, also the one text the names go in where it takes several,
+    with a space between. Each form builds as it reads (the build joins nothing itself:
+    nobody has read whether every such parameter wants the joined text)."""
+    shown = lambda one: json.dumps(one, ensure_ascii=False, default=str)  # noqa: E731
+    if len(fields) > 1:
+        return (f" Give one value for each field: {{\"{param_name}\": "
+                f"{shown(list(value[:len(fields)]))}}}.")
+    try:
+        kind = next((r.get("type") for code, r in _names.records_of(token)
+                     if code == fields[0]), None)
+    except (OSError, ValueError):
+        kind = None
+    names = [one.strip() for one in value if isinstance(one, str) and one.strip()]
+    if kind in _NAMES and len(names) == len(value) and not any(" " in n for n in names):
+        return (f" Give one name, {{\"{param_name}\": {shown(names[0])}}}; where the "
+                f"parameter takes several, give them in one text with a space between: "
+                f"{{\"{param_name}\": {shown(' '.join(names))}}}.")
+    return f" Give it one value: {{\"{param_name}\": {shown(value[0])}}}."
 
 
 # The alpha of a colour, where the operator has it under a name of its own.

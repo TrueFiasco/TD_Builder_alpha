@@ -96,7 +96,8 @@ def test_a_list_for_a_plain_parameter_is_said(tmp_path):
     """The first value is written to the one field, and the rest is named (ticket 254)."""
     b = _build(tmp_path, _noise(parameters={"period": [1, 2]}))
     assert b.build_warnings == ["'n1': parameter 'period' has 1 field, period, and the list "
-                                "gives 2 values. Left over: 2."]
+                                "gives 2 values. Left over: 2. Give it one value: "
+                                "{\"period\": 1}."]
     assert _parm(tmp_path, "n1")["period"] == "0 1"
 
 

@@ -66,16 +66,18 @@ TOO_MANY = {
                                 "tx, ty, tz", 4, '{"expr": "me.digits"}'),
     "in an object": (("noise", "TOP"), {"t": {"value": [1, 2, 3, 4]}}, "t", "tx, ty, tz", 4, "4"),
 }
-# The same, for more values than this one operator has fields, and the lines written.
+# The same, for more values than this one operator has fields, the lines written, and what
+# the warning says to write instead (ticket 254).
 MORE_THAN_THIS_ONE_HAS = {
     "fromrange of a Math CHOP": (("math", "CHOP"), {"fromrange": [0, 1, 7]}, "fromrange",
                                  "fromrange1, fromrange2", 3, "7",
-                                 ("fromrange1 0 0", "fromrange2 0 1")),
+                                 ("fromrange1 0 0", "fromrange2 0 1"),
+                                 '{"fromrange": [0, 1]}'),
     "t of a Transform TOP": (("transform", "TOP"), {"t": [0.5, 2, 3]}, "t", "tx, ty", 3, "3",
-                             ("tx 0 0.5", "ty 0 2")),
+                             ("tx 0 0.5", "ty 0 2"), '{"t": [0.5, 2]}'),
     "an alpha nobody has": (("cregion", "SOP"), {"color": [1, 0, 0, 0.5]}, "color",
                             "colorr, colorg, colorb", 4, "0.5",
-                            ("colorr 0 1", "colorg 0 0", "colorb 0 0")),
+                            ("colorr 0 1", "colorg 0 0", "colorb 0 0"), '{"color": [1, 0, 0]}'),
 }
 # More values than any operator has fields, on operators whose fields are not those of the
 # table: the parameter named, its fields there, how many values, what is left over.
@@ -279,10 +281,12 @@ def _about_lists(sentences):
 @pytest.mark.parametrize("label", list(MORE_THAN_THIS_ONE_HAS))
 def test_both_tools_warn_of_what_this_operator_has_no_field_for(
         server, tmp_path, monkeypatch, label, place, mode):
-    kind, params, named, fields, values, left, lines = MORE_THAN_THIS_ONE_HAS[label]
+    kind, params, named, fields, values, left, lines, advice = MORE_THAN_THIS_ONE_HAS[label]
     verdict, answer, files = _through_the_tools(
         server, monkeypatch, tmp_path / "out", PLACES[place](kind, params), mode)
-    want = f"'n1': {_said(named, fields, values, left)}"
+    where = "c/n1" if place == "inside a component" else "n1"
+    want = (f"'{where}': {_said(named, fields, values, left)} Give one value for each field: "
+            f"{advice}.")
     assert verdict["valid"] is True, verdict
     found, = [w for w in verdict["warnings"] if "and the list gives" in w["message"]]
     assert found["message"] == want and found["location"] == "parameters"

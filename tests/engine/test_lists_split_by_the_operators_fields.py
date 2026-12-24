@@ -331,10 +331,12 @@ _BLOCKS_OF_CONST = ("Give a list of blocks, one object for each, as in [{\"name\
 # (type, family, name, parameters, the sentence after the place, the lines written)
 WARNED = [
     ("lag", "CHOP", "l1", {"lag": [0.1, 0.2, 7]},
-     "parameter 'lag' has 2 fields, lag1, lag2, and the list gives 3 values. Left over: 7.",
+     "parameter 'lag' has 2 fields, lag1, lag2, and the list gives 3 values. Left over: 7. "
+     "Give one value for each field: {\"lag\": [0.1, 0.2]}.",
      ["lag1 0 0.1", "lag2 0 0.2"]),
     ("noise", "TOP", "n1", {"period": [1, 2]},
-     "parameter 'period' has 1 field, period, and the list gives 2 values. Left over: 2.",
+     "parameter 'period' has 1 field, period, and the list gives 2 values. Left over: 2. "
+     "Give it one value: {\"period\": 1}.",
      ["period 0 1"]),
     ("constant", "CHOP", "k1", {"const": [1, 2]},
      "\"const\" is the number of blocks of a sequence (Constant), and [1, 2] is no whole "
@@ -358,7 +360,7 @@ def test_what_only_the_kb_says_does_not_fit_is_named(tmp_path, fake_kb, mode, de
                                                      family, name, given, said, lines):
     design = _design(_op(name, family, kind, parameters=given), deep=deep)
     network = _converted(design)
-    place = f"c/{name}" if deep and said.startswith('"') else name
+    place = f"c/{name}" if deep else name
     found = list(network.left_over_findings) + list(network.several_findings)
     assert found == [f"'{place}': {said}"]
     root, b = _build(tmp_path, design, mode)
@@ -469,17 +471,41 @@ def test_the_rows_of_the_ticket_through_both_tools(server, packed, tmp_path, mod
         assert line in written, (line, written)
 
 
-# The same by the real KB: (type, family, parameters, the start of the warning, lines written)
+# The same by the real KB: (type, family, parameters, the warning, lines written)
 REAL_WARNED = [
     ("noise", "TOP", {"period": [1, 2]}, "'n1': parameter 'period' has 1 field, period, and the "
-     "list gives 2 values. Left over: 2.", ["period 0 1"]),
+     "list gives 2 values. Left over: 2. Give it one value: {\"period\": 1}.", ["period 0 1"]),
     ("lag", "CHOP", {"lag": [0.1, 0.2, 7]}, "'n1': parameter 'lag' has 2 fields, lag1, lag2, and "
-     "the list gives 3 values. Left over: 7.", ["lag1 0 0.1", "lag2 0 0.2"]),
+     "the list gives 3 values. Left over: 7. Give one value for each field: {\"lag\": [0.1, "
+     "0.2]}.", ["lag1 0 0.1", "lag2 0 0.2"]),
     ("render", "TOP", {"geometry": ["geo1", "geo2"]}, "'n1': parameter 'geometry' has 1 field, "
-     "geometry, and the list gives 2 values. Left over: \"geo2\".", ["geometry 0 geo1"]),
+     "geometry, and the list gives 2 values. Left over: \"geo2\". Give one name, {\"geometry\": "
+     "\"geo1\"}; where the parameter takes several, give them in one text with a space between: "
+     "{\"geometry\": \"geo1 geo2\"}.", ["geometry 0 geo1"]),
+    ("select", "CHOP", {"channames": ["chan1", "chan2"]}, "'n1': parameter 'channames' has 1 "
+     "field, channames, and the list gives 2 values. Left over: \"chan2\". Give one name, "
+     "{\"channames\": \"chan1\"}; where the parameter takes several, give them in one text with "
+     "a space between: {\"channames\": \"chan1 chan2\"}.", ["channames 0 chan1"]),
     ("constant", "CHOP", {"const": [1, 2]}, "'n1': \"const\" is the number of blocks of a "
-     "sequence", []),
+     "sequence (Constant), and [1, 2] is no whole number, so it was left out. Give a list of "
+     "blocks, one object for each, as in [{\"name\": ..., \"value\": ...}], or give the field "
+     "meant its own value: block 0 has const0name and const0value; block 1 is const1name and "
+     "so on.", []),
 ]
+# The advice of each warning above, followed: (type, family, parameters, lines written)
+FOLLOWED = [
+    ("noise", "TOP", {"period": 1}, ["period 0 1"]),
+    ("lag", "CHOP", {"lag": [0.1, 0.2]}, ["lag1 0 0.1", "lag2 0 0.2"]),
+    ("render", "TOP", {"geometry": "geo1"}, ["geometry 0 geo1"]),
+    ("render", "TOP", {"geometry": "geo1 geo2"}, ['geometry 0 "geo1 geo2"']),
+    ("select", "CHOP", {"channames": "chan1 chan2"}, ['channames 0 "chan1 chan2"']),
+    ("constant", "CHOP", {"const": [{"name": "chan1", "value": 1}, {"name": "chan2", "value": 2}]},
+     ["const0name 0 chan1", "const0value 0 1", "const1name 0 chan2", "const1value 0 2"]),
+]
+
+
+def _lines_of(folder, given):
+    return [ln for ln in _parm(folder, "n1") if ln.split(" ", 1)[0].startswith(tuple(given))]
 
 
 @pytest.mark.requires_kb
@@ -491,15 +517,33 @@ def test_what_does_not_fit_is_named_by_both_tools(server, packed, tmp_path, mode
     design = _design(_op("n1", family, kind, parameters=given))
     verdict = _ask(server, "td_validate", network=design)
     assert verdict["valid"] is True, verdict
-    named = [w["message"] for w in verdict["warnings"] if w["message"].startswith(said)]
-    assert len(named) == 1, verdict["warnings"]
+    assert said in [w["message"] for w in verdict["warnings"]], verdict["warnings"]
     answer = _ask(server, "td_build_project", design=design, project_name="p",
                   output_dir=str(tmp_path / "out"), mode=mode)
     assert answer["status"] == "SUCCESS", answer
-    assert named[0] in answer["warnings"]
+    assert said in answer["warnings"]
     folder = tmp_path / "out" / ("p.toe.dir/project1" if mode == "toe" else "p.tox.dir/p")
-    assert [ln for ln in _parm(folder, "n1")
-            if ln.split(" ", 1)[0].startswith(tuple(given))] == lines
+    assert _lines_of(folder, given) == lines
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("mode", ["toe", "tox"])
+@pytest.mark.parametrize("kind, family, given, lines", FOLLOWED,
+                         ids=[f"{c[0]} {c[2]}"[:50] for c in FOLLOWED])
+def test_the_advice_builds_as_it_reads(server, packed, tmp_path, mode, kind, family, given, lines):
+    """What each warning above says to write instead is valid, builds without a word about
+    a list, and is written so: several names as one text with a space between."""
+    design = _design(_op("n1", family, kind, parameters=given))
+    verdict = _ask(server, "td_validate", network=design)
+    assert verdict["valid"] is True, verdict
+    quiet = lambda said: [s for s in said if "list" in s or "blocks" in s]  # noqa: E731
+    assert quiet(w["message"] for w in verdict["warnings"]) == []
+    answer = _ask(server, "td_build_project", design=design, project_name="p",
+                  output_dir=str(tmp_path / "out"), mode=mode)
+    assert answer["status"] == "SUCCESS", answer
+    assert quiet(answer.get("warnings") or []) == []
+    folder = tmp_path / "out" / ("p.toe.dir/project1" if mode == "toe" else "p.tox.dir/p")
+    assert _lines_of(folder, given) == lines
 
 
 @pytest.mark.requires_kb

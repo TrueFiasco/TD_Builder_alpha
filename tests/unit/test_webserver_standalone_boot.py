@@ -561,6 +561,40 @@ def test_broken_disk_module_answers_503_with_the_error(tmp_path):
 	assert f"from {broken}" in body["error"] and "SyntaxError" in body["error"]
 
 
+def test_only_the_modules_own_files_are_read(tmp_path):
+	"""One stray file stopped the component: "'utf-8' codec can't decode" (ticket 201, F13)."""
+	(tmp_path / "sub").mkdir()
+	(tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+	(tmp_path / "sub" / "openapi.yaml").write_text("openapi: 3\n", encoding="utf-8")
+	for stray in (".DS_Store", "Thumbs.db", "sub/desktop.ini", "a.py.orig", "._a.py", "a.pyc"):
+		(tmp_path / stray).write_bytes(b"\x00\xff\xfe")
+	assert boot_mod.read_folder(str(tmp_path)) == {"a.py": "x = 1\n", "sub/openapi.yaml": "openapi: 3\n"}
+
+
+def test_every_file_of_the_modules_folder_is_one_that_is_read():
+	"""A new kind of file there would not reach the packed component, nor a disk boot."""
+	there = {p.relative_to(MODULES).as_posix() for p in MODULES.rglob("*")
+			 if p.is_file() and "__pycache__" not in p.parts and not p.name.startswith(".")}
+	assert there == set(boot_mod.read_folder(str(MODULES)))
+
+
+def test_a_module_file_that_cannot_be_read_is_named(tmp_path):
+	broken = tmp_path / "modules"
+	shutil.copytree(MODULES, broken, ignore=shutil.ignore_patterns("__pycache__"))
+	target = broken / "utils" / "result.py"
+	target.write_bytes(b"name = '\xe9'\n")
+	out = _run(
+		f"""
+		r = im.boot([("beside", {str(broken)!r})], {{"x.py": ""}}, {{}}, "unused")
+		print(json.dumps({{"result": ours(r), "route": request(r["controller"])}}))
+		""",
+		tmp_path,
+	)
+	status, body = out["route"]
+	assert out["result"]["ok"] is False and status == 503
+	assert str(target) in body["error"] and "UTF-8" in body["error"]
+
+
 def test_callbacks_dat_serves_its_own_components_controller(tmp_path):
 	"""webserver_callbacks.py takes the controller from op('import_modules').module,
 	never from sys.modules by name."""

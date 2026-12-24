@@ -2830,20 +2830,21 @@
     other, and a wire over the component's edge that goes through none of its In or Out
     ops, which TouchDesigner drops.
   - *One name in two components of that form* (review findings 85 and 88). Ticket 235 keeps
-    the wires of `p/n` to `p/m` and `q/n` to `q/m` apart in a `.tox`. Its rule is part of the
-    one reader now and holds in both builds and at every depth: a bare name that several
-    components could mean is refused with their names, for one end of a wire too (`../n` to
-    `m`). An end with its path says where the other one stands: `p/n` to `m` is the wire in
-    `p`, and with a second `m` at the top level both tools say how it was read. Two things
-    are new: `p/out1` to `m` then leaves `p` through its Out op, and `/project1/m` is the one
-    at the top level (review finding 99); both were written inside `p`. Two components `p/m`
-    and `q/m` shared the wires into their In ops; each gets its own (ticket 284). An operator of the top level that takes its input from one only `p` has is
-    refused; the wire was written into the operator of its name in `p` (ticket 285).
+    the wires of `p/n` to `p/m` and `q/n` to `q/m` apart in a `.tox`. Its rule is part of
+    the one reader now and holds in both builds and at every depth: a bare name that
+    several components could mean is refused with their names, for one end of a wire too
+    (`../n` to `m`). An end with its path says where the other one stands: `p/n` to `m` is
+    the wire in `p`, and with a second `m` at the top level both tools say how it was read.
+    Two things are new: `p/out1` to `m` then leaves `p` through its Out op, and
+    `/project1/m` is the one at the top level (review finding 99); both were written inside
+    `p`. Two components `p/m` and `q/m` shared the wires into their In ops; each gets its
+    own (ticket 284). An operator of the top level that takes its input from one only `p`
+    has is refused; the wire was written into the operator of its name in `p` (ticket 285).
     `"parent": "p/q"` made a second `q` at the top level beside the one in `p`, and an
-    operator with a Noise TOP as its `"parent"` was written inside that TOP. An operator and
-    a `containers` entry of one name were one component whatever their `"parent"`s said; in
-    two places they are two. Where only one of the two names a parent and the entry tells
-    what the operator leaves out, they are read as one, and both tools say so.
+    operator with a Noise TOP as its `"parent"` was written inside that TOP. An operator
+    and a `containers` entry of one name were one component whatever their `"parent"`s
+    said; in two places they are two. Where only one of the two names a parent and the
+    entry tells what the operator leaves out, they are read as one, and both tools say so.
   - *A node is not inside itself.* An operator `geo1` and a `containers` entry `geo1` with
     `"parent": "geo1"` are one component with the entry's inside; the `.tox` was written with
     a second `geo1` in the first. A `containers` entry that gives a `"parent"` and nothing

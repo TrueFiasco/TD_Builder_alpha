@@ -17,6 +17,10 @@ and both tools ask it:
     of their own beside a design are named in its answer.
 
 ``{"operators": []}`` stays valid, alone and beside ``meta`` or a remark.
+
+Together with ticket 207: a list given as ``null`` is not given, so it does not hide the
+misspelt one either; and a ``palette`` key at the top is refused in its own sentence, first
+and alone, and is not named again as a key nothing reads.
 """
 import asyncio
 import contextlib
@@ -61,6 +65,8 @@ LOST = {
                                   "operator", "operators"),
     "operator beside empty operators": ({"operators": [], "operator": OPS},
                                         "operator", "operators"),
+    "operator beside null operators": ({"operators": None, "operator": OPS},
+                                       "operator", "operators"),
     "container": ({"container": BOX}, "container", "containers"),
     "container beside empty lists": ({"operators": [], "connections": [], "container": BOX},
                                      "container", "containers"),
@@ -78,6 +84,9 @@ INSIDE = {
     "network beside empty connections": ({"connections": [], "network": SOUND}, "network"),
     "network beside three empty lists": (
         {"operators": [], "containers": [], "connections": [], "network": SOUND}, "network"),
+    "network beside three null lists": (
+        {"operators": None, "containers": None, "connections": None, "network": SOUND},
+        "network"),
     "design beside empty operators": ({"operators": [], "design": SOUND}, "design"),
     "design beside meta": ({"operators": [], "meta": {}, "design": SOUND}, "design"),
 }
@@ -100,6 +109,10 @@ EMPTY_AND_MEANT = {
 # label -> (a design that has operators, the key nothing reads, the key meant or None)
 NAMED = {
     "connection": ({"operators": OPS, "connection": WIRES}, "connection", "connections"),
+    "connection beside null containers": (
+        {"operators": OPS, "containers": None, "connection": WIRES}, "connection", "connections"),
+    "connection beside null connections": (
+        {"operators": OPS, "connections": None, "connection": WIRES}, "connection", "connections"),
     "Connections": ({"operators": OPS, "Connections": WIRES}, "Connections", "connections"),
     "wires": ({"operators": OPS, "wires": WIRES}, "wires", "connections"),
     "container": ({**SOUND, "container": BOX}, "container", "containers"),
@@ -109,6 +122,20 @@ NAMED = {
                   "tabledata", "table_data"),
     "a key of another tool": ({**SOUND, "mode": "toe"}, "mode", None),
     "a second design": ({**SOUND, "network": {"operators": [_op("c")]}}, "network", None),
+}
+
+
+# "palette" at the top, where only an operator can have one, beside a misspelt key: label ->
+# (the design, the misspelt keys ``unread_notes`` still names)
+PALETTE = {
+    "beside connection": ({"operators": OPS, "palette": "bloom", "connection": WIRES},
+                          ['"connection"']),
+    "beside operator, nothing else": ({"palette": "bloom", "operator": OPS}, ['"operator"']),
+    "beside operator and empty operators": (
+        {"operators": [], "palette": "bloom", "operator": OPS}, ['"operator"']),
+    "beside operator and null operators": (
+        {"operators": None, "palette": "bloom", "operator": OPS}, ['"operator"']),
+    "alone with operators": ({"operators": OPS, "palette": "bloom"}, []),
 }
 
 
@@ -180,6 +207,29 @@ def test_a_design_with_operators_has_a_note_and_no_problem(label, wrap):
     notes = reader.unread_notes(WRAPPED[wrap](design))
     assert len(notes) == 1, notes
     _names(notes[0], key, meant)
+
+
+def test_a_null_list_is_said_to_be_null_and_an_empty_one_is_not_held():
+    """The sentence of ticket 207 (``"operators": null``) with the key meant of this one."""
+    said = reader.wrapper_problems({"operators": None, "containers": [], "operator": OPS})[0]
+    assert '(it holds "operators": null, "operator")' in said, said
+    assert '"operator" (did you mean "operators"?)' in said, said
+
+
+@pytest.mark.parametrize("wrap", list(WRAPPED))
+@pytest.mark.parametrize("label", list(PALETTE))
+def test_palette_at_the_top_is_refused_first_and_named_once(label, wrap):
+    design, misspelt = PALETTE[label]
+    assert reader.wrapper_problems(WRAPPED[wrap](design)) == [reader.PALETTE_AT_THE_TOP]
+    notes = reader.unread_notes(WRAPPED[wrap](design))
+    assert "palette" not in " ".join(notes), notes
+    assert len(notes) == bool(misspelt) and all(key in notes[0] for key in misspelt), notes
+
+
+def test_palette_is_never_the_key_meant():
+    """It would be refused: the operator takes it, not the design."""
+    note, = reader.unread_notes({**SOUND, "pallete": "bloom"})
+    assert '"pallete"' in note and "did you mean" not in note, note
 
 
 def test_every_unread_key_is_in_the_one_note():
@@ -401,6 +451,22 @@ def test_a_design_that_is_meant_to_be_empty_stays_valid_and_is_built(
     answer, _ = _build(server, tmp_path, mode, **{route: design})
     assert answer["status"] == "SUCCESS" and answer["operators"] == 0, answer
     assert "warnings" not in answer, answer
+
+
+@pytest.mark.requires_kb
+@BOTH_MODES
+@BOTH_ROUTES
+@pytest.mark.parametrize("wrap", list(WRAPPED))
+@pytest.mark.parametrize("label", list(PALETTE))
+def test_both_tools_give_the_palette_sentence_first_and_alone(
+        server, tmp_path, label, wrap, route, mode):
+    design = WRAPPED[wrap](PALETTE[label][0])
+    verdict = _validate(server, design)
+    assert verdict["valid"] is False and verdict["warnings"] == [], verdict
+    assert [e["message"] for e in verdict["errors"]] == [reader.PALETTE_AT_THE_TOP]
+    answer, files = _build(server, tmp_path, mode, **{route: design})
+    assert answer["status"] == "ERROR" and answer["message"] == reader.PALETTE_AT_THE_TOP, answer
+    assert "warnings" not in answer and files == {}, answer
 
 
 # ---------------------------------------------------------------------------

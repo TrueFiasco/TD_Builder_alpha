@@ -1751,7 +1751,10 @@
     same broken text is, and reports it again only when the callback runs. The answer now says
     "Not known to be repaired until the callback runs again". The how-to skill says it too,
     and no longer that a failed `onCook` of a Script CHOP or Script DAT leaves `errors()`
-    empty: on 2025.33550 the traceback stands there.
+    empty: on 2025.33550 the traceback stands there. What a write does was read on the
+    Parameter, CHOP and DAT Execute DAT and the Execute DAT, and the skill names all four. Two facts beside it are
+    new there: a syntax error is reported only when the callback should run, and the failure
+    of an `onStart` that a script pulses is not on the DAT.
   - The timeline is read with the check, and a sentence says when it is paused or stands
     still. The frame number runs in a loop, so four equal numbers are needed, the last two after
     a wait of a third of a second in all. A component older than 1.7.0 does not send the
@@ -1827,6 +1830,51 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
+- **The build looks once more at the parameter lines it has written** (ticket 247; a warning
+  in every build, no design refused, no file changed). The other checks at the end of a build
+  prove that every part of the design is in the files. None asked whether a line's name is a
+  parameter of its operator, so a value under another name counted as success. Now the build
+  reads the `.parm` files of the design's operators once the last one is written, and says of
+  each line like the ones below which operator it is on and what to write instead:
+  - *the name:* one the builder made of the design's and the KB does not list (`radius` on a
+    Circle TOP is written as `radius1`, `threshold` on a Bloom TOP as `bloomthresh`), with the
+    ones it has like it (`radiusx` and `radiusy`, `bloomthreshold`); the number of blocks of a
+    sequence without the blocks (`const: 3` on a Constant CHOP): TouchDesigner makes none from
+    it (read on an Expression CHOP and an Object Merge SOP); a row of the dialog that holds
+    several parameters, wherever ticket 248 has not found the value its place already.
+  - *the value:* a switch that gets neither on nor off (`threshold: 0.3` on a Trigger CHOP,
+    `"yes"`), a number that gets a text (`"1,5"`).
+  - *its end:* a text in quotes whose last character is a backslash (`C:\My Videos\`), after
+    which TouchDesigner reads on into the next files of the component; a text with a backslash
+    before a quote mark; a value that begins with a quote mark (`"clip"+str(7)`). These come
+    first. After twelve sentences the rest are counted and named.
+  - What TouchDesigner does with each was read in 2025.33550 from files built for it, and the
+    sentence says it: a switch goes on with 2, off with 0.9, -1 and an empty text, and stays as
+    on a new operator with a word, `no` too; a number is 0 with a text, `"1,5"` and `"50%"`
+    too. A row with ONE parameter (`amp` of a Noise POP is `amp0`) takes the value.
+  - One place: `findings` in `MCP/engine/core/parm_lines.py`, asked once in
+    `_write_component_summary`, where both builders end. So a line the build adds to an
+    operator is looked at too.
+  - Nothing is said of a name the KB does not know that stands so in the design, nor of one
+    TouchDesigner is known to take (`TAKEN_BUT_NOT_LISTED`, ticket 242); of
+    `{"raw": X}`; of the parameters a component declares, further blocks of a sequence and the
+    items of a list operator; of a palette component and one loaded from a file; of an
+    operator the KB does not list; of a list, a value or a DAT's `file` that has a warning
+    already (tickets 237, 242 and 248, or any that names the parameter and shows the value);
+    and, without a KB, of anything but the end of a value.
+  - Not asked: whether a menu has the word (tickets 104 to 111), whether a text arrives letter
+    by letter (ticket 260), the texts of an Annotate COMP (ticket 282), the size of the project
+    (ticket 283). `td_validate` reads no files: it says such a thing where a rule of the
+    writer finds it in the design (tickets 242 and 248 have two; 254, 261 and 275 are next).
+  - Looked at with it: 2,017 files TouchDesigner saved itself (15,575 parameter lines, no
+    switch, number, row or text's end at fault), and 10,300 recorded designs. 277 of these get
+    a sentence: 253 made at random or to find faults, 22 for a line the build itself writes
+    wrong on a GLSL Advanced POP (`outputattrs`, ticket 280), and two written as a person would
+    ask (`radius: 0.25` on a Circle TOP, `extrude: 0.2` on a Text SOP, where it is a switch).
+    Each of the 195 different ones was read for a false alarm, and there was none. The names
+    the builder makes of a design's and the KB's switches and numbers were held against the
+    parameters measured in 2025.33550 on 659 of the 669 operators: no name TouchDesigner has is
+    called unknown, and every switch and number is one there.
 - **Live bridge, MCP API 1.20.0** (tickets 189 to 193, 197 and 218, the component's side; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says). An older
   component does none of this, and nothing in the client says so.

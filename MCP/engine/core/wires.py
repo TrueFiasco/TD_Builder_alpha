@@ -537,7 +537,7 @@ def two_wires(target: str, which: str, wires: List[dict]) -> str:
     head = (f"{which[:1].upper()}{which[1:]} of '{target}' is wired {len(wires)} times "
             f"({shown}); ")
     if which.startswith("In op "):
-        return head + f"an In op takes one wire, so {_COMBINE}."
+        return head + f"an In op takes one wire: remove one, or {_COMBINE}."
     return head + ("an input takes one wire. Give each wire its own \"to_input\" "
                    "(0 = the first input), or remove one.")
 
@@ -558,8 +558,8 @@ def component_input(comp: str, tox: str, in_names: List[str], index_authority: b
         return None, (f"Connection {lbl} asks for input {n} of component {what}, which has "
                       f"{len(in_names)} input(s): {_some(in_names)}, numbered from 0 in that order, "
                       f"one wire each. Use a number below {len(in_names)} or name the In op, "
-                      f"e.g. \"to\": \"{written}/{in_names[0]}\"; for more wires than it has "
-                      f"In ops, {_COMBINE}.")
+                      f"e.g. \"to\": \"{written}/{in_names[0]}\"; when wires outnumber its In "
+                      f"ops, {_COMBINE}.")
     if not index_authority and len(in_names) > 1:
         return None, (f"Connection {lbl} asks for input {n} of component {what}, but the "
                       f"order of its In ops {_some(in_names)} is not known before TouchDesigner "

@@ -200,20 +200,6 @@ _GIVE_THE_FAMILY = ("Give the family: \"TOP:noise\", \"noiseTOP\", or \"type\": 
                     "with \"family\": \"TOP\". ")
 
 
-_NO_TYPE = " does not exist"
-
-
-def _with_location(message: str, location: Optional[str]) -> str:
-    """td_validate's sentence for a type with the place it points at, after "does not
-    exist": the advice that follows (near names, a palette name; ticket 251) stays last."""
-    if location is None:
-        return message
-    head, found, rest = message.partition(_NO_TYPE + ". ")
-    if not found:
-        return f"{message} ({location})."
-    return f"{head}{_NO_TYPE} ({location}). {rest}" + ("" if rest.endswith((".", "?")) else ".")
-
-
 def type_refusal(design: Dict, converter, validator) -> Optional[dict]:
     """The ERROR envelope for the operator types of a design that td_validate refuses, or
     None when it refuses none.
@@ -241,7 +227,8 @@ def type_refusal(design: Dict, converter, validator) -> Optional[dict]:
         return None
     if not found:
         return None
-    sentences = [_with_location(f["message"], f["location"]) for f in found]
+    sentences = [f["message"] if f["location"] is None else f"{f['message']} ({f['location']})."
+                 for f in found]
     shown = sentences[:20] + ([f"({len(sentences) - 20} more.)"] if len(sentences) > 20 else [])
     unknown = sorted({f["type"] for f in found if f["type"]})
     placed = list(dict.fromkeys(

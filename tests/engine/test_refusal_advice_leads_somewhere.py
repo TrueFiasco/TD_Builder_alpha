@@ -207,14 +207,15 @@ ROWS = {
         COMBINED, lambda root: "\tk\n\tin1\n" in _text(root, "c.network")),
     "two wires on the one In op": (
         _two_into_one_in(_wire("a", "c/in1"), _wire("b", "c/in1")),
-        f"an In op takes one wire, so {COMBINE}, or give each wire an In op of its own.",
+        f"an In op takes one wire: remove one, or {COMBINE}, or give each wire an In op of "
+        f"its own.",
         "both", OWN_IN_OPS,
         lambda root: ("\ta\n\tin1\n" in _text(root, "c.network")
                       and "\tb\n\tin2\n" in _text(root, "c.network"))),
     "a second wire numbered past the one In op": (
         _two_into_one_in(_wire("a", "c", to_input=0), _wire("b", "c", to_input=1)),
-        f"one wire each. Use a number below 1 or name the In op, e.g. \"to\": \"c/in1\"; for "
-        f"more wires than it has In ops, {COMBINE}", "both",
+        f"one wire each. Use a number below 1 or name the In op, e.g. \"to\": \"c/in1\"; when "
+        f"wires outnumber its In ops, {COMBINE}", "both",
         COMBINED, lambda root: "\tk\n\tin1\n" in _text(root, "c.network")),
     "a type that does not exist": (
         {"operators": [_op("m1", "moviefile", "TOP")]},

@@ -360,9 +360,14 @@ def test_an_operator_above_with_the_target_s_name_is_not_the_target():
 
 
 def test_two_levels_above_a_named_parent_is_above_the_design(tmp_path, monkeypatch):
+    """Beside the .tox, where nothing is known here: valid for a conversion operator, whose
+    parameter takes the name as it is written, and no wire for any other operator."""
     if not (_REPO_ROOT / "KB" / "operators.json").exists():
         monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
     design = _top([_op("p", "base", "COMP"), dict(S, parent="p")], [_wire("../../b", "s")])
-    if not _problems(design, as_tox=True):
-        parm, = _write(tmp_path, design, "tox").rglob("s.parm")
-        assert "op('../../b')" in parm.read_text(encoding="utf-8")
+    assert _problems(design, as_tox=True) == []
+    parm, = _write(tmp_path, design, "tox").rglob("s.parm")
+    assert "op('../../b')" in parm.read_text(encoding="utf-8")
+    design["operators"][1] = dict(T, name="s", parent="p")
+    said, = _problems(design, as_tox=True)
+    assert "'../../b' -> 's' starts above" in said

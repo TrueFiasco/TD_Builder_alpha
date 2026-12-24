@@ -686,6 +686,32 @@ def test_a_project_without_a_name_is_no_other_project(live, open_project):
     assert "Another project" not in text
 
 
+# ---- what a method is called with (ticket 201, F22) --------------------------------
+
+@pytest.mark.parametrize("more,words", [
+    ({"args": "abc"}, "`args` must be a list"), ({"args": {"a": 1}}, "`args` must be a list"),
+    ({"args": 5}, "`args` must be a list"), ({"kwargs": [1]}, "`kwargs` must be an object"),
+    ({"kwargs": "name=1"}, "`kwargs` must be an object")])
+def test_arguments_of_the_wrong_kind_are_refused(api, service, monkeypatch, more, words):
+    """A text was taken letter by letter: "abc" called the method with three arguments."""
+    node, calls = _Node(), []
+    node.reset = lambda *a, **k: calls.append((a, k))
+    monkeypatch.setattr(api.td, "op", lambda p: node)
+    _no_restore(service, monkeypatch)
+    r = service.exec_node_method(node.path, "reset", **{"args": [], "kwargs": {}, **more})
+    assert r["success"] is False and words in r["error"] and "was not called" in r["error"]
+    assert calls == []
+
+
+def test_no_arguments_at_all_are_none(api, service, monkeypatch):
+    node, calls = _Node(), []
+    node.reset = lambda *a, **k: calls.append((a, k))
+    monkeypatch.setattr(api.td, "op", lambda p: node)
+    _no_restore(service, monkeypatch)
+    assert service.exec_node_method(node.path, "reset", None, None)["success"] is True
+    assert calls == [((), {})]
+
+
 def test_update_against_an_older_component_says_nothing_was_read_back(live):
     data = {"success": True, "data": {"updated": ["amp"], "failed": []}}
     _, text, _ = live("update_td_node_parameters",

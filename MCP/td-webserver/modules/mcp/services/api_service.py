@@ -3259,7 +3259,17 @@ class TouchDesignerApiService(IApiService):
 	) -> Result:
 		"""Call method on the specified node"""
 
-
+		args = [] if args is None else args
+		kwargs = {} if kwargs is None else kwargs
+		if not isinstance(args, (list, tuple)):
+			# A text would be taken letter by letter (ticket 201, F22).
+			return error_result(
+				"`args` must be a list of the method's arguments, e.g. [\"abc\", 1], not a "
+				f"{type(args).__name__}. {method}() was not called.")
+		if not isinstance(kwargs, dict):
+			return error_result(
+				"`kwargs` must be an object of the method's named arguments, e.g. "
+				f"{{\"name\": 1}}, not a {type(kwargs).__name__}. {method}() was not called.")
 		self._ensure_restore_point_tracked()
 		node, refused = _node_to_edit(node_path)
 		if refused is not None:

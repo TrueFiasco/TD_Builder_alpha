@@ -1423,6 +1423,29 @@
   - `td_parameters.yaml` says the rule in one line. `td_python.yaml` reached a child
     container with `op('./container1/noise1')`, which looks inside the operator itself; it
     is `op('container1/noise1')` now.
+- **A value for a parameter that TouchDesigner has switched off is named with its switch**
+  (ticket 220; a warning in `td_validate` and in every build, no design refused and nothing
+  switched on). `"bias": 0.75` on an LFO CHOP with a sine is written and counts for nothing:
+  the wave is the same without it (read on 2025.33550). So are `rows` and `cols` of a Table DAT
+  without `fill` (one cell), `attribscope` of a SOP to CHOP without `custom`, and the
+  `cutofffrequency` of an Audio Filter CHOP without `units`. TouchDesigner greys the parameter
+  out and says nothing.
+  - *The reading*: `MCP/engine/core/switched_off.json` holds, for 455 types, the 6,460
+    parameters that are off on a new operator: 3,286 with each single toggle, menu word or
+    wire on the first input that switches them on, 3,174 that no single one does. Names and
+    fixed menu words only.
+  - *The rule*, `MCP/engine/core/switched_off.py`: one sentence for the parameters of an
+    operator that the same switch leaves off, with the operator's place, the values given, how
+    the switch stands and the values it needs (`PARAMETER_SWITCHED_OFF` in `td_validate`).
+  - Nothing is said where it cannot be known: a switch on an expression, a parameter that no
+    single setting switches on, a numbered block (`attr0value1` hangs on two settings
+    together), a component that something else fills, and a value that is the default or what a
+    new operator starts with. The size of a TOP keeps its own rule (ticket 214).
+  - *Counted first*: in 2,498 recorded designs it speaks in 17 that somebody wrote (10 of 115
+    by agents, 8 of them `bias` on a sine), in 29 records read out of example files and in 247
+    machine-made ones that set every parameter of a type.
+  - The warning for a parameter given more than once (ticket 211) names the operator's place
+    (`c/n1`) as well.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or

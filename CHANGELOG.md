@@ -1950,6 +1950,27 @@
   name twice in one parent, and any of these designs read as a `.toe`, are still refused by
   both tools in one sentence. Proof: 8,784 designs, 6 moved from refused to valid, all of
   this shape.
+- **A wire of the `"parent"` form stays in its parent** (ticket 235). With `n` and `m` in `p`
+  and in `q`, the wires `p/n` to `p/m` and `q/n` to `q/m` were joined under the bare names, by
+  `td_validate` and by the `.tox` build alike, so every `m` got the wires of both parents: two
+  wires `n`, `n` in each Composite TOP, and both tools said valid and SUCCESS. A Null TOP's
+  "second" wire, and the same wires written as `"inputs": ["n"]` on each `m`, were refused
+  ("Input 0 of 'm' is wired 2 times"). Now:
+  - an operator's `"inputs"` are read in its own parent first;
+  - the wires into an operator are kept under the place it stands in, and a sentence about
+    them names it there (`'p/m'`);
+  - a bare wire (`"from": "n", "to": "m"`) whose ends both stand in two parents or more is
+    refused by both tools, with those parents. Where one end stands in one parent only, the
+    wire is in that parent; where both ends also stand at the top level, it is the top
+    level's, whose own list names its own operators by name.
+  The rule is `wire_parent` in `core/wires.py`, read by both tools. Proof: 826 designs of the
+  form, through `td_validate` and both builds, before and after; 778 are the same. Of the
+  48 that differ, 16 move from refused to valid and built; 2, where one bare wire was
+  written into two parents, are now refused; 12 build with one wire per target where they
+  had several. 18 were refused for other reasons and still are: 15 name the target by its
+  place, and 3 have one sentence more or fewer, because a wire is now judged against the
+  operator it meets. The other 8,220 designs of the corpus get the same `td_validate`
+  answer; their builds take the same path as before.
 - **The live tools never send the bridge token through a proxy** (ticket 182). With a proxy
   set in the environment (`HTTP_PROXY`, `ALL_PROXY`) or switched on in the Windows settings,
   each live call went to that proxy first, in plain text, with the token and the script in

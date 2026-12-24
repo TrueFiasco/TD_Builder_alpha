@@ -110,48 +110,6 @@ def _norm_identity(path, root: str) -> str:
     return "/".join(segs)
 
 
-def component_wire_ends(components: dict, connections: list) -> list:
-    """For each connection ``(src, dst)`` (normalized identities), the component connector
-    each end binds to — ``{"name", "family"}`` — or None when an end is not a known palette
-    component's connector (a plain operator, an unknown interface, a wire the builder
-    refuses). Bare ends bind the way the builder binds them: a bare source takes Out op 0
-    (index truth) or the only Out op; bare targets fill the In ops no explicit wire names,
-    in connector order (index truth), or the only In op. Shared by the component-wiring
-    and logical stages."""
-    explicit_claims: dict = {}
-    for src, dst in connections:
-        comp, below = node_at(components, dst)
-        if comp and len(below) == 1:
-            explicit_claims.setdefault(comp, set()).add(below[0])
-    next_free: dict = {}
-    ends = []
-    for src, dst in connections:
-        ends.append((_end(components, src, "outputs", None),
-                     _end(components, dst, "inputs", (explicit_claims, next_free))))
-    return ends
-
-
-def _end(components, ident, side, claims):
-    comp, below = node_at(components, ident)
-    iface = components.get(comp)
-    if not iface or iface.get("kind") != "palette" or not iface.get("known"):
-        return None
-    conns = iface.get(side) or []
-    if len(below) == 1:
-        return next((c for c in conns if c.get("name") == below[0]), None)
-    if below or not conns:
-        return None
-    if side == "outputs":
-        return conns[0] if (iface.get("index_authority") or len(conns) == 1) else None
-    explicit, next_free = claims
-    if not iface.get("index_authority"):
-        return conns[0] if len(conns) == 1 else None
-    free = [c for c in conns if c.get("name") not in explicit.get(comp, set())]
-    k = next_free.get(comp, 0)
-    next_free[comp] = k + 1
-    return free[k] if k < len(free) else None
-
-
 def _default_palette_components() -> _Path:
     """Repo-root/KB/palette_components.json via the canonical ``paths`` module (honors the
     ``TD_BUILDER_ROOT`` relocation knob). ``paths`` is imported lazily (call-time) so this

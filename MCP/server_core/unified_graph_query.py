@@ -11,7 +11,10 @@ from pathlib import Path
 from typing import Dict, List, Optional, Any, Set, Union
 from collections import defaultdict
 
+import python_classes  # the KB's class records (ticket 224; pure)
+
 _FAMILIES = ('CHOP', 'TOP', 'SOP', 'MAT', 'DAT', 'COMP', 'POP')
+USED_IN_IDS = 8                 # example ids a "none of its own" answer names
 _WELL_FORMED_CLASS = re.compile(r'^([a-z0-9]+)(CHOP|TOP|SOP|MAT|DAT|COMP|POP)_Class$')
 
 
@@ -70,6 +73,9 @@ class UnifiedGraphQuery:
         # The wiki pages of operators.json's `concepts` list, as stored: the offline
         # server reads them through get_operator_info (guide_pages.py, ticket 56).
         self.guide_records: List[Dict] = []
+        # Its `classes` list, the pages on TouchDesigner's Python classes, each member
+        # kept once (python_classes.py, ticket 224).
+        self.class_records: List[tuple] = []
         # The TouchDesigner build the parameters' `starts_at` values were read on
         # (ticket 101), "" for a KB without them.
         self.starts_measured_on = ""
@@ -210,6 +216,7 @@ class UnifiedGraphQuery:
 
                 self.guide_records = [c for c in (enriched_data.get('concepts') or [])
                                       if isinstance(c, dict)]
+                self.class_records = python_classes.light_records(enriched_data.get('classes'))
                 self.starts_measured_on = str(
                     (enriched_data.get('metadata') or {}).get('starts_measured_on') or '')
                 self.enriched_loaded = True
@@ -909,19 +916,25 @@ class UnifiedGraphQuery:
             {"_resolution": "no-examples", "operator": "GLSL POP", "family": "POP",
              "examples": [], "message": "... get_operator_info ... hybrid_search ..."}
 
-        A name the knowledge base does not know at all is said to be unknown,
-        with the nearest documented names, never a bare [].
+        Without examples of its own is not without a use: `used_in` then lists the
+        examples of other operators that hold it (ticket 224).
+
+        A bare name the examples do not know as it is written ('Audio File In') is
+        looked up as the operators it names. One no operator has is said to be
+        unknown, with the nearest documented names, never a bare [].
         """
         egq = self.enhanced_graph_query
         operator_name = _strip_class_suffix(operator_name)
         doc_key = self._resolve_family_scoped_doc_key(operator_name, family)
         if doc_key is None:
             found = egq.find_examples_by_operator(operator_name, limit, family=family)
-            if found or not getattr(self, 'enriched_wiki', None):
+            if not getattr(self, 'enriched_wiki', None):
                 return found
+            if found:
+                return self._name_uses_of_empty_families(found, operator_name)
             res = self.resolve_operator(operator_name, family)
             if res["status"] != "unknown":
-                return found
+                return self._examples_of_each(operator_name, res["operators"], limit)
             sugg = res["suggestions"]
             return {
                 "_resolution": "unknown-operator",
@@ -947,19 +960,76 @@ class UnifiedGraphQuery:
                 cand, limit, family=family, allow_substring=False)
             if found:
                 return found
-        return {
+        answer = {
             "_resolution": "no-examples",
             "_query": operator_name,
             "operator": display,
             "family": fam,
             "examples": [],
-            "message": (
+        }
+        used = self.examples_that_use(self._operator_ref(doc_key))
+        if used:
+            answer["used_in_count"] = len(used)
+            answer["used_in"] = used[:USED_IN_IDS]
+            answer["message"] = (
+                f"{display} has no example network of its own. It is used in {len(used)} "
+                f"example(s) of other operators"
+                + (f"; used_in names the {USED_IN_IDS} smallest"
+                   if len(used) > USED_IN_IDS else "")
+                + f". One of them in full: find_operator_examples(operator='{display}', "
+                  f"example_id='{used[0]}'). What they set on it: "
+                  f"find_parameter_usage(operator_type='{display}').")
+        else:
+            answer["message"] = (
                 f"{display} is a known operator, but the knowledge base has no example "
                 f"networks for it. This is a gap in the examples, not a failed search. "
                 f"Use get_operator_info('{display}') for its parameters and "
-                f"hybrid_search for usage notes."
-            ),
-        }
+                f"hybrid_search for usage notes.")
+        return answer
+
+    def _examples_of_each(self, query: str, refs: List[Dict], limit: int):
+        """find_examples_by_operator's answer for the operators a bare name means: that of
+        the one, or the examples per family as the examples graph gives them."""
+        refs = [r for r in refs if r.get("documented") is not False]
+        answers = {r["family"]: self.find_examples_by_operator(r["name"], limit) for r in refs}
+        if len(refs) < 2:
+            return next(iter(answers.values()), [])
+        return self._name_uses_of_empty_families({
+            "_resolution": "multi-family",
+            "_query": query,
+            "_families": sorted(answers),
+            "results_by_family": {f: a if isinstance(a, list) else []
+                                  for f, a in sorted(answers.items())},
+        }, query)
+
+    def _name_uses_of_empty_families(self, found, query: str):
+        """A multi-family answer with, for each family it has no example of, the examples
+        of other operators that hold that family's operator."""
+        if not isinstance(found, dict):
+            return found
+        used = {}
+        for fam, examples in (found.get("results_by_family") or {}).items():
+            refs = [] if examples else self.resolve_operator(query, fam)["operators"]
+            ids = self.examples_that_use(refs[0]) if len(refs) == 1 else []
+            if ids:
+                used[refs[0]["name"]] = {"used_in_count": len(ids), "used_in": ids[:USED_IN_IDS]}
+        return {**found, "none_of_its_own": used} if used else found
+
+    def examples_that_use(self, ref: Dict[str, Any]) -> List[str]:
+        """Ids of the useful example networks, of whatever operator, that hold the operator
+        ``ref`` (from resolve_operator), the one with the fewest operators first."""
+        idx = getattr(self, '_uses_index', None)
+        if idx is None:
+            idx = defaultdict(set)
+            for n in self.enhanced_graph_query.nodes.values():
+                if n.get('type') != 'ExampleNetwork' or not n.get('is_useful'):
+                    continue
+                ops = n.get('operators') or []
+                for op in ops:
+                    idx[(op.get('type') or '').lower()].add((len(ops), n.get('example_id')))
+            self._uses_index = idx
+        held = {u for t in ref.get("tokens") or [] for u in idx.get(t.lower(), ())}
+        return [eid for _, eid in sorted(held) if eid]
 
     def _resolve_family_scoped_doc_key(self, operator_name: str,
                                        family: Optional[str]) -> Optional[str]:

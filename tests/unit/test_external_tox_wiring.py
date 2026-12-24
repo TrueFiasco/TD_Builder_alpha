@@ -267,7 +267,7 @@ def test_u11_wired_toeexpand_missing_fails_loud(tmp_path, monkeypatch):
 
 
 def test_u12_wrapper_policy(tmp_path, monkeypatch):
-    wrapped = _manifest(ins=[("in1", "TOP")], outs=[("out1", "TOP")],
+    wrapped = _manifest(ins=[("in1", "CHOP")], outs=[("out1", "CHOP")],
                         wrapper=True, interface_path="/fx/fx", subcompname="fx")
     _inject(monkeypatch, wrapped)
     with pytest.raises(ValueError, match="wrapper-style"):
@@ -282,7 +282,7 @@ def test_u12_wrapper_policy(tmp_path, monkeypatch):
     parm = (d / "fx.parm").read_text(encoding="utf-8")
     assert "subcompname 0 fx" in parm, parm
     net = (d / "fx.network").read_text(encoding="utf-8")
-    assert "\tin1\n\tTOP\n" in net, net
+    assert "\tin1\n\tCHOP\n" in net, net
 
 
 # ---------------------------------------------------------------------------

@@ -57,7 +57,6 @@ KNOT_DESIGN = {
         {"name": "out_knot", "type": "null", "family": "POP"},
     ],
     "connections": [
-        {"from": "pattern1", "to": "knot_to_pop"},
         {"from": "knot_to_pop", "to": "out_knot"},
     ],
 }

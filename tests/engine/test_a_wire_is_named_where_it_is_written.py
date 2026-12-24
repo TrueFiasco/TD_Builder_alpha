@@ -314,7 +314,9 @@ def test_a_component_s_wires_are_named_where_they_are_written(tools, name):
 ])
 def test_a_wire_between_two_families_is_named_where_it_is_written(tools, ops, conns, place):
     design = {"operators": _SHIFT + ops, "connections": conns}
-    assert tools.places(design) == [("Cannot connect CHOP to TOP", place)]
+    (said, at), = tools.places(design)
+    assert said.startswith("Cannot connect CHOP to TOP: 'k' (CHOP) feeds 't' (TOP).")
+    assert at == place and f"({place})" in tools.build(design)["message"]
 
 
 # ---------------------------------------------------------------------------

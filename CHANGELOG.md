@@ -1206,6 +1206,32 @@
   Extrude POP is now `taper`), and examples that set the old name are found under the
   new one. `td_validate` warns about an old name instead of refusing it; a name
   TouchDesigner never had is still an error. Needs KB 0.2.2.
+- **Three lookups answer from data the KB file already held** (ticket 224; server only, no
+  KB build, no text of the search changes). Found by counting real calls whose answer was
+  "not found" or "no example" although the file had it.
+  - *Python classes by name.* `get_operator_info` now reads the 591 class records of
+    `KB/operators.json`, which no server code used: `Matrix`, `Channel Class`, `tdu.Matrix`
+    or `class:Project` give each member with its type and one sentence. The short answer
+    holds what a class adds to the classes above it and names those; `compact=false` gives
+    every member with the class it comes from. An operator keeps its name, and so does a
+    guide page worth reading; both name the class. Where the page is marked "not useful"
+    and the class has members, the class now answers and names the page: `Channel`, `COMP`,
+    `OP`, `Pane`, `Network Editor`. So it does for a redirect page without text (`NatNet In
+    CHOP`). The file has no class record for 176 operators; asked for one of those classes,
+    the answer points to the family's class.
+  - *Block N of a repeating block.* The file describes block 0 (`const0value`). Asked for
+    `const3value`, `sampler1top` or `vec1valuex`, `get_parameter_detail` answers from that
+    entry and says so, with how to give the operator that many blocks
+    (`op('x').seq.const.numBlocks`). `numconst` and `numblocks`, which are no parameters,
+    are answered with the sequence and that call. A name whose block 0 is unknown stays
+    "not found".
+  - *Near names from the end.* A guess that is the end of a real name now finds it:
+    `value0` on a Constant CHOP suggests `const0value`.
+  - *An honest "no example of its own".* 308 operators have no example network of their
+    own, and 97 of them are used in the examples of others. `find_operator_examples` now
+    says that and names those examples; `get_operator_info` gives their number. The short
+    name of 102 operators that do have examples (`Audio File In`) was answered with "no
+    example network"; it now finds what the whole name finds.
 - The operator census is TouchDesigner 2025.33070: 650 operators.
 - **How to build is chosen by the job** (owner ruling, ticket 16). A new project
   or self-contained component is built offline; several nodes in an open project
@@ -2938,6 +2964,18 @@
   had passed it. `../a/n` inside `a` is `n` and is written so. The first wire of a
   conversion operator (SOP to CHOP) may still come from above, from the family it reads: it
   only sets the parameter that names the source.
+- **A wire between two families is refused at every level** (ticket 216). A Noise TOP wired
+  into a Math CHOP was refused by `td_validate` at the top level only, and the build wrote
+  it everywhere without a word. Both tools now refuse it inside components too, between
+  operators and at the In and Out ops of a component, in one sentence that names both ends
+  and the wire's place. The first wire of a conversion operator from the family it converts
+  stays valid. A material into a TOP or SOP is refused too, and so is a Geometry COMP wired
+  into its Render TOP, which the `geometry` parameter names without a wire: TouchDesigner
+  2025.33550 keeps none of them. For nine operators made for two families (CHOP to POP, POP
+  to SOP, ...) the sentence names the parameter that takes the source.
+- **A conversion operator reads a component above it** (ticket 216). For `../shape` into a
+  SOP to CHOP the build set `op('../shape')`, and the operator stayed empty. It sets
+  `op('../shape/out1')` now, as for a component on the operator's own level.
 - **The root in front of a name makes no second wire** (ticket 205). `project1/c/out1` in
   the list and `c/out1` in an operator's `inputs` were two sources to `td_validate`, which
   refused the palette component they go into; the build wrote one wire. `project1/pal/out9`
@@ -3419,6 +3457,19 @@
   only a part does not show it by its size: build again any project with a space, an umlaut
   or another letter outside ASCII in the name of a container or an operator, and any `.tox`
   with one in its own name.
+- **Three answers that left something out** (ticket 228, the offline half).
+  - `expand_toe_file` says when only a part of a file was read. TouchDesigner's
+    `toeexpand` stops at the first file it cannot write, for example one with a path over
+    259 characters; its list ends there too, and the answer looked like the whole project.
+    It now carries `incomplete`: where the program stopped, why if that can be known, and
+    how to read the rest. A folder that was expanded earlier is held against the `.toc`
+    beside it.
+  - The answer of `td_build_project` for a `.toe` has a line `live_bridge`: a new project
+    holds no bridge, so the live tools cannot reach it until `mcp_webserver_base.tox` is
+    dragged in. Not for a `.tox`, nor for a design that loads that component itself.
+  - A question to a knowledge base that is still loading waits for it, up to 25 seconds,
+    where it was refused at once. Other calls are answered meanwhile. After that the
+    refusal is the old one, and says how long the call waited (`waited_seconds`).
 - **Names TouchDesigner does not take** (ticket 209, second half). A project may have any
   name a file can have: `My Show.tox` and `Bühne.tox` keep it, and the component inside gets
   a name TouchDesigner takes, with an underscore for every other character (`My_Show`,

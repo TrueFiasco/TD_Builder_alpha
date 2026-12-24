@@ -61,11 +61,12 @@ B, B2, S = _op("b", "box", "SOP"), _op("b2", "box", "SOP"), _op("s", "sopto", "C
 def _problems(design):
     """The shared rules as both tools ask them, the ends that name nothing at the end. They
     ask about the design as it is built: a node with a ``"parent"`` is inside it."""
-    missing, tree = [], reader.read(design)
+    missing, misfits, tree = [], [], reader.read(design)
     said = wires.design_wire_problems(
         tree.network, None, lambda node, scope=None: input_limits.limits_for_node(node, scope),
-        missing=missing, docked={}, written_at=wires.inputs_at(design, tree.copies))
-    return said + [m["sentence"] for m in missing]
+        missing=missing, docked={}, written_at=wires.inputs_at(design, tree.copies),
+        misfits=misfits)
+    return said + [m["sentence"] for m in missing + misfits]
 
 
 def _write(folder, design, mode):
@@ -211,11 +212,11 @@ def test_td_validate_reads_that_path_as_the_name_too():
     assert [(c.source, c.target) for c in up] == [(c.source, c.target) for c in plain] != []
 
 
-def test_a_wire_that_repeats_a_reference_is_left_alone():
+def test_a_wire_that_repeats_a_reference_joins_two_families():
     """Beyond the inputs the operator has, and named by a parameter: as at its own level."""
     render = _op("r", "render", parameters={"geometry": "../g"})
-    assert _problems(_top([_op("g", "geo", "COMP"),
-                           _comp("a", [render], [_wire("../g", "r")])])) == []
+    said, = _problems(_top([_op("g", "geo", "COMP"), _comp("a", [render], [_wire("../g", "r")])]))
+    assert said.startswith("Cannot connect COMP to TOP: '../g' (COMP) feeds 'a/r' (TOP).")
 
 
 CONVERSION = {
@@ -237,6 +238,40 @@ def test_a_conversion_operator_reads_its_source_from_above(tmp_path, monkeypatch
     assert "op('../b')" in parm.read_text(encoding="utf-8")
 
 
+SHAPE = _comp("shape", [B, _op("out1", "out", "SOP")], [_wire("b", "out1")])
+MANY = _comp("shape", [_op("out1", "out", "SOP"), _op("out2", "out", "SOP")])
+
+
+@BOTH
+@pytest.mark.parametrize("source,depth", [
+    ("../shape", 1), ("../shape/out1", 1), ("../../shape", 2)])
+def test_a_component_above_is_read_through_its_out_op(tmp_path, monkeypatch, source, depth, mode):
+    """The build wrote ``op('../shape')``. The operator stayed empty in TouchDesigner
+    2025.33550 ("Invalid Input SOP"), and was full with ``op('../shape/out1')``."""
+    if not (_REPO_ROOT / "KB" / "operators.json").exists():     # the names of parameters
+        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
+    inner = _comp("a", [S], [_wire(source, "s")])
+    design = _top([SHAPE, inner if depth == 1 else _comp("x", [inner])])
+    assert _problems(design) == []
+    parm, = _write(tmp_path, design, mode).rglob("s.parm")
+    assert f"op('{'../' * depth}shape/out1')" in parm.read_text(encoding="utf-8")
+
+
+@BOTH
+@pytest.mark.parametrize("shape,source,words", [
+    (MANY, "../shape", "\"from\": \"../shape/out1\""),
+    (MANY, "../shape/out9", "'shape' Out ops: ['out1', 'out2']"),
+    (_comp("shape", [B]), "../shape", "no Out op"),
+], ids=["two Out ops", "no such Out op", "no Out op"])
+def test_a_component_above_with_no_one_out_op_is_refused(tmp_path, shape, source, words, mode):
+    design = _top([shape, _comp("a", [S], [_wire(source, "s")])])
+    said, = _problems(design)
+    assert words.lower() in said.lower()
+    with pytest.raises(ValueError) as built:
+        _write(tmp_path, design, mode)
+    assert str(built.value) == said and not list(tmp_path.rglob("*.n"))
+
+
 @pytest.mark.parametrize("node,wire,said", [
     (dict(S, parameters={"sop": "../b2"}), "../b", "name two operators, '../b' and '../b2'"),
     (S, "../zzz", "the source 'zzz' names no operator at the top level"),
@@ -253,20 +288,22 @@ def test_a_conversion_operator_whose_parameter_names_the_same_source(value):
     assert _problems(_top([B, _comp("a", [node], [_wire("../b", "s")])])) == []
 
 
-@pytest.mark.parametrize("family,reads", [("SOP", True), ("TOP", False)])
+@pytest.mark.parametrize("family,reads", [
+    ("SOP", None), ("TOP", "Cannot connect TOP to CHOP: "),
+    ("CHOP", "Connection '../b' -> 's' starts above")])
 def test_only_the_family_it_reads_sets_the_parameter_from_above(tmp_path, monkeypatch, family,
                                                                 reads):
-    """Ticket 174 one level up: a wire that sets nothing is a wire TouchDesigner drops."""
+    """Ticket 174 one level up: a wire that sets nothing is a wire between two families."""
     if not (_REPO_ROOT / "KB" / "operators.json").exists():
         monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
     design = _top([_op("b", "null", family), _comp("a", [S], [_wire("../b", "s")])])
     said = _problems(design)
-    if reads:
+    if not reads:
         assert said == []
         parm, = _write(tmp_path, design, "toe").rglob("s.parm")
         assert "op('../b')" in parm.read_text(encoding="utf-8")
     else:
-        assert len(said) == 1 and "starts above" in said[0], said
+        assert len(said) == 1 and said[0].startswith(reads), said
 
 
 # ---------------------------------------------------------------------------
@@ -342,9 +379,14 @@ def test_an_operator_above_with_the_target_s_name_is_not_the_target(tmp_path, mo
 
 @BOTH
 def test_two_levels_above_a_named_parent_is_above_the_design(tmp_path, monkeypatch, mode):
+    """Beside the built file, where nothing is known here: valid for a conversion operator,
+    whose parameter takes the name as it is written, and no wire for any other operator."""
     if not (_REPO_ROOT / "KB" / "operators.json").exists():
         monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
     design = _top([P, dict(S, parent="p")], [_wire("../../b", "s")])
-    if not _problems(design):
-        parm, = _write(tmp_path, design, mode).rglob("s.parm")
-        assert "op('../../b')" in parm.read_text(encoding="utf-8")
+    assert _problems(design) == []
+    parm, = _write(tmp_path, design, mode).rglob("s.parm")
+    assert "op('../../b')" in parm.read_text(encoding="utf-8")
+    design["operators"][1] = dict(T, name="s", parent="p")
+    said, = _problems(design)
+    assert "'../../b' -> 's' starts above" in said

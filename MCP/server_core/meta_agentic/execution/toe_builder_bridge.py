@@ -9,6 +9,7 @@ Uses ground truth for parameter validation.
 import importlib
 import importlib.util
 import math
+import posixpath
 import re
 import sys
 import json
@@ -2301,16 +2302,16 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             listed = _DESIGN.listed_expressions(network, self._listed_roots())[0]
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
-        missing = []    # the ends that name no operator, in td_validate's words too
+        missing, misfits = [], []   # ends that name no operator, wires between two families
         self._reached = set()     # the design's objects with a wire on their first input
         self._docked = _LAYOUT.docked_paths(network)
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
-            docked=self._docked, reached=self._reached)
+            docked=self._docked, misfits=misfits, reached=self._reached)
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
-            m["end"]) for m in missing]
+            m.get("end")) for m in missing + misfits]
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
@@ -2351,7 +2352,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if e is None or e.get("origin") != "external_tox" or e.get("inputs") is None:
                 return None
         return ([d["name"] for d in e["inputs"]], bool(e["index_authority"]), e["tox"],
-                [d["name"] for d in e["outputs"]])
+                [d["name"] for d in e["outputs"]],
+                *({d["name"]: d["family"] for d in e[side]} for side in ("inputs", "outputs")))
 
     def _scope_of(self, container_path: str) -> str:
         """The path below the project of a written container, "" for the project itself
@@ -3079,7 +3081,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         ``source`` is a path below the project, and so are the keys of both maps: a plain
         op of a component's name on another level is never rewritten (G3/G4).
         """
-        entry = self.palette_io_map.get(source)
+        # A conversion operator's source above it, "a/../shape": looked up where it is, and
+        # named the way the operator sees it.
+        at = posixpath.normpath(source) if ".." in source.split("/") else source
+        entry = self.palette_io_map.get(at)
         if entry is not None:
             outputs = entry.get("outputs")
             if outputs is None:  # manifest unavailable / wrapper unresolved
@@ -3098,11 +3103,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # design (primed before any op is written), but connector order is TD's
         # alphanumeric sort of the Out op names, so a bare source binds only a
         # single-output component — the same rule as the external_tox fix.
-        design = self.design_comp_by_rel.get(source)
+        design = self.design_comp_by_rel.get(at)
         if design is not None:
             return f"{source}/{self._design_single_output(design, source, consumer)}"
 
-        self._check_explicit_component_output(source, consumer)
+        self._check_explicit_component_output(at, consumer)
         return source
 
     @staticmethod

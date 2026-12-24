@@ -384,6 +384,23 @@ def lists_beside_the_design(arguments) -> List[str]:
             f'into "{built}".']
 
 
+# The component that lets the td-builder-live tools reach an open project.
+_BRIDGE = Path(__file__).resolve().parents[1] / "td-webserver" / "mcp_webserver_base.tox"
+
+
+def no_live_bridge(network_design, file_name: str) -> Optional[str]:
+    """What the answer for a new .toe says about the live tools, or None when the design
+    loads the bridge component itself. A project the builder writes holds what the design
+    lists, so the live tools cannot reach it, and nothing said so (ticket 228)."""
+    from core import design as design_reader
+    for node in design_reader.read(network_design).walk():
+        loads = node.raw.get("external_tox") or node.raw.get("externaltox") or ""
+        if str(loads).replace("\\", "/").rpartition("/")[2].lower() == _BRIDGE.name:
+            return None
+    return (f"none: {file_name} holds no bridge, so the td-builder-live tools cannot reach it. "
+            f"To work on it live, open it in TouchDesigner and drag in {_BRIDGE}.")
+
+
 def lists_beside_an_empty_design(arguments) -> Optional[dict]:
     """The ERROR envelope for a call of td_build_project whose design lists no operators
     and no containers while the call gives some of the lists as arguments of their own, or
@@ -488,6 +505,8 @@ async def _built(network_design, design, project_name, output_dir, mode) -> dict
                                     f"mode={mode!r} requires {expected_ext}"),
                         "output_file": str(result_path),
                     }
+                bridge_note = (no_live_bridge(network_design, Path(result_path).name)
+                               if mode == "toe" else None)
                 return {
                     "status": "SUCCESS",
                     "builder": "ToeBuilderBridge",
@@ -497,6 +516,8 @@ async def _built(network_design, design, project_name, output_dir, mode) -> dict
                     "connections": conn_count,
                     # Ticket 72: self-contained, or every file that must travel with it
                     "files_needed": bridge.files_needed(),
+                    # Ticket 228: the live tools need a component the new project lacks
+                    **({"live_bridge": bridge_note} if bridge_note else {}),
                     # A5: loud non-fatal drops (palette parameter values)
                     **({"warnings": list(bridge.build_warnings)}
                        if bridge.build_warnings else {}),

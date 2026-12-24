@@ -436,7 +436,8 @@ def test_linked_tox_says_where_its_files_go(tmp_path):
 
 def test_a_component_loaded_by_path_is_listed(tmp_path):
     b = _toe(tmp_path, [GLSL_TOP, {"name": "c1", "external_tox": "comps/c1.tox"}])
-    assert b.files_needed() == "the component file(s) it loads by path: comps/c1.tox"
+    assert b.files_needed() == ("the 1 component file(s) it loads by relative path, beside "
+                                "fp.toe: comps/c1.tox")
 
 
 def test_rebuild_over_a_linked_toe_says_the_folder_is_no_longer_used(tmp_path):

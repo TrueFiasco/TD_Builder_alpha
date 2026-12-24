@@ -66,12 +66,21 @@ the build in one sentence (ticket 88; the build said these alone before):
     (``not_an_in_op``), or takes its source from one that is not one of its Out ops
     (``not_an_out_op``);
   * a wire from a component into itself (``into_itself``).
-A component with nothing listed inside it (a Geometry COMP wired to a Render TOP) is not
-judged here.
 A number into such a component counts its In ops in connector order. Where that is another
 In op than the list has in that place, because the names settled it, the caller is told which
 one was reached (``counted_by_name``; ticket 277): a warning in both tools, for the wire is
 right in the file.
+
+A component with nothing listed inside it (ticket 236). One of its parameters may name what
+fills it when TouchDesigner loads the file (``filled_by``): its outputs are not known here, so
+a wire from ``c/out1`` is written as given and both tools say that nobody checked it
+(``not_checked``). With nothing to fill it, it has no outputs, and ``c/out1`` is refused
+(``no_out_ops``) as ``c`` is (``two_families``); out of a Slider COMP and the others that
+TouchDesigner fills when it makes one, with what works (core/built_empty.py). Only of an
+ordinary operator is ``/out1`` the operator itself. Whatever family the output of a filled
+component has, it is not COMP: into an empty component it is refused as every other wire of
+data, and into another filled one it is written as given, because nobody knows the In ops
+there either (``both_filled``).
 
 An operator of the design's own list may name the component it goes into, ``"parent": "p"``
 (only a ``.tox`` build reads that). Its wires stand in the design's own list too, with its
@@ -107,6 +116,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from . import built_empty as _built_empty
 from . import design as _design
 from . import param_values as _values
 from .input_limits import NO_LIMIT as _NO_LIMIT
@@ -145,18 +155,30 @@ def is_reference(node: dict) -> bool:
     return bool(node.get("palette") or node.get("external_tox") or node.get("externaltox"))
 
 
-def filled_elsewhere(node: dict, listed: Optional[dict] = None) -> bool:
-    """A node that gets what is inside it from somewhere else when TouchDesigner loads the
-    file: a reference, or a COMP whose parameters load a .tox or clone another COMP. A value
-    with nothing in it, however it is written (``{"value": ""}``), does neither."""
-    if is_reference(node):
-        return True
+def filled_by(node: dict, listed: Optional[dict] = None) -> Optional[str]:
+    """The parameter that names what a COMP gets inside it when TouchDesigner loads the file:
+    the .tox it loads (an Engine COMP names it in ``file``), or the COMP it clones. None when
+    no parameter does and for an operator that is no COMP, "" when its parameters cannot be
+    read; ``is_reference`` is asked apart. A value with nothing in it, however it is written
+    (``{"value": ""}``), fills nothing."""
     try:
         params = _design.merged_params(node, listed)
     except ValueError:      # a parameter key that is not an object: the build refuses it
-        return True
-    given = [_values.plain(_design.value_of(params, name)) for name in ("externaltox", "clone")]
-    return any(value and not _values.is_empty(value) for value in given)
+        return ""
+    values = {name: _values.plain(_design.value_of(params, name))
+              for name in ("externaltox", "clone", "file")}
+    given = [name for name, value in values.items() if value and not _values.is_empty(value)]
+    if "clone" in given and _built_empty.clones_nothing(node, values["clone"]):
+        given.remove("clone")       # TouchDesigner's own Slider COMP: this one stays empty
+    if not given or family_of(node, None) != "COMP":
+        return None
+    return given[0] if given != ["file"] or _design.base_type(node) == "engine" else None
+
+
+def filled_elsewhere(node: dict, listed: Optional[dict] = None) -> bool:
+    """A node that gets what is inside it from somewhere else when TouchDesigner loads the
+    file: a reference, or a COMP one of whose parameters fills it."""
+    return is_reference(node) or filled_by(node, listed) is not None
 
 
 def parent_homes(design, docked: Optional[Dict[str, str]] = None) -> Dict[str, set]:
@@ -267,13 +289,25 @@ def own_level(parts: List[str], scope: Optional[str]) -> List[str]:
     return whole[len(at):] if len(whole) > len(at) and whole[:len(at)] == at else parts
 
 
-def below_root(parts: List[str], names, scope: Optional[str] = None) -> List[str]:
+def below_root(parts: List[str], names, scope: Optional[str] = None,
+               own: Optional[str] = None) -> List[str]:
     """One end of a wire listed in ``scope`` (as for ``own_level``), without the root in
     front: ``project1/a`` at the top level is ``a``, ``box/a`` inside ``box`` is ``a``. Not
     where a node of that list, ``names``, is called like the root: then the path goes into
-    it. The one rule for the build, td_validate and td_convert (tickets 205 and 239)."""
+    it. The one rule for the build, td_validate and td_convert (tickets 205 and 239).
+
+    ``own`` is the name the design gives its root (``meta.root_comp``). The path an operator
+    gives for itself may begin with it as well; a wire may not, since the build knows its
+    root as ``project1`` only (ticket 298)."""
     root = "project1" if scope is None else scope.rsplit("/", 1)[-1]
-    return parts[1:] if len(parts) > 1 and parts[0] == root and root not in names else parts
+    return parts[1:] if (len(parts) > 1 and parts[0] in (root, own)
+                         and parts[0] not in names) else parts
+
+
+def in_the_root(above: List[str], own: Optional[str]) -> bool:
+    """Whether the names above an operator say that it is in the root, where a build puts
+    every one of a design's own operators: none, or the root by either of its names."""
+    return len(below_root([*above, ""], (), own=own)) == 1
 
 
 def inputs_at(design) -> Callable[[dict, int], Optional[str]]:
@@ -363,9 +397,29 @@ def _some(names: List[str]) -> str:
     return f"{names[:_MOST_NAMED]} and {more} more" if more > 0 else f"{names}"
 
 
-def _bad_number(where: str, key: str, value) -> str:
-    return (f"{where}: \"{key}\" must be a whole number 0 or more (0 = the first input), "
-            f"got {value!r}. Fix the number or leave it out to take the next free input.")
+def _bad_number(where: str, key: str, value, source=None) -> str:
+    """A wire number that is no whole number. ``source``: the wire's "from", for a number
+    of an output (``OUTPUT_KEYS``). Only 0 can be built (``output_problem``), so the advice
+    is to leave the key out; a component's other output is another of its Out ops, named in
+    "from" (ticket 251). Whether the source is a component is not known here: the sentence
+    says what to do in either case."""
+    if key not in OUTPUT_KEYS:
+        return (f"{where}: \"{key}\" must be a whole number 0 or more (0 = the first input), "
+                f"got {value!r}. Fix the number or leave it out to take the next free input.")
+    src = str(source).strip().strip("/") if isinstance(source, str) else ""
+    named = value.strip() if isinstance(value, str) else ""
+    out = named if re.fullmatch(r"[A-Za-z_]\w*", named) else "out2"
+    head = (f"{where}: \"{key}\" must be a whole number 0 or more (0 = the first output), "
+            f"got {value!r}, and only 0 can be built: leave \"{key}\" out. ")
+    if "/" in src:
+        # "st/out1": an Out op of 'st' already; its other outputs are the other Out ops.
+        comp, _, _ = src.rpartition("/")
+        return head + (f"If '{src}' is an Out op of component '{comp}', another output of "
+                       f"'{comp}' is another of its Out ops, named in \"from\", e.g. "
+                       f"\"from\": \"{comp}/{out}\".")
+    comp = src or "comp1"
+    return head + (f"If '{comp}' is a component, its other outputs are its Out ops: name one "
+                   f"in \"from\", e.g. \"from\": \"{comp}/{out}\".")
 
 
 def output_problem(where: str, key: str, n: int) -> str:
@@ -403,7 +457,7 @@ def _read_numbers(d: dict, where: str, input_keys) -> Tuple[Optional[int], Optio
         okey, ovalue = got
         n, ok = _number(ovalue)
         if not ok:
-            return None, _bad_number(where, okey, ovalue)
+            return None, _bad_number(where, okey, ovalue, d.get("from", d.get("source")))
         if n:
             return None, output_problem(where, okey, n)
     return number, None
@@ -416,10 +470,12 @@ def read_wire(conn, where: str) -> Tuple[Optional[dict], Optional[str]]:
         return None, f"{where} is not an object. Write each connection as {FORM}."
     kind = conn.get("type")
     if kind is not None and str(kind).strip().lower() != "wire":
-        return None, (f"{where} has \"type\": {kind!r}: only wires are connections here. "
-                      f"A reference or an export is a parameter of the target operator: set "
-                      f"it in that operator's \"parameters\" (e.g. \"instanceop\": "
-                      f"\"grid1\", or an expression) and remove this entry.")
+        return None, (f"{where} has \"type\": {kind!r}: only wires are connections here, "
+                      f"and a wire needs no \"type\". To keep the wire, leave \"type\" out "
+                      f"(or write \"wire\"). A reference or an export is no wire: it is a "
+                      f"parameter of the target operator, set in that operator's "
+                      f"\"parameters\" (e.g. \"instanceop\": \"grid1\", or an expression) "
+                      f"in place of this entry.")
     unknown = sorted(str(k) for k in conn if k not in _WIRE_KEYS)
     if unknown:
         return None, (f"{where}: {_keys(unknown)} not part of a connection, so the wire "
@@ -537,11 +593,24 @@ def place(target: str, wires: List[dict]) -> Tuple[List[Tuple[int, dict]], Optio
     return sorted(taken.items(), key=lambda kv: kv[0]), None
 
 
-def two_wires(target: str, which: str, wires: List[dict]) -> str:
+# More wires than a component has In ops: what to do instead (ticket 251). An In op is
+# one input, so a number on the wire does not help. The In ops of a palette or external_tox
+# component are the file's: no design gives it another.
+def _combine(loaded: bool = False) -> str:
+    return ("combine the wires into one before it (a Composite TOP, or a Merge CHOP, SOP or "
+            "POP)" + ("" if loaded else ", or give each wire an In op of its own"))
+
+
+def two_wires(target: str, which: str, wires: List[dict], loaded: bool = False) -> str:
+    """Two wires into one input of ``target``. ``which`` is that input: "input 1", or
+    "In op 'in1'" of a component; ``loaded``: of a palette or external_tox component."""
     shown = ", ".join(w["label"] for w in wires[:3])
-    return (f"{which[:1].upper()}{which[1:]} of '{target}' is wired {len(wires)} times "
-            f"({shown}); an input takes one wire. Give each wire its own \"to_input\" "
-            f"(0 = the first input), or remove one.")
+    head = (f"{which[:1].upper()}{which[1:]} of '{target}' is wired {len(wires)} times "
+            f"({shown}); ")
+    if which.startswith("In op "):
+        return head + f"an In op takes one wire: remove one, or {_combine(loaded)}."
+    return head + ("an input takes one wire. Give each wire its own \"to_input\" "
+                   "(0 = the first input), or remove one.")
 
 
 def component_input(comp: str, tox: str, in_names: List[str], index_authority: bool,
@@ -558,9 +627,10 @@ def component_input(comp: str, tox: str, in_names: List[str], index_authority: b
                       f"the wire.")
     if n >= len(in_names):
         return None, (f"Connection {lbl} asks for input {n} of component {what}, which has "
-                      f"{len(in_names)} input(s): {_some(in_names)}, numbered from 0 in that order. "
-                      f"Use a smaller number or name the In op, e.g. \"to\": "
-                      f"\"{written}/{in_names[0]}\".")
+                      f"{len(in_names)} input(s): {_some(in_names)}, numbered from 0 in that order, "
+                      f"one wire each. Use a number below {len(in_names)} or name the In op, "
+                      f"e.g. \"to\": \"{written}/{in_names[0]}\"; when wires outnumber its In "
+                      f"ops, {_combine(bool(tox))}.")
     if not index_authority and len(in_names) > 1:
         return None, (f"Connection {lbl} asks for input {n} of component {what}, but the "
                       f"order of its In ops {_some(in_names)} is not known before TouchDesigner "
@@ -616,10 +686,12 @@ def into_loaded(comp: str, tox: str, in_names: List[str], index_authority: bool,
         for n, w in zip(free, bare):
             bound[n].append(w)
     elif index_authority:
+        # Naming each In op only helps as far as they go (ticket 251).
         refused.append(("too_many", f"Cannot wire {len(bare)} bare input(s) into component "
                         f"'{comp}': '{comp}' ({tox}) has {len(free)} unclaimed in op(s) {free} "
-                        f"of {in_names}. Name each target explicitly, e.g. \"to\": "
-                        f"\"{say}/{(free or in_names)[0]}\".", bare[0], None))
+                        f"of {in_names}, one wire each. Name the In op of each wire "
+                        f"explicitly, e.g. \"to\": \"{say}/{(free or in_names)[0]}\"; when "
+                        f"wires outnumber its In ops, {_combine(True)}.", bare[0], None))
     elif len(in_names) == 1 and len(bare) == 1 and not named:
         bound[in_names[0]].append(bare[0])
     else:
@@ -702,9 +774,14 @@ def out_suffix(segment) -> bool:
 # right for the list the wire stands in.
 
 def which_in_op(comp: str, in_names: List[str], lbl: str,
-                written: Optional[str] = None) -> str:
+                written: Optional[str] = None, wires: int = 1) -> str:
     """A wire that names no In op, into a component where it does not have the only In op
-    to itself."""
+    to itself. ``wires``: how many come into the component."""
+    if len(in_names) == 1 and wires > 1:
+        return (f"Cannot wire {lbl} into component '{comp}': '{comp}' has one In op, "
+                f"'{in_names[0]}', so it takes one wire, and {wires} come. Wire one of them "
+                f"to it, e.g. \"to\": \"{written or comp}/{in_names[0]}\"; for the others, "
+                f"{_combine()}.")
     return (f"Cannot wire {lbl} into component '{comp}': '{comp}' has {len(in_names)} In "
             f"ops: {_some(in_names)}. Name the target explicitly, e.g. \"to\": "
             f"\"{written or comp}/{in_names[0]}\".")
@@ -752,6 +829,17 @@ def not_an_out_op(lbl: str, comp: str, out_names: List[str],
             f"inside '{comp}' if needed.")
 
 
+def not_checked(comp: str, parameter: str, labels: List[str]) -> str:
+    """The wires out of a component that ``parameter`` fills (``filled_by``)."""
+    way = (" Give the file in the \"external_tox\" field instead and the build reads its Out "
+           "ops.") if parameter == "externaltox" else ""
+    return (f"'{comp}' gets what is inside it from its \"{parameter}\" parameter when "
+            f"TouchDesigner loads the file, so its Out ops are not known here and "
+            f"{len(labels)} wire(s) were not checked: {', '.join(labels[:5])}"
+            f"{' ...' if len(labels) > 5 else ''}. The build writes them as given; "
+            f"TouchDesigner drops a wire from an Out op that is not there.{way}")
+
+
 def _who(consumer) -> str:
     return f"'{consumer}'" if consumer else "consumer"
 
@@ -765,8 +853,12 @@ def which_out_op(consumer, comp: str, out_names: List[str],
             f"\"{written or comp}/{out_names[0]}\".")
 
 
-def no_out_ops(consumer, comp: str, written: Optional[str] = None) -> str:
-    """A wire out of a component the design defines with no Out ops."""
+def no_out_ops(consumer, comp: str, written: Optional[str] = None, kind: str = "") -> str:
+    """A wire out of a component the design defines with no Out ops. ``kind``: its type, when
+    the design lists nothing in it and TouchDesigner fills a new one (core/built_empty.py)."""
+    if kind:
+        return (f"Cannot wire {_who(consumer)} from component '{comp}': "
+                f"{_built_empty.no_output(kind, comp, written or comp)}")
     return (f"Cannot wire {_who(consumer)} from component '{comp}': a component is never "
             f"itself a data source, and '{comp}' contains no Out operators. Add an Out op "
             f"inside '{comp}' and wire from it, e.g. \"from\": \"{written or comp}/out1\".")
@@ -780,12 +872,38 @@ _READS_BY = {"choptoPOP": "chop", "soptoPOP": "sop", "toptoPOP": "input0top",
              "poptoSOP": "pop", "poptoTOP": "pop", "poptoDAT": "pop"}
 
 
-def two_families(source: Tuple[str, str], target: Tuple[str, str], optype: str = "") -> str:
+# Operators with no input of their own that name the operator they read in a parameter
+# (KB parameter type ``op``, on the operator's own page): the advice for a wire into one
+# names it (ticket 251): every select operator of the KB with no input, but the Select MAT
+# (it names four).
+_NAMES_ITS_SOURCE = {
+    "selectTOP": "top", "selectSOP": "sops", "objectmergeSOP": "merge0sop",
+    "renderselectTOP": "top", "substanceselectTOP": "substance", "cacheselectTOP": "cachetop",
+    "cacheselectPOP": "cachepop", "glslselectPOP": "pop", "pointfileselectTOP": "pointfileintop",
+    "importselectCHOP": "parent", "importselectPOP": "parent", "importselectSOP": "parent",
+    "importselectTOP": "parent", "kinectazureselectTOP": "top", "orbbecselectTOP": "top",
+    "ousterselectTOP": "oustertop", "zedselectTOP": "zedtop", "oakselectCHOP": "chop",
+    "oakselectPOP": "chop", "oakselectTOP": "chop"}
+
+
+def two_families(source: Tuple[str, str], target: Tuple[str, str], optype: str = "",
+                 filled: Tuple[str, str] = ("", "")) -> str:
     """A wire between two families. Each end is (its family, how the sentence names it).
     TouchDesigner 2025.33550 keeps a wire between operators of one family only, and through
     a component's In op it drops any other without an error (all 35 pairs were read).
-    ``optype``: the target's, when it is an ordinary operator."""
+    ``optype``: the target's, when it is an ordinary operator. ``filled``: (its name, the
+    parameter that fills it: ``filled_by``), when it is a component that lists nothing."""
     (sf, s), (tf, t) = source, target
+    name, by = filled
+    if by:      # an Engine COMP that TouchDesigner saved holds its In and Out ops
+        end = (f"{{\"name\": \"in1\", \"type\": \"in\", \"family\": \"{sf}\"}}"
+               if sf != "an Out op" else "\"in1\" of the source's family")
+        way = ("Give the file in the \"external_tox\" field instead and the build reads its In "
+               "ops.") if by == "externaltox" else (
+            f"List its In and Out ops inside it as well, under the names they have there, e.g. "
+            f"{end}, and wire to \"{name}/in1\".")
+        return (f"Cannot connect {sf} to {tf}: {s} feeds {t}, which gets what is inside it from "
+                f"its \"{by}\" parameter, so its In ops are not known here. {way}")
     if optype.startswith(f"{sf.lower()}to") and optype in _READS_BY:
         return (f"Cannot connect {sf} to {tf}: {s} feeds {t}, which reads its {sf} from the "
                 f"\"{_READS_BY[optype]}\" parameter, not from a wire. Name the source there and "
@@ -857,9 +975,10 @@ def parent_link(source: Tuple[str, Any, Any], target: Tuple[str, Any, Any]) -> O
     return not a or not b
 
 
-def not_joined(lbl: str, source: Tuple[str, str], target: Tuple[str, str]) -> str:
+def not_joined(lbl: str, source: Tuple[str, str], target: Tuple[str, str],
+               written: Optional[str] = None, kind: str = "") -> str:
     """A wire between two components that TouchDesigner drops. Each end is (its path, its
-    token)."""
+    token). ``written`` and ``kind``: the source's, as in ``no_out_ops``."""
     (s, made), (t, into) = source, target
     what = {"object": "an object", "panel": "a panel", "neither": "a component that is neither"}
     joins = (f"Connection {lbl} joins two components, from {what[_sort_of(made)]} ('{s}' "
@@ -869,44 +988,59 @@ def not_joined(lbl: str, source: Tuple[str, str], target: Tuple[str, str]) -> st
                 f"so TouchDesigner drops the wire without an error. Remove it. A Constraint "
                 f"COMP names the Actor COMPs it holds in its \"actor1\" and \"actor2\" "
                 f"parameters.")
+    into_t = f"an In op inside '{t.split('/')[-1]}'"
+    way = f"To pass data, add {into_t}. {_built_empty.no_output(kind, s, written or s)}" \
+        if kind else f"Add an Out op inside '{s.split('/')[-1]}' and {into_t} to pass data."
     return (f"{joins}TouchDesigner keeps such "
             f"a wire, the parent wire, only from an object (Null, Geometry, Camera, Light ...) "
             f"into an object other than a Constraint, or from a panel (Container, Text, "
-            f"Button ...) into a panel, and drops any other without an error. Add an Out op "
-            f"inside '{s.split('/')[-1]}' and an In op inside '{t.split('/')[-1]}' to pass "
-            f"data.")
+            f"Button ...) into a panel, and drops any other without an error. {way}")
+
+
+def _to_know(comps: List[str], by: Optional[str]) -> str:
+    """What makes the In and Out ops known of components that one parameter fills: a .tox is
+    read when the ``external_tox`` field names it, and nothing else is."""
+    many = len(comps) > 1
+    named = " and ".join(f"'{c}'" for c in comps)
+    if by == "externaltox":
+        return (f"give the file{'s' if many else ''} of {named} in the \"external_tox\" field "
+                f"instead: the build reads the{'ir' if many else ''} In and Out ops")
+    return (f"list the In and Out ops of {named} inside {'them' if many else 'it'} as well, "
+            f"under the names they have there")
 
 
 def no_data(lbl: str, source: str, target: str, outs: List[str], ins: List[str],
-            seen: bool = True) -> str:
+            by: Optional[str] = None) -> str:
     """A parent wire that may have been meant for data: the target's In ops, or the source's
-    Out ops, stay without a wire (ticket 231). Both tools warn. ``seen``: False when a
-    parameter fills the other end, whose ops are not known here."""
+    Out ops, stay without a wire (ticket 231). Both tools warn. ``by``: the parameter that
+    fills the other end (``filled_by``), whose ops are not known here then."""
     idle, lacks, end = (f"In op {_some(ins)} of '{target}' gets nothing", "Out", source) if ins \
         else (f"Out op {_some(outs)} of '{source}' feeds nothing", "In", target)
     why = (f"because '{end}' has no {lacks} op. If the wire is for data, add an {lacks} op "
-           f"inside '{end}'.") if seen else (
-        f"because the {lacks} ops of '{end}' are not known here: a parameter fills it when "
-        f"TouchDesigner loads the file. If the wire is for data, {_READ_IT}")
+           f"inside '{end}'.") if by is None else (
+        f"because the {lacks} ops of '{end}' are not known here: its \"{by}\" parameter fills "
+        f"it when TouchDesigner loads the file. If the wire is for data, {_to_know([end], by)}.")
     return (f"Connection {lbl} is the parent wire of the two components: '{target}' moves with "
             f"'{source}', and no data goes through it. {idle}, {why}")
 
 
-_READ_IT = ("name a .tox in the \"external_tox\" field instead: the build reads its In and "
-            "Out ops.")
-
-
-def both_filled(lbl: str, source: str, target: str, parent: bool = False) -> str:
+def both_filled(lbl: str, source: Tuple[str, Optional[str]], target: Tuple[str, Optional[str]],
+                parent: bool = False) -> str:
     """A wire between two components that parameters fill (``UNSEEN``), or their ``parent``
-    wire, which a design may have meant for data. Both tools warn."""
-    fills = (f"a parameter (\"externaltox\", \"clone\") fills both '{source}' and '{target}' "
-             f"when TouchDesigner loads the file, so their Out and In ops are not known here.")
+    wire, which a design may have meant for data. Each end is (its path, the parameter that
+    fills it). Both tools warn."""
+    (s, s_by), (t, t_by) = source, target
+    fills = (f"the \"{s_by}\" parameter fills both '{s}' and '{t}'" if s_by == t_by else
+             f"the \"{s_by}\" parameter fills '{s}' and the \"{t_by}\" parameter '{t}'")
+    fills += " when TouchDesigner loads the file, so their Out and In ops are not known here."
+    way = _to_know([s, t], s_by) if s_by == t_by else \
+        f"{_to_know([s], s_by)}, and {_to_know([t], t_by)}"
     if parent:
         return (f"Connection {lbl} is the parent wire of the two components, and no data goes "
-                f"through it: {fills} If the wire is for data, {_READ_IT}")
+                f"through it: {fills} If the wire is for data, {way}.")
     return (f"Connection {lbl} was not checked: {fills} The build writes the wire as given; "
             f"TouchDesigner drops it without an error if it does not fit. To have it checked, "
-            f"{_READ_IT}")
+            f"{way}.")
 
 
 def one_parent(target: str, token: str, slot: int, w: dict, more: int = 0) -> str:
@@ -941,7 +1075,7 @@ def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
            else f"is wire {slot + 1} into it (wires without a number take the free inputs "
                 f"in order), so it would take input {slot}")
     others = f" ({more} more wire(s) past the last input)" if more else ""
-    reads = _READS_BY.get(optype) if max_inputs == 0 else None
+    reads = (_READS_BY.get(optype) or _NAMES_ITS_SOURCE.get(optype)) if max_inputs == 0 else None
     way = (f"wire, and name its source in the \"{reads}\" parameter." if reads else
            "wire, or wire it into an operator that takes more inputs.")
     return (f"Connection {w['label']} {how} of '{target}' ({optype}), which {from_core}; "
@@ -1051,11 +1185,19 @@ def parameter_names(node: dict, listed: Optional[dict] = None) -> set:
             for t in _NAME_TOKEN.findall(x)}
 
 
+# A Feedback operator's parameter names the end of its loop; the start comes by a wire.
+_LOOP_END = {"feedbackTOP": "top", "feedbackPOP": "targetpop"}
+
+
 def input_note(target: str, optype: str, min_inputs: int, wired: int) -> str:
-    """An ordinary operator with fewer wires than it needs: work in progress, a hint."""
-    return (f"'{target}' ({optype}) has {wired} of the {min_inputs} input wire(s) it needs; "
-            f"TouchDesigner shows it with an error until it is wired. Fine while the "
-            f"network is being built.")
+    """An ordinary operator with fewer wires than it needs: work in progress, a hint. A
+    Feedback operator is told that its parameter is not that wire (ticket 251)."""
+    head = (f"'{target}' ({optype}) has {wired} of the {min_inputs} input wire(s) it needs; "
+            f"TouchDesigner shows it with an error until it is wired.")
+    if optype in _LOOP_END:
+        return (f"{head} Its \"{_LOOP_END[optype]}\" parameter names the end of the loop "
+                f"only: wire what the loop starts from into input 0 as well.")
+    return f"{head} Fine while the network is being built."
 
 
 def source_note(target: str, optype: str, reference: str, ws: List[dict]) -> str:
@@ -1111,6 +1253,7 @@ def design_wire_problems(design: dict,
                          as_tox: bool = False,
                          misfits: Optional[List[dict]] = None,
                          reached: Optional[set] = None,
+                         unchecked: Optional[List[dict]] = None,
                          joined: Optional[List[dict]] = None,
                          counted: Optional[List[dict]] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
@@ -1147,6 +1290,10 @@ def design_wire_problems(design: dict,
     {"entry", "nested"} as in ``missing``, "families": (source's, target's), "sentence":
     ``two_families``}. The build stops on them too; td_validate's logical stage reports
     them (ticket 216).
+    ``unchecked``, when given, receives one entry per component a parameter fills that has a
+    wire from one of its outputs: {"component": its path below the top level, "nested",
+    "sentence": ``not_checked``}. Both tools warn (ticket 236). A wire that ``misfits`` or
+    ``missing`` got is not among them.
     ``reached``, when given, receives the ``id`` of each ordinary operator's object with a wire
     on its first input, as TouchDesigner places it; a wire that only sets a source parameter
     (CHOP to TOP) is on none.
@@ -1155,11 +1302,14 @@ def design_wire_problems(design: dict,
     name alone in the "parent" form), "entry", "nested" as in ``missing``, "sentence":
     ``no_data``, ``both_filled`` or None, "unseen": whether it is the second}. It is written
     into the target's own ``inputs`` and takes no Out op; both tools warn with the sentence
-    (ticket 231).
+    (ticket 231). A wire from ``s/out1`` between two components that parameters fill is
+    reported here too, for its sentence: its "pair" is None, and it is written as any other.
     ``counted``, when given, receives one entry per component whose numbered wires reach
     another In op than its list has in that place: {"entry", "nested"} of the first of them as
     in ``missing``, "sentence": ``counted_by_name``}. Both tools warn of them (ticket 277)."""
     problems: List[str] = []
+    not_seen: Dict[Tuple[str, str], List[str]] = {}   # (component, what fills it) -> its wires
+    turned_down: set = set()    # (its component, its label) of a wire in misfits or missing
     if not isinstance(design, dict):
         return problems
     homes = parent_homes(design, docked) if as_tox else {}
@@ -1270,6 +1420,21 @@ def design_wire_problems(design: dict,
             node = standing(name, home)
             return family_of(node, scope_name) if node else ""
 
+        def is_component(name, home):
+            """Whether that operator is a COMP the design writes itself."""
+            return family_at(name, home) == "COMP" and not is_reference(standing(name, home))
+
+        def left_empty(node):
+            """The type of a component TouchDesigner fills when it makes one and a build
+            leaves empty; "" for any other (core/built_empty.py)."""
+            return _built_empty.left_empty(node, listed.get(id(node)))
+
+        def lists_some(node):
+            """Whether the design lists operators in this very component. ``inside`` goes by
+            the name, which another one can have in another parent."""
+            return not node.get("palette") and (
+                is_comp_with_children(node) or id(node) in nested_ids)
+
         def taken(w):
             """(family, the Out ops it can be, the path) of the operator a wire comes from, on
             this level or above it. Of a component, that is the Out op the wire takes: of one
@@ -1285,7 +1450,8 @@ def design_wire_problems(design: dict,
             known = component_inputs(node) if component_inputs and is_reference(node) else None
             if head in parents and not up:
                 return family_at(inner, head), [inner], shown
-            if head in made:
+            if head in made or (not up and lists_some(node)
+                                and not is_reference(nodes.get(head) or {})):
                 outs = [e for e in _design.connectors(node, listed)[1]
                         if not inner or e["name"] == inner]
                 return outs[0]["family"] if outs else "", [e["name"] for e in outs], shown
@@ -1316,14 +1482,23 @@ def design_wire_problems(design: dict,
                 (e["family"] for e in ends_of(name)[0] if e["name"] == in_op), "")
             return family, f"'{path_of(name)}' (In op '{in_op}' is {family})"
 
-        def judge_families(w, target, lim=None):
+        def judge_families(w, target, lim=None, filled=("", "")):
             """``lim``: ``limits_of`` the target; a conversion operator takes its first wire
-            from the family it converts."""
+            from the family it converts. ``filled``: ``two_families``'s."""
+            if w.get("told"):       # refused already, or nobody knows its ends
+                return
             reads = lim and lim[3] and lim[3].upper()
             source = out_end(w) if misfits is not None else None
+            head, *inner = w["source"]
+            if inner and target[0] == "COMP" and head not in inside \
+                    and is_component(head, w.get("home")):
+                node = standing(head, w.get("home"))
+                if filled_by(node, listed.get(id(node))):   # of any family, but never a COMP
+                    source = "an Out op", f"'{path_of(head)}' (Out op '{'/'.join(inner)}')"
             if not source or not source[0] or not target[0] or source[0] in (target[0], reads):
                 return
-            said = two_families(source, target, lim[0] if lim else "")
+            said = two_families(source, target, lim[0] if lim else "", filled)
+            turned_down.add(("" if top else scope_label, w["label"]))
             if all(m["sentence"] != said for m in misfits):    # a wire written twice: once
                 misfits.append({"entry": w.get("entry"), "nested": w.get("nested", False),
                                 "families": (source[0], target[0]), "sentence": said})
@@ -1365,7 +1540,11 @@ def design_wire_problems(design: dict,
                                         target, say)[1]
                 if problem:
                     problems.append(with_place(problem, w.get("entry"), "from"))
-            if docked is not None and missing is not None \
+            by = inner and node and s[up] not in made and not is_reference(node) \
+                and filled_by(node, listed.get(id(node)))
+            if by:
+                not_seen.setdefault((comp, by), []).append(w["label"])
+            elif docked is not None and missing is not None \
                     and "/".join([*above, *s[up:]]) not in docked and (
                         node is None or (inner and s[up] not in made and not is_reference(node))):
                 names_nothing(w, "from", "/".join(s[up:]), ("/".join(above) or None, level))
@@ -1440,7 +1619,8 @@ def design_wire_problems(design: dict,
             ends = [component_at(p[0], home, p is s) for p in (s, d)]
             if None in ends:
                 return None
-            source, target = (f"{home}/{p[0]}" if home else path_of(p[0]) for p in (s, d))
+            source, target = (placed_at(w, p[0]) for p in (s, d))
+            kind = left_empty(standing(s[0], home)) if ends[0][1] is False else ""
             if len(s) + len(d) > 2 or s == d:
                 # 'geo1/in1' and 'geo1' to 'geo1', where the design lists nothing in geo1
                 for end, parts, comp, (made, full, _ops) in (("from", s, source, ends[0]),
@@ -1450,8 +1630,8 @@ def design_wire_problems(design: dict,
                         continue
                     if s == d:
                         said = into_itself(w["label"], comp)
-                    elif parts is s and len(s) == 2 and out_suffix(s[1]):
-                        said = no_out_ops(d[0], comp, written(w, s[0]))
+                    elif parts is s and (kind or len(s) == 2 and out_suffix(s[1])):
+                        said = no_out_ops(d[0], comp, written(w, s[0]), kind)
                     else:
                         said = (not_an_out_op if parts is s else not_an_in_op)(
                             w["label"], comp, [], written(w, parts[0]))
@@ -1465,11 +1645,12 @@ def design_wire_problems(design: dict,
                 end, (made, full, _outs), (into, holds, _ins) = "to", *ends
                 if None not in (full, holds) or (
                         into == "COMP:constraint" and _sort_of(made) == "object"):
-                    said = not_joined(w["label"], (source, made), (target, into))
+                    said = not_joined(w["label"], (source, made), (target, into),
+                                      written(w, s[0]), kind)
                 elif full is None:
                     said = no_in_ops(target, w["label"])
                 else:
-                    said, end = no_out_ops(d[0], source, written(w, s[0])), "from"
+                    said, end = no_out_ops(d[0], source, written(w, s[0]), kind), "from"
                 problems.append(with_place(said, w.get("entry"), end))
             elif link:
                 groups.setdefault((d[0], home), []).append(
@@ -1480,6 +1661,10 @@ def design_wire_problems(design: dict,
         def path_of(name):
             """A node of this list by its path below the top level."""
             return name if top else f"{scope_label}/{name}"
+
+        def placed_at(w, name):
+            """... and one that ends ``w``, which can stand in a parent."""
+            return f"{w['home']}/{name}" if w.get("home") else path_of(name)
 
         def written(w, name):
             """... and as the wire wrote it: a wire written in a list above this one
@@ -1497,9 +1682,43 @@ def design_wire_problems(design: dict,
             if missing is None:
                 return
             said = no_such_operator(w["label"], end, name, *(at or (scope_label, nodes)))
+            turned_down.add(("" if top else scope_label, w["label"]))
             if all(m["sentence"] != said for m in missing):    # a wire written twice: once
                 missing.append({"entry": w.get("entry"), "end": end,
                                 "nested": w.get("nested", False), "sentence": said})
+
+        def out_of_an_unlisted(w, s, d):
+            """A wire from ``c/out1``, where ``c`` is a component that lists nothing: not
+            checked when a parameter fills it, else refused; so is ``c`` alone when it is one
+            that TouchDesigner fills itself. The wire, marked when all was said of it."""
+            node, target = standing(s[0], w.get("home")), standing(d[0], w.get("home"))
+            if lists_some(node):        # only another of its name lists nothing
+                outs = [e["name"] for e in _design.connectors(node, listed)[1]]
+                if len(outs) == 1 if len(s) == 1 else len(s) == 2 and s[1] in outs:
+                    return w
+                own = path_of(s[0]), outs, written(w, s[0])
+                problems.append(not_an_out_op(w["label"], *own) if len(s) > 1 else
+                                which_out_op(d[0], *own) if outs else
+                                no_out_ops(d[0], own[0], own[2]))
+                return dict(w, told=True)
+            by, kind = filled_by(node, listed.get(id(node))), left_empty(node)
+            fills = None if is_reference(target) or lists_some(target) \
+                else filled_by(target, listed.get(id(target)))
+            if by and fills and len(s) > 1:     # nobody knows either end (``parent_link``)
+                if joined is not None:
+                    joined.append({
+                        "pair": None, "entry": w.get("entry"), "nested": w.get("nested", False),
+                        "sentence": both_filled(w["label"], (placed_at(w, s[0]), by),
+                                                (placed_at(w, d[0]), fills)), "unseen": True})
+                return dict(w, told=True)
+            if by and len(s) > 1:
+                not_seen.setdefault((path_of(s[0]), by), []).append(w["label"])
+            elif by is None and (len(s) == 2 and out_suffix(s[1]) or (
+                    len(s) == 1 and kind)):  # no parent wire: ``joins``
+                problems.append(with_place(no_out_ops(
+                    d[0], path_of(s[0]), written(w, s[0]), kind), w.get("entry"), "from"))
+                return dict(w, told=True)
+            return w
 
         def crosses_a_parent(w, s, d, at, to):
             """What is wrong with a wire of the design's own list in the "parent" form, whose
@@ -1600,23 +1819,29 @@ def design_wire_problems(design: dict,
                                "prefix": written(w, s[0]) + "/", "home": None}))
                 continue
             if missing is not None and s[0] != "..":
-                node = nodes.get(s[0], {})
+                node = standing(s[0], w.get("home"))
                 there = s[0] in nodes or s[0] in helpers
                 if not there and s[0] not in inside and (docked is not None or not
                                                          names_an_operator(s[0], nodes, docked_specs)):
                     names_nothing(w, "from", s[0])
                 elif there and s[0] not in inside \
                         and (len(s) > 2 or (len(s) == 2 and not out_suffix(s[1]))) \
-                        and not filled_elsewhere(node, listed.get(id(node))):
+                        and not filled_elsewhere(node, listed.get(id(node))) \
+                        and not lists_some(node):
                     names_nothing(w, "from", "/".join(s))   # 'noise1/x': nothing is in it
+            if s[0] not in inside and is_component(s[0], w.get("home")):
+                w = out_of_an_unlisted(w, s, d)
             # A wire joins operators that share a parent. The build found each of the
             # faults below as it wrote the component; said here, in its words,
             # td_validate says them too, at any depth and before a file is written. A
             # wire with a fault at its source is still judged at its target: once the
             # source is put right the wire arrives there.
             if s[0] in defined and len(s) > 1:
-                outs = in_out(s[0])[1]
-                if len(s) > 2 or s[1] not in outs:
+                outs, kind = in_out(s[0])[1], left_empty(nodes[s[0]])
+                if kind:
+                    problems.append(with_place(no_out_ops(
+                        d[0], path_of(s[0]), written(w, s[0]), kind), w.get("entry"), "from"))
+                elif len(s) > 2 or s[1] not in outs:
                     problems.append(not_an_out_op(w["label"], path_of(s[0]), outs,
                                                   written(w, s[0])))
             if judged_here(s[0]):
@@ -1638,7 +1863,7 @@ def design_wire_problems(design: dict,
                 if len(outs) != 1:  # one Out op: the build takes it
                     source = path_of(s[0]), written(w, s[0])
                     problems.append(which_out_op(d[0], source[0], outs, source[1]) if outs
-                                    else no_out_ops(d[0], *source))
+                                    else no_out_ops(d[0], *source, left_empty(nodes[s[0]])))
             n = w["input"]
             if d[0] in inside or node.get("palette") or node.get("external_tox") \
                     or node.get("externaltox"):
@@ -1681,7 +1906,8 @@ def design_wire_problems(design: dict,
                 elif enters and len(d) == 1:
                     bare.setdefault(d[0], []).append(dict(w, path=s))
                 plain = len(s) == 2 and out_suffix(s[1]) and s[0] not in inside \
-                    and not is_reference(nodes.get(s[0]) or {})     # noise1/out1 is noise1
+                    and not is_reference(nodes.get(s[0]) or {}) \
+                    and not is_component(s[0], w.get("home"))       # noise1/out1 is noise1
                 w = dict(w, source=s[0] if plain else "/".join(s), path=s)
                 if connectors_of(d[0]) is not None:
                     into.setdefault(d[0], []).append(
@@ -1716,11 +1942,12 @@ def design_wire_problems(design: dict,
         for w, s, d, source, target, ((_, full, outs), (_, holds, ins)), link in parent_wires:
             home, said = w.get("home"), None
             fed, used = (d, home) in takes, (s, home) in gives
+            by, fills = (filled_by(o, listed.get(id(o))) if known is None else None
+                         for o, known in ((standing(s, home), full), (standing(d, home), holds)))
             if link == UNSEEN or (full is holds is None and not fed and not used):
-                said = both_filled(w["label"], source, target, link != UNSEEN)
+                said = both_filled(w["label"], (source, by), (target, fills), link != UNSEEN)
             elif (full is not False and not fed) if ins else outs and not used:
-                said = no_data(w["label"], source, target, outs, ins,
-                               (full if ins else holds) is not None)
+                said = no_data(w["label"], source, target, outs, ins, by if ins else fills)
             if joined is not None:
                 joined.append({
                     # as the build keeps it: the target by its place, the source as seen there
@@ -1765,7 +1992,9 @@ def design_wire_problems(design: dict,
             for slot, w in placed:
                 if (slot, w) not in over and w not in above and not w.get("parent"):
                     family = family_at(target, home)
-                    judge_families(w, (family, f"'{shown}' ({family})"), lim)
+                    judge_families(w, (family, f"'{shown}' ({family})"), lim, (
+                        f"{home}/{target}" if home else target,
+                        filled_by(node, listed.get(id(node))) or ""))
             if lim is None:
                 continue
             if over:
@@ -1800,8 +2029,9 @@ def design_wire_problems(design: dict,
             # A wire that names no In op takes the only one, when no other wire has it.
             ins = in_out(comp)[0]
             if len(ins) != 1 or len(ws) != 1 or claims.get((comp, ins[0])):
-                problems.append(which_in_op(path_of(comp), ins, ws[0]["label"],
-                                            written(ws[0], comp)))
+                problems.append(which_in_op(
+                    path_of(comp), ins, ws[0]["label"], written(ws[0], comp),
+                    len(ws) + (len(claims.get((comp, ins[0]), ())) if len(ins) == 1 else 0)))
             else:
                 judge_families(dict(ws[0], source=ws[0]["path"]), in_end(comp, ins[0]))
         for comp, got in by_name.items():
@@ -1822,7 +2052,7 @@ def design_wire_problems(design: dict,
                 judge_families(dict(w, source=w["path"]), in_end(comp, in_op))
             if len(ws) > 1:
                 shown = comp if top else f"{scope_label}/{comp}"
-                problems.append(two_wires(shown, f"In op '{in_op}'", ws))
+                problems.append(two_wires(shown, f"In op '{in_op}'", ws, comp not in defined))
         for name in sorted(inside):
             node = nodes.get(name)
             if node is not None and node.get("palette"):
@@ -1835,4 +2065,10 @@ def design_wire_problems(design: dict,
          design.get("containers") or [], True, [])
     if notes is not None:
         notes.extend(hint for name, hint in short if name not in uncounted)
+    for (comp, by), labels in not_seen.items() if unchecked is not None else ():
+        labels = [label for label in dict.fromkeys(labels)
+                  if (comp.rpartition("/")[0], label) not in turned_down]
+        if labels:      # "the build writes them as given" is not said of a refused one
+            unchecked.append({"component": comp, "nested": "/" in comp,
+                              "sentence": not_checked(comp, by, labels)})
     return list(dict.fromkeys(problems))  # one wire written twice is one sentence

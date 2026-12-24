@@ -25,24 +25,6 @@ logger = logging.getLogger(__name__)
 _LISTS = ("menuNames", "menuLabels")
 _FIELDS = ("type", "default", "former_words", "machine_menu", "keeps_any_word")
 
-# A parameter of operator names that the KB says takes several (ticket 253): its label is the
-# plural of a family ("CHOPs", "Mesh POP(s)", "Camera(s)"), or its text gives TouchDesigner's
-# Pattern Matching, or a pattern of paths, for it. A label ending in one family ("Allow URLs
-# DAT") names one operator, whatever its text says of what that DAT holds. The index keeps
-# that as "several": True, and nothing of the text.
-_FAMILIES = r"(?:TOP|CHOP|SOP|DAT|MAT|COMP|POP|OP)"
-_SEVERAL_LABEL = re.compile(rf"(?:\b{_FAMILIES}s|\(s\))$")
-_ONE_LABEL = re.compile(rf"\b{_FAMILIES}$")
-_SEVERAL_TEXT = re.compile(rf"Pattern Matching|a pattern of {_FAMILIES} paths")
-
-
-def takes_several(p: dict) -> bool:
-    """Whether the KB record ``p`` of a parameter of operator names says it takes several."""
-    label = str(p.get("display_name") or p.get("label") or "").strip()
-    if _SEVERAL_LABEL.search(label):
-        return True
-    return not _ONE_LABEL.search(label) and bool(_SEVERAL_TEXT.search(str(p.get("description") or "")))
-
 
 class Found(NamedTuple):
     operator: str       # the entry's name, "Composite TOP"
@@ -55,6 +37,20 @@ class _Entry(NamedTuple):
     name: str
     menus: Dict[str, dict]      # current parameter name -> record
     old_names: Dict[str, str]   # old parameter name -> current one, or "" when two claim it
+    several: frozenset = frozenset()    # parameters that take several operators
+
+
+# A parameter of the type ``op`` takes several operators when its label is a plural (Select
+# CHOP "CHOPs", Render TOP "Camera(s)", "Lights") or its text names patterns (Render TOP
+# "Geometry": "You can use Pattern Matching"). The plurals below are each one DAT or text.
+_ONE_EACH = ("callbacks", "directives", "types", "attributes", "vertices", "ss", "us", "is")
+_PATTERN = re.compile(r"\bpatterns?\b", re.I)
+
+
+def _takes_several(p: dict) -> bool:
+    label = str(p.get("display_name") or "").strip().lower()
+    plural = label.endswith(("s", "(s)")) and not label.endswith(_ONE_EACH)
+    return plural or bool(_PATTERN.search(str(p.get("description") or "")))
 
 
 class MenuIndex:
@@ -93,6 +89,21 @@ class MenuIndex:
             return Found(entry.name, param, _DISAGREE, False)
         return self._found(entry, current)
 
+    def takes_several(self, token: str, param: str) -> bool:
+        """The KB says parameter ``param`` (or the one it is an old name of) of the node
+        written as ``token`` takes several operators, written with a space between
+        (``_takes_several``; ticket 251)."""
+        entry = self._entries.get(token)
+        if entry is None:
+            return False
+        return entry.old_names.get(param, param) in entry.several
+
+    def codes(self, token: str) -> tuple:
+        """The current parameter names of the operator written as ``token``, in the order
+        of the file; empty when the KB does not know it."""
+        entry = self._entries.get(token)
+        return tuple(entry.menus) if entry else ()
+
     def records(self) -> Iterator[Found]:
         """Every parameter once, under its current name, in the order of the file."""
         for key in self._order:
@@ -121,12 +132,13 @@ _DISAGREE = {"records_disagree": True}
 def _entry(op: dict) -> _Entry:
     menus: Dict[str, dict] = {}
     old_names: Dict[str, str] = {}
+    several = set()
     for p in op.get("parameters") or ():
         code = p.get("code")
+        if p.get("type") == "op" and _takes_several(p):
+            several.add(code)
         record = {k: p[k] for k in _FIELDS if p.get(k) is not None}
         record.update((k, tuple(p[k])) for k in _LISTS if p.get(k))
-        if record.get("type") == "op" and takes_several(p):
-            record["several"] = True
         menus[code] = record if menus.setdefault(code, record) == record else _DISAGREE
         for old in p.get("former_names") or ():
             old_names[old] = code if old_names.setdefault(old, code) == code else ""
@@ -134,7 +146,7 @@ def _entry(op: dict) -> _Entry:
     for record in menus.values():
         if record.get("type") != "menu":
             record.pop("default", None)
-    return _Entry(str(op.get("name") or ""), menus, old_names)
+    return _Entry(str(op.get("name") or ""), menus, old_names, frozenset(several))
 
 
 def menus_digest(operators) -> str:

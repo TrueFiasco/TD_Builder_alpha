@@ -17,6 +17,7 @@ TouchDesigner drops; all of it behind the answer SUCCESS or against a design tha
 before anything else reads it. So the tests put the two designs side by side.
 """
 import copy
+import itertools
 import random
 import re
 
@@ -176,6 +177,14 @@ PAIRS = {
         {"operators": [], "containers": [{"name": "a", "operators": [C, A, B]}],
          "connections": [{"from": "a/a", "to": "a/b"}]}),
     # (two of one name in one list are two)
+    "a component in another, its type left out": (
+        {"operators": [{**BASE, "operators": [{"name": "h"}]}, *_in("g/h", A)]},
+        {"operators": [{**BASE, "operators": [{**_op("h", "COMP:base"), "operators": [A]}]}]}),
+    "a component nobody describes, operators of its name in two others": (
+        {"operators": [{**BASE, "operators": [C]}, {**_op("h", "COMP:base"), "operators": [C]},
+                       *_in("c", A)]},
+        {"operators": [{**BASE, "operators": [C]}, {**_op("h", "COMP:base"), "operators": [C]}],
+         "containers": [{**_op("c", "COMP:base"), "operators": [A]}]}),
     "an entry in one of its name": (
         {"operators": [], "containers": [{"name": "g", "operators": [C]},
                                          *_in("g", {"name": "g", "operators": [A]})]},
@@ -518,6 +527,44 @@ def test_random_designs_of_few_names_say_what_they_say_nested(seed):
         assert _said(tree.network) == (said, {}), design
 
 
+@pytest.mark.parametrize("seed", range(4))
+def test_no_operator_of_a_random_design_is_lost_or_put_elsewhere(seed):
+    """Components, files and operators under four names, each in the list of a component or
+    with a ``"parent"``: a path of one to three of the names, whatever is there. Every
+    operator is once in the design as it is built, in a component of the name it gives, or
+    the design is refused."""
+    rnd, whole = random.Random(seed), 0
+
+    def node(depth, count):
+        kind = rnd.choice(("COMP:base", "COMP:base", "TOP:noise", "file", ""))
+        one = {"name": rnd.choice("abcd"), "position": [next(count), 0]}
+        if kind == "file":
+            return {**one, "external_tox": "x.tox"}
+        if kind:
+            one = {**one, **_op(one["name"], kind)}
+        if kind == "COMP:base" and depth:
+            one["operators"] = [node(depth - 1, count) for _ in range(rnd.randint(0, 2))]
+        return one
+
+    for _ in range(300):
+        count = itertools.count()
+        design = {"operators": [node(2, count) for _ in range(rnd.randint(2, 5))]}
+        for one in design["operators"]:
+            if rnd.random() < 0.6:
+                one["parent"] = "/".join(rnd.choices("abcd", k=rnd.randint(1, 3)))
+        tree = reader.read(design)
+        if tree.described_twice or tree.misplaced:
+            continue
+        whole += 1
+        found = [n for n in tree.walk() if not tree.made.get(id(n.raw))]
+        assert sorted(n.raw["position"][0] for n in found) == list(range(next(count))), design
+        for n in found:
+            want = n.raw.get("parent", "").split("/")
+            if want[-1] and want[-1] != n.name:
+                assert n.scope[-1] == want[-1], (n.rel_path, design)
+    assert whole > 60
+
+
 def test_a_node_is_named_by_the_place_the_caller_wrote_it_in():
     design = {"operators": [BASE, *_in("g", A, {"name": "x", "type": 5}), C]}
     tree = reader.read(design)
@@ -538,6 +585,9 @@ REFUSED = {
     "a wire out of the component from a palette component": (
         {"operators": [BASE, *_in("g", {"name": "f", "palette": "bloom"}), B],
          "connections": [{"from": "g/f", "to": "b"}]}, ["'g'", "Out op"]),
+    "a wire into an operator beside the component, in its own inputs": (       # (ticket 285)
+        {"operators": [BASE, *_in("g", A, B), {**B, "inputs": ["a"]}]},
+        ["'g/a' -> 'b'", "'g'", "Out op"]),
     "a wire from above the component": (
         {**INTO_IT, "connections": [{"from": "../a", "to": "b"}]},
         ["'g/../a' -> 'g/b'", "starts above component 'g'"]),
@@ -553,6 +603,26 @@ REFUSED = {
     "a parent that is a file": (
         {"operators": [{"name": "e", "external_tox": "x.tox"}, *_in("e", A)]},
         ["operators[0] ('e')", "'x.tox'", "'a'"]),
+    # (review of 24 December 2026: 'a' was in no file, behind SUCCESS)
+    "a parent inside a component that is a file": (
+        {"operators": [{"name": "e", "external_tox": "x.tox"}, *_in("e/g/h", A, B)]},
+        ["operators[0] ('e')", "'x.tox'", "name a component inside it", "'a', 'b'"]),
+    "a parent inside a palette component": (
+        {"operators": [{"name": "e", "palette": "bloom"}, *_in("e/g", A)]},
+        ["operators[0] ('e')", "'bloom'", "name a component inside it", "'a'"]),
+    "a parent in a component, itself a file": (
+        {"operators": [{**BASE, "operators": [{"name": "e", "external_tox": "x.tox"}]},
+                       *_in("g/e", A)]},
+        ["operators[0].operators[0] ('g/e')", "'x.tox'", "name it as", "'a'"]),
+    "a path to an operator in a component": (
+        {"operators": [{**BASE, "operators": [C]}, *_in("g/c", A)]},
+        ["'g/c' is a TOP:noise, not a component", "not be built: 'a', which names it"]),
+    "a path through an operator in a component": (
+        {"operators": [{**BASE, "operators": [C]}, *_in("g/c/h", A)]},
+        ["'g/c' is a TOP:noise, not a component", "'a', which names a component inside it"]),
+    "a path through an operator": (
+        {"operators": [C, *_in("c/h", A, B)]},
+        ["'c' is a TOP:noise, not a component", "'a', 'b', which name a component inside it"]),
     "a name two components have": (
         {"operators": [{**_op("p", "COMP:base"), "operators": [BASE]},
                        {**_op("q", "COMP:base"), "operators": [BASE]}, *_in("g", A)]},
@@ -581,6 +651,19 @@ def test_it_is_refused_before_a_file_is_written_in_both_modes(tmp_path, case):
     said = refusal(tmp_path / "toe", design, False)
     assert refusal(tmp_path / "tox", design, True) == said
     assert all(word in said for word in words), said
+
+
+@BOTH
+def test_a_form_that_cannot_be_read_is_refused_and_not_built_flat(tmp_path, monkeypatch, tox):
+    """A Python error in the reader left the operators at the top level, behind SUCCESS."""
+    from core import parent_form
+
+    def fails(self):
+        raise KeyError("x")
+    monkeypatch.setattr(parent_form._Fold, "fold", fails)
+    said = refusal(tmp_path / "named", {"operators": [BASE, *_in("g", A, B), C]}, tox)
+    assert "The \"parent\" of 'a', 'b' could not be read" in said, said
+    run(tmp_path / "plain", {"operators": [BASE, C]}, tox)       # nothing to read in this one
 
 
 @pytest.mark.parametrize("wire", [("g/a", "b"), ("a", "g/b")], ids=["out", "in"])
@@ -687,6 +770,12 @@ REMARKED = {
     "a component nobody describes": (           # the name may be written wrong
         {"operators": [GEO, *_in("geo", A)]},
         "geo/a", ["'a': the design describes no component 'geo'", "a Base COMP is made for it"]),
+    "a component nobody describes, with the name of an operator": (
+        {"operators": [{**BASE, "operators": [B]}, *_in("b", A)]},
+        "b/a", ["'a': the design describes no component 'b'", "its 'g/b' is a TOP:null"]),
+    "operators in a component with the name of one of them": (
+        {"operators": _in("a", A, B)},
+        "a/a", ["'a', 'b': the design describes no component 'a'", "its 'a' is a TOP:noise"]),
 }
 
 
@@ -743,7 +832,7 @@ def test_both_tools_refuse_it_in_the_same_sentences(server, tmp_path, what):
     cases = [case for case in REFUSED if about(case) == what]
     said = refused(server, tmp_path, joined(
         {f"k{i}_": REFUSED[case][0] for i, case in enumerate(cases)}))
-    said = re.sub(r"\bk\d_", "", said)
+    said = re.sub(r"\bk\d+_", "", said)
     for case in cases:
         words = [w for w in REFUSED[case][1] if not w.startswith("operators[")]   # moved
         assert words and all(word in said for word in words), (case, said)

@@ -1105,8 +1105,8 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None,
             out.network, out.described_twice = joined(out.network, out.copies, out.place_of)
         out.remarks = out.remarks + folded.remarks
         out.misplaced, out.made = folded.problems, folded.made
-    except Exception:  # noqa: BLE001 -- lists that cannot be walked; the build names them
-        pass
+    except Exception as e:  # noqa: BLE001 -- a list that cannot be walked, or a fault there
+        out.network, out.misplaced = out.listed_as, parent_form.not_read(out.listed_as, e)
     _fill(out, roots)
     change = adapt(out) if adapt else None
     if change:

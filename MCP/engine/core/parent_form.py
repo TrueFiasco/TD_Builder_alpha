@@ -23,7 +23,8 @@ Which component a ``"parent"`` names:
       lists itself; the nodes that name it come after those.
   a component nobody describes
       is a Base COMP made up for it, one for each part of a path, and both tools say so:
-      it may be another component's name, written wrong.
+      it may be another component's name, written wrong. A path that goes on below a node
+      that takes nothing in (a file, an operator that is no component) means that node.
   the node itself
       A node is not inside itself. ``geo1`` with ``"parent": "geo1"`` stands where the rest
       of that path says, at the top level. An operator ``geo1`` and a ``containers`` entry
@@ -125,6 +126,19 @@ def named_places(network: dict) -> Dict[int, tuple]:
     fold._read_parents()
     return {id(n): fold.want[id(n)] for n in fold.tops
             if isinstance(n.get("parent"), str) and not _blank(n["parent"])}
+
+
+def not_read(network: dict, error: Exception) -> List[str]:
+    """The refusal of a design whose ``"parent"``s could not be followed (``folded`` raised
+    ``error``): built as it is listed, each node would stand beside its component. Nothing
+    for a design without the form."""
+    names = [f"'{n.get('name')}'" for key in LISTS for n in (
+        network.get(key) if isinstance(network.get(key), list) else [])
+        if isinstance(n, dict) and not _blank(n.get("parent"))]
+    return [f"The \"parent\" of {', '.join(names[:5])}"
+            + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+            + f" could not be read ({type(error).__name__}: {error}). List these operators in "
+              f"the \"operators\" of the component they belong in."] if names else []
 
 
 def _loads(node: dict):
@@ -256,18 +270,16 @@ class _Fold:
         return tuple(parts)
 
     def _note(self, spot: Spot):
-        """Remember ``spot``, and every component inside it."""
+        """Remember ``spot``, and every node inside it."""
         node = spot.node
         if id(node) not in self.insides:
             self.spots.setdefault(spot.path[-1], []).append(spot)
-        if _loads(node) or not (id(node) in self.entries or spot.below
-                                or _design.is_comp_type(node)):
+        if _loads(node) or not (id(node) in self.entries or _design.is_comp_type(node)):
             return
         ops, _wires, nested = _design.children(node)
         for group, entry in ((ops, False), (nested, True)):
             for child in group if isinstance(group, list) else []:
-                if isinstance(child, dict) and _design.usable_name(child.get("name")) \
-                        and (entry or _loads(child) or _design.is_comp_type(child)):
+                if isinstance(child, dict) and _design.usable_name(child.get("name")):
                     name = child["name"]
                     self.entries.update([id(child)] if entry else [])
                     self._note(Spot(spot.path + (name,), child, spot.top,
@@ -276,14 +288,16 @@ class _Fold:
     def _find(self, want: tuple, me: dict) -> List[Spot]:
         """The components ``want`` can mean: the one with that very path, else those whose
         path has the longest ending in common with it. An operator that is no component is
-        one of them only when no component has the path: the sentence is about it then."""
+        one of them only when no component has the path, and one inside a component only by
+        its very path: the sentence is about it then."""
         best: List[Spot] = []
         score = (False, False, False, 0)
         for spot in self.spots.get(want[-1], ()):
             shared, very = _shared(spot.path, want), spot.path == want
-            if spot.top is me or not shared:
+            component = bool(_loads(spot.node)) or self._can_hold(spot.node)
+            if spot.top is me or not shared or spot.below and not (component or very):
                 continue
-            holds = shared == len(want) and bool(_loads(spot.node) or self._can_hold(spot.node))
+            holds = shared == len(want) and component
             got = (holds and very, holds, very, shared)
             if got > score:
                 best, score = [spot], got
@@ -293,12 +307,13 @@ class _Fold:
 
     def _component(self, want: tuple, me: dict) -> List[Spot]:
         """The component ``want`` names, made up when the design describes none. More than
-        one: nobody can say which."""
+        one: nobody can say which. One that takes nothing in, though the path goes on below
+        it: there is no place."""
         found = self._find(want, me)
         if found:
             return found
         above = self._component(want[:-1], me) if len(want) > 1 else []
-        if len(above) > 1:
+        if len(above) > 1 or above and not self._takes_in(above[0].node):
             return above
         made = {"name": want[-1], "type": "base", "family": "COMP", "operators": []}
         self.out.made[id(made)] = made
@@ -310,7 +325,7 @@ class _Fold:
         return [spot]
 
     def _place_members(self, members):
-        cannot: Dict[int, list] = {}       # a node that holds nothing -> those that name it
+        cannot: Dict[int, tuple] = {}      # a node that takes nothing in -> those that name it
         # a path before a name: a component made up for "a/b" is the one "b" means
         for node in sorted(members, key=lambda n: -len(self.want[id(n)])):
             found = self._component(self.want[id(node)], node)
@@ -322,25 +337,34 @@ class _Fold:
                     f"design has {len(found)} components of that name: {paths}. Give the "
                     f"path of the one that is meant, e.g. \"parent\": "
                     f"\"{'/'.join(spot.path)}\".")
-            elif _loads(spot.node) or not self._can_hold(spot.node):
-                cannot.setdefault(id(spot.node), [spot.node]).append(node)
-            else:
+            elif self._takes_in(spot.node):
                 self.held[id(node)] = spot
-        for holder, *inside in cannot.values():
-            names = self._named(inside)
-            if _loads(holder):
-                self.out.problems.append(
-                    f"{self._label(holder)} loads its inside from '{_loads(holder)}', so the "
-                    f"operators that name it as \"parent\" would not be built inside it: "
-                    f"{names}. Take their \"parent\" out, or name a component of the design.")
-                continue
-            name, one = self.names[id(holder)], len(inside) == 1    # (ticket 241's words)
-            self.out.problems.append(
-                f"'{name}' is a {_design.token(holder)}, not a component, so what it lists "
-                f"inside it would not be built: {names}, which "
-                f"{'names it as its' if one else 'name it as their'} \"parent\". Make "
+            else:
+                cannot.setdefault(id(spot.node), (spot, []))[1].append(node)
+        self.out.problems.extend(self._no_place(*one) for one in cannot.values())
+
+    def _no_place(self, spot: Spot, inside: list) -> str:
+        """The refusal of the ``"parent"`` of the nodes ``inside``: ``spot``, or a component
+        further down its path."""
+        holder, names, one = spot.node, self._named(inside), len(inside) == 1
+        name = "/".join(spot.path) if spot.below else self.names[id(holder)]
+        it = "it" if any(_shared(spot.path, self.want[id(n)]) for n in inside) \
+            else "a component inside it"
+        if _loads(holder):
+            place = self.place(holder)
+            return (f"{f'{place} ({name!r})' if place else repr(name)} loads its inside from "
+                    f"'{_loads(holder)}', so the operators that name {it} as \"parent\" would "
+                    f"not be built: {names}. Take their \"parent\" out, or name a component of "
+                    f"the design.")
+        return (f"'{name}' is a {_design.token(holder)}, not a component, so what it lists "
+                f"inside it would not be built: {names}, which "        # (ticket 241's words)
+                f"{f'names {it} as its' if one else f'name {it} as their'} \"parent\". Make "
                 f"'{name}' a component (e.g. \"type\": \"base\", \"family\": \"COMP\") or "
                 f"take \"parent\" off {'it' if one else 'them'}.")
+
+    def _takes_in(self, node) -> bool:
+        """What a design lists inside ``node`` is built there."""
+        return self._can_hold(node) and not _loads(node)
 
     def _can_hold(self, node) -> bool:
         """An operator that gives no type and no family is a Base COMP when it is a
@@ -404,11 +428,16 @@ class _Fold:
             inside = [n for n in self.tops if id(n) in self.held
                       and self.held[id(n)].node is made]
             if inside:
+                other = next((s for s in self.spots[made["name"]]
+                              if not (_loads(s.node) or self._can_hold(s.node))), None)
                 self.out.remarks.append(
                     f"{self._named(inside)}: the design describes no component "
-                    f"'{'/'.join(self._home(made))}', the \"parent\" given there, so a Base COMP "
-                    f"is made for it. Add it to \"operators\" to choose its type, or give the "
-                    f"name of the component that is meant.")
+                    f"'{'/'.join(self._home(made))}', the \"parent\" given there"
+                    + ("" if other is None else
+                       f" (its '{'/'.join(other.path if other.below else other.path[-1:])}' is a "
+                       f"{_design.token(other.node)})")
+                    + ", so a Base COMP is made for it. Add it to \"operators\" to choose its "
+                      "type, or give the name of the component that is meant.")
         for node in self.insides.values():
             if id(node) in self.held and id(self.held[id(node)].node) not in self.out.made:
                 path = "/".join(self._home(node))

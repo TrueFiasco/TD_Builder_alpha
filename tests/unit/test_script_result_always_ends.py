@@ -17,6 +17,10 @@ that need real library objects run in a child process with a time limit.
 """
 from __future__ import annotations
 
+import collections
+import datetime
+import decimal
+import enum
 import itertools
 import json
 import os
@@ -24,7 +28,7 @@ import subprocess
 import sys
 import textwrap
 import types
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from live_fakes import MODULES_DIR, load_webserver_module
@@ -341,6 +345,46 @@ def test_an_operator_an_object_holds_is_given_the_same_way(service, td):
 def test_an_object_with_a_name_is_shown_like_any_other(service, td):
     td.value = [types.SimpleNamespace(name="a", level=1)]
     assert run(service)["result"] == [{"name": "a", "level": 1}]
+
+
+class TDEnum(enum.Enum):
+    """The class behind ParMode, JustifyType ... (``tdutils.TDDefinitions``)."""
+
+    def __repr__(self):
+        return "<" + self.__class__.__name__ + "." + self.name + ">"
+
+
+ParMode = TDEnum("ParMode", "CONSTANT EXPRESSION EXPORT BIND")
+
+
+def test_a_parameters_mode_is_given_by_its_name(service, td):
+    """``op('/project1/noise1').par.period.mode`` as the last line: an enum member has
+    attributes too, and none of them is what the script asked for."""
+    td.value = ParMode.EXPRESSION
+    assert run(service)["result"] == "ParMode.EXPRESSION"
+    td.value = {"mode": ParMode.CONSTANT, "all": [ParMode.EXPORT, ParMode.BIND]}
+    assert run(service)["result"] == {
+        "mode": "ParMode.CONSTANT", "all": ["ParMode.EXPORT", "ParMode.BIND"]}
+    td.value = ParMode
+    assert run(service)["result"] == {
+        "CONSTANT": "ParMode.CONSTANT", "EXPRESSION": "ParMode.EXPRESSION",
+        "EXPORT": "ParMode.EXPORT", "BIND": "ParMode.BIND"}
+
+
+@pytest.mark.parametrize("value, shown", [
+    (datetime.date(2026, 12, 24), "2026-12-24"),
+    (datetime.timedelta(1), "1 day, 0:00:00"),
+    (decimal.Decimal("1.10"), "1.10"),
+    (PurePosixPath("a/b"), "a/b"),
+    (b"ab", "b'ab'"),
+    (enum.IntEnum("Level", "LOW HIGH").HIGH, 2),
+    (collections.namedtuple("Point", "x y")(1, 2), [1, 2]),
+    (collections.Counter("aab"), {"a": 2, "b": 1}),
+], ids=lambda v: type(v).__name__)
+def test_other_values_come_out_as_they_did_before(service, td, value, shown):
+    """``shown`` is what the component of MCP API 1.19.0 answered."""
+    td.value = [value]
+    assert run(service)["result"] == [shown]
 
 
 def test_code_is_named_and_not_walked(service, td):

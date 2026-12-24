@@ -124,7 +124,9 @@ def with_parents(network: dict, copies: dict, problems: list, remarks: list) -> 
     own = meta.get("root_comp") if isinstance(meta, dict) else None
     listed = [(key, n) for key in LISTS for n in (
         network.get(key) if isinstance(network.get(key), list) else []) if isinstance(n, dict)]
-    names = {n["name"] for _key, n in listed if isinstance(n.get("name"), str)}
+    # (what stands at the top level: an operator called like the root further down is not meant)
+    names = {n["name"] for _key, n in listed if isinstance(n.get("name"), str)
+             and _design.blank(n.get("parent")) and len(as_given._way(n.get("path"))) < 2}
     new: Dict[int, dict] = {}
     other_end = []                  # (a node, its path, which ends in another name)
 
@@ -342,9 +344,19 @@ class _Fold:
             own = self.copies[id(own)][1]
         if node.get("parent") == own.get("parent") or _design.blank(node.get("parent")):
             return "parent", node.get("parent")
-        ends = [(key, own.get(key)) for key in ("path", "name") if isinstance(own.get(key), str)
-                and "/" in own[key].strip("/")]
-        return ends[0] if ends else ("parent", node["parent"])
+        return self._by_path(own) or ("parent", node["parent"])
+
+    def _by_path(self, node) -> Optional[Tuple[str, str]]:
+        """("path" or "name", what it says) of a node that gives a place inside a component by
+        one of them, also beside a ``"parent"``; else None."""
+        while id(node) in self.copies:
+            node = self.copies[id(node)][1]
+        name = node.get("name")
+        if len(self._way(node.get("path"))) > 1:
+            return "path", node["path"]
+        if isinstance(name, str) and len(_wires.below_root(_parts(name), self.top_names)) > 1:
+            return "name", name
+        return None
 
     def _read_parents(self):
         """The place each ``"parent"`` gives, and every component one can mean."""
@@ -482,14 +494,14 @@ class _Fold:
         """A node placed by its path in a component that stands somewhere else."""
         for node in members:
             spot = self.held.get(id(node))
-            if spot and self._told(node)[0] != "parent" and self._above(node) != self.want[id(node)]:
+            if spot and self._by_path(node) and self._above(node) != self.want[id(node)]:
                 del self.held[id(node)]
                 self.lost.append((node, [spot]))
 
     def _not_there(self, node, found: List[Spot]):
         """The refusal of a node whose path goes through a component the design does not have
         there. ``found``: components of that name in other places."""
-        (key, value), want = self._told(node), self.want[id(node)]
+        (key, value), want = self._by_path(node) or self._told(node), self.want[id(node)]
         homes = {self._home(s.top) + s.below for spots in self.spots.values() for s in spots}
         name, by_path = self.names[id(node)], key == "path"
         gone = next((want[:n] for n in range(1, len(want) + 1) if want[:n] not in homes), want)

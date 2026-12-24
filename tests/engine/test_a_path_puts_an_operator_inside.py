@@ -186,6 +186,25 @@ def test_a_missing_component_is_named_beside_two_in_a_circle():
     assert "has no component 'x'. Add " in said[1]
 
 
+def test_a_path_counts_to_the_letter_beside_a_parent_that_says_the_same():
+    """A "parent" may leave out what is above it, a path may not: ``a/fx`` is not ``fx``."""
+    inside = {"operators": [B("a", B("fx")), N(path="/project1/fx/noise1", parent="fx")]}
+    said = reader.read(inside).misplaced
+    assert len(said) == 1 and "gives the path '/project1/fx/noise1'" in said[0] \
+        and "(it has 'a/fx')" in said[0], said
+    # (one the "parent" makes stands where the path says)
+    made = reader.read({"operators": [N(path="/project1/fx/noise1", parent="fx")]})
+    assert made.misplaced == [] and [
+        n.path for n in made.walk()] == ["project1/fx", "project1/fx/noise1"]
+
+
+def test_an_operator_called_like_the_root_further_down_is_not_the_root():
+    tree = reader.read({"operators": [
+        B("fx"), N("project1", path="/project1/fx/project1"), N("/project1/fx/noise1")]})
+    assert tree.misplaced == []
+    assert {n.path.rpartition("fx")[2] for n in tree.walk()} == {"", "/project1", "/noise1"}
+
+
 def test_a_design_without_a_path_comes_back_as_it_is():
     for _by_path, nested in PAIRS.values():
         assert reader.read(nested).listed_as is nested or "containers" in nested

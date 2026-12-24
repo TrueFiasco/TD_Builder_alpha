@@ -1339,6 +1339,33 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             if entry.kind == _MENU.TWICE:       # named by _say_what_is_given_twice
                 continue
 
+            if entry.kind == _MENU.NO_PLACE:
+                # A value under a name that stands for several parameters, where it has no
+                # one meaning for them (core/param_groups.py, ticket 248): left out, in the
+                # words td_validate uses, by the place below the root (``c/n1``): the path
+                # this build writes it at, without the root in front.
+                self._warn(_MENU.left_out_sentence(full_path.split("/", 1)[-1], td_type, entry))
+                continue
+
+            if entry.kind == _MENU.PARTS:
+                # A name that stands for several parameters (core/param_groups.py, ticket
+                # 248): the one value is written to each of them.
+                for part in entry.names:
+                    td_value = (param_value if entry.raw
+                                else resolve_menu_value(part, param_value))
+                    if entry.expression:
+                        lines.append(_parm_line(part, 49, td_value, entry.expression))
+                    else:
+                        lines.append(_parm_line(part, 0, td_value))
+                        self._note_named_file(name, td_type, part, td_value)
+                revalued = (not entry.expression and not isinstance(param_value, bool)
+                            and str(td_value).lower() != str(param_value).lower())
+                self._adjusted[
+                    f"{name}: {param_name} written as {', '.join(entry.names)}"
+                    + (f" with value {str(param_value)[:40]!r} written as "
+                       f"{str(td_value)[:40]!r}" if revalued else "")] = True
+                continue
+
             # The name the parameter is written under (BUG-001: the KB-derived resolver,
             # then the sibling rule) and the expression it runs on, given or detected.
             td_param_name = entry.written

@@ -9,6 +9,9 @@ an operator in its parameter list and says which entry a name of block N belongs
 Only a recorded sequence repeats: a number alone does not make one (`aspect1` and `aspect2`
 are one group, `input0preop` and `input1preop` of a Transform CHOP belong to its two
 inputs). Pure: ``records`` is [(code, record)] of one operator.
+
+The server's `get_parameter_detail` asks it, and so does the build: a value given under the
+name of a sequence, and a name of block N, are placed by `core/param_groups.py` (ticket 248).
 """
 from __future__ import annotations
 

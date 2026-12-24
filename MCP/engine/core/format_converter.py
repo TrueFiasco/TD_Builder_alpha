@@ -309,10 +309,20 @@ class FormatConverter:
         # depth) is kept for the reference stage (its path) and the semantic stage (its
         # operator type; not its parameters, see _nested_operators).
         network.declared_paths = declared_paths(builder_json, metadata.root_comp, as_tox)
-        # The custom parameters each top-level operator declares, by its path: its own
-        # parameters, which the semantic stage must not take for unknown ones.
+        # Where the build writes each top-level operator (in the order of ``operators``),
+        # for the reference stage's count of two operators at one path. The path of a
+        # converted operator is "/name", also for one of the "parent" form that a .tox
+        # build writes inside the parent it names: ``a`` in ``p`` and ``a`` in ``q`` are
+        # two operators, "/p/a" and "/q/a" (ticket 217).
+        network.built_paths = [
+            f"/{_design.parent_name(node['parent'])}/{operator.name}"
+            if as_tox and node.get("parent") else operator.path
+            for node, operator in zip(nodes, operators)]
+        # The custom parameters each top-level operator declares, by its place in
+        # ``operators`` (two operators of the "parent" form can share a path): its own
+        # parameters, which the semantic and schema stages must not take for unknown ones.
         network.custom_par_names = {
-            operator.path: sorted(names) for node, operator in zip(nodes, operators)
+            place: sorted(names) for place, node in enumerate(nodes)
             for names in [_declared_custom_names(node)] if names}
         network.nested_operators = self._nested_operators(
             builder_json, nodes, metadata.root_comp, as_tox)

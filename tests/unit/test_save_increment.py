@@ -14,6 +14,7 @@ All against fakes of ``td.project``; TouchDesigner's real behaviour is an owner 
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import importlib.util
 import json
@@ -1006,6 +1007,9 @@ _MAY_NOT_HAVE_RUN = [
     "if len('a') == 2:\n    project.save('<dir>/sub/a.1.toe')",
     "for _ in ():\n    project.save('<dir>/sub/a.1.toe')",
     "def snap():\n    project.save('<dir>/sub/a.1.toe')",
+    # Ticket 184, finding 65: the manager swallows the error and the script goes on.
+    "import contextlib\nwith contextlib.suppress(Exception):\n    op('/nothing')\n"
+    "    project.save('<dir>/sub/a.1.toe')",
 ]
 
 
@@ -1195,3 +1199,185 @@ def test_after_a_finally_that_saves_nothing_the_body_has_run(td_like, tmp_path):
     r, _proj = _script_save(td_like, tmp_path, script, {"b.1.toe": b"the user's b.1"},
                             prefs=_Prefs(value=0))
     assert r["success"] is True, r.get("error")
+
+
+# ---- ticket 184: the inside of a branch, a loop or a function is read in order --------
+#
+# Code review of 2026-12-23, range 13. Finding 65: a ``with`` body counted as run to its
+# end, also under ``contextlib.suppress``, which swallows the error that stopped it.
+# Finding 66: inside a function, a branch or a loop the deeper saves were judged last, so
+# a relative save after a nested one was not read where that one would have put the
+# project; and the ``else`` arm of an ``if`` was read as if the other arm had run.
+
+_OWN_LEVEL = "    if len('a') == 2:\n        project.save('<dir>/sub/a.1.toe')\n    project.save('b.1.toe')\n"
+_NESTED = ["def snap():\n" + _OWN_LEVEL, "if len('a') == 1:\n" + _OWN_LEVEL,
+           "for _ in ():\n" + _OWN_LEVEL, "while len('a') == 2:\n" + _OWN_LEVEL,
+           "class Snap:\n" + _OWN_LEVEL]
+
+
+@pytest.mark.parametrize("script", _NESTED)
+@pytest.mark.parametrize("where", ["", "sub"])
+def test_a_relative_save_after_a_deeper_one_is_read_in_both_folders(
+        td_like, tmp_path, script, where):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / where / "b.1.toe").write_bytes(b"the user's b.1")
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is False, "a deeper save was judged after the one that follows it"
+    assert proj.calls == []
+    assert os.path.join(str(tmp_path), where, "b.1.toe") in r["error"]
+
+
+@pytest.mark.parametrize("script", [
+    "if len('a') == 2:\n    project.save('<dir>/sub/a.1.toe')\nelse:\n    project.save('b.1.toe')\n",
+    "if len('a') == 2:\n    project.save('<dir>/sub/a.1.toe')\nelif len('a') == 1:\n"
+    "    project.save('b.1.toe')\n",
+    "project.save('<dir>/sub/a.1.toe') if len('a') == 2 else project.save('b.1.toe')\n",
+    "try:\n    op('/nothing').name\nexcept KeyError:\n    project.save('<dir>/sub/a.1.toe')\n"
+    "except Exception:\n    project.save('b.1.toe')\n",
+])
+def test_each_arm_starts_in_the_folder_the_project_was_in(td_like, tmp_path, script):
+    """Only one arm runs: ``b.1.toe`` lands beside the open file, and the one in ``sub``
+    is not in the way."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.1.toe").write_bytes(b"the user's b.1")
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is True, r.get("error")
+    assert proj.calls == [("b.1.toe",)]
+
+
+def test_the_arms_of_a_match_start_in_the_same_folder(td_like, tmp_path):
+    (tmp_path / "sub").mkdir()
+    script = ("match len('a'):\n    case 2:\n        project.save('<dir>/sub/a.1.toe')\n"
+              "    case _:\n        project.save('b.1.toe')\n")
+    (tmp_path / "sub" / "b.1.toe").write_bytes(b"the user's b.1")
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is True, r.get("error")
+    r, _ = _script_save(td_like, tmp_path, script + "project.save('b.1.toe')\n", {},
+                        prefs=_Prefs(value=0))
+    assert r["success"] is False, "after the match the project can be in either folder"
+
+
+@pytest.mark.parametrize("block", ["if len('a') == 1:\n", "for _ in (1,):\n", "def snap():\n"])
+def test_the_same_file_twice_inside_one_block_is_refused(td_like, tmp_path, block):
+    """One after the other, not two arms: the second lands on what the first wrote."""
+    script = block + 2 * "    project.save('<dir>/snap.1.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert "snap.1.toe, which an earlier project.save in this script writes" in r["error"]
+
+
+@pytest.mark.parametrize("script", [
+    "def snap():\n    project.save('b.1.toe')\nproject.save('<dir>/sub/a.1.toe')\nsnap()\n",
+    "snap = lambda: project.save('b.1.toe')\nproject.save('<dir>/sub/a.1.toe')\nsnap()\n",
+    "def snap():\n    project.save('b.1.toe')\nproject.save('sub/a.1.toe')\nsnap()\n",
+])
+def test_a_function_s_save_is_read_in_every_folder_the_script_moves_to(td_like, tmp_path, script):
+    """A function runs when it is called, not where it is written down."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.1.toe").write_bytes(b"the user's b.1")
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert "b.1.toe" in r["error"] and "already exists" in r["error"]
+
+
+def test_a_preference_switched_off_under_a_manager_that_swallows_errors_is_not_known(
+        td_like, tmp_path):
+    script = ("import contextlib\nwith contextlib.suppress(Exception):\n    op('/nothing')\n"
+              "    ui.preferences['general.inc'] = 0\nproject.save('<dir>/show.3.toe')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {"show.4.toe": b"the user's show.4"},
+                           prefs=_Prefs(value=2))
+    assert r["success"] is False and proj.calls == []
+    assert "in a way this check cannot follow" in r["error"]
+
+
+_INTO_SUB = ":\n    project.save('<dir>/sub/a.1.toe')\nproject.save('b.1.toe')\n"
+
+
+@pytest.mark.parametrize("script", [
+    "with open('<dir>/log.txt', 'w') as log" + _INTO_SUB,
+    "import threading\nlock = threading.Lock()\nwith lock" + _INTO_SUB,
+    "from threading import RLock as L\nwith L()" + _INTO_SUB,
+    "import tempfile, contextlib\nwith contextlib.nullcontext(), tempfile.TemporaryDirectory() as d"
+    + _INTO_SUB,
+])
+def test_a_body_under_a_manager_that_lets_errors_through_has_run(td_like, tmp_path, script):
+    """Had the body stopped, the script would have ended there: the project is in ``sub``,
+    and ``b.1.toe`` in the folder it left is not in the way."""
+    (tmp_path / "sub").mkdir()
+    r, _proj = _script_save(td_like, tmp_path, script, {"b.1.toe": b"the user's b.1"},
+                            prefs=_Prefs(value=0))
+    assert r["success"] is True, r.get("error")
+
+
+@pytest.mark.parametrize("script", [
+    "with lock" + _INTO_SUB,                                       # made outside the script
+    "import threading\nlock = threading.Lock()\nlock = op('/x')\nwith lock" + _INTO_SUB,
+    "def open(path):\n    return op(path)\nwith open('/x')" + _INTO_SUB,
+    "import contextlib\nwith contextlib.suppress(Exception), contextlib.nullcontext()" + _INTO_SUB,
+])
+def test_a_manager_the_script_does_not_show_may_swallow_errors(td_like, tmp_path, script):
+    (tmp_path / "sub").mkdir()
+    r, proj = _script_save(td_like, tmp_path, script, {"b.1.toe": b"the user's b.1"},
+                           prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert os.path.join(str(tmp_path), "b.1.toe") in r["error"]
+
+
+def test_a_long_expression_does_not_stop_the_guard(td_like, tmp_path):
+    """The guard walks into what holds a save, not through every sum of a script."""
+    script = "x = " + " + ".join(["1"] * 900) + "\nproject.save('<dir>/a.1.toe')\n"
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(1000)  # Python's own compiler stops at about this depth
+    try:
+        r, _proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    finally:
+        sys.setrecursionlimit(limit)
+    assert r["success"] is True, r.get("error")
+
+
+def test_what_an_arm_inside_a_body_may_have_written_is_kept(td_like, tmp_path):
+    """Found by the random cases: the walk lost the files of a branch inside a body that
+    may have stopped early."""
+    for body in ("import contextlib\nwith contextlib.suppress(Exception):\n{}",
+                 "try:\n{}except Exception:\n    pass\n"):
+        script = (body.format("    if len('a') == 2:\n        project.save('<dir>/snap.1.toe')\n")
+                  + "project.save('<dir>/snap.1.toe')\n")
+        r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+        assert r["success"] is False and proj.calls == [], script
+        assert "may write" in r["error"]
+
+
+_NOT_SEEN = {
+    "a save in a loop that runs twice":
+        "for _ in (1, 2):\n    project.save('<dir>/a.1.toe')\n",
+    "a function that is called again":
+        "def snap():\n    project.save('<dir>/a.1.toe')\nsnap()\nsnap()\n",
+    "a function called after a save that stands below it: the project's folder":
+        "def snap():\n    project.save('<dir>/sub/a.1.toe')\nproject.save('<dir>/x.1.toe')\n"
+        "snap()\nproject.save('b.1.toe')\n",
+    "a function called after a save that stands below it: the rewritten <base>.toe":
+        "def snap():\n    project.save('<dir>/a.toe')\nproject.save('<dir>/a.3.toe')\nsnap()\n",
+    "a path that is computed":
+        "project.save('<dir>/sub/' + 'b.1.toe')\n",
+    "a save called through another name":
+        "p = project\np.save('<dir>/sub/b.1.toe')\n",
+}
+
+
+@pytest.mark.parametrize("what", _NOT_SEEN)
+def test_the_readme_s_list_of_what_is_not_seen_matches_the_guard(td_like, tmp_path, what):
+    """Each of these can land on a file that is there, and the guard lets it through. A
+    form that is seen one day leaves this list and the README's together. Only the guard
+    is asked: nothing is run."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.1.toe").write_bytes(b"the user's b.1")
+    svc, _proj = td_like(name="other.toe", files={"other.toe": b"open"}, prefs=_Prefs(value=0))
+    script = _NOT_SEEN[what].replace("<dir>", str(tmp_path).replace("\\", "/"))
+    assert svc._script_save_refusal(ast.parse(script)) is None, what
+    with open(os.path.join(_REPO_ROOT, "MCP", "td-webserver", "README.md"), encoding="utf-8") as f:
+        text = " ".join(f.read().split())
+    listed = text[text.index("Still not seen:"):][:420]
+    for words in ("in a loop that runs twice", "a function that is called again",
+                  "after a save that stands below it", "project's folder", "`<base>.toe`",
+                  "a path that is computed", "a save called through another name"):
+        assert words in listed, words

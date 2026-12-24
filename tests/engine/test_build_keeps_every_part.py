@@ -586,7 +586,7 @@ def test_every_text_the_design_carries_is_in_the_files(tmp_path, tox, case):
     settled = parts.settle(design, as_tox=tox, root="p" if tox else "project1")
     assert settled.problems == [] and settled.texts
     b, _root = _build(tmp_path, design, tox)
-    assert parts.missing(b._parts, b.project_dir, b.output_dir, b._linked_files) == []
+    assert parts.missing(b._parts, b.project_dir, b._guard().planned()) == []
 
 
 def test_a_link_with_no_text_is_left_to_the_design():
@@ -666,9 +666,9 @@ def test_an_operator_written_with_another_type_fails_the_build(tmp_path, tox):
 @BOTH
 def test_a_build_that_lost_nothing_passes_its_own_check(tmp_path, tox):
     b, _root = _build(tmp_path, NET, tox)
-    assert parts.missing(b._parts, b.project_dir, b.output_dir, b._linked_files) == []
+    assert parts.missing(b._parts, b.project_dir, b._guard().planned()) == []
     (b.project_dir / b._parts.texts[0].dat).with_suffix(".text").unlink()
-    lost = parts.missing(b._parts, b.project_dir, b.output_dir, b._linked_files)
+    lost = parts.missing(b._parts, b.project_dir, b._guard().planned())
     assert len(lost) == 1 and "'g_pixel'" in lost[0]
 
 
@@ -680,7 +680,7 @@ def test_the_check_looks_where_the_builder_writes_an_unusual_name(tmp_path, tox)
     design = {"operators": [_top("a"), dict(_text_dat("1_Text"), content="hello")]}
     b, root = _build(tmp_path, design, tox)
     assert _text(b, f"{root}/1_Text.text") == "hello"
-    assert parts.missing(b._parts, b.project_dir, b.output_dir, b._linked_files) == []
+    assert parts.missing(b._parts, b.project_dir, b._guard().planned()) == []
 
 
 def test_the_tool_answers_error_and_names_the_part(server, tmp_path, monkeypatch):

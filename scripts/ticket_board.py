@@ -60,6 +60,11 @@ def _run(args: list[str], cwd: str | Path | None = None, timeout: int = 60) -> t
 
 
 def git(repo: str | Path, *args: str) -> tuple[int, str]:
+    """Ask git about a folder. Outside a repository git only says that there is none, so it
+    is not started there."""
+    here = Path(repo).absolute()
+    if not any((up / ".git").exists() for up in (here, *here.parents)):
+        return 128, ""
     return _run(["git", "-C", str(repo), *args])
 
 

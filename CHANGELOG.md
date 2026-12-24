@@ -1568,6 +1568,27 @@
     asks for or destroys is named only when no other one is missing.
   - All of it together adds 400 characters at most to an answer. `TD_LIVE_ERROR_CHECK=0` switches
     it off with the check.
+- **`execute_python_script` says where TouchDesigner's Python is not what one remembers**
+  (ticket 223; the live client and four skill files, no new component).
+  - The tool's own text holds eight facts, in place of a measurement of table reads and a list
+    of names that was out of date: `findChildren(depth=2)` is the second level alone,
+    `Par.page` can be `None`, an input's `connect()` takes a component's `outputConnectors[0]`,
+    `op.inputs` holds operators and `connections` holds connectors, `points('P')` on a POP is a
+    call, `.par['Name']` gives `None` where `.par.Name` raises, what a name in a parameter
+    finds (ticket 219's rule), and `me` and `parent` raise. It is 56 characters shorter than before.
+  - A script's error that one of thirteen rows explains gets one sentence under it: for
+    example `ui.performMode`, `project.cookRate`, `.owner` of a connector, the `.path` of an
+    operator that `json.dumps` refuses. Where a row needs a word of the code, only the line that
+    failed is searched, which the error names since MCP API 1.20.0; an older component gives no
+    line, and the whole script is. Any other error stays as it is. A name that is also a
+    parameter (a Perform CHOP's `cookrate` and `performmode`) is never explained as the
+    project's setting alone.
+  - The skill says how four operators behave, each read in TouchDesigner 2025.33550: where the
+    Feedback TOP's wire comes from and what keeps a loop awake, how a Texture 3D TOP is filled for
+    good, when a Movie File Out TOP writes a picture twice, and what a Panel Execute DAT's
+    callback sees; and which reads make a Script operator cook again.
+  - Tests: `tests/unit/test_script_error_table.py`, each row in both forms an error comes in, and
+    a similar error beside it that stays as it is.
 - **`wire_td_node`** (ticket 39; MCP API 1.12.0): connects or disconnects one input of
   a node as one undo step, a component at either end included, and refuses mismatched
   families and missing connectors before anything changes. Live tools 22 → 23. In the

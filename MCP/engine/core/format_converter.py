@@ -357,6 +357,9 @@ class FormatConverter:
         # Parameters given more than once: the build writes the last one, and says so in
         # the same words (core/menu_values.py, ticket 211).
         network.twice_findings = _menu_values.given_twice(tree)
+        # A value under a name that stands for several parameters, with no place there
+        # (core/param_groups.py, ticket 248): the build leaves it out with these words.
+        network.several_findings = _menu_values.stands_for_several(parts)
         # A component's extension asked for as an expression (ticket 246), said the same way.
         network.extension_findings = _menu_values.extension_findings(parts)
         # A table "table_data" gives null (core/design_parts.py, ticket 215): the build

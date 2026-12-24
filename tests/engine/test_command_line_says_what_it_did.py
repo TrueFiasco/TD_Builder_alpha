@@ -131,6 +131,17 @@ def test_the_option_on_a_file_that_was_never_parsed_is_answered(run, tmp_path, l
     assert not (tmp_path / "out").exists()
 
 
+def test_a_parsed_file_is_written_back_from_its_files_only(run, tmp_path):
+    """And said so: a value changed under "operators" reached no file (ticket 252)."""
+    from core.lossless_json import to_lossless_json_dict
+    from parsers.lossless_parser import parse_toe_lossless
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "user_components" / "quotefont.tox.dir"
+    parsed = to_lossless_json_dict(parse_toe_lossless(fixture, verbose=False))
+    code, out, err = run(td_build, parsed, "-o", tmp_path / "out" / "p.tox", "--format", "lossless")
+    assert code == 0, err
+    assert '"lossless_data"' in out and '"operators"' in out and "a change made there is not" in out
+
+
 # ---------------------------------------------------------------------------
 # What is no object, and the wrappers
 # ---------------------------------------------------------------------------

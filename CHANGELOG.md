@@ -123,6 +123,26 @@
     written.
   - A Table DAT cell given as `null` is an empty cell; it was written as the word `None`.
     `null` in the place of a row is an empty row.
+- **A value the build has no place for is not lost without a word** (ticket 242, findings 89
+  and 90 of the review of 23 December 2026). `td_validate` called these designs valid, and
+  the build left the value out or ended in a Python error. Both tools give one answer now.
+  - A list with more values than the parameter has fields on any operator (`"t": [1, 2, 3, 4]`,
+    `"resolution": [100, 200, 3]`) lost the rest. It is refused, as a list with too few is,
+    with the names of the fields this operator has and the values left over.
+  - A list with more values than this operator has fields (`"fromrange": [0, 1, 2]` on a
+    Math CHOP, `"t": [1, 2, 3]` on a Transform TOP) is built as before, and both tools name
+    the values left over in a warning. Only the knowledge base knows this number, and its
+    lists of parameters do not refuse a design yet.
+  - The fourth value of a colour was written as `colora` or `bgcolora` on operators that do
+    not have it, so it set nothing (`"color": [1, 0, 0, 0.5]` on a Constant TOP). It goes into
+    the operator's own `alpha` (Constant TOP; Constant, Point Sprite and Wireframe MAT) or
+    `bgalpha` (Text, Circle and Rectangle TOP, Container COMP and the other panels).
+  - A number, `true` or an object as a text (`"text": 5` on a Text DAT,
+    `"pixel_shader": 5` on a GLSL TOP) left the DAT empty, or ended the build with
+    "AttributeError: 'int' object has no attribute 'encode'". It is refused in every field a
+    text is read from, in the sentence a list gets there, and also on an operator that has no
+    DAT for a text. Write it as a string: `"text": "5"`. `false` says that there is no text
+    and stays valid.
 - **A TOP that is given a size gets that size** (ticket 214). `"resolution": [64, 32]` wrote
   the two numbers and left the Output Resolution menu at "Use Input". Behind a 16 x 16 input
   the TOP then came out 16 x 16 (read on 2025.33550), and neither tool said a word.
@@ -275,6 +295,31 @@
   plain assignment in a script ends an expression (`errors-and-symptoms.md`), and a POP is
   read by its `points()`, not by a POP to CHOP (`live.md`). Tests:
   `tests/unit/test_guidance_menu_words.py`.
+- **Every design the guidance prints builds as printed** (ticket 262; expert prompts, pattern
+  files, two skill lines and the text of `td_build_project`). A model copies these examples.
+  Some were refused by both tools: `toIndex` on a wire (it is `to_input`), wires to operators
+  the example does not list, a component without its family, `"from": "glow/out2"` on a
+  component with one output, `td_validate(network_json=...)`, `get_operator_info(operator=...)`,
+  `find_operator_combination(query=...)`. The `"parent": "geo1"` form puts an operator inside
+  in a `.tox` and beside it in a `.toe` (pull request 258 repairs that), so the pages list it
+  in the component's own `operators`, which is right in both.
+  Others built with SUCCESS and lost the setting without a word: `bgr`, `bgg`, `bgb` on a
+  Container COMP (`bgcolorr`, `bgcolorg`, `bgcolorb`), `range1` on a Math CHOP, `rangex1` on a
+  Slider COMP, `rchan` on a CHOP to TOP, `cutoff` on an Audio Filter CHOP. The Slider and the
+  Button COMP were read as `op('slider1')['v1']` in 13 places; a component cannot be indexed,
+  so it is `op('slider1').panel.u` now (`op('slider1/out1')` is no way out: a Slider COMP built
+  offline has nothing inside). The beat detection level is the Trigger CHOP's `threshup`:
+  a Beat CHOP has no `threshold`, and the Trigger CHOP's is a switch. The DAT to CHOP example
+  for a table with headers in the first row lacked `output` and `firstcolumn`, and gave the
+  channels `1`, `4`, `7` instead of `x`, `y`, `z`. The Feedback TOP takes the START of its
+  chain as a wire and the END in `top`; one pattern file and a checklist asked for the end as a
+  wire. Also corrected: wires between two components do work, docked helper DATs hold their
+  text embedded, and a compute shader on a GLSL TOP goes in `compute_shader`, whatever `mode`
+  says. State between two cooks of a Script operator is read with `me.storage['k']`: a read with
+  `me.fetch('k')` makes the operator cook again. `td_network_patterns.yaml` is an input of the KB build, so its line reaches the KB with
+  the next one. Tests: `tests/engine/test_guidance_examples.py` puts every printed design
+  through `td_validate` and both kinds of build and compares the two files, and
+  `test_guidance_menu_words.py` asks the KB for every parameter name.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB
@@ -1958,6 +2003,20 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A name that starts with a digit is taken by both tools** (ticket 240, finding 87 of the
+  review of 23 December). `1n` or `9` as an operator, a component or a palette component at
+  the top level was refused by `td_validate` only, with the JSON schema's pattern as the whole
+  reason (`'1n' does not match '^[a-zA-Z_][a-zA-Z0-9_]*$'`), and both builds made it.
+  TouchDesigner takes such a name (ticket 209). The schema's pattern is now `op_names.PATTERN`,
+  the rule of `engine/core/op_names.py`, and a test holds the two together; a name the rule
+  refuses gets its own sentence first, so no answer shows a pattern. Read on 2025.33550: a
+  built `.tox` with `1n`, `9` and `c/1n` loads with their names, values, insides and wires,
+  without an error, and `op('1n')`, a Select TOP and an expression find them. By script,
+  `create()` takes `2n` but refuses a name of digits only (`7`: "Illegal node name
+  specified"), so such a name comes in from a file only. Of the 8,775 recorded designs, three
+  change: `1abc` as an operator, a DAT and a component at the top level is now valid in
+  `td_validate`. The builds do not read the schema and change nothing. Two names that differ
+  only in letter case are ticket 97's (pull request 258).
 - **The guidance says where a name in a parameter leads, and a text that leaves a `.tox` is
   named** (ticket 234, after ticket 219's rule: a name is looked up in the network the
   operator stands in, `../` goes one network up from there and `./` is the operator itself).
@@ -2065,6 +2124,13 @@
   is none, so two TouchDesigners that start together use one token; on Mac and Linux it is for
   its owner only from the start (the rights were narrowed afterwards). A token shorter than 16
   characters gets one warning on the textport.
+- **Two TouchDesigners that start together on an empty token file use one token** (ticket 198,
+  the rest of it; MCP API 1.23.0, rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner
+  yet). When the file was there and empty, each wrote its own token over it without looking
+  again: two starts could end with two tokens, and a token somebody saved into the file at that
+  moment was lost. Now one at a time may fill it, and looks again right before it writes. The
+  same holds on a drive that can neither move nor link a file. On one that knows no file locks,
+  the last look alone has to do.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
   (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where
@@ -3467,6 +3533,38 @@
   - A question to a knowledge base that is still loading waits for it, up to 25 seconds,
     where it was refused at once. Other calls are answered meanwhile. After that the
     refusal is the old one, and says how long the call waited (`waited_seconds`).
+- **`expand_toe_file` says what its answer leaves out** (ticket 252). Eight faults, each of
+  which gave an answer that looked whole:
+  - A long script over several parts of `mode='full'` lost most of itself: of the pieces that
+    shared a part only the last one arrived. A part now holds one piece of a file, and
+    `_chunk` counts the pieces without a gap.
+  - The wires into a component were in no list. TouchDesigner keeps them in the component's
+    `.network` file; they are in `connections` and in the counts now, each with `in_op`, the
+    In operator it arrives at. In a design made from a file that was read, such a wire
+    goes to `box/in1`.
+  - A file with a long name was read in part. The tool, and the build that reads an external
+    `.tox`, unpack it under a short one. Wiring an external `.tox` of which still only a
+    part could be read is refused with that reason; it passed for a component that lacks
+    the In and Out operators of the missing part.
+  - The files of a table or a text keep their bytes. A byte 13 became a 10 and the
+    lengths beside it were wrong: 13 rows were written back as 10. `td_fixture_pipeline.py`
+    compared the damaged text with itself; it compares the bytes of both folders now, and
+    stops at a file read in part.
+  - Two operators whose names differ only in capitals (`Out1`, `out1`) are both there, each
+    with its own values. `incomplete` no longer names such a file as missing, as it did since
+    ticket 228.
+  - A value of two lines is one value. It was cut at the line end, and its second line became
+    a parameter that does not exist.
+  - A frame rate may have a fraction (59.94); the file was refused.
+  - An operator says how many custom parameters it has (`custom_param_count`), opened with
+    `component=` it lists their names, types and pages, and a custom parameter among `params`
+    has `"custom": true`.
+  - What the reader cannot take in, an operator of an unknown family or a line without a
+    value, is named in `incomplete` with its file. A `.toc` that belongs to another project
+    is refused, no longer taken. `incomplete` gives the reason also where a folder's path is
+    too long, not only a file's.
+  - Proof on two of TouchDesigner's own components (1,219 and 95 operators): every operator of
+    their lists is there, every file has its bytes, and 12,404 values read as before.
 - **Names TouchDesigner does not take** (ticket 209, second half). A project may have any
   name a file can have: `My Show.tox` and `Bühne.tox` keep it, and the component inside gets
   a name TouchDesigner takes, with an underscore for every other character (`My_Show`,

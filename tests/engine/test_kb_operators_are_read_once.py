@@ -12,7 +12,7 @@ exchanged for one of the same length and time, and a reader that still gives the
 file's operators has not read it. That nothing one reader does reaches another is tested by
 wrecking all that the first one holds.
 
-KB-free: small lists written here.
+KB-free, but for one test: small lists written here.
 """
 import copy
 import json
@@ -165,6 +165,24 @@ def test_a_file_that_is_missing_or_damaged_answers_as_before(kb, tmp_path):
         assert _grounding(kb) == (set(), {}, {})
     kb.write_text(good, encoding="utf-8")
     assert set(_registry(kb)) == BOTH and ("TOP", "noise") in _grounding(kb)[0]
+
+
+@pytest.mark.requires_kb
+def test_every_operator_of_the_real_kb_is_given_as_the_file_has_it():
+    """Read here apart from the reader. Other tests take the KB's own data from the reader
+    and compare the engine with it."""
+    data = json.loads(paths.KB_OPERATORS.read_text(encoding="utf-8"))["operators"]
+    given = kb_operators.entries()
+    assert len(given) == len(data) >= 640
+
+    def texts(record, *keys):
+        return tuple(record.get(k, "") for k in keys)           # one the file lacks is empty
+    for got, op in zip(given, data):
+        assert tuple(got[:6]) == (op["type"], *texts(op, "name", "family", "summary"),
+                                  op.get("build_token"), op.get("python_class"))
+        assert [tuple(p) for p in got.parameters] == [
+            texts(p, "code", "display_name", "description", "section")
+            + (tuple(p.get("former_names") or ()),) for p in op["parameters"]], op["name"]
 
 
 def test_without_a_file_the_two_indexes_are_empty(kb):

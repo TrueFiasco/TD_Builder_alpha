@@ -262,12 +262,13 @@ class FormatConverter:
         missing_ends: List[dict] = []
         misfits: List[dict] = []
         reached: set = set()
+        joined: List[dict] = []
         problems.extend(part_problems)
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
-            docked=docked, as_tox=as_tox, misfits=misfits, reached=reached))
+            docked=docked, as_tox=as_tox, misfits=misfits, reached=reached, joined=joined))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -323,6 +324,16 @@ class FormatConverter:
             {"families": m["families"], "sentence": m["sentence"], "place":
                 f"/{metadata.root_comp}/{m['entry']}" if m["nested"] else m["entry"]}
             for m in misfits]
+        # ... and where the parent wires between two components stand, which take no Out op
+        # (ticket 231): the component-wiring stage does not ask for one.
+        network.parent_wires = {j["entry"] for j in joined}
+        # ... and those that may have been meant for data, or that nobody could check: that
+        # stage warns, as the build does.
+        network.parent_wire_warnings = [
+            {"code": "COMPONENT_NOT_CHECKED" if j["unseen"] else "PARENT_WIRE_CARRIES_NO_DATA",
+             "sentence": j["sentence"], "place": _wires.place_of(
+                f"/{metadata.root_comp}/{j['entry']}" if j["nested"] else j["entry"], "to")}
+            for j in joined if j["sentence"]]
         # Only the top-level operators become Operators above. Every other node the builder
         # writes (core/design.py reads them: containers and what is inside them, at any
         # depth) is kept for the reference stage (its path) and the semantic stage (its
@@ -358,6 +369,9 @@ class FormatConverter:
         # Parameters given more than once: the build writes the last one, and says so in
         # the same words (core/menu_values.py, ticket 211).
         network.twice_findings = _menu_values.given_twice(parts.design) if parts else []
+        # A value under a name that stands for several parameters, with no place there
+        # (core/param_groups.py, ticket 248): the build leaves it out with these words.
+        network.several_findings = _menu_values.stands_for_several(parts) if parts else []
         # A component's extension asked for as an expression (ticket 246), said the same way.
         network.extension_findings = _menu_values.extension_findings(parts) if parts else []
         # A table "table_data" gives null (core/design_parts.py, ticket 215): the build

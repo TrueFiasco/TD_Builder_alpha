@@ -25,6 +25,7 @@ Author: FELIX (Feature Engineer) - Consolidated from TypeScript MCP
 Date: 2024-12-27
 """
 
+import ast
 import os
 import posixpath
 import re
@@ -3939,8 +3940,9 @@ assert len(_ROWS_BY_NAME) == len(LIVE_TOOLS), "two live tools share a name"
 # Said at the end of the description of every tool that has an error check.
 _ERROR_CHECK_SENTENCE = (
     "\n\nAfter the edit the tool checks for new errors and warnings: in the edited "
-    "component, or in the whole project for a rename or delete. It adds only problems "
-    "that were not there before the edit; nothing is added when there is nothing new. "
+    "component, or in the whole project for a rename or delete. It says what is new, "
+    "what is still there from before the edit and what is gone, or that nothing is new; "
+    "also when the timeline is paused or stands still. "
     "A node that nothing uses shows its errors only once it cooks."
 )
 
@@ -4027,8 +4029,12 @@ _ARGUMENT_HINTS = {row.name: dict(row.hints) for row in LIVE_TOOLS if row.hints}
 # THE ERROR CHECK AFTER AN EDIT
 # =============================================================================
 # After an edit that reached TouchDesigner, the client reads the errors and warnings
-# of the edited component and reports only those that were not there just before
-# the edit. Two read requests (one before, one after); results land a frame later,
+# of the edited component and says which were not there just before the edit, which
+# are still there and which are gone, or that nothing is new (ticket 222: silence said
+# the same for a shader that is clean, still broken and repaired). Beside it: the
+# timeline when it is paused or stands still, and, after a script that failed on None,
+# the paths in it that do not exist.
+# Two reads (one before, one after); results land a frame later,
 # so the read after is its own request. When the read before gets no answer in time the
 # edit is not sent (ticket 194): TouchDesigner would run it later, with nobody waiting
 # for the answer. Any other fault of that read lets the edit go ahead, and the answer
@@ -4041,6 +4047,10 @@ ERROR_CHECK_TOOLS = tuple(row.name for row in LIVE_TOOLS if row.error_check)
 ERROR_CHECK_ENV = "TD_LIVE_ERROR_CHECK"     # "0" / "off" / "false" / "no" switches it off
 ERROR_CHECK_TIMEOUT = 5.0                   # seconds for each read of the check
 ERROR_CHECK_SHOWN = 10                      # new problems listed; the rest are counted
+_ADDED_CHARS = 400                          # all that is said beside the new problems
+_NAMED = 3                                  # old problems and missing paths named; the rest counted
+_LOOKED_UP = 10                             # paths of a failed script that are looked up
+_TIMELINE_WAITS = (0.1, 0.23)               # seconds before the third and the fourth look
 _ERROR_CHECK_MESSAGE_CHARS = 300
 _INTERFACE_COMPS = ("ui", "sys")
 
@@ -4108,6 +4118,17 @@ class _Scan(NamedTuple):
     unread: dict                        # {path: why}: GLSL COMPs whose shader was not checked
     read: list                          # the paths asked, each with all that is below it
     listed: Optional[tuple] = None      # (named, there are): the top-level list was cut
+    timeline: Optional[dict] = None     # as get_td_info has it; None where it is not sent
+
+
+async def _read_timeline(client: TDClient) -> Optional[dict]:
+    """The root timeline, or None: an older component does not send it, and a check that
+    cannot read it goes on without."""
+    try:
+        info = (await client.get("/api/td/server/td")).json()["data"]
+        return info["timeline"] if bridge_contract.has("timeline", info) else None
+    except Exception:  # noqa: BLE001 - see above
+        return None
 
 
 async def _scan_errors(scope: str) -> _Scan:
@@ -4130,9 +4151,9 @@ async def _scan_errors(scope: str) -> _Scan:
                      if n.get("path") and n.get("name") not in _INTERFACE_COMPS]
         else:
             paths = [scope]
-        answers = await asyncio.gather(*(
+        *answers, timeline = await asyncio.gather(*(
             client.get("/api/nodes/errors", params={"nodePath": where}) for where in paths
-        ))
+        ), _read_timeline(client))
     found, missing, unread = {}, [], {}
     for where, response in zip(paths, answers):
         if response.status_code != 200:
@@ -4150,26 +4171,44 @@ async def _scan_errors(scope: str) -> _Scan:
             for entry in entries or []:
                 if isinstance(entry, dict):
                     found[_problem_key(entry, severity)] = dict(entry, severity=severity)
-    return _Scan(found, missing, unread, paths, listed)
+    return _Scan(found, missing, unread, paths, listed, timeline)
 
 
-def _perhaps_older(entry: dict, before: _Scan) -> bool:
-    """Whether the read before the edit did not look where this problem is."""
+def _not_looked_at(entry: dict, scan: _Scan) -> bool:
+    """Whether that read did not look where this problem is."""
     path = str(entry.get("nodePath"))
-    if entry.get("isGlslCompileFailure") and path in before.unread:
+    if entry.get("isGlslCompileFailure") and path in scan.unread:
         return True
-    return before.listed is not None and "/" + path.lstrip("/").split("/")[0] not in before.read
+    return scan.listed is not None and "/" + path.lstrip("/").split("/")[0] not in scan.read
 
 
-def _problem_line(entry: dict) -> str:
+def _cut(text: str, room: int) -> str:
+    return text if len(text) <= room else text[:max(room - 3, 0)] + "..."
+
+
+def _cut_path(path: str, room: int) -> str:
+    """The end of a path: that is where its name is."""
+    if len(path) <= room:
+        return path
+    end = path[-max(room - 3, 1):]
+    return "..." + (end[end.index("/"):] if "/" in end[:-1] else end)
+
+
+def _message(entry: dict) -> str:
     message = " | ".join(line.strip() for line in str(entry.get("message") or "").splitlines()
                          if line.strip())
     path = str(entry.get("nodePath") or "")
     if path and message.startswith(path + ":"):      # TouchDesigner repeats the path
         message = message[len(path) + 1:].strip()
-    if len(message) > _ERROR_CHECK_MESSAGE_CHARS:
-        message = message[:_ERROR_CHECK_MESSAGE_CHARS - 3] + "..."
-    return f"- {entry['severity']} in {entry.get('nodePath')}: {message}"
+    return _cut(message, _ERROR_CHECK_MESSAGE_CHARS)
+
+
+def _problem_line(entry: dict) -> str:
+    return f"- {entry['severity']} in {entry.get('nodePath')}: {_message(entry)}"
+
+
+def _worst_first(entry: dict):
+    return entry["severity"] != "error", str(entry.get("nodePath")), str(entry.get("message"))
 
 
 _LIST_CUT_LINE = (
@@ -4179,25 +4218,236 @@ _LIST_CUT_LINE = (
 )
 
 
-async def _error_check_after(scope: str, renames: bool, before) -> str:
-    """The text to add after an edit that reached TouchDesigner: the new problems,
-    one line when the check could not run, or nothing.
+_GLSL_PREAMBLE = re.compile(r"GLSL COMPILE FAILURE: the Info DAT \S+ says: \| ")
 
+
+def _briefly(entry: dict, room: int) -> str:
+    """A problem in at most ``room`` characters: the end of the operator's path first,
+    then as much of the message as there is room for."""
+    whole = _problem_line(entry)[2:].rstrip(".")
+    if len(whole) <= room:
+        return whole
+    kind, path = f"{entry['severity']} in ", str(entry.get("nodePath"))
+    beside = path.rpartition("/")[0] + "/"            # a shader error names its DAT in full
+    message = _GLSL_PREAMBLE.sub("", _message(entry))
+    message = message.replace(beside, "") if len(beside) > 1 else message
+    room -= len(kind)
+    shown = _cut_path(path, max(room - 2 - len(message), room // 2))
+    left = room - len(shown) - 2
+    return kind + (f"{shown}: {_cut(message, left)}" if left >= 10 else _cut_path(path, room))
+
+
+def _in_a_row(items: list, room: int, write, comma: str, last: str) -> str:
+    """``items`` in at most ``room`` characters: three at most, fewer where that leaves
+    more of each, and the rest counted. ``write(item, room)`` writes one."""
+    def row(shown: int, each: int) -> str:
+        texts = [write(item, each) for item in items[:shown]]
+        if len(items) > shown:
+            texts.append(f"{len(items) - shown} more")
+        return comma.join(texts[:-1]) + last + texts[-1] if texts[1:] else texts[0]
+
+    for shown in range(min(len(items), _NAMED), 0, -1):
+        if len(row(shown, 10_000)) <= room:
+            return row(shown, 10_000)
+        each = (room - len(row(shown, 0)) + sum(len(write(i, 0)) for i in items[:shown])) // shown
+        if shown == 1 or each >= 90:
+            return row(shown, each)
+
+
+def _what_else(head: str, scan_unread: dict, still: list, gone: list, timeline: str,
+               nowhere: list) -> Tuple[str, str]:
+    """``(the missing paths, the old problems)``: two texts that stay within _ADDED_CHARS
+    together with ``head`` and ``timeline``. Each list gets its share of the room; what
+    one does not need goes to the next."""
+    lists = []                          # (before it, the items, how it is written, after it)
+    if nowhere:
+        after = " does not exist." if len(nowhere) == 1 else " do not exist."
+        if not all(path.startswith("/") for path in nowhere):
+            after += " Write paths from /: a script stands in no network."
+        lists.append(("", nowhere, (lambda path, room: f"op('{_cut_path(path, room - 6)}')",
+                                    ", ", " and "), after))
+    problems = (_briefly, "; ", "; and ")
+    if still:
+        lists.append(("Still there from before (as of the last cook): ", still, problems, "."))
+    if gone:
+        lists.append(("Gone since this edit: ", gone, problems, "."))
+    unread = ""
+    room = (_ADDED_CHARS - len(head) - len(timeline) - 4
+            - sum(len(before) + len(after) + 1 for before, _, _, after in lists))
+    if scan_unread:
+        whys = list(dict.fromkeys(str(why) for why in scan_unread.values()))
+        count = len(scan_unread)
+        unread = f"{count} GLSL COMP{'s were' if count > 1 else ' was'} not checked"
+        why = f" ({_cut(whys[0], 80)}{', and other reasons' if len(whys) > 1 else ''})"
+        if room - len(unread) - len(why) >= 50 * len(lists):
+            unread += why
+        unread += "."
+        room -= len(unread) + 1
+    said = []
+    for n, (before, items, how, after) in enumerate(lists):
+        text = _in_a_row(items, room // (len(lists) - n), *how)
+        room -= len(text)
+        said.append(before + text + after)
+    first = said.pop(0) if nowhere else ""
+    return first, " ".join(said + ([unread] if unread else []))
+
+
+async def _timeline_line(before: Optional[dict], after: Optional[dict]) -> str:
+    """One sentence when the timeline is paused or stands still. The frame number runs in a
+    loop, and two reads can fall into one frame: it stands still when four looks, the last
+    two after a wait, give the same number."""
+    def frame_of(timeline):
+        frame = (timeline or {}).get("frame")
+        return frame if isinstance(frame, (int, float)) else None
+
+    frame, playing = frame_of(after), (after or {}).get("playing")
+    if playing is False:
+        at = f" at frame {frame:.10g}" if frame is not None else ""
+        return f"The timeline is paused{at}, so nothing that follows time moves."
+    if playing is not True or frame is None or frame_of(before) != frame:
+        return ""
+    async with TDClient(read_timeout=ERROR_CHECK_TIMEOUT) as client:
+        for wait in _TIMELINE_WAITS:
+            await asyncio.sleep(wait)
+            if frame_of(await _read_timeline(client)) != frame:
+                return ""
+    return f"The timeline stands still at frame {frame:.10g} although it is set to play."
+
+
+def _written_path(node) -> Optional[str]:
+    """The path in ``op('/a/b')``, ``op('/a').op('b')`` or ``root.op('a')``; None for any
+    other expression, also for an op() that is not given plain text."""
+    if not isinstance(node, ast.Call) or len(node.args) != 1 or node.keywords:
+        return None
+    said = getattr(node.args[0], "value", None) if isinstance(node.args[0], ast.Constant) else None
+    if not isinstance(said, str) or not said.strip():
+        return None
+    if isinstance(node.func, ast.Name):
+        return said if node.func.id == "op" else None
+    if not isinstance(node.func, ast.Attribute) or node.func.attr != "op":
+        return None
+    of = node.func.value
+    if isinstance(of, ast.Name):
+        return {"root": posixpath.join("/", said), "td": said}.get(of.id)
+    base = _written_path(of)
+    return None if base is None else posixpath.normpath(posixpath.join(base, said))
+
+
+def _ready_for_none(tree) -> set:
+    """The ids of the expressions whose None the script itself expects: it asks whether the
+    operator is there, or destroys it (then it is gone and nothing is wrong)."""
+    asked = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.If, ast.IfExp, ast.While, ast.Assert)):
+            asked.append(node.test)
+        elif isinstance(node, ast.BoolOp):
+            asked += node.values
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            asked.append(node.operand)
+        elif isinstance(node, ast.Compare) and any(
+                isinstance(side, ast.Constant) and side.value is None for side in node.comparators):
+            asked.append(node.left)
+        elif isinstance(node, ast.Attribute) and node.attr == "destroy":
+            asked.append(node.value)
+    asked = [node.value if isinstance(node, ast.NamedExpr) else node for node in asked]
+    names = {node.id for node in asked if isinstance(node, ast.Name)}
+    return {id(node) for node in asked} | {
+        id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id in names for target in node.targets)}
+
+
+# "(AttributeError at line 2 in read() of /project1/speeds, called at line 4: `...`)": sent since
+# 1.20.0. The last group is there for a line of a module, which is no line of the script.
+_PLACE = re.compile(r"(?:\(\w+|, called|, started) at line (\d+)(?: in \w+\(\))?( of )?")
+
+
+def _on_line(tree, calls: list, line: int) -> list:
+    """The calls in what stands on that line: a whole statement, or the head of a block."""
+    spans = [(node.lineno, node.end_lineno) for node in ast.walk(tree) if isinstance(node, ast.stmt)
+             and not hasattr(node, "body") and not hasattr(node, "cases")]
+    return [(node, path) for node, path in calls if node.lineno <= line <= node.end_lineno
+            or any(first <= node.lineno <= last and first <= line <= last for first, last in spans)]
+
+
+def _paths_in(script: str, said: str) -> List[Tuple[str, bool]]:
+    """``(path, the script expects None there)`` for the paths written in a script that
+    failed with ``said``: those on the line that failed, then on the lines that called it,
+    as the answer names them. A component before 1.20.0 names no line: the whole script."""
+    try:
+        tree = ast.parse(script)
+        calls = [(node, path) for node in ast.walk(tree)
+                 for path in [_written_path(node)] if path is not None]
+        calls.sort(key=lambda call: (call[0].lineno, call[0].col_offset, call[0].end_col_offset))
+        expected = _ready_for_none(tree)
+        places = _PLACE.findall(said)
+        if places:
+            calls = [call for line, elsewhere in places if not elsewhere
+                     for call in _on_line(tree, calls, int(line))]
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    paths: Dict[str, bool] = {}
+    for node, path in sorted(calls, key=lambda call: id(call[0]) in expected):
+        paths.setdefault(path, id(node) in expected)
+    return list(paths.items())
+
+
+async def _paths_not_there(script, content) -> list:
+    """The paths written in a script that failed on None that name no operator; only those
+    where the script expects None when there are no others."""
+    said = content[0].text.partition("\n")[0] if content else ""
+    if not isinstance(script, str) or "'NoneType'" not in said:
+        return []
+    paths = _paths_in(script, said)[:_LOOKED_UP]
+    if not paths:
+        return []
+    async with TDClient(read_timeout=ERROR_CHECK_TIMEOUT) as client:
+        answers = await asyncio.gather(*(
+            client.get("/api/nodes", params={"parentPath": path, "limit": 1}) for path, _ in paths
+        ), return_exceptions=True)
+    gone = []
+    for (path, expected), answer in zip(paths, answers):
+        try:
+            body = answer.json()
+            if not body.get("success") and "not found at path" in str(body.get("error")).lower():
+                gone.append((path, expected))
+        except Exception:  # noqa: BLE001 - no answer, no word
+            pass
+    if not all(expected for _, expected in gone):
+        gone = [(path, expected) for path, expected in gone if not expected]
+    named = [path for path, _ in gone]
+    # Below one that is not there nothing is: only the first is named.
+    return [path for path in named
+            if not any(path.startswith(other.rstrip("/") + "/") for other in named)]
+
+
+async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> List[str]:
+    """What to add after an edit that reached TouchDesigner, a text per block: the paths of
+    ``nowhere``, which a failed script names and which do not exist, then what the check
+    found, or one line when it could not run.
+
+    An old problem is called gone only when the read after the edit looked where it was
+    and the operator has no new one: the next error of a shader is no repair.
     A GLSL COMP that is not checked is no problem (ticket 165). Those the read after the
     edit left out because its limit was reached are named in a line of their own: the
     edit may have broken them. A project with more operators at the top level than the
     component lists gets a line too (ticket 201). A problem in a place the read before the
     edit left out is reported and said to be perhaps older."""
     notes = [_NOT_COVERED_NOTE] if renames else []
+    nowhere = list(nowhere)
+
+    def only(line: str) -> List[str]:
+        first, _ = _what_else(line, {}, [], [], "", nowhere)
+        return [text for text in (first, "\n".join([line] + notes)) if text]
+
     if isinstance(before, BaseException):
-        return "\n".join([f"Error check not run: {_check_reason(before)} before the edit."] + notes)
+        return only(f"Error check not run: {_check_reason(before)} before the edit.")
     try:
         after = await _scan_errors(scope)
     except Exception as exc:  # noqa: BLE001 - never let the check break the edit's answer
-        return "\n".join([f"Error check not run: {_check_reason(exc)} after the edit."] + notes)
+        return only(f"Error check not run: {_check_reason(exc)} after the edit.")
     if scope != _PROJECT_SCOPE and scope in after.missing:
-        return "\n".join([f"Error check: {scope} does not exist after this edit, so nothing "
-                          "there was checked."] + notes)
+        return only(f"Error check: {scope} does not exist after this edit, so nothing "
+                    "there was checked.")
     if after.listed:
         named, there_are = after.listed
         notes.insert(0, _LIST_CUT_LINE.format(named, there_are, there_are - named))
@@ -4205,21 +4455,39 @@ async def _error_check_after(scope: str, renames: bool, before) -> str:
     if left:
         shown = ", ".join(left[:5]) + (f" and {len(left) - 5} more" if len(left) > 5 else "")
         notes.insert(0, _GLSL_LEFT_LINE.format(shown))
-    new = [entry for key, entry in after.found.items() if key not in before.found]
-    if not new:
-        return "\n".join(notes)
-    new.sort(key=lambda e: (e["severity"] != "error", str(e.get("nodePath")), str(e.get("message"))))
-    where = ("the project (TouchDesigner's own /ui and /sys left out)"
-             if scope == _PROJECT_SCOPE else scope)
-    count = f"{len(new)} new problem{'s' if len(new) != 1 else ''}"
-    lines = [f"Error check: {count} in {where} since this edit:"]
-    lines += [_problem_line(entry) + (_MAY_BE_OLDER if _perhaps_older(entry, before) else "")
-              for entry in new[:ERROR_CHECK_SHOWN]]
-    if len(new) > ERROR_CHECK_SHOWN:
-        ask = scope if scope != _PROJECT_SCOPE else "/project1"
-        lines.append(f"... and {len(new) - ERROR_CHECK_SHOWN} more: "
-                     f'get_td_node_errors(node_path="{ask}") lists them all.')
-    return "\n".join(lines + notes)
+    new = sorted((entry for key, entry in after.found.items() if key not in before.found),
+                 key=_worst_first)
+    still = sorted((entry for key, entry in after.found.items() if key in before.found),
+                   key=_worst_first)
+    # A renamed operator takes its problem along: the same message, now at another path.
+    changed = {entry.get("nodePath") for entry in new} | {
+        (entry["severity"], _message(entry)) for entry in new}
+    gone = sorted((entry for key, entry in before.found.items()
+                   if key not in after.found and not _not_looked_at(entry, after)
+                   and entry.get("nodePath") not in changed
+                   and (entry["severity"], _message(entry)) not in changed), key=_worst_first)
+    lines, head = [], ""
+    if new:
+        where = ("the project (TouchDesigner's own /ui and /sys left out)"
+                 if scope == _PROJECT_SCOPE else scope)
+        count = f"{len(new)} new problem{'s' if len(new) != 1 else ''}"
+        lines = [f"Error check: {count} in {where} since this edit:"]
+        lines += [_problem_line(entry) + (_MAY_BE_OLDER if _not_looked_at(entry, before) else "")
+                  for entry in new[:ERROR_CHECK_SHOWN]]
+        if len(new) > ERROR_CHECK_SHOWN:
+            ask = scope if scope != _PROJECT_SCOPE else "/project1"
+            lines.append(f"... and {len(new) - ERROR_CHECK_SHOWN} more: "
+                         f'get_td_node_errors(node_path="{ask}") lists them all.')
+    else:
+        where = ("the project (without /ui and /sys)" if scope == _PROJECT_SCOPE
+                 else _cut_path(scope, 50))
+        head = f"Error check: nothing new in {where}."
+    timeline = await _timeline_line(before.timeline, after.timeline)
+    first, old = _what_else(
+        head, {path: why for path, why in after.unread.items() if why != _GLSL_LEFT},
+        still, gone, timeline, nowhere)
+    lines += [text for text in (" ".join(filter(None, (head, old))), *notes, timeline) if text]
+    return [text for text in (first, "\n".join(lines)) if text]
 
 
 async def _not_sent_message(tool_name: str, exc: httpx.TimeoutException) -> str:
@@ -4341,9 +4609,15 @@ async def call_live_tool(tool_name: str, arguments: dict):
     finally:
         _LAST_STATUS.reset(token)
     if plan is not None and reached:
-        report = await _error_check_after(plan[0], plan[1], before)
-        if report:
-            content = type(content)(list(content) + [TextContent(type="text", text=report)])
+        try:
+            nowhere = []
+            if tool_name == "execute_python_script" and isinstance(content, LiveFailure):
+                nowhere = await _paths_not_there(args.get("script"), content)
+            report = await _error_check_after(plan[0], plan[1], before, nowhere)
+        except Exception as exc:  # noqa: BLE001 - never let the check cost the edit's answer
+            report = [f"Error check not run: {_check_reason(exc)} after the edit."]
+        content = type(content)(list(content) + [TextContent(type="text", text=text)
+                                                 for text in report])
     if note:
         content = type(content)(list(content) + [TextContent(type="text", text=note)])
     return content

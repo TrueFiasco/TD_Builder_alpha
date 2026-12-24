@@ -180,6 +180,24 @@ def test_a_list_is_judged_by_its_components(server, tmp_path, monkeypatch, mode)
 
 
 @needs_kb
+def test_a_way_of_giving_a_value_that_is_not_known_here_is_left_out(monkeypatch):
+    """``menu_values`` may learn another kind of entry, whose value is no list. The rule reads
+    the kinds it knows, and what else the design gives is judged as before."""
+    from core import menu_values
+    own = menu_values.entries
+
+    def with_one_more(*args, **kwargs):
+        yield menu_values.Entry("a kind of tomorrow", "several", "", 0.5, False, ("bias", "phase"))
+        yield from own(*args, **kwargs)
+
+    design = {"operators": [_lfo(bias=0.75)]}
+    before = _findings(design)
+    assert len(before) == 1 and "bias (0.75)" in before[0]
+    monkeypatch.setattr(menu_values, "entries", with_one_more)
+    assert _findings(design) == before
+
+
+@needs_kb
 @pytest.mark.parametrize("name", ["offset", "Offset"])
 def test_the_hint_is_left_out_where_the_design_follows_it_already(name):
     said, = _findings({"operators": [_lfo(bias=0.75, **{name: 0.5})]})

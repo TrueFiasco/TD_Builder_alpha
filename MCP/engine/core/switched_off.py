@@ -24,6 +24,10 @@ Nothing is said where the reading or the design cannot tell:
   - the value is the parameter's default, or what a new operator starts with: nothing is lost;
   - a component something else fills (``wires.filled_elsewhere``): its file sets the switches.
 
+Left out on purpose: a parameter that is on at first and that the design's own setting
+switches off (``period`` of a Noise CHOP with ``type`` random). The reading holds only what
+is off on a new operator.
+
 The size of a TOP has a rule of its own (``menu_values.size_findings``, ticket 214).
 """
 from __future__ import annotations
@@ -138,8 +142,10 @@ def _by_code(node, token: str, op_type: str, asked: dict, resolve) -> Dict[str, 
     for entry in _menus.entries(asked, token, op_type, node.name, resolve=resolve, strict=False):
         if entry.kind in (_menus.STEP, _menus.RAW):
             out[str(entry.written)] = Given(entry.given, entry.value, bool(entry.expression))
-        elif entry.kind not in (_menus.NO_LABEL, _menus.TWICE):     # a list: one for each field
-            for code, value in zip(_menus.component_names(entry.given, entry.value), entry.value):
+        elif entry.kind in (_menus.RESOLUTION, _menus.VECTOR, _menus.INDEXED):
+            # A list: one for each field. Any other kind, also one added later, is left out.
+            for code, value in zip(_menus.component_names(entry.given, entry.value, token),
+                                   entry.value):
                 try:
                     value, expression, _promote = _values.value_and_expr("", code, value)
                 except ValueError:      # no value: the build refuses it

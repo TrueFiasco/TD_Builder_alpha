@@ -1507,7 +1507,9 @@
   - Nothing is said where it cannot be known: a switch on an expression, a parameter that no
     single setting switches on, a numbered block (`attr0value1` hangs on two settings
     together), a component that something else fills, and a value that is the default or what a
-    new operator starts with. The size of a TOP keeps its own rule (ticket 214).
+    new operator starts with. The size of a TOP keeps its own rule (ticket 214). Left out on
+    purpose: a parameter that is on at first and that the design's own setting switches off,
+    such as `period` of a Noise CHOP with `type` at `random`.
   - *Counted* over 2,189 designs of `scripts/design_corpus` (this repository's tests, the
     hand-written ones and the machine-made sweep): it speaks in 3 test designs, two of them
     corrected here, and in 247 of the 669 of the sweep, which sets every parameter of a type.

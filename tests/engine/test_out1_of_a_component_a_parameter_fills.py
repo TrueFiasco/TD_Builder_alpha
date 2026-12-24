@@ -302,8 +302,10 @@ def test_into_a_component_that_lists_no_in_op(tmp_path, target, into, mode, path
     design = _at(path, [MASTER, comp, d], [_wire("c/out1", into)])
     said, = _problems(design)
     at = f"{path}/" if path else ""
+    by = wires.filled_by(target)
     assert said.startswith(f"Cannot connect an Out op to COMP: '{at}c' (Out op 'out1') feeds "
-                           f"'{at}d' (COMP). A COMP is wired through an In or Out op")
+                           f"'{at}d' (COMP)" + (f', which gets what is inside it from its "{by}"'
+                                                if by else ". A COMP is wired through an In or"))
     with pytest.raises(ValueError, match="Cannot connect an Out op to COMP"):
         _build(tmp_path, design, mode)
     assert not list(tmp_path.rglob("*.n"))

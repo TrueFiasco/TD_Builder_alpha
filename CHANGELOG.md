@@ -63,8 +63,9 @@
     In and Out operators, the points and layers of a list operator, the DAT a link names, the
     checks of wires and layouts, and the schema stage of `td_validate`.
   - A value for a component's own menu may be a word that menu lacks: it is written into
-    the file as given. What TouchDesigner shows for it after loading is not measured; set
-    by script, such a menu falls to its first entry (ticket 159).
+    the file as given. After loading, TouchDesigner 2025.33550 shows the menu's first entry
+    and a warning on the component (read on 24 December 2026), and set by script such a menu
+    falls to its first entry too (ticket 159).
   - `td_convert` keeps the form. A component of a list may use it.
 - **`td_validate` reads a parameter value the way the build does** (ticket 166). At the top
   level of a design it refused every value written as an object under `params`,

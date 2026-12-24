@@ -20,6 +20,8 @@ import importlib.util
 import json
 import os
 import sys
+import threading
+import time
 import types
 from pathlib import Path
 from unittest import mock
@@ -909,6 +911,284 @@ def test_the_default_file_is_named_without_the_home_folder(client_mod, monkeypat
     message = client_mod._status_message(client_mod.httpx.Response(401))
     assert "The token file ~/.td_builder/api_token holds no token" in message
     assert str(tmp_path) not in message
+
+
+# --------------------------------------------------------------------------
+# TouchDesigner's side of the same file (ticket 198)
+# --------------------------------------------------------------------------
+
+@pytest.fixture()
+def start(token_file, monkeypatch):
+    """``start()``: the token code as a TouchDesigner that starts now has it. Its clock is
+    ``start.clock`` (a list with the time), and waiting costs no time."""
+    clock = [1000.0]
+
+    def begin():
+        module = _load_by_path(f"td_auth_start_{len(begin.all)}", MODULES / "utils" / "auth.py")
+        monkeypatch.setattr(module, "time", types.SimpleNamespace(
+            monotonic=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)),
+            raising=False)
+        begin.all.append(module)
+        return module
+    begin.all, begin.clock = [], clock
+    return begin
+
+
+@pytest.fixture()
+def hold(token_file, monkeypatch):
+    """``hold(n)``: the next n reads of the token file fail, as when a scanner holds it."""
+    real = {name: getattr(Path, name) for name in ("read_bytes", "read_text")}
+    left, reads = [0], []
+
+    def reader(name):
+        def read(self, *args, **kwargs):
+            if self != token_file:
+                return real[name](self, *args, **kwargs)
+            reads.append(name)
+            if left[0]:
+                left[0] -= 1
+                raise PermissionError(13, "Permission denied", str(self))
+            return real[name](self, *args, **kwargs)
+        return read
+    for name in real:
+        monkeypatch.setattr(Path, name, reader(name))
+
+    def set_left(n):
+        left[0] = n
+    set_left.reads = reads
+    return set_left
+
+
+ALWAYS = 10 ** 9
+
+
+@pytest.mark.parametrize("raw", ENCODINGS.values(), ids=ENCODINGS)
+def test_both_sides_read_the_same_token(token_file, start, client_mod, raw):
+    token_file.write_bytes(raw)
+    td = start()
+    assert td.get_expected_token() == client_mod._resolve_token() == MADE_UP
+    assert td.token_matches(MADE_UP) and not td.token_matches(MADE_UP + "x")
+    assert token_file.read_bytes() == raw, "the file stays as its owner wrote it"
+
+
+@pytest.mark.parametrize("raw", NO_TOKENS.values(), ids=NO_TOKENS)
+def test_both_sides_refuse_bytes_that_are_no_token(token_file, start, client_mod, raw, capsys):
+    token_file.write_bytes(raw)
+    td = start()
+    assert td.get_expected_token() is None and client_mod._resolve_token() is None
+    assert token_file.read_bytes() == raw
+    said = capsys.readouterr().out
+    assert f"The token file {token_file} holds no token" in said and "secret" not in said
+    assert "delete it and restart TouchDesigner" in said
+
+
+def test_a_file_that_cannot_be_read_at_start_is_kept_and_works_later(token_file, start, hold, capsys):
+    """It was taken for a missing one: a new token was written over the shared one, and
+    every client that had the old one got 401."""
+    token_file.write_bytes(ENCODINGS["utf-8"])
+    hold(ALWAYS)
+    td = start()
+    assert td.get_expected_token() is None and not td.token_matches(MADE_UP)
+    said = capsys.readouterr().out
+    assert f"The token file {token_file} is there but could not be read (Permission denied)" in said
+    hold(0)
+    start.clock[0] += 60
+    assert token_file.read_bytes() == ENCODINGS["utf-8"]
+    assert td.token_matches(MADE_UP)
+    assert [p.name for p in token_file.parent.iterdir()] == ["api_token"]
+
+
+def test_a_file_that_is_held_for_a_moment_costs_nothing(token_file, start, hold, capsys):
+    token_file.write_bytes(ENCODINGS["utf-8"])
+    hold(2)
+    assert start().get_expected_token() == MADE_UP
+    assert capsys.readouterr().out == ""
+
+
+def test_a_file_that_stays_unreadable_is_not_read_at_every_request(token_file, start, hold, capsys):
+    """A request is answered on TouchDesigner's main thread, and anybody can send one."""
+    token_file.write_bytes(ENCODINGS["utf-8"])
+    hold(ALWAYS)
+    td = start()
+    td.get_expected_token()
+    at_start, clock = len(hold.reads), start.clock[0]
+    for _ in range(50):
+        assert not td.token_matches("somebody's guess")
+    assert len(hold.reads) == at_start and start.clock[0] == clock, "neither read nor waited for"
+    start.clock[0] += 60
+    for _ in range(50):
+        td.token_matches(None)                       # no token: nothing to compare with
+    assert len(hold.reads) == at_start
+    td.token_matches("somebody's guess")
+    assert len(hold.reads) == at_start + 1 and start.clock[0] == clock + 60, "one read, no waiting"
+    assert capsys.readouterr().out.count("could not be read") == 1, "said once"
+
+
+@pytest.mark.parametrize("before", [None, b"", b"\xef\xbb\xbf\r\n"], ids=["no file", "empty", "only a mark"])
+def test_a_new_token_is_written_once_and_read_by_both(token_file, start, client_mod, before, capsys):
+    if before is not None:
+        token_file.write_bytes(before)
+    td = start()
+    token = td.get_expected_token()
+    assert len(token) >= 40 and token_file.read_bytes() == token.encode("ascii")
+    assert client_mod._resolve_token() == start().get_expected_token() == token
+    assert [p.name for p in token_file.parent.iterdir()] == ["api_token"], "nothing is left beside it"
+    said = capsys.readouterr().out
+    assert said.count("API token created at") == 1 and token not in said
+
+
+def test_the_folder_is_made_too(token_file, start):
+    token_file.parent.rmdir()
+    assert start().get_expected_token() == token_file.read_text(encoding="ascii")
+
+
+def test_a_new_file_is_for_its_owner_only_from_the_start(token_file, start, monkeypatch):
+    td = start()
+    opened, real = [], os.open
+
+    def spy(path, flags, mode=0o777, **more):
+        opened.append((Path(path), bool(flags & os.O_EXCL), mode))
+        return real(path, flags, mode, **more)
+    monkeypatch.setattr(os, "open", spy)
+    td.get_expected_token()
+    [(first, exclusive, mode)] = [o for o in opened if o[0].parent == token_file.parent]
+    assert first != token_file, "written beside its place, then moved there"
+    assert exclusive and mode == 0o600
+    if os.name != "nt":
+        assert token_file.stat().st_mode & 0o777 == 0o600
+
+
+class _LikeLinux:
+    """The os module with the name it has on Linux: files get their place by a hard link."""
+    name = "posix"
+
+    def __getattr__(self, attribute):
+        return getattr(os, attribute)
+
+
+def _place_files_by(way, monkeypatch, *modules):
+    if way == "a drive that can do neither":
+        def cannot(*args, **kwargs):
+            time.sleep(0.002)
+            raise OSError(1, "Operation not permitted")
+        monkeypatch.setattr(os, "link", cannot)
+        monkeypatch.setattr(os, "rename", cannot)
+    if way == "a hard link":
+        for module in modules:
+            monkeypatch.setattr(module, "os", _LikeLinux())
+
+
+WAYS = ["this system's way", "a hard link", "a drive that can do neither"]
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_a_second_start_in_the_middle_of_the_first_leaves_one_token(token_file, start, monkeypatch, way):
+    """Between the first one's look and its file, another TouchDesigner writes its own."""
+    first, second = start(), start()
+    _place_files_by(way, monkeypatch, first, second)
+    real, other = first.secrets.token_urlsafe, []
+
+    def make(n=None):
+        if not other:
+            other.append(None)
+            other[0] = second.get_expected_token()
+        return real(n)
+    monkeypatch.setattr(first, "secrets", types.SimpleNamespace(
+        token_urlsafe=make, token_hex=first.secrets.token_hex))
+    mine = first.get_expected_token()
+    assert mine == other[0] == token_file.read_text(encoding="ascii")
+    assert [p.name for p in token_file.parent.iterdir()] == ["api_token"]
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_many_starts_at_once_leave_one_token(token_file, start, monkeypatch, way):
+    parties = [start() for _ in range(8)]
+    _place_files_by(way, monkeypatch, *parties)
+    for td in parties:
+        monkeypatch.setattr(td, "time", time, raising=False)           # the real clock
+    for _round in range(10):
+        gate, got = threading.Barrier(len(parties)), []
+        for td in parties:
+            td._resolved, td._cached_token = False, None
+
+        def run(td):
+            gate.wait()
+            got.append(td.get_expected_token())
+        threads = [threading.Thread(target=run, args=(td,)) for td in parties]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(20)
+        assert len(got) == len(parties) and set(got) == {token_file.read_text(encoding="ascii")}
+        token_file.unlink()
+
+
+def test_a_file_that_another_start_is_still_writing_is_waited_for(token_file, start, monkeypatch):
+    """Without a move the other one's file is there, and empty, before its token is in it."""
+    td, waits = start(), []
+
+    def late(beside, path, token):
+        token_file.write_bytes(b"")
+        raise FileExistsError(17, "File exists")
+
+    def sleep(seconds):
+        waits.append(seconds)
+        token_file.write_bytes(MADE_UP.encode("ascii"))
+    monkeypatch.setattr(td, "_put_if_none", late)
+    monkeypatch.setattr(td, "time", types.SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+    assert td.get_expected_token() == MADE_UP and len(waits) == 1
+    assert token_file.read_bytes() == MADE_UP.encode("ascii")
+
+
+def test_a_link_to_a_drive_that_is_not_there_is_not_replaced(token_file, start, tmp_path, capsys):
+    try:
+        token_file.symlink_to(tmp_path / "a drive that is not there" / "api_token")
+    except OSError:
+        pytest.skip("this account may not make links")
+    assert start().get_expected_token() is None
+    assert token_file.is_symlink() and str(token_file) in capsys.readouterr().out
+
+
+def test_a_place_that_cannot_be_written_is_said_and_everything_is_refused(token_file, start, capsys):
+    token_file.parent.rmdir()
+    token_file.parent.write_text("a file where the folder should be", encoding="utf-8")
+    td = start()
+    assert td.get_expected_token() is None and not td.token_matches("")
+    said = capsys.readouterr().out
+    assert str(token_file) in said and "TD_API_TOKEN" in said
+
+
+@pytest.mark.parametrize("by", ["file", "variable"])
+def test_a_short_token_gets_one_warning_and_works(token_file, start, monkeypatch, capsys, by):
+    token_file.write_bytes(b"fifteen-letters")
+    if by == "variable":
+        monkeypatch.setenv("TD_API_TOKEN", "fifteen-letters")
+    td = start()
+    for _ in range(3):
+        assert td.token_matches("fifteen-letters")
+    [line] = capsys.readouterr().out.splitlines()
+    assert "shorter than 16 characters" in line and "fifteen" not in line
+    assert ("TD_API_TOKEN" if by == "variable" else str(token_file)) in line
+
+
+def test_a_token_of_16_characters_gets_none(token_file, start, capsys):
+    token_file.write_bytes(b"sixteen-letters!")
+    assert start().token_matches("sixteen-letters!")
+    assert capsys.readouterr().out == ""
+
+
+def test_a_variable_that_is_no_token_is_said_and_refuses(token_file, start, monkeypatch, capsys):
+    token_file.write_bytes(ENCODINGS["utf-8"])
+    monkeypatch.setenv("TD_API_TOKEN", "sécret-part")
+    td = start()
+    assert td.get_expected_token() is None and not td.token_matches(MADE_UP)
+    said = capsys.readouterr().out
+    assert "TD_API_TOKEN holds no token" in said and "cret-part" not in said
+
+
+def test_letters_no_token_has_are_refused_without_an_error(token_file, start):
+    token_file.write_bytes(ENCODINGS["utf-8"])
+    assert start().token_matches("sécret") is False
 
 
 # --------------------------------------------------------------------------

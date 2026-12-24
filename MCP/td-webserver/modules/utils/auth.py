@@ -22,15 +22,21 @@ Token lifecycle
   lazy first-request generation would 401 that first call (the client only reads
   the file on its next call).
 - The token VALUE is never printed (screenshare-leak safe); only the file PATH
-  is printed once when a token is first generated.
+  is printed, when a token is first generated and when the file cannot be used.
+- A file that holds something is never replaced: not when it cannot be read, not when
+  its bytes are no token. The textport says why, and a later request reads it again.
+- A new file is written beside its place and moved there only if there is none yet, so
+  two TouchDesigners that start together use one token.
 
 This module is DISK-DELIVERED (loaded from ``<tox_dir>/modules`` on sys.path),
 so it reaches users without a ``.tox`` rebuild.
 """
 
+import codecs
 import hmac
 import os
 import secrets
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -44,8 +50,23 @@ TOKEN_FILE_ENV = "TD_API_TOKEN_FILE"
 AUTH_HEADER = "Authorization"
 BEARER_PREFIX = "bearer "  # compared case-insensitively
 
+# A file that gives no token at start is read this often, so far apart (seconds): a virus
+# scanner or a sync tool lets go of it, another TouchDesigner finishes writing it.
+READ_TRIES = 4
+READ_WAIT = 0.1
+# After that a request reads it once more, without waiting, at most this often (seconds):
+# requests are answered on TouchDesigner's main thread.
+TRY_AGAIN_AFTER = 2.0
+SHORT_TOKEN = 16  # characters; a shorter one gets a warning
+
 _cached_token: Optional[str] = None
 _resolved = False
+_try_again_at: Optional[float] = None  # set by the first failure
+_last_fault = ""
+
+
+class TokenFault(Exception):
+    """There is no token to compare with; the text says why and what to do."""
 
 
 def default_token_path() -> Path:
@@ -60,80 +81,176 @@ def default_token_path() -> Path:
     return Path.home() / ".td_builder" / "api_token"
 
 
+def token_in(raw: bytes) -> str:
+    """The token in the bytes of a token file, "" when it is empty. ValueError for
+    anything else than one line of printable ASCII, saved as UTF-8 (with a byte order mark
+    or without) or as UTF-16 (Windows PowerShell's ``>``). The same rule as ``_token_in``
+    of the client (live_client/td_live_client.py)."""
+    wide = raw[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+    token = raw.decode("utf-16" if wide else "utf-8-sig").strip()
+    if not (token.isascii() and token.isprintable()):
+        raise ValueError("not a token")
+    return token
+
+
 def get_expected_token() -> Optional[str]:
     """Return the shared secret this server expects, resolving/generating once.
 
     Resolve order: ``TD_API_TOKEN`` env → token file → generate + persist.
-    Cached process-wide. Returns ``None`` only if init genuinely fails (missing
-    env AND the file can neither be read nor created) — callers MUST treat
-    ``None`` as "deny everything" (fail closed).
+    A token is cached process-wide. ``None`` when there is none to use (the file cannot be
+    read, holds no token or cannot be created); callers MUST treat it as "deny everything"
+    (fail closed). The textport then says why, and a later call tries again.
     """
-    global _cached_token, _resolved
+    global _cached_token, _resolved, _try_again_at, _last_fault
     if _resolved:
         return _cached_token
-    _cached_token = _resolve_or_create()
-    _resolved = True
+    if _try_again_at is not None and time.monotonic() < _try_again_at:
+        return None
+    try:
+        _cached_token = _resolve_or_create(READ_TRIES if _try_again_at is None else 1)
+        _resolved = True
+    except TokenFault as fault:
+        _try_again_at = time.monotonic() + TRY_AGAIN_AFTER
+        if str(fault) != _last_fault:
+            _last_fault = str(fault)
+            print(f"[MCP][auth][ERROR] {fault} Until then every call that needs the token "
+                  "is answered with 401.")
     return _cached_token
 
 
-def _resolve_or_create() -> Optional[str]:
-    env = os.environ.get(TOKEN_ENV)
-    if env and env.strip():
-        return env.strip()
+def _resolve_or_create(tries: int) -> str:
+    env = (os.environ.get(TOKEN_ENV) or "").strip()
+    if env:
+        if not (env.isascii() and env.isprintable()):
+            raise TokenFault(
+                f"The environment variable {TOKEN_ENV} holds no token: it must be one line of "
+                "plain ASCII text. Correct or remove it and restart TouchDesigner."
+            )
+        return _checked_length(env, f"in the environment variable {TOKEN_ENV}")
 
     path = default_token_path()
     try:
-        if path.exists():
-            existing = path.read_text(encoding="utf-8").strip()
-            if existing:
-                return existing
-    except OSError as exc:
-        print(f"[MCP][auth][ERROR] could not read token file {path}: {exc}")
-        # Fall through and attempt to (re)create it.
+        token = _read_patiently(path, tries)
+    except FileNotFoundError:
+        token = ""
+    return _checked_length(token, f"in {path}") if token else _create(path)
 
+
+def _read_patiently(path: Path, tries: int) -> str:
+    """``_read``, up to ``tries`` times while the file gives no token."""
+    for left in range(tries - 1, -1, -1):
+        try:
+            token = _read(path)
+            if token or not left:
+                return token
+        except TokenFault:
+            if not left:
+                raise
+        time.sleep(READ_WAIT)
+
+
+def _read(path: Path) -> str:
+    """The token in the file, "" when it is empty. FileNotFoundError when there is none."""
     try:
-        token = secrets.token_urlsafe(32)
+        return token_in(path.read_bytes())
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise TokenFault(
+            f"The token file {path} is there but could not be read "
+            f"({exc.strerror or type(exc).__name__}). It was left as it is; the next call reads "
+            "it again. Check whether another program holds it and whether this account may "
+            "read it."
+        ) from exc
+    except ValueError:
+        # Not "from exc": its text holds bytes of the file.
+        raise TokenFault(
+            f"The token file {path} holds no token: it must be one line of plain ASCII text, "
+            "saved as UTF-8 or UTF-16. It was left as it is. Write the token into it again, or "
+            "delete it and restart TouchDesigner, which writes a new one."
+        ) from None
+
+
+def _checked_length(token: str, where: str) -> str:
+    if len(token) < SHORT_TOKEN:
+        print(
+            f"[MCP][auth][WARNING] The token {where} is shorter than {SHORT_TOKEN} characters. "
+            "It works, but a short one can be guessed."
+        )
+    return token
+
+
+def _create(path: Path) -> str:
+    """Make a token and its file. The token that counts is the one in the file: another
+    TouchDesigner that starts at the same time may have been quicker."""
+    token = secrets.token_urlsafe(32)
+    beside = path.with_name(f"{path.name}.{secrets.token_hex(4)}.new")
+    try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(token, encoding="utf-8")
-        _restrict_permissions(path)
-        # Print only the PATH, never the value - the textport may be shared.
-        print(
-            f"[MCP][auth] API token created at {path} - the local MCP client "
-            f"reads it automatically. For a remote client set {TOKEN_ENV}; see "
-            f"MCP/COMM_LAYER.md."
-        )
-        return token
+        _write_new(beside, token)
+        try:
+            _put_if_none(beside, path, token)
+        except FileExistsError:
+            there = _read_patiently(path, READ_TRIES)  # the other one may still be writing
+            if there:
+                return there
+            os.replace(beside, path)  # it is there and empty
     except OSError as exc:
-        print(
-            f"[MCP][auth][ERROR] could not create token file {path}: {exc}. "
-            f"Set the {TOKEN_ENV} environment variable instead. All authenticated "
-            f"routes will return 401 until a token is available."
-        )
-        return None
+        raise TokenFault(
+            f"The token file {path} could not be created ({exc.strerror or type(exc).__name__}). "
+            f"Set the {TOKEN_ENV} environment variable for TouchDesigner and the client instead."
+        ) from exc
+    finally:
+        try:
+            beside.unlink()
+        except OSError:
+            pass  # moved into place, or never written
+    # Print only the PATH, never the value - the textport may be shared.
+    print(
+        f"[MCP][auth] API token created at {path} - the local MCP client "
+        f"reads it automatically. For a remote client set {TOKEN_ENV}; see "
+        f"MCP/COMM_LAYER.md."
+    )
+    return token
 
 
-def _restrict_permissions(path: Path) -> None:
-    """Best-effort chmod 600 (POSIX only). On Windows the file is already
-    protected by the per-user %USERPROFILE% ACLs; os.chmod there is a no-op for
-    group/other bits, so we simply skip it."""
-    if os.name == "nt":
-        return
+def _write_new(path: Path, token: str) -> None:
+    """A new file for its owner only from the start (Mac and Linux; on Windows the rights
+    of the user's folder protect it). FileExistsError when there is one."""
+    handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(handle, "wb") as out:
+        out.write(token.encode("ascii"))
+        out.flush()
+        os.fsync(out.fileno())
+
+
+def _put_if_none(beside: Path, path: Path, token: str) -> None:
+    """Give the finished file its name in one step. FileExistsError when the name is
+    taken: a rename refuses that on Windows only, a hard link everywhere else."""
     try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+        (os.rename if os.name == "nt" else os.link)(beside, path)
+    except FileExistsError:
+        raise
+    except OSError:  # a drive without hard links, or the new file is held for a moment
+        _write_new(path, token)
 
 
 def token_matches(provided: Optional[str]) -> bool:
     """Constant-time comparison of a provided token against the expected one.
 
-    Fails closed: ``False`` if either side is missing/empty (including when the
-    token subsystem failed to initialize and ``get_expected_token()`` is None).
+    Fails closed: ``False`` if either side is missing/empty (including when there is
+    no token to compare with and ``get_expected_token()`` is None). A request without a
+    token is refused before the file is looked at.
     """
-    expected = get_expected_token()
-    if not expected or not provided:
+    if not provided:
         return False
-    return hmac.compare_digest(str(provided), str(expected))
+    expected = get_expected_token()
+    if not expected:
+        return False
+    # As bytes: compare_digest raises for text that is not ASCII.
+    return hmac.compare_digest(
+        str(provided).encode("utf-8", "surrogatepass"), str(expected).encode("utf-8")
+    )
 
 
 def token_from_request(request: Any) -> Optional[str]:

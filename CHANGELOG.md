@@ -1627,6 +1627,17 @@
   Anything else is not sent as a token; the answer names the file (or `TD_API_TOKEN`), says
   what is wrong and what to do, and never shows what is in it. The same for a file that is
   empty or cannot be read. `get_td_info`, which needs no token, says it in a row of its own.
+- **TouchDesigner reads the same token files, and never writes over one that is there**
+  (ticket 198, the component's half). A file it could not read for a moment at start (a virus
+  scanner, a sync tool) counted as missing: a new token was written over the shared one, and
+  every client with the old one was refused. A file in UTF-16 or with a byte order mark
+  refused every call, without a word on the textport. Now the component reads what the client
+  reads, tries a held file a few times, and leaves it as it is when that does not help. The
+  textport names the file and the reason, and a later call with a token reads it again, so no
+  restart is needed. A new file is written beside its place and moved there only when there
+  is none, so two TouchDesigners that start together use one token; on Mac and Linux it is for
+  its owner only from the start (the rights were narrowed afterwards). A token shorter than 16
+  characters gets one warning on the textport.
 - **The skill lint sees every file of a skill folder, and installs nothing it did not see**
   (ticket 147, code review of 23 December 2026, finding 52; lint, installer and tests, no
   guidance text). The folder rules of ticket 114 read `.md` files only, so a `.txt`,

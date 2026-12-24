@@ -198,21 +198,23 @@ MENU_VALUE_MAP = {
     # Composite operand - ONLY string aliases, integers pass through directly to TD
     # TD menu order: 0=add, 1=atop, 2=average, ... (integers work as-is)
     # BUG-005 FIX: Removed incorrect integer mappings that corrupted values
+    # Each value is a word of the menu, on all eight TOPs with an "operand", and no word of
+    # the menu becomes another one (ticket 320; the KB has no "mult", "diff", "max", "min").
     "operand": {
         # String aliases only - integers pass through
         "add": "add",
         "over": "over",
         "screen": "screen",
-        "multiply": "mult",
-        "mult": "mult",
+        "multiply": "multiply",
+        "mult": "multiply",
         "subtract": "subtract",
-        "difference": "diff",
-        "diff": "diff",
+        "difference": "difference",
+        "diff": "difference",
         "atop": "atop",
         "inside": "inside",
         "outside": "outside",
-        "max": "max",
-        "min": "min",
+        "max": "maximum",
+        "min": "minimum",
         "average": "average",
         "xor": "xor",
         "under": "under",

@@ -2,7 +2,7 @@
 
 The builder writes most parameters one way: it reads the value, finds the name the
 parameter is written under and sends the value through its menu step
-(``resolve_menu_value``, which turns a word like ``multiply`` into ``mult``). Some never
+(``resolve_menu_value``, which turns a word like ``sine`` into ``sin``). Some never
 get there: a ``resolution`` given as a list, a vector (``t: [1, 2, 3]``), a numbered list
 (``fromrange: [0, 1]``) and a name that is no parameter name at all leave before it.
 

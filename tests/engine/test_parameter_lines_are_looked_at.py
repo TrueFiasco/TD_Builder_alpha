@@ -193,7 +193,7 @@ MADE_UP = _made_up(
     (Line("amp", 0, "2"), None), (Line("amp", 49, "0", "me.x"), None),
     (Line("amp", 0, "loud"), NUMBER), (Line("pre3snap", 0, "on"), None),
     (Line("pre3snap", 0, "0.3"), SWITCH),
-    # the number of blocks of a sequence: no file gives it
+    # the number of blocks of a sequence: TouchDesigner makes no block from it
     *[(Line("vec", 0, v), COUNTER) for v in ("geo1/box1", "2.5", "1e999", "", "4")],
     *[(Line("vec", 49, "0", e), COUNTER) for e in ("me.inputVal*2", "op('table1').numRows")],
     *[(Line("vec", 0, v), None) for v in ("1", "0")],       # the block a new operator has
@@ -266,12 +266,14 @@ SAID = {
          "vec2valuew together",)),
     "an expression on the number of blocks": (
         _op("CHOP:express"), "expr 49 0 me.inputVal*2",
-        ("(CHOP:express): 'expr' is the number of blocks of a sequence, which TouchDesigner "
-         "does not read from a file: 'me.inputVal*2' is not used.", "block 0 has expr0expr.")),
+        ("(CHOP:express): 'expr' is the number of blocks of a sequence, and TouchDesigner "
+         "makes no block from it when it loads a file: 'me.inputVal*2' adds none (read on an "
+         "Expression CHOP and an Object Merge SOP).", "block 0 has expr0expr.")),
     "a text on the number of blocks": (
         _op("SOP:objectmerge"), "merge 0 geo1/box1",
-        ("(SOP:objectmerge): 'merge' is the number of blocks of a sequence, which TouchDesigner "
-         "does not read from a file: 'geo1/box1' is not used.", "block 0 has merge0sop.")),
+        ("(SOP:objectmerge): 'merge' is the number of blocks of a sequence, and TouchDesigner "
+         "makes no block from it when it loads a file: 'geo1/box1' adds none (read on an "
+         "Expression CHOP and an Object Merge SOP).", "block 0 has merge0sop.")),
     "a name the build sets itself": (
         _op("POP:glsladv"), "outputattrs 0 P",
         ("(POP:glsladv): the build wrote 'outputattrs', a parameter the knowledge base does "

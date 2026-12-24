@@ -387,9 +387,10 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
   - What becomes of a parameter line that no parameter can take (ticket 247): 67 operators in
     three built `.tox` files, loaded and read back. The name of a row that stands for several
     parameters sets none of them (19 rows on 14 types); a row of one parameter takes the value
-    (7 rows on five POP types). The number of blocks of a sequence is not read from a file:
-    `expr` of an Expression CHOP with `3`, with an expression and with a text left one block,
-    also after it had cooked (an Object Merge SOP's `merge` the same). A switch goes on with `2`,
+    (7 rows on five POP types). TouchDesigner makes no block from a line for the
+    number of blocks of a sequence: `expr` of an Expression CHOP with `3` or an expression gave
+    the parameter that number and left one block, also after it had cooked (an Object Merge
+    SOP's `merge` with `0.5` the same). No other sequence was read. A switch goes on with `2`,
     off with `-1`, `0.2`, `0.5`, `0.9` and an empty text, and stays as on a new operator with
     `yes`, `no` or another word. A number is 0 with a text (`loud`, `on`, `1,5`, `50%`, `0x10`,
     `about 3`, an empty one) and 60 with `60 frames`. A text with a backslash before a quote mark

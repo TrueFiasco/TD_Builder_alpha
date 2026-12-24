@@ -8,7 +8,7 @@ each line, whatever step wrote it:
 
   1. Is the name a parameter of this operator? Three answers are a loss:
        ``fontcolor``      a row of the dialog: fontcolorr, fontcolorg and fontcolorb together
-       ``expr``           the number of blocks a sequence has, which no file gives
+       ``expr``           the number of blocks a sequence has: none is made from it
        ``bloomstrength``  a name the *builder* made of the design's and the KB does not list
   2. Can the value belong to it? A switch is on or off, a number is a number.
   3. Does the value end where its line ends? Not a text in quotes whose last character is a
@@ -27,9 +27,11 @@ number and a sequence's number.
 
   * A row's name leaves its parameters as they were. Not so a row of ONE parameter (``amp``
     of a Noise POP, which is ``amp0``): that one takes the value.
-  * A sequence has the blocks whose parameters have a line. A line for its number changes
-    nothing: ``expr`` with 3, with ``1+2`` and with a text left one block, cooked or not.
-    TouchDesigner saves none either (2,017 files of its own looked through).
+  * A sequence has the blocks whose parameters have a line. A line for its number adds none:
+    with ``expr`` 3, ``1+2`` or a text the parameter takes the number (3, 3, and 3 of "3
+    channels"), and one block is there, cooked or not. Read on an Expression CHOP and, with
+    ``merge`` 0.5, on an Object Merge SOP; of the other sequences only that TouchDesigner
+    saves no such line (2,017 files of its own looked through).
   * Of the builder's names centerx, bloomstrength and const1 changed nothing. Two are former
     names: ``rz`` of a Transform TOP sets ``rotate`` (not so on a Circle, Rectangle and Mirror
     TOP), and ``radius1`` of a Circle TOP the width alone, ``radiusx``. ``rx`` and ``ry`` of a
@@ -550,9 +552,10 @@ def _sentence(fault: _Fault, nodes: list) -> str:
         return (f"{where}: {name} stands for {_listed(use)} together and is no parameter: "
                 f"TouchDesigner does not use the value. Give each of them its own value.")
     if kind == COUNTER:
-        return (f"{where}: {name} is the number of blocks of a sequence, which TouchDesigner "
-                f"does not read from a file: '{shown}' is not used. A block is there once one "
-                f"of its own parameters has a value; block 0 has {_listed(use)}.")
+        return (f"{where}: {name} is the number of blocks of a sequence, and TouchDesigner "
+                f"makes no block from it when it loads a file: '{shown}' adds none (read on an "
+                f"Expression CHOP and an Object Merge SOP). A block is there once one of its "
+                f"own parameters has a value; block 0 has {_listed(use)}.")
     if kind == UNKNOWN:
         wrote = names if given is None else f"'{asked}' as {names}"
         what = "a parameter" if len(written) == 1 else "parameters"

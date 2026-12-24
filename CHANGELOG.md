@@ -1791,9 +1791,9 @@
   - *the name:* one the builder made of the design's and the KB does not list (`radius` on a
     Circle TOP is written as `radius1`, `threshold` on a Bloom TOP as `bloomthresh`), with the
     ones it has like it (`radiusx` and `radiusy`, `bloomthreshold`); the number of blocks of a
-    sequence without the blocks (`const: 3` on a Constant CHOP), which TouchDesigner does not
-    read from a file; a row of the dialog that holds several parameters, wherever ticket 248
-    has not found the value its place already.
+    sequence without the blocks (`const: 3` on a Constant CHOP): TouchDesigner makes none from
+    it (read on an Expression CHOP and an Object Merge SOP); a row of the dialog that holds
+    several parameters, wherever ticket 248 has not found the value its place already.
   - *the value:* a switch that gets neither on nor off (`threshold: 0.3` on a Trigger CHOP,
     `"yes"`), a number that gets a text (`"1,5"`).
   - *its end:* a text in quotes whose last character is a backslash (`C:\My Videos\`), after

@@ -1,7 +1,7 @@
 {
  "about": "Written by build_standalone_tox.py beside the .tox it built: sha256 of the .tox and of each file it embeds (CRLF folded to LF). Checked by tests/unit/test_webserver_standalone_boot.py.",
- "built_from": "MCP API 1.25.0 @ b8074295",
- "tox_sha256": "382d8c38b7a9574e4a77d6b5a030bb74af152441c9cfbeeaaf451e31e2006642",
+ "built_from": "MCP API 1.25.0 @ 1eac5140",
+ "tox_sha256": "1c7f09de63bd6c8cf636f8cf72cfc28cd8c668b91f0e895c962abbf9d5456670",
  "files": {
   "import_modules.py": "50591ff6698c4a747802aa791ca70397b86481b7f56202d131be6773d356c45c",
   "modules/bootstrap_mcp.py": "ef6dda4b08a17a5f6e41ffa570b0971dd2d771215ec56f1c4aaaa91b4e47f6cd",
@@ -29,7 +29,7 @@
   "modules/utils/net_policy.py": "9e55c554e4cf55c6ef113c878a514c6781d168d9b4654fde911d5db3a77fed65",
   "modules/utils/request_limit.py": "4a0c73aecb2a71f9f89531570d14e7b2172ae5e718c3d857f0da14bc341bd6a5",
   "modules/utils/result.py": "7423bfece8fe379a848a20c7fc50b0aa3ec921f7a254d87a02f344371192e8f6",
-  "modules/utils/script_watch.py": "b591bea2f6374a479a58e13e090ff0651ac9549561eaee9919592d8b2c927226",
+  "modules/utils/script_watch.py": "4c288d27a577fa3b8846852bd035ffd6f72cb7aef501998ac6aff57b49de8015",
   "modules/utils/serialization.py": "8c34e8320e95d7f7a284672069b7b58837c54363b084c5f79c54fac6d602a235",
   "modules/utils/td_errors.py": "6ca72d2d1e529120772576b40940fd2104cc0995408b99f55ac2508c526ef055",
   "modules/utils/td_wires.py": "fdea45de94997949c02f63e140ed5be2399bcc454fe50ecbc49cc9a587ab4121",

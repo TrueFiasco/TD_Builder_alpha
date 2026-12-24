@@ -15,8 +15,8 @@ self-hosted** (pre-CLA public-PR RCE risk).
 | Job | Trigger | Runner | Deps | KB | Runs | Gate |
 |---|---|---|---|---|---|---|
 | `docs-lint` | PR + push | ubuntu | none (stdlib) | – | `python scripts/docs_lint.py`, then `python scripts/skill_lint.py` (rules and known faults: `scripts/skill_lint_rules.json`) | exit code of each |
-| `hermetic` | PR + push | ubuntu **+** windows | `.github/requirements-light.txt` | **absent** (guard step enforces) | `pytest tests/engine tests/unit -m "not requires_kb" -q`, then the agent-eval harness tests `pytest eval/agent_eval/tests -q` (no KB, no model, no TouchDesigner) | 0 failures + collection floor (see [Floors](#floors-silent-shrink-guards)); harness tests: 0 failures + pass floor **281** (`EVAL_TESTS_FLOOR`) |
-| `engine-kb` | PR + push | windows | same light list | cached release fetch | `pytest tests/engine tests/unit -q` | 0 failures + collection floor (see [Floors](#floors-silent-shrink-guards)) |
+| `hermetic` | PR + push | ubuntu **+** windows | `.github/requirements-light.txt` | **absent** (guard step enforces) | `pytest tests/engine tests/unit -m "not requires_kb" -q --every-file-runs`, then the agent-eval harness tests `pytest eval/agent_eval/tests -q` (no KB, no model, no TouchDesigner) | 0 failures + collection floor + no test file that ran nothing (see [Floors](#floors-silent-shrink-guards)); harness tests: 0 failures + pass floor **281** (`EVAL_TESTS_FLOOR`) |
+| `engine-kb` | PR + push | windows | same light list | cached release fetch | `pytest tests/engine tests/unit -q --every-file-runs` | 0 failures + collection floor + no test file that ran nothing (see [Floors](#floors-silent-shrink-guards)) |
 | `kb-full` | nightly + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard (`tests/engine/test_chroma_guard.py`), then acceptance+measure, then `tests/retrieval_user`, then retrieval eval vs committed baseline, then the agent-eval scorer tests (`pytest eval/agent_eval/tests`), then agent-eval Lane R `--compare` | 0 failures + pass floors **6** (chroma guard) / **22** (acceptance) / **12** (retrieval_user); a clean tree after the eval (`git status --porcelain`); `scripts/ci_compare_eval.py` exit code; scorer tests exit code; Lane R exit code (see [Lane R](#agent-eval-lane-r-kb-full)) |
 | `fresh-install` | **weekly** (Mon 04:41 UTC) + dispatch (optional `ref`, e.g. a release tag) | windows | the README quick start in a venv, **no pip cache** | **no cache**: real `fetch_vector_db.py` download over public HTTPS + first-run HF download | clean-machine guard, `check_deps.py`, acceptance+measure | fetch must print `SHA256 verified` without the `gh` fallback; acceptance pass floor **22** — see [Fresh install](#fresh-install-weekly) |
 | `retrieval-pr` | PR, **path-filtered** + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard, then `tests/retrieval_user` | 0 failures + pass floors **6** (chroma guard) / **12** (retrieval_user) — see [retrieval-pr](#retrieval-pr-path-filtered) |
@@ -83,15 +83,27 @@ Re-measured 2026-07-17 (test-hardening catch-up, incl. the
 
 | Floor | Value | Measured by | Meaning |
 |---|---|---|---|
-| hermetic collection | in `ci.yml` | The number and its history stand beside the step in `ci.yml`, and only there. Last measured on 2026-07-18 (555, W3 Census Lock). Since then some tickets have added the number of their own tests, and it has not been set to a count again: on 2026-12-24 it was 1,224 and the lane collected 10,638 | deselection can't quietly eat the lane. It sees a lane that is nearly empty, not a lost file |
-| engine-kb collection | in `ci.yml` | As above: 724 measured on 2026-07-18; on 2026-12-24 it was 1,643 and the lane collected 14,529 | the engine+unit surface stays collected, in the same rough way |
+| hermetic collection | in `ci.yml` | The number and its history stand beside the step in `ci.yml`, and only there. Last measured on 2026-07-18 (555, W3 Census Lock). Some tickets then added the number of their own tests, until 2026-12-24: it was 1,266 that day, and the lane collected 13,203 | deselection can't quietly eat the lane. It sees a lane that is nearly empty, not a lost file |
+| engine-kb collection | in `ci.yml` | As above: 724 measured on 2026-07-18; on 2026-12-24 it was 1,691, and the lane collected 18,202 | the engine+unit surface stays collected, in the same rough way |
 | kb-full acceptance passes | ≥ 22 | W1 rehearsal with TD down: **22 passed, 4 skipped, 0 failed** (26/26 locally with live TD **and `TD_ACCEPT_LIVE=1`** — since 2026-07-17 P19's live-CRUD branch is explicit opt-in and runs in a throwaway sandbox container) | live tests may skip; offline coverage may not shrink |
 | kb-full retrieval_user passes | ≥ 12 | 2026-07-17 wiring: 13 tests, minus `test_t1b_save_to_palette_flow`'s TD-binary self-skip on hosted runners | the W7 server round-trip suite can't silently skip-storm (an empty vector_db now skips the whole `test_user_store` module — the floor catches it) |
 | kb-full chroma guard passes | ≥ 6 | W3 Census Lock, 2026-07-18: `tests/engine/test_chroma_guard.py` ran in **no lane at all** until the floor reconciliation exposed it. Its module-level `importorskip("chromadb")` means ci.yml's two lanes skip it at collection (chromadb is excluded by design from `requirements-light.txt`), and kb-full — the only full-deps job — did not run `tests/engine`. | the KF1 create-on-open guard, behind three historical `vector_db` losses, actually executes somewhere |
 | hermetic agent-eval harness passes | ≥ 281, equal to the harness tests collected without `requires_toecollapse` | Ticket 67 (2026-12-23): 232 on both runners. 245 after the review follow-up. 249 with ticket 80's four. 252 with ticket 98's three. 262 with ticket 116's ten. **281** with ticket 136's nineteen: 286 tests in `eval/agent_eval/tests`, minus the five `requires_toecollapse` artifact-collapse tests that skip without TouchDesigner. Read from pytest's summary line | a lost test file or a skip-storm goes red. `tests/unit/test_ci_eval_steps.py` fails unless `EVAL_TESTS_FLOOR` in `ci.yml` equals the harness tests collected without `requires_toecollapse`, so a pull request that adds or removes a harness test changes the floor in the same pull request |
 
-Raising a floor when tests are added is routine; **lowering one requires the
-same review as changing a baseline** — say why in the PR, with receipts.
+**A test file that runs nothing fails its lane.** A collection floor does not see a lost
+file, so `hermetic` and `engine-kb` run with `--every-file-runs`: a test file of which no test
+ran turns the lane red, and is named with the reason pytest gave. (`hermetic` leaves the files
+that need the KB out on purpose; those do not count.) The files that cannot run there stand in
+`tests/every_file_runs.py` with the reason; one that runs after all is named too, so that the
+list stays true. `tests/unit/test_every_file_runs.py` fails when a test file lies in a folder
+that no workflow runs, as `tests/retrieval_user` did until 2026-07-17, or is not called
+`test_*.py`. None of this sees a test file that is deleted, or single tests that skip in a
+file whose other tests run.
+
+**A ticket that adds tests adds nothing to the two collection floors** (decided on 2026-12-24,
+ticket 292). They stay as they are, for a lane that is nearly empty. Raising a pass floor when
+tests are added is routine; **lowering any floor requires the same review as changing a
+baseline** — say why in the PR, with receipts.
 
 **Measure collection floors the way CI does.** A dev box with `chromadb`
 installed collects **6 more** than either ci.yml lane, because

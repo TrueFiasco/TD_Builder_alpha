@@ -3009,14 +3009,14 @@
     parameter (`"type": [1]`) ended the build in a Python error; it is written as text,
     with the builder's warning, as for any other parameter.
 
-  Measured on all 8,496 recorded designs through both tools, before and after. 182 that were
-  refused or stopped are built. 132 that were built with a part missing or in the wrong place
-  are refused: in 33 of them the component that operators name as their `"parent"` loads its
-  inside from a file, and 33 give rows to a DAT that is no Table DAT. 180 are built with other
-  files, 136 of them the `"parent"` form in a `.toe`. No stop blames the builder (65 did), no
-  build ends in a Python error (74 did), and no SUCCESS leaves a part out (40 did). The 669
-  operator test designs, and the 68 recorded from trials, evaluations and the builds of two
-  tickets, keep every answer and every file.
+  Measured on all 8,496 recorded designs through both tools, beside `main` at `d3687eeb`. 181
+  that were refused or stopped are built. 103 that were built with a part missing or in the
+  wrong place are refused: in 33 of them the component that operators name as their `"parent"`
+  loads its inside from a file, and 33 give rows to a DAT that is no Table DAT. 176 are built
+  with other files, 132 of them the `"parent"` form in a `.toe`. No stop blames the builder (65
+  did), no build ends in a Python error (66 did), and no SUCCESS leaves a part out (11 did).
+  The 669 operator test designs, and the 68 recorded from trials, evaluations and the builds
+  of two tickets, keep every answer and every file.
 - **`td_validate` and the build give one answer for a component's wires, a conversion
   operator's first wire, the operator count and `table_data`** (ticket 88). Five places
   where the two tools still answered differently:

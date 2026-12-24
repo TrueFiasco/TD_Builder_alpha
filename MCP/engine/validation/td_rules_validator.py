@@ -141,12 +141,30 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="PARAMETER_GIVEN_TWICE", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # A value under a name that stands for several parameters, with no place there
+            # (core/param_groups.py, ticket 248): the build leaves it out.
+            for note in getattr(network_json, "several_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="VALUE_HAS_NO_PLACE", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
+            # A component's extension asked for as an expression that gives the object, which
+            # TouchDesigner does not build (core/menu_values.py, ticket 246): written as asked.
+            for note in getattr(network_json, "extension_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="EXTENSION_AS_EXPRESSION", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # A table "table_data" gives null or an empty text (core/design_parts.py,
             # ticket 215): the build writes an empty one.
             for note in getattr(network_json, "table_findings", None) or []:
                 warnings.append(ValidationError(
                     code="TABLE_WITHOUT_ROWS", stage="td_rules", severity="warning",
                     message=note, location="table_data", suggestion=None))
+            # A list with more values than its operator has fields (core/menu_values.py,
+            # ticket 242): a warning where only the KB says so; the build goes ahead.
+            for note in getattr(network_json, "left_over_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="VALUES_LEFT_OVER", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # Nodes that would sit on top of each other once built, docked helper DATs
             # counted (core/node_layout.py, ticket 17): advice, never an error; none at
             # all when nothing overlaps.

@@ -341,24 +341,44 @@ def test_a_conversion_operator_beside_another_component(tmp_path, kind, other, r
 @LEVELS
 @BOTH
 @pytest.mark.parametrize("into", ["d", "d/in1"])
-@pytest.mark.parametrize("target", [FILLED["externaltox"][1], FILLED["clone"][1], _comp("c"),
-                                    _op("c", "geo", "COMP")],
-                         ids=["externaltox", "clone", "empty", "an empty Geometry COMP"])
+@pytest.mark.parametrize("target", [_comp("c"), _op("c", "geo", "COMP")],
+                         ids=["empty", "an empty Geometry COMP"])
 def test_into_a_component_that_lists_no_in_op(tmp_path, target, into, mode, path):
-    """Refused as from any other Out op, whose family is known: TouchDesigner keeps the wires
-    into a component by its In ops, and drops this one from ``d``'s own inputs."""
+    """Refused as from any other Out op, whose family is known: nothing fills it, so it has
+    no In op, however that is said."""
     comp, d = FILLED["externaltox"][1], {**copy.deepcopy(target), "name": "d"}
     design = _at(path, [MASTER, comp, d], [_wire("c/out1", into)])
     said, = _problems(design)
-    at = f"{path}/" if path else ""
-    by = wires.filled_by(target)
-    if by:      # one that nothing fills has no In op at all, however that is said
-        assert said.startswith(f"Cannot connect an Out op to COMP: '{at}c' (Out op 'out1') feeds "
-                               f"'{at}d' (COMP), which gets what is inside it from its \"{by}\"")
     with pytest.raises(ValueError) as stopped:
         _build(tmp_path, design, mode)
     without_place = [re.sub(r" \([^()]*\)\.$", ".", text) for text in (str(stopped.value), said)]
     assert without_place[0] == without_place[1] and not list(tmp_path.rglob("*.n"))
+
+
+HOWS = ["externaltox", "clone", "the file of an Engine COMP"]
+
+
+@LEVELS
+@BOTH
+@pytest.mark.parametrize("into", ["d", "d/in1"])
+@pytest.mark.parametrize("target", HOWS)
+@pytest.mark.parametrize("source", HOWS)
+def test_from_one_filled_component_into_another(tmp_path, source, target, into, mode, path):
+    """Nobody knows the ends: written as given, and one warning names what fills each (the
+    rule of ticket 231; this one refused it first)."""
+    (by, comp), (fills, d) = FILLED[source], copy.deepcopy(FILLED[target])
+    design = _at(path, [MASTER, comp, dict(d, name="d")], [_wire("c/out1", into)])
+    assert _problems(design) == []
+    b, folder = _build(tmp_path, design, mode)
+    assert _rows(folder, "d") == [["0", "c/out1"]]
+    (code, said, place), = _warned(design)
+    assert code == "COMPONENT_NOT_CHECKED" and place.endswith("connections[0].to")
+    assert b.build_warnings == [f"{said[:-1]} ({place})."]
+    at = f"{path}/" if path else ""
+    assert (f'the "{by}" parameter fills both \'{at}c\' and \'{at}d\' when' if by == fills else
+            f'the "{by}" parameter fills \'{at}c\' and the "{fills}" parameter \'{at}d\' when') in said
+    ways = {"field": '"external_tox" field' in said, "inside": "inside" in said}
+    assert ways == {"field": "externaltox" in (by, fills), "inside": {by, fills} != {"externaltox"}}
 
 
 @BOTH
@@ -409,8 +429,7 @@ def test_nor_is_it_a_source_itself(tmp_path, name, path, mode):
     ids=["a component", "a conversion operator", "an operator without inputs"])
 def test_whatever_it_is_wired_into(target):
     said = _problems(_at("", [_comp("c"), target], [_wire("c/out1", "d")]))
-    assert any(words in said[0] for words in
-               ("'c' contains no Out operators", "'c' Out ops: []"))    # both say there is none
+    assert "'c' contains no Out operators" in said[0]
 
 
 # --------------------------------------------------------------------------------------
@@ -496,6 +515,67 @@ def test_the_in_op_of_a_component_a_parameter_fills(tmp_path, how, path, mode):
     assert _rows(folder, "d") == [["0", "c/out1"]]
     parm, = folder.rglob("c.parm")      # the parameter still fills it
     assert any(line.startswith(f"{by} ") for line in parm.read_text(encoding="utf-8").splitlines())
+
+
+@BOTH
+@LEVELS
+@pytest.mark.parametrize("wire", [("c", "d"), ("c/out1", "d"), ("c/out1", "d/in1")],
+                         ids=["bare", "out", "out and in"])
+def test_two_clones_that_list_their_ends_are_checked(tmp_path, wire, path, mode):
+    """The warning sent both to the "external_tox" field, which a clone cannot use."""
+    clones = [dict(copy.deepcopy(FILLED["clone"][1]), name=name) for name in "cd"]
+    (_, said, _), = _warned(_at(path, [MASTER, *clones], [_wire(*wire)]))
+    at = f"{path}/" if path else ""
+    assert said.endswith(f"list the In and Out ops of '{at}c' and '{at}d' inside them as well, "
+                         f"under the names they have there.")
+    followed = [dict(node, operators=[_op("in1", "in"), _op("out1", "out")]) for node in clones]
+    design = _at(path, [MASTER, *followed], [_wire(*wire)])
+    assert _problems(design) == []
+    assert "COMPONENT_NOT_CHECKED" not in [code for code, _, _ in _warned(design)]
+    _, folder = _build(tmp_path, design, mode)
+    assert _rows(folder, "d", ".network") == [["0", "c/out1"]]
+
+
+@BOTH
+@pytest.mark.parametrize("how", ["clone", "externaltox"])
+@pytest.mark.parametrize("end", ["the source", "the target"])
+def test_the_parent_wire_names_what_fills_the_other_end(tmp_path, how, end, mode):
+    """An object with an In or Out op that stays without a wire, beside one a parameter fills."""
+    by, comp = FILLED[how]
+    kind, name = ("in", "d") if end == "the source" else ("out", "e")
+    other = _op(name, "geo", "COMP", operators=[_op(f"{kind}1", kind, "SOP")])
+    wire = _wire("c", "d") if end == "the source" else _wire("e", "c")
+    design = _at("", [MASTER, dict(comp, type="geo"), other], [wire])
+    (_, said, _), = _warned(design)
+    assert f'its "{by}" parameter fills it when TouchDesigner loads the file' in said
+    assert said.endswith("give the file of 'c' in the \"external_tox\" field instead: the build "
+                         "reads the In and Out ops." if by == "externaltox" else
+                         "list the In and Out ops of 'c' inside it as well, under the names they "
+                         "have there.")
+    b, _ = _build(tmp_path, design, mode)
+    assert [w for w in b.build_warnings if "parent wire" in w] == [
+        f"{said[:-1]} (connections[0].to)."]
+
+
+@LEVELS
+@pytest.mark.parametrize("target,into", [
+    (_comp("b", [_op("in1", "in", "CHOP")]), "b"), (_comp("b", [_op("in1", "in", "CHOP")]), "b/in1"),
+    (_comp("b", parameters={"externaltox": "x.tox"}), "b"), (_comp("b"), "b")],
+    ids=["an In op", "its In op", "a filled one", "an empty one"])
+@pytest.mark.parametrize("source", ["speed", "speed/out1"])
+@pytest.mark.parametrize("kind", ["slider", "animation"])
+def test_a_gadget_wired_into_a_component(tmp_path, kind, source, target, into, path):
+    """The rule for two components was asked first and said "Add an Out op inside 'speed'"."""
+    design = _at(path, [_op("speed", kind, "COMP"), target], [_wire(source, into)])
+    _both_refuse(tmp_path, design, "An Out op added alone would carry nothing. " + (
+        "Use the palette's widget instead" if kind == "slider" else "List what makes its data"))
+    assert "Add an Out op" not in _refusal(design)
+    if kind == "slider" and target.get("operators"):
+        node, wired = (_json_in(_refusal(design), start) for start in ('{"name"', '"speed/'))
+        followed = _at(path, [node, target], [_wire(wired, into)])
+        assert _problems(followed) == [] and _warned(followed) == []
+        _, folder = _build(tmp_path, followed, "toe")
+        assert _rows(folder, "b", ".network") == [["0", "speed/valueOut"]]
 
 
 def test_the_file_of_a_component_goes_into_the_field():

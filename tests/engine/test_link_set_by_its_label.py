@@ -23,7 +23,7 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
-from core import design_parts, menu_index, node_layout, param_names  # noqa: E402
+from core import design_parts, kb_operators, menu_index, node_layout, param_names  # noqa: E402
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from paths import KB_DOCKED_DATS, KB_OPERATORS  # noqa: E402
@@ -37,12 +37,11 @@ def _labelled():
     """[(token, the helper's table entry, the label of its link parameter in one word)]."""
     if not Path(KB_OPERATORS).exists():
         return []
-    kb = json.loads(Path(KB_OPERATORS).read_text(encoding="utf-8"))
     labels = {}
-    for op in kb["operators"]:
-        for par in op.get("parameters") or []:
-            labels.setdefault((menu_index.entry_key(op), par.get("code")),
-                              re.sub(r"[\s_-]", "", (par.get("display_name") or "").lower()))
+    for op in kb_operators.entries():
+        key = menu_index.entry_key(op._asdict())
+        for par in op.parameters:
+            labels.setdefault((key, par.code), re.sub(r"[\s_-]", "", par.display_name.lower()))
     table = json.loads(Path(KB_DOCKED_DATS).read_text(encoding="utf-8"))
     got = [(token, spec, labels.get((token, spec["host_param"])))
            for token, specs in table.items() for spec in specs if spec.get("host_param")]

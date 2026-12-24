@@ -22,10 +22,10 @@ This is the #1 cause of build failures — menu/enum params take string tokens, 
 | WRONG | CORRECT |
 |-------|---------|
 | `"firstrow": 1` | `"firstrow": "names"` |
-| `"firstcolumn": 0` | `"firstcolumn": "values"` |
-| `"output": 1` | `"output": "chanpercol"` |
-| `"operand": 0` | `"operand": "over"` |
-| `"dataformat": 1` | `"dataformat": "rgb"` |
+| `"firstcolumn": 2` | `"firstcolumn": "values"` |
+| `"output": 2` | `"output": "chanpercol"` |
+| `"operand": 31` | `"operand": "over"` |
+| `"dataformat": 2` | `"dataformat": "rgb"` |
 
 **If you don't know the string token, call `find_parameter_usage` BEFORE building.**
 
@@ -55,9 +55,9 @@ find_parameter_usage("composite operand")
 
 ### Step 3: Verify String Values
 Confirm you have STRING values (not integers) for ALL menu params:
-- [ ] All `firstrow`/`firstcolumn` values are strings ("names", "values", "ignore")
+- [ ] All `firstrow`/`firstcolumn` values are strings ("names", "values", "ignored")
 - [ ] All `output` mode values are strings ("chanpercol", "chanperrow", etc.)
-- [ ] All `dataformat` values are strings ("rgb", "rgba", "mono", etc.)
+- [ ] All `dataformat` values are strings ("r", "rgb", "rgba", etc.)
 - [ ] All `operand` values are strings ("over", "under", "add", etc.)
 
 ### Step 4: Cross-Reference User Requirements
@@ -648,10 +648,10 @@ For each, ask what it actually contains:
 |------------|----------|---------|
 | Row 0 | Column headers/names ("x", "y", "name", "value", "label") | `firstrow: "names"` |
 | Row 0 | Actual data values ("1.5", "hello", "42") | `firstrow: "values"` |
-| Row 0 | Garbage to skip | `firstrow: "ignore"` |
+| Row 0 | Garbage to skip | `firstrow: "ignored"` |
 | Column 0 | Row labels ("wave1", "speed", "channel_a", "*", "") | `firstcolumn: "names"` |
 | Column 0 | Actual data values ("1.5", "0", "-42.7") | `firstcolumn: "values"` |
-| Column 0 | Garbage to skip | `firstcolumn: "ignore"` |
+| Column 0 | Garbage to skip | `firstcolumn: "ignored"` |
 
 **THE KEY INSIGHT**: if column 0 has ANY text labels identifying what each row
 represents, use `firstcolumn: "names"`; only use `"values"` when column 0 holds actual

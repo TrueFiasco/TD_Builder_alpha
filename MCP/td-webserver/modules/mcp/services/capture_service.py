@@ -88,6 +88,22 @@ def _parse_capture_size(value) -> Optional[int]:
     raise ValueError(_SIZE_ERROR.format(value=value))
 
 
+# Samples of a channel read one by one where all of them cannot be had at once.
+SINGLE_SAMPLES = 1000
+
+
+def _channel_values(chan, num_samples: int) -> tuple:
+    """``(array or None, list or None)``: every sample of a channel at once, or its first
+    SINGLE_SAMPLES one by one where TouchDesigner does not give them at once."""
+    try:
+        values = chan.numpyArray()
+        if len(values) == num_samples:
+            return values, None
+    except Exception:  # noqa: BLE001 - the numbers then say which samples they are of
+        pass
+    return None, [chan[s] for s in range(min(num_samples, SINGLE_SAMPLES))]
+
+
 def _scaled_size(width: int, height: int, longest: int) -> tuple:
     """Width and height with the longest side at ``longest``, aspect kept (min 1 px)."""
     if width >= height:
@@ -1024,6 +1040,7 @@ class CaptureService:
             
             # Build channel info
             channels = []
+            whole = False   # the numbers of some channel are those of all its samples
             for i in range(num_chans):
                 try:
                     chan = chop_op[i]
@@ -1034,13 +1051,23 @@ class CaptureService:
                     }
                     # Get min/max if we have samples
                     if num_samples > 0:
-                        vals = [chan[s] for s in range(min(num_samples, 1000))]
-                        chan_info['min'] = min(vals)
-                        chan_info['max'] = max(vals)
-                        chan_info['avg'] = sum(vals) / len(vals)
+                        array, vals = _channel_values(chan, num_samples)
+                        if array is not None:
+                            chan_info['min'] = float(array.min())
+                            chan_info['max'] = float(array.max())
+                            chan_info['avg'] = float(array.mean(dtype='float64'))
+                        else:
+                            chan_info['min'] = min(vals)
+                            chan_info['max'] = max(vals)
+                            chan_info['avg'] = sum(vals) / len(vals)
+                        if array is not None or len(vals) == num_samples:
+                            whole = True
+                        else:
+                            chan_info['min_max_avg_of'] = (
+                                f"the first {len(vals):,} of {num_samples:,} samples")
                         # Include sample data for small CHOPs
                         if num_samples <= 100:
-                            chan_info['samples'] = vals
+                            chan_info['samples'] = array.tolist() if array is not None else vals
                     channels.append(chan_info)
                 except Exception as e:
                     channels.append({'name': f'chan{i}', 'error': str(e)})
@@ -1055,6 +1082,8 @@ class CaptureService:
                     'num_channels': num_chans,
                     'num_samples': num_samples,
                     'sample_rate': sample_rate,
+                    # A channel these are not true of has a line of its own.
+                    **({'min_max_avg_of': f"all {num_samples:,} samples"} if whole else {}),
                     'channels': channels
                 }
             }

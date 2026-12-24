@@ -281,6 +281,7 @@ _OP_NAMES = _import_engine_core("op_names", "legal_name")
 _STARTS = _import_engine_core("starting_values", "write")
 # The flags a new operator has on, and the ones a design gives (ticket 212).
 _FLAGS = _import_engine_core("operator_flags", "settled")
+_DAT_FILES = _import_engine_core("dat_files", "text_given")
 # Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
 _FILES = _import_engine_core("file_parameters", "style")
 # The parameter writer's steps (ticket 104): how a value is read, the name a parameter is
@@ -650,7 +651,6 @@ _NODE_KEYS = frozenset((
 _DATS_WITH_READ_ENCODING = frozenset((
     "DAT:text", "DAT:table", "DAT:filein", "DAT:execute", "DAT:chopexec", "DAT:datexec",
     "DAT:opexec", "DAT:panelexec", "DAT:parexec", "DAT:pargroupexec"))
-_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
 def _truthy(value) -> bool:
@@ -661,34 +661,25 @@ def _truthy(value) -> bool:
 
 
 def _checked_relative_file(op_name: str, path, output_dir: Path) -> str:
-    """The design's DAT `file` path, backslashes normalised to '/', or a ValueError that
-    names the operator and the path. Refused: absolute (incl. //server and \\\\server
-    UNC), a drive letter, any '..' segment, anything that lands outside the output
-    folder. Refused, never clamped: a silently rewritten path links the wrong file."""
-    raw = str(path)
-    rel = raw.replace("\\", "/")
-    why = None
-    if rel.startswith("/"):
-        why = "it is absolute"
-    elif _DRIVE_RE.match(rel):
-        why = "it names a drive"
-    elif ".." in rel.split("/"):
-        why = "it contains '..'"
-    else:
-        root = Path(output_dir).resolve()
-        target = (root / rel).resolve()
-        if target == root or root not in target.parents:
-            why = "it lands outside the output folder"
-    if why:
-        raise ValueError(
-            f"operator '{op_name}': file path '{raw}' refused ({why}). Give a path "
-            f"relative to the output folder with forward slashes, e.g. 'shaders/{op_name}.glsl'.")
+    """The design's DAT `file` path with forward slashes, or a ValueError that names the
+    operator and the path. The rule is core/dat_files.relative_file's; here comes what only
+    the disk shows: a link in the output folder that leads out of it, and a folder of the
+    file's name."""
+    rel, wrong = _DAT_FILES.relative_file(op_name, path)
+    root = Path(output_dir).resolve()
+    if not wrong and root not in (root / rel).resolve().parents:
+        wrong = _DAT_FILES.refused(op_name, path, "it lands outside the output folder")
+    if not wrong and (root / rel).is_dir():
+        wrong = _DAT_FILES.refused(op_name, path, "there is a folder of that name")
+    if wrong:
+        raise ValueError(wrong)
     return rel
 
 
 def _table_text(rows) -> str:
-    """Table rows (list of lists) as the tab-separated text a Table DAT file holds."""
-    return "".join("\t".join(_PARTS.cell_text(c) for c in row or []) + "\n" for row in rows)
+    """Table rows as the tab-separated text a Table DAT file holds: the cells the build
+    writes into the table itself (core/design_parts.table_cells)."""
+    return "".join("\t".join(row) + "\n" for row in _PARTS.table_cells(rows)) if rows else ""
 
 
 class ToeBuilderBridge:
@@ -1027,6 +1018,7 @@ class ToeBuilderBridge:
         self._say_what_is_switched_off()
         self._say_what_the_flags_do()
         self._say_which_texts_are_not_expressions()
+        self._say_what_the_dat_files_do()
         comps = getattr(self, "external_components", None)
         if not comps:
             return
@@ -1703,7 +1695,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 
         # Ticket 17: the DAT's file text, and in a linked build its relative link.
         # The fields are read in core/design_parts.py, where td_validate reads them too.
-        script = _PARTS.dat_script(op)[1] or ""
+        # Ticket 270: a DAT that keeps its script in a callbacks DAT has none of its own in
+        # "content", "text" or "textContent" (_write_docked_dats wrote it there).
+        script = _PARTS.dat_script(
+            op, _PARTS.script_in_callbacks(td_type, _load_docked_dats()))[1] or ""
         given = self._given(op)       # the text of the operator that links this DAT
         if isinstance(given, str):
             script = given
@@ -1800,6 +1795,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # and the ones a warning already names (_report_unused_files leaves those out).
         self._unused_files = []
         self._files_spoken_for = set()
+        # Ticket 237: the DATs whose text the design leaves to a file, (path, token, file),
+        # and those of a standalone build that came out empty, (path, file).
+        self._left_to_a_file = []
+        self._came_out_empty = []
         # Ticket 128: what the design's own constants name in a parameter of style File
         # or Folder, {path: (style, not relative, [the operator and parameter, ...])}.
         self._named_files = {}
@@ -1830,14 +1829,16 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         loads by path; a linked build ("standalone": false) lists every file it links.
         Ticket 128: and every file or folder a parameter of the design names (Movie File
         In TOP `file`, Folder DAT `rootfolder`), a path that is not relative apart; one
-        that ticket 72 already lists is not named twice."""
+        that ticket 72 already lists is not named twice. Ticket 237: and the file a DAT of a
+        standalone build should have had its text from, when it came out empty."""
         art = self._artifact or "the built file"
         linked = sorted(set(self._linked_files))
         comps = sorted({str(c.get("tox")) for c in self.external_components
                         if not str(c.get("tox", "")).startswith("palette:")})
         listed = set(linked) | {c.replace("\\", "/") for c in comps}
         named = {p: e for p, e in sorted(self._named_files.items()) if p not in listed}
-        if not linked and not comps and not named:
+        empty = self._came_out_empty
+        if not linked and not comps and not named and not empty:
             return (f"none: {art} is self-contained (shader, script and table text "
                     f"embedded, no file linked)")
         where = (f"beside {art}" if art.endswith(".toe")
@@ -1860,6 +1861,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if items:
                 parts.append(f"the {len(items)} file(s) and folder(s) its parameters name "
                              f"{how}: {', '.join(items)}")
+        if empty:
+            parts.append(f"the text of {len(empty)} DAT(s) that came out empty: "
+                         + ", ".join(f"'{file}' ({dat})" for dat, file in empty)
+                         + ", to be put in the output folder before the next build")
         return "; ".join(parts)
 
     def _report_unused_files(self):
@@ -1900,7 +1905,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         taken = _NAMES.take_file_link(params, op.get("file"), td_type)
         if taken is None:
             return None  # nothing to link (or an expression form)
-        path = op.get("file") or taken.get("file")
+        path = _NAMES.text_file(taken, op.get("file"), td_type)
         rel = _checked_relative_file(name, path, self.output_dir)
         sync = _truthy(op.get("sync")) or _truthy(_VALUES.plain(taken.get("syncfile", False)))
         return {"path": rel, "sync": sync}
@@ -1915,21 +1920,33 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         it has some, else an existing file is kept untouched, else an empty file is created.
         Standalone build (the default, ticket 72): nothing is linked or written; the
         design's text (or, failing that, the existing file's) is embedded in the DAT, and
-        build_warnings says so."""
+        build_warnings says so; a DAT that gets no text either way is named when the build
+        ends (_say_what_the_dat_files_do, ticket 237)."""
         rel = link["path"]
         fpath = self.output_dir / rel
-        rows = op.get("content") or op.get("rows") or op.get("data") or op.get("tableData")
-        if isinstance(script, str) and script:
-            text = script
-        elif isinstance(rows, list) and rows:
-            text = _table_text(rows)
-        else:
-            text = None
+        text = _DAT_FILES.text_given(op, self._given(op),
+                                     getattr(self, "table_data_map", {}), name)
+        if isinstance(text, list):
+            text = _table_text(text)
+        if text is None:
+            node = self._parts.design.node_of(op) if getattr(self, "_parts", None) else None
+            self._left_to_a_file.append((node.rel_path if node else name, td_type, rel))
         if self.standalone:
             if text is None and fpath.is_file():
                 # bytes -> str with no newline translation: CRLF/tabs survive as-is
-                script = fpath.read_bytes().decode("utf-8")
+                try:
+                    script = fpath.read_bytes().decode("utf-8")
+                except OSError as e:
+                    raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
+                                     f"could not be read ({e.strerror or e}).") from e
+                except UnicodeDecodeError as e:
+                    raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
+                                     f"is not UTF-8 (byte 0x{e.object[e.start]:02x} at position "
+                                     f"{e.start}). Save it as UTF-8, or put its text in the "
+                                     f"design.") from e
             self._files_spoken_for.add(rel)   # this warning names it already
+            if text is None and not script:
+                return script
             w = (f"'{name}': text embedded in {self._artifact or 'the built file'} "
                  f"(standalone build); file '{rel}' is not linked. Pass \"standalone\": "
                  f"false to link it by relative path.")
@@ -2032,7 +2049,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 parm = ("?\n" + _parm_line("op", 0, host_name) + "\n"
                         + _parm_line("language", 0, "text") + "\n?\n")
             elif dat in ("text", "table"):
-                authored = self._authored_for_role(op, spec.get("role", ""), allow_generic=not has_pixel)
+                authored = self._authored_for_role(
+                    op, spec.get("role", ""), allow_generic=not has_pixel,
+                    in_callbacks=_PARTS.script_in_callbacks(td_type, _load_docked_dats()))
                 n = (f"DAT:{dat}\ntile {ix} {iy} {TILE_W} {TILE_H}\nflags =  {flags} parlanguage 0\n"
                      f"color 0.67 0.67 0.67 \ndock {host_name}\nend\n")
                 if self.standalone:
@@ -2112,7 +2131,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self.log(f"    [docking] {host_name}: {[s['suffix'] for s in specs]}")
         return wiring
 
-    def _authored_for_role(self, op: dict, role: str, allow_generic: bool = False):
+    def _authored_for_role(self, op: dict, role: str, allow_generic: bool = False,
+                           in_callbacks: bool = False):
         """Return the author-provided content for a docked child's role (the shader/script
         the expert wrote in the design), or None to fall back to the spec's default stub.
         The design may name it by role or a common alias (e.g. role 'pixel' <- op['shader']).
@@ -2122,8 +2142,12 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         whose shader the experts author under `shader`/`content` (the TOP `pixel` role
         already accepts `shader`). It is gated off for ops that also have a separate pixel
         DAT (a GLSL TOP) so a TOP's pixel `shader` is never duplicated into its compute
-        DAT -- the caller passes allow_generic=not has_pixel (see _write_docked_dats)."""
-        return _PARTS.docked_text(op, role, allow_generic)[1]
+        DAT -- the caller passes allow_generic=not has_pixel (see _write_docked_dats).
+
+        in_callbacks: the operator is a DAT that keeps its script in this callbacks DAT
+        (core/design_parts.script_in_callbacks, ticket 270): `content`, `text` and
+        `textContent` are read for it as well."""
+        return _PARTS.docked_text(op, role, allow_generic, in_callbacks)[1]
 
     def _warn_no_helper(self, host_name: str, child: str, taken: str, spec: dict):
         """Say that an operator has no helper DAT because its name is taken (ticket 167)."""
@@ -2804,6 +2828,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # a table given as null (ticket 215), a list with values left over (ticket 242)
         for note in parts.notes + parts.left_over:
             self._warn(note)
+        for note in parts.link_texts:   # a text where a DAT is named (ticket 270)
+            self._warn(note)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
         # warning too); the build goes ahead.
@@ -2869,6 +2895,26 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         parts = getattr(self, "_parts", None)
         for said in _MENU.text_findings(parts, resolve=resolve_param_name) if parts else []:
             self._warn(said)
+
+    def _say_what_the_dat_files_do(self):
+        """A warning for every DAT that comes out empty for want of the file the design names
+        for it, and for every "file" that nothing reads, the second in td_validate's words
+        (core/dat_files.py, ticket 237)."""
+        for dat, td_type, rel in self._left_to_a_file:
+            there = (self.output_dir / rel).is_file()
+            size = (self.output_dir / rel).stat().st_size if there else 0
+            if not self.standalone:     # another DAT of the design may give the file its text
+                size = len(self._guard().held(rel, b"")) or size
+            if size:
+                continue
+            if self.standalone:
+                self._came_out_empty.append((dat, rel))
+            self._warn(_DAT_FILES.empty_message(
+                dat, td_type, rel, there,
+                (self._artifact or "the built file") if self.standalone else ""))
+        parts = getattr(self, "_parts", None)
+        for sentence in _DAT_FILES.not_read(parts) if parts is not None else []:
+            self._warn(sentence)
 
     def _raise_on_lost_parts(self):
         """The build's own check (ticket 78), after the last file is written and before

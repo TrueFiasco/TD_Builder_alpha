@@ -27,6 +27,7 @@ import functools
 import hashlib
 import importlib.util
 import json
+import os
 import sys
 import types
 from pathlib import Path
@@ -172,11 +173,11 @@ def _pinned(live, script: _Script, settings: dict):
     env = {
         "TD_API_TOKEN": "recorded-test-token",
         "TD_LIVE_ERROR_CHECK": "1" if settings.get("check") else "0",
+        "TD_API_TOKEN_FILE": None,
+        "TD_BUILDER_LIVE_MAX_REQUEST_BYTES": None,
     }
-    drop = ["TD_BUILDER_LIVE_MAX_REQUEST_BYTES", "TD_API_TOKEN_FILE"]
     if settings.get("max_request_bytes"):
         env["TD_BUILDER_LIVE_MAX_REQUEST_BYTES"] = str(settings["max_request_bytes"])
-        drop.remove("TD_BUILDER_LIVE_MAX_REQUEST_BYTES")
     stall = settings.get("stall", DEFAULT_STALL)
 
     def diagnose(url, stage="timeout", **_kwargs):
@@ -190,9 +191,7 @@ def _pinned(live, script: _Script, settings: dict):
 
     transport = httpx.MockTransport(script.handle)
     with contextlib.ExitStack() as stack:
-        stack.enter_context(mock.patch.dict("os.environ", env))
-        for name in drop:
-            stack.enter_context(_without_env(name))
+        stack.enter_context(_environment(env))
         stack.enter_context(mock.patch.object(live, "TD_API_URL", HOST))
         stack.enter_context(mock.patch.object(
             live, "ANSWER_MAX_BYTES", settings.get("answer_max_bytes", DEFAULT_ANSWER_MAX_BYTES)))
@@ -209,15 +208,26 @@ def _pinned(live, script: _Script, settings: dict):
         yield
 
 
+def _set(values: dict):
+    for name, value in values.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+
 @contextlib.contextmanager
-def _without_env(name: str):
-    import os
-    had = os.environ.pop(name, None)
+def _environment(values: dict):
+    """These variables set, or taken out (None), and at the end as they were before.
+
+    ``mock.patch.dict`` does it by taking out and putting back every variable there is, twice
+    a case: 300,000 calls of the system in a run of the quick lane (ticket 178)."""
+    before = {name: os.environ.get(name) for name in values}
     try:
+        _set(values)
         yield
     finally:
-        if had is not None:
-            os.environ[name] = had
+        _set(before)
 
 
 def run_case(live, case: dict) -> dict:

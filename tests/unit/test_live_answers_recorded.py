@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -71,6 +72,21 @@ def test_live_answer_is_the_recorded_one(case):
     was = RECORDED[case["id"]]
     now = json.loads(json.dumps(harness.run_case(live, case), ensure_ascii=False))
     assert now == was, _explain(case["id"], was, now)
+
+
+def test_a_case_has_its_own_settings_and_leaves_the_computers(monkeypatch):
+    monkeypatch.setenv("TD_API_TOKEN_FILE", "the user's own")
+    monkeypatch.setenv("TD_API_TOKEN", "the user's own")
+    monkeypatch.delenv("TD_BUILDER_LIVE_MAX_REQUEST_BYTES", raising=False)
+    names = ("TD_API_TOKEN", "TD_API_TOKEN_FILE", "TD_BUILDER_LIVE_MAX_REQUEST_BYTES")
+    before = dict(os.environ)
+    script = harness._Script(CASES[0])
+    with harness._pinned(live, script, {"max_request_bytes": 5}):
+        assert [os.environ.get(n) for n in names] == ["recorded-test-token", None, "5"]
+    with pytest.raises(ZeroDivisionError), harness._pinned(live, script, {}):
+        assert [os.environ.get(n) for n in names] == ["recorded-test-token", None, None]
+        1 / 0
+    assert dict(os.environ) == before
 
 
 def test_every_recording_has_its_case():

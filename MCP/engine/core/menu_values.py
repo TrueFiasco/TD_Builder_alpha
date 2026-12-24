@@ -259,9 +259,13 @@ def _what_to_write(param_name, value, fields, token: str) -> str:
     list of what the build wrote, or the one value; for a list of names under a parameter of
     one field that takes names, also the one text the names go in where it takes several,
     with a space between. Each form builds as it reads (the build joins nothing itself:
-    nobody has read whether every such parameter wants the joined text)."""
+    nobody has read whether every such parameter wants the joined text), and none gives back
+    a value the build refuses (null, an object nothing reads): that one keeps its own refusal."""
     shown = lambda one: json.dumps(one, ensure_ascii=False, default=str)  # noqa: E731
     if len(fields) > 1:
+        if not all(_builds(one) for one in value[:len(fields)]):
+            return (f" Give one value for each field, {', '.join(fields[:-1])} and "
+                    f"{fields[-1]}, in one list.")
         return (f" Give one value for each field: {{\"{param_name}\": "
                 f"{shown(list(value[:len(fields)]))}}}.")
     try:
@@ -277,9 +281,19 @@ def _what_to_write(param_name, value, fields, token: str) -> str:
     one = value[0]
     while isinstance(one, (list, tuple)) and one:     # followed, it must be no list again
         one = one[0]
-    if isinstance(one, (list, tuple)):
+    if isinstance(one, (list, tuple)) or not _builds(one):
         return " Give it one value in place of the list."
     return f" Give it one value: {{\"{param_name}\": {shown(one)}}}."
+
+
+def _builds(one) -> bool:
+    """Whether the build writes ``one`` as a parameter's value (``param_values.value_and_expr``,
+    the check that refuses null and an object nothing reads)."""
+    try:
+        _values.value_and_expr("", "", one)
+    except ValueError:
+        return False
+    return True
 
 
 def _not_listed(param_name, value, names: tuple, token: str) -> Optional[str]:

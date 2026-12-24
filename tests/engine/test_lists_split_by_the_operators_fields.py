@@ -41,7 +41,7 @@ import bootstrap  # noqa: E402
 
 bootstrap.setup()
 
-from core import menu_values, param_groups, param_names  # noqa: E402
+from core import design_parts, menu_values, param_groups, param_names  # noqa: E402
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
 from meta_agentic.execution import param_name_resolver as resolver  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as tb  # noqa: E402
@@ -350,6 +350,15 @@ WARNED = [
      "parameter 'period' has 1 field, period, and the list gives 2 values. Left over: 2. "
      "Give it one value: {\"period\": 1}.",
      ["period 0 1"]),
+    # A null or an object left over is never written: named as the design gives it
+    ("noise", "TOP", "n1", {"period": [1, None]},
+     "parameter 'period' has 1 field, period, and the list gives 2 values. Left over: null. "
+     "Give it one value: {\"period\": 1}.",
+     ["period 0 1"]),
+    ("noise", "TOP", "n1", {"period": [1, {"x": 1}]},
+     "parameter 'period' has 1 field, period, and the list gives 2 values. Left over: "
+     "{\"x\": 1}. Give it one value: {\"period\": 1}.",
+     ["period 0 1"]),
     ("constant", "CHOP", "k1", {"const": [1, 2]},
      "\"const\" is the number of blocks of a sequence (Constant), and [1, 2] is no whole "
      "number, so it was left out. " + _BLOCKS_OF_CONST, []),
@@ -476,6 +485,23 @@ def test_the_advice_for_one_field_is_never_a_list(fake_kb, given, advice):
     said = _converted(_design(_op("n1", "TOP", "noise", parameters={"period": given})))
     assert [s.rsplit(". ", 1)[-1] if s.endswith("list.") else s[s.index("Give"):]
             for s in said.left_over_findings] == [advice]
+
+
+@pytest.mark.parametrize("kind, family, given, advice", [
+    ("noise", "TOP", {"period": [None, 1]}, "Give it one value in place of the list."),
+    ("noise", "TOP", {"period": [{"x": 1}, 1]}, "Give it one value in place of the list."),
+    ("noise", "TOP", {"period": [{}, 1]}, "Give it one value in place of the list."),
+    ("lag", "CHOP", {"lag": [None, 0.2, 7]},
+     "Give one value for each field, lag1 and lag2, in one list."),
+], ids=["null first", "an object first", "an empty object first", "null in a group"])
+def test_the_advice_never_gives_a_value_that_is_refused(fake_kb, kind, family, given, advice):
+    """A first value the build refuses stays refused, in its own sentence; the warning about
+    the list beside it does not give that value back as the one to write."""
+    parts = design_parts.settle(_design(_op("n1", family, kind, parameters=given)))
+    assert len(parts.problems) == 1 and " is " in parts.problems[0], parts.problems
+    said, = parts.left_over
+    assert said.endswith(f"Left over: {said.split('Left over: ', 1)[1].split('. ', 1)[0]}. "
+                         f"{advice}"), said
 
 
 def test_an_expression_inside_the_list_is_written(tmp_path, fake_kb):

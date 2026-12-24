@@ -2223,15 +2223,19 @@
     `[{"name": "speed", "value": 0.5}]` is `const0name`, `const0value`. Each field is then
     written as if given by itself. Any other list is left out, and both tools name the
     fields of block 0 and the list of blocks in one warning.
-  - A parameter of one field: its first value, as if given alone. One expression given for
-    the list is that field's, with the first value beside it, as the build wrote it before.
+  - A parameter of one field: its first value, as if given alone; null or an object there
+    is refused as before. One expression given for the list is that field's, with the first
+    value beside it, as the build wrote it before. A null or an object among the values left
+    over is never written: the warning names it as the design gives it (`Left over: null.`).
   - A list with more values than the operator has fields: the fields there are, and a
     warning in both tools that names the operator's place, its fields, the rest, and what
     to write instead (`'c/n1': parameter 'period' has 1 field, period, and the list gives 2
     values. Left over: 2. Give it one value: {"period": 1}.`). For a list of names under a
     parameter that takes names (a Render TOP's `geometry`, a Select CHOP's `channames`) the
     advice gives one name, and where the parameter takes several, one text with a space
-    between (`{"geometry": "geo1 geo2"}`); the build joins nothing itself. A warning and no
+    between (`{"geometry": "geo1 geo2"}`); the build joins nothing itself. The advice never
+    gives back a value the build refuses (`[null, 1]`: "Give it one value in place of the
+    list."). A warning and no
     refusal: by the owner's ruling of 23 December (menu check, S1) a rule only the KB knows
     refuses only on a KB marked as compared with TouchDesigner, and the KB in use is not.
     More than the table gives the name on any operator stays refused (ticket 242), with the

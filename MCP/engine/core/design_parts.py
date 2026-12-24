@@ -892,7 +892,7 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
                 del params[key]
                 break
     if token.startswith("DAT:"):
-        param_names.take_file_link(params, raw.get("file"))
+        param_names.take_file_link(params, raw.get("file"), token)
     params = without_custom(params)
     renamed, twice = param_names.item_list_names(token, params)
     if not twice:

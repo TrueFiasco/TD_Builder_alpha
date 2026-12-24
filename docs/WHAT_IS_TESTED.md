@@ -164,7 +164,17 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     does not list. Nothing was saved and the scratch components were deleted. In a second
     TouchDesigner, on a small test project of its own: a relative `project.save` after a save to
     another folder in the same script lands in that other folder.
-  - MCP API 1.19.0 (ticket 165) has not run live yet.
+  - MCP API 1.19.0 (ticket 165, pull request 239) ran twice as a second copy on a port of its own
+    beside the installed 1.15.0, 44 calls, in scratch components that were deleted. The three error
+    tools list a GLSL COMP with a syntax error with the compiler's lines, and a varying of two types
+    in a GLSL MAT comes with both types. With eight GLSL COMPs of 400 statements, a scan stops at
+    its limit and names what it left out. The first run found two faults: a known failure was
+    pushed out of the list, and a broken shader was OK while cooking was off. Both were gone in the
+    second run. It was then loaded into the open project by Re-Init Network: 34 of 34 embedded files
+    matched the merged commit, no errors on the component, and the project was saved. The reload
+    switched the component's Follow Agent off; it was set again before the save.
+  - Ticket 183 (a shader the operator does not run) has not run live. Its stand-ins follow the
+    replies measured for ticket 135.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved
@@ -195,6 +205,10 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     `polygons` it reads the value written; with both it reads the one under `polygons`. So
     TouchDesigner did not read this built-in parameter under another letter case; no other
     operator was tried.
+  - A link to a design's own helper DAT (ticket 172, pull request 266), loaded on 2026-12-24 at the
+    top level and one level down: `"Callbacks": "mine"` on a List COMP and `"PixelDat": "px"` on a
+    GLSL TOP lead to the design's DATs, with no error. The label (`"pixelshader": "px"`) was not
+    loaded; on a GLSL TOP and a Script CHOP it builds the same files, byte for byte.
   - The build number a built file names (ticket 100, pull request 198): `.tox` files that differ
     only in the build their `.build` file names (2025.31760, the number every built file names,
     2025.33070 and 2025.33550) were loaded one at a time into a scratch container with cooking off,
@@ -250,7 +264,7 @@ proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", 
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with
 2025.33070; ticket 92's report `report-declared-vs-starting-2025.33550.md`; the session notes of
 2026-12-23 `sync-and-live-checks-70-71-72.md` (tickets 70 and 72) and `ticket124-live-read.md`
-(the ten calls).
+(the ten calls), and of 2026-12-24 `live-wires-24-dec.md` (ticket 172).
 
 ## Clients
 

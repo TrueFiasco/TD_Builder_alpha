@@ -34,6 +34,7 @@ What ``settle`` refuses:
   an operator with no name
       The build wrote it as ``op0``, a name no wire of the design can know. A
       ``containers`` entry that leaves the name out is named ``container``.
+  a number, true or false, or an object where a text belongs (ticket 242)
   a text with no DAT to hold it
       a text field on a node that has no DAT for it, the same text given in two fields
       with two contents, rows in ``table_data`` for a name no DAT has.
@@ -103,6 +104,24 @@ def is_text(value) -> bool:
         (isinstance(value, list) and bool(value))
 
 
+def is_no_text(value) -> bool:
+    """``value`` is given and can be neither text nor rows: a number (also 0), true, an
+    object. No build writes it as a text, so ``settle`` refuses it (ticket 242). ``false``
+    says that there is none, as ``null`` and an empty text do."""
+    return isinstance(value, (int, float)) and value is not False \
+        or isinstance(value, dict) and bool(value)
+
+
+def _first_text(op: dict, fields) -> Tuple[Optional[str], Any]:
+    """(field, value) of the first of ``fields`` that holds text or a list, or (None, None).
+    What ``is_no_text`` does not hide the text beside it."""
+    for field in fields:
+        value = op.get(field)
+        if value and not is_no_text(value):
+            return field, value
+    return None, None
+
+
 def role_fields(role: str, allow_generic: bool = False) -> List[str]:
     fields = list(ROLE_FIELDS.get(role, [role]))
     if allow_generic and role == "compute":
@@ -112,37 +131,28 @@ def role_fields(role: str, allow_generic: bool = False) -> List[str]:
 
 def docked_text(op: dict, role: str, allow_generic: bool = False) -> Tuple[Optional[str], Any]:
     """(field, value) of the text ``op`` carries for the docked DAT of ``role``: the
-    first of the role's fields that holds anything, or (None, None).
+    first of the role's fields that holds text or a list, or (None, None).
 
     ``allow_generic``: the compute role also reads ``shader`` / ``content`` / ``text``.
     That is the GLSL POP, a compute-only operator whose shader a design writes under
     ``shader``; it is off for an operator that also has a pixel DAT (a GLSL TOP), whose
     ``shader`` is the pixel shader and must not land in the compute DAT as well."""
-    for field in role_fields(role, allow_generic):
-        value = op.get(field)
-        if value:
-            return field, value
-    return None, None
+    return _first_text(op, role_fields(role, allow_generic))
 
 
 def dat_script(op: dict) -> Tuple[Optional[str], Any]:
     """(field, value) of a DAT's own text: the first of ``script``, ``text``,
-    ``textContent``, ``content`` that holds anything."""
-    for field in SCRIPT_FIELDS:
-        value = op.get(field)
-        if value:
-            return field, value
-    return None, None
+    ``textContent``, ``content`` that holds text or a list."""
+    return _first_text(op, SCRIPT_FIELDS)
 
 
 def dat_rows(op: dict, table_data, name) -> Tuple[Optional[str], Any]:
     """(field, value) of a DAT's rows: the first of ``content``, ``rows``, ``data``,
-    ``tableData`` that holds anything, else the design's ``table_data`` entry of its
+    ``tableData`` that holds text or a list, else the design's ``table_data`` entry of its
     name (the field is then ``"table_data"``)."""
-    for field in ROWS_FIELDS:
-        value = op.get(field)
-        if value:
-            return field, value
+    field, value = _first_text(op, ROWS_FIELDS)
+    if field:
+        return field, value
     value = table_data.get(name) if isinstance(table_data, dict) else None
     return ("table_data", value) if value else (None, None)
 
@@ -230,6 +240,8 @@ class Parts:
                    the design with them, a build stops on them
     ``notes``      one sentence for each entry of ``table_data`` that is ``null`` or an
                    empty text and leaves a table empty: a warning in both tools
+    ``left_over``  one sentence for each list with more values than its operator has fields
+                   (``menu_values.left_over``, ticket 242): a warning in both tools
     ``texts``      every text and every set of rows, with the DAT that holds it
     ``given``      {id(a DAT of the design): text or rows}: the text of the operator that
                    links this DAT, which carries none of its own; or the helper's default
@@ -247,6 +259,7 @@ class Parts:
         self.design = design
         self.problems: List[str] = []
         self.notes: List[str] = []
+        self.left_over: List[str] = []
         self.texts: List[Text] = []
         self.given: Dict[int, Any] = {}
         self.defaulted: Dict[int, str] = {}
@@ -310,6 +323,18 @@ def _where(node) -> str:
 
 OPERATOR_FORM = '{"name": "noise1", "type": "TOP:noise"}'
 COMPONENT_FORM = '{"name": "fx", "palette": "<component name>"}'
+
+
+def component_not_text(label: str, raw: dict) -> Optional[str]:
+    """What is wrong with a node that names its component with something that is no text, or
+    None, for td_validate's check of the top level and for ``_form_problems`` at every level
+    (ticket 290: the build looked the name up and stopped on a Python error)."""
+    for key in ("palette", "external_tox", "externaltox"):
+        if raw.get(key) and not isinstance(raw.get(key), str):
+            return (f"{label}: \"{key}\" must be a string: a registered component name "
+                    f"for \"palette\" (e.g. {COMPONENT_FORM}), a .tox file path for "
+                    f"\"external_tox\".")
+    return None
 
 
 def not_an_object(where: str) -> str:
@@ -396,6 +421,8 @@ def _form_problems(tree) -> List[str]:
                     else _design.kind_of(value))
             out.append(f"{label}: the flag \"{flag}\" is {said}. Write true or false.")
         if node.is_palette or node.is_external:
+            wrong = component_not_text(label, raw)
+            out.extend([wrong] if wrong else [])
             continue
         kind, family = raw.get("type"), raw.get("family")
         if not (blank(kind) or isinstance(kind, str)) or \
@@ -607,7 +634,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend(_same_name_problems(tree))
         parts.problems.extend(_unread_problems(tree))
         parts.problems.extend(_parent_problems(tree))
-        parts.problems.extend(_value_problems(tree))
+        parts.problems.extend(_value_problems(tree, parts.left_over))
         _settle_texts(parts, _layout.load_docked_specs() if specs is None else specs)
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
         pass
@@ -619,13 +646,15 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     return parts
 
 
-def _value_problems(tree) -> List[str]:
+def _value_problems(tree, left_over: List[str]) -> List[str]:
     """One sentence for each parameter value no build reads (core/param_values.py), also as
     a component of a list. Said here, so that td_validate says it whichever key the value
     stands under (ticket 166) and the build refuses it before it writes anything.
 
     So is ``null``, for a parameter or in a list of components, and a list that has too few
-    values for a parameter of several fields (tickets 207 and 213).
+    values for a parameter of several fields (tickets 207 and 213), or too many (ticket 242:
+    ``menu_values.left_over``; where that is a warning, the sentence goes to ``left_over``),
+    or no list at all for the size of a TOP (ticket 290).
 
     ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
     rest a value is left alone where the build does not write the parameter from it: a
@@ -645,7 +674,8 @@ def _value_problems(tree) -> List[str]:
                 rest[pname] = value
         if node.is_palette and not node.parent_form:
             continue
-        if not any(v is None or isinstance(v, (dict, list, tuple)) for v in rest.values()):
+        if not any(v is None or isinstance(v, (dict, list, tuple))
+                   or menu_values.is_resolution(k) for k, v in rest.items()):
             continue
         own = custom_pars.declared_names(node.raw)
         token = node.token if node.parent_form else written_token(node)
@@ -656,20 +686,29 @@ def _value_problems(tree) -> List[str]:
             rest, items = ((left, items) if not faults else
                            ({k: v for k, v in renamed.items()
                              if not item_lists.is_item(token, str(k))}, []))
-        for pname, value in [(k, v) for k, v in rest.items() if k not in own] + list(items):
+        for pname, given in [(k, v) for k, v in rest.items() if k not in own] + list(items):
             try:
-                value, expr, _promote = _values.value_and_expr(node.name, pname, value)
+                value, expr, _promote = _values.value_and_expr(node.name, pname, given)
             except ValueError as e:
                 said.append(str(e))
                 continue
             if not isinstance(value, (list, tuple)):
+                one = None if _values.is_raw(given) else menu_values.size_in_one(pname, token)
+                if one:
+                    said.append(f"'{node.name}': parameter '{pname}' is {str(given)[:80]}. {one}")
                 continue
             needs = menu_values.list_needs(pname, value)
             if needs:
                 said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
                             f"{needs}")
                 continue
-            names = menu_values.component_names(pname, value)
+            more = menu_values.left_over(pname, value, token)
+            if more:
+                (said if more[1] else left_over).append(
+                    f"'{node.name}': parameter '{pname}' {more[0]}")
+                if more[1]:
+                    continue
+            names = menu_values.component_names(pname, value, token)
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):
                 continue
@@ -727,18 +766,24 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
             given = _design.value_of(params, link_par, codes) if link_par else None
             fields = role_fields(role, allow_generic=not has_pixel)
             field, text = docked_text(node.raw, role, allow_generic=not has_pixel)
+            kind = "table" if spec.get("dat") == "table" else "text"
+            wrong = (field if kind == "text" and isinstance(text, list) else
+                     None if is_text(text) else
+                     next((f for f in fields if is_no_text(node.raw.get(f))), None))
+            if wrong:
+                field = wrong
+                chose(node, fields, field)
+                parts.problems.append(
+                    f"'{node.name}' gives the text of its {role or 'helper'} DAT in "
+                    f"\"{field}\" as {_design.kind_of(node.raw[field])}: no build writes it. "
+                    f"Give it as {'one string' if kind == 'text' else 'a list of rows'}.")
+                continue
             if not is_text(text):
                 own = scopes.get(node.scope, {}).get(f"{node.name}{spec.get('suffix', '')}")
                 if own is not None and _takes_default_text(node, own, spec, given, table_data):
                     without_text.append((own, node, spec["stub"]))
                 continue
             chose(node, fields, field)
-            kind = "table" if spec.get("dat") == "table" else "text"
-            if kind == "text" and not isinstance(text, str):
-                parts.problems.append(
-                    f"'{node.name}' gives the text of its {role or 'helper'} DAT in "
-                    f"\"{field}\" as a list: no build writes it. Give it as one string.")
-                continue
             link = _values.plain(given)
             what = (f"'{node.name}' carries the text of its {role or 'helper'} DAT in "
                     f"\"{field}\"")
@@ -823,7 +868,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
         mine, instead = used.get(id(node), set()), rivals.get(id(node), {})
         for field in TEXT_FIELDS:
             value = node.raw.get(field)
-            if not is_text(value) or field in mine or \
+            if not (is_text(value) or is_no_text(value)) or field in mine or \
                     any(same_text(value, node.raw.get(u)) for u in mine):
                 continue
             if field in instead:
@@ -833,8 +878,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     f"built. Give it once.")
             elif is_dat(node):
                 parts.problems.append(
-                    f"'{node.name}' gives \"{field}\" as "
-                    f"{'a list' if isinstance(value, list) else 'text'}, and no build "
+                    f"'{node.name}' gives \"{field}\" as {_design.kind_of(value)}, and no build "
                     f"writes it there: the text of a DAT goes in \"content\" as one "
                     f"string, the rows of a table in \"rows\" as a list of rows.")
             else:
@@ -842,7 +886,9 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                         if node.is_container and not node.is_palette
                         else f"a {written_token(node) or 'palette component'}")
                 parts.problems.append(
-                    f"'{node.name}' carries text in \"{field}\", and {what} has no DAT "
+                    f"'{node.name}' carries "
+                    f"{_design.kind_of(value) if is_no_text(value) else 'text'} in "
+                    f"\"{field}\", and {what} has no DAT "
                     f"for it: no build writes it. Put it in a Text DAT (\"content\"); if "
                     f"it is the value of a parameter, give it under \"parameters\".")
 

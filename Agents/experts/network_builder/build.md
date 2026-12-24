@@ -24,7 +24,7 @@ When receiving a design_spec from a td_designer step:
 ## Execution Rules
 1) Source-of-truth only: operator/parameter existence from the MCP tools (get_operator_info / get_parameter_detail / hybrid_search); usage evidence from find_operator_examples / find_operator_combination / find_similar_networks.
 2) No hallucinations: every operator/param/connection must trace to plan or evidence.
-3) Docked DATs are automatic: when `get_operator_info` lists a `docked_dats` block, the builder auto-creates + docks + file-backs + wires those helper DATs (GLSL `*_pixel`/`*_compute`/`*_info`, `*_callbacks` scripts, table DATs, …). Do NOT add them as separate operators or set their link params (`pixeldat`/`callbacks`/`dat`/…) — supply only the content (shader → `shader`, callbacks → `callbacks`/`script`). Hand-adding them creates duplicates.
+3) Docked DATs are automatic: when `get_operator_info` lists a `docked_dats` block, the builder creates, docks and wires those helper DATs, their text embedded (GLSL `*_pixel`/`*_compute`/`*_info`, `*_callbacks` scripts, table DATs, …). Do NOT add them as separate operators or set their link params (`pixeldat`/`callbacks`/`dat`/…) — supply only the content (shader → `shader`, callbacks → `callbacks`/`script`).
 4) Validate before build: run the `td_validate` MCP tool (6 blocking + 1 advisory stages) on builder JSON before any build attempt.
 5) Artifact by intent: a whole **project** → `mode="toe"` (a real `.toe`); a reusable **component** → `mode="tox"` (a `.tox`). Fall back to Text DAT, then instructions, only if a build actually errors — graceful degradation, not a default.
 6) **MANDATORY TOOL CALL**: every build MUST go through the `td_build_project` MCP tool (a TD Builder non-negotiable; canonical: docs/NON_NEGOTIABLES.md). No exceptions.
@@ -95,7 +95,7 @@ If td_build_project fails:
 
 ### DAT ↔ CHOP Validation (BUG-005)
 
-If design contains `dattoCHOP` or `choptodatDAT`:
+If design contains `dattoCHOP` or `choptoDAT`:
 - [ ] Verify `output` param matches table layout (`chanperrow` vs `chanpercol`)
 - [ ] Verify `firstrow` and `firstcolumn` params are set correctly
 - [ ] If layout unknown, **flag for human review** before building
@@ -119,28 +119,20 @@ When receiving a design_spec from td_designer, convert to the builder JSON forma
 operators:
   - name: "noise1"
     type: "noiseTOP"
-    family: "TOP"
-    parameters:
-      amp: 2.0
-      period: 0.5
-    position: [0, 0]
-
-hierarchy:
-  root: "base"
-  children:
-    - name: "audio_section"
-      type: "baseCOMP"
-      children: ["audio_in", "analyze"]
+    parameters: {amp: 2.0, period: 0.5}
+  - {name: "level1", type: "levelTOP"}
+  # a plan's `hierarchy` becomes `operators` inside the component
+  - name: "ctl"
+    type: "baseCOMP"
+    operators: [{name: "lfo1", type: "lfoCHOP"}]
 
 connections:
-  - from: "noise1"
-    to: "comp1"
-    to_input: 0
+  - {from: "noise1", to: "level1", to_input: 0}
 
 expressions:
-  - op: "level1"
+  - operator: "level1"
     param: "opacity"
-    expr: "op('audio_analyze')['chan1']"
+    expression: "op('ctl/lfo1')['chan1']"
 ```
 
 ### Output Builder JSON Format
@@ -159,9 +151,14 @@ expressions:
       "name": "level1",
       "type": "levelTOP",
       "parameters": {
-        "opacity": {"value": 1.0, "expr": "op('audio_analyze')['chan1']"}
+        "opacity": {"value": 1.0, "expr": "op('ctl/lfo1')['chan1']"}
       },
       "inputs": ["noise1"]
+    },
+    {
+      "name": "ctl",
+      "type": "baseCOMP",
+      "operators": [{"name": "lfo1", "type": "lfoCHOP"}]
     }
   ]
 }
@@ -180,7 +177,7 @@ When td_glsl_expert provides shader code, embed in glslTOP/glslMAT:
 }
 ```
 
-The `shader` field fills the GLSL op's own pixel shader DAT, which the builder docks and links (a vertex shader goes in `vertex_shader`, a compute shader in `compute_shader`). A separate Text DAT takes its text in `content`.
+The `shader` field fills the GLSL op's own pixel shader DAT, which the builder docks and links (a compute shader goes in `compute_shader`, a GLSL MAT's vertex shader in `vertex_shader`). A separate Text DAT takes its text in `content`.
 
 ### Which input a wire takes
 
@@ -191,8 +188,8 @@ take the free inputs in the order given; two wires on one input fail the build.
 ### Palette Components — pre-built building blocks
 
 Per-operator `palette` fields build an external-tox placeholder that loads the component
-from the user's own TD install on open, fully wired: `{"name": "glow", "palette": "bloom"}`.
-Wire to/from it like any op (`"from": "glow/out2"` selects a second output by inner
+from the user's own TD install on open, fully wired: `{"name": "an", "palette": "audioAnalysis"}`.
+Wire to/from it like any op (`"from": "an/out2"` selects a second output by inner
 out-op name). Names must exist in `KB/palette_components.json` (277 items — unknown names
 fail the build with a hint); par/UI-driven items have no connectors and take no wires.
 For unregistered `.tox` files use `external_tox: <path>`; `embed_tox` is removed.

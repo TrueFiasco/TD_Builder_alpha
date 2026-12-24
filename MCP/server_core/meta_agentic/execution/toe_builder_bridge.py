@@ -292,6 +292,7 @@ _FILES = _import_engine_core("file_parameters", "style")
 _VALUES = _import_engine_core("param_values", "value_and_expr")
 _NAMES = _import_engine_core("param_names", "written_name")
 _MENU = _import_engine_core("menu_values", "menu_step")
+_OFF = _import_engine_core("switched_off", "findings")
 TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
 COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
 
@@ -708,6 +709,7 @@ class ToeBuilderBridge:
         # target_op -> one {"input", "label"} per entry of self.connections[target_op]:
         # the input number the wire asked for (None = next free input).
         self.wire_info = {}
+        self._parent_wires = set()     # (key, source) of the wires from component to component
         self._design_exprs = {}  # id(operator) -> {param: expression}, see _sort_expressions
         # Path below the project of a palette / external_tox component ->
         # {"inputs": [...], "outputs": [...], "path": ...}; and the same entries by node.
@@ -1067,8 +1069,10 @@ class ToeBuilderBridge:
         self._raise_on_lost_parts()
         self._raise_on_unwritten_wires()
         self._say_what_is_given_twice()
+        self._say_which_extension_is_lost()
         self._say_what_is_unchecked()
         self._say_which_size_is_lost()
+        self._say_what_is_switched_off()
         self._say_what_the_flags_do()
         comps = getattr(self, "external_components", None)
         if not comps:
@@ -1246,7 +1250,7 @@ class ToeBuilderBridge:
         self._write_file(f"{container_path}.n", f"""{td_type}
 tile {position[0]} {position[1]} {COMP_TILE_W} {COMP_TILE_H}
 flags =  {self._flags_tokens(container, td_type)}parlanguage 0
-end
+{self._parent_rows(parent_path, name)}end
 """)
 
         # Write container .parm file (apply the container's own parameters via the shared loop)
@@ -1381,6 +1385,33 @@ end
                 continue
 
             if entry.kind == _MENU.TWICE:       # named by _say_what_is_given_twice
+                continue
+
+            if entry.kind == _MENU.NO_PLACE:
+                # A value under a name that stands for several parameters, where it has no
+                # one meaning for them (core/param_groups.py, ticket 248): left out, in the
+                # words td_validate uses, by the place below the root (``c/n1``): the path
+                # this build writes it at, without the root in front.
+                self._warn(_MENU.left_out_sentence(full_path.split("/", 1)[-1], td_type, entry))
+                continue
+
+            if entry.kind == _MENU.PARTS:
+                # A name that stands for several parameters (core/param_groups.py, ticket
+                # 248): the one value is written to each of them.
+                for part in entry.names:
+                    td_value = (param_value if entry.raw
+                                else resolve_menu_value(part, param_value))
+                    if entry.expression:
+                        lines.append(_parm_line(part, 49, td_value, entry.expression))
+                    else:
+                        lines.append(_parm_line(part, 0, td_value))
+                        self._note_named_file(name, td_type, part, td_value)
+                revalued = (not entry.expression and not isinstance(param_value, bool)
+                            and str(td_value).lower() != str(param_value).lower())
+                self._adjusted[
+                    f"{name}: {param_name} written as {', '.join(entry.names)}"
+                    + (f" with value {str(param_value)[:40]!r} written as "
+                       f"{str(td_value)[:40]!r}" if revalued else "")] = True
                 continue
 
             # The name the parameter is written under (BUG-001: the KB-derived resolver,
@@ -2386,18 +2417,25 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             listed = {}
         missing, misfits = [], []   # ends that name no operator, wires between two families
         self._reached = set()     # the design's objects with a wire on their first input
+        joined = []     # the parent wires between two components (ticket 231)
         self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
         self._homes = _WIRES.parent_homes(network, self._docked) if self._as_tox else {}
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
-            docked=self._docked, as_tox=self._as_tox, misfits=misfits, reached=self._reached)
+            docked=self._docked, as_tox=self._as_tox, misfits=misfits, reached=self._reached,
+            joined=joined)
+        self._parent_wires = {j["pair"] for j in joined}
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
             m.get("end")) for m in missing + misfits]
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
+        for j in joined:
+            if j["sentence"]:       # it may have been meant for data, or nobody checked it
+                self._warn(_WIRES.with_place(j["sentence"], (
+                    f"/{self._place_root}/{j['entry']}" if j["nested"] else j["entry"]), "to"))
         top_ops = network.get("operators", []) or []
         self._warn_unread_keys(list(top_ops) + list(network.get("containers", []) or []))
         self._sort_expressions(network)
@@ -2620,6 +2658,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             node = node[s[0]]["children"]
             s, d = _WIRES.own_level(s[1:], scope), _WIRES.own_level(d[1:], scope)
 
+        # a parent wire (ticket 231): the target by its place, as for an ordinary wire below
+        pair = (self._scoped(home if scope is None else scope, d), self._scoped(scope, s))
+        if pair in self._parent_wires:
+            return pair + (number,)
+
         # A source that keeps its ".." feeds a conversion operator's source parameter: the
         # shared rules refused every other one.
         placed = self._homes if scope is None else ()
@@ -2713,6 +2756,24 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             resolved = resolved[len(scope) + 1:]
         return resolved
 
+    def _parent_rows(self, parent_path: str, name: str) -> str:
+        """The ``inputs`` block of a component with operators inside: its parent wires. Its
+        wires of data stand in its .network (_write_design_comp_network)."""
+        scope = self._scope_of(parent_path)
+        key = self._scoped(scope, [name])
+        wires = [dict(info, source=src) for src, info in zip(
+            self.connections.get(key, ()), self.wire_info.get(key, ()))
+            if (key, src) in self._parent_wires]
+        if not wires:
+            return ""
+        placed, problem = _WIRES.place(key, wires)
+        if problem:
+            raise ValueError(problem)
+        self._written_wires.update((key, w["source"]) for w in wires)
+        self.wires_written += len(wires)
+        return "inputs\n{\n" + "".join(
+            f"{slot}\t{_WIRES.seen_from(w['source'], scope)}\n" for slot, w in placed) + "}\n"
+
     def _write_design_comp_network(self, entry: dict, parent_path: str):
         """Write the compinputs block for a component the design defines itself.
 
@@ -2786,7 +2847,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                               toe=not as_tox)
         if parts.problems:
             raise ValueError(" ".join(parts.problems))
-        for note in parts.notes:        # a table given as null (ticket 215)
+        # a table given as null (ticket 215), a list with values left over (ticket 242)
+        for note in parts.notes + parts.left_over:
             self._warn(note)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
@@ -2808,6 +2870,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         for said in _MENU.given_twice(parts.design, resolve=resolve_param_name) if parts else []:
             self._warn(said)
 
+    def _say_which_extension_is_lost(self):
+        """A warning for each component's extension the design asks for as an expression, in
+        td_validate's words (core/menu_values.py, ticket 246)."""
+        parts = getattr(self, "_parts", None)
+        for said in _MENU.extension_findings(parts, resolve=resolve_param_name) if parts else []:
+            self._warn(said)
+
     def _say_what_is_unchecked(self):
         """One warning that names every parameter the design gave as {"raw": ...}, written
         as it is with no check (ticket 105; the owner's ruling S4 of 23 December 2026)."""
@@ -2822,6 +2891,14 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         words (core/menu_values.py, ticket 214)."""
         parts = getattr(self, "_parts", None)
         for said in _MENU.size_findings(parts.design, self._reached) if parts else ():
+            self._warn(said)
+
+    def _say_what_is_switched_off(self):
+        """One warning for the parameters of an operator that TouchDesigner has switched off,
+        in td_validate's words (core/switched_off.py, ticket 220)."""
+        parts = getattr(self, "_parts", None)
+        for said in _OFF.findings(parts.design, self._reached,
+                                  resolve=resolve_param_name) if parts else ():
             self._warn(said)
 
     def _say_what_the_flags_do(self):
@@ -3178,7 +3255,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 
     def _wire_source(self, source: str, consumer: str, wire: tuple) -> str:
         """``_resolve_palette_source`` for the declared ``wire`` (its key and source): a
-        refusal names where the caller wrote it, the place td_validate gives."""
+        refusal names where the caller wrote it, the place td_validate gives. A parent wire
+        comes from the component itself."""
+        if wire in self._parent_wires:
+            return source
         try:
             return self._resolve_palette_source(source, consumer=consumer)
         except ValueError as e:

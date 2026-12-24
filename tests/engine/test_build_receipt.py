@@ -89,13 +89,12 @@ def test_a_long_list_is_cut_with_a_count():
     assert len(b.adjusted()) == 21 and b.adjusted()[-1] == "... and 5 more"
 
 
-def test_the_answer_carries_it(tmp_path, monkeypatch):
+def test_the_answer_carries_it(can_pack, tmp_path, monkeypatch):
     import mcp_server as srv
     monkeypatch.setattr(tb, "resolve_menu_value", lambda p, v: "mult" if v == "times" else str(v))
     design = {"operators": [{"name": "c1", "type": "composite", "family": "TOP",
                              "parameters": {"operand": "times"}}]}
     for mode in ("tox", "toe"):
         out = asyncio.run(srv._run_build(None, design, None, f"r_{mode}", str(tmp_path), mode))
-        if out["status"] != "SUCCESS":
-            pytest.skip(f"no TouchDesigner file tools here: {out['message'][:80]}")
+        assert out["status"] == "SUCCESS", out
         assert out["adjusted"] == ["c1: operand value 'times' written as 'mult'"], mode

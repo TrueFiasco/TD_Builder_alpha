@@ -28,9 +28,10 @@ operators:
     parameters:
       w: 1200
       h: 400
-      bgr: 0.08
-      bgg: 0.08
-      bgb: 0.1
+      bgcolorr: 0.08
+      bgcolorg: 0.08
+      bgcolorb: 0.1
+      bgalpha: 1
 ```
 
 ### 2. Generate Widget Operators
@@ -39,84 +40,110 @@ operators:
 per-operator `palette` field (`{"name": "s1", "palette": "sliderVert"}`) loads the real
 Derivative widget from the user's TD install on open, with its designed custom parameter
 pages. Find one with `hybrid_search("palette <what it does>")`, for example "palette vertical
-slider", and use the component name it gives (75 widgets are registered, listed in
-`KB/palette_components.json`; most are par-driven with no connectors). Otherwise build the widget from TD's native panel gadget
-COMPs, verified via `get_operator_info` before use:
+slider", and use the component name it gives (listed in `KB/palette_components.json`). A
+slider, button, knob or number widget has one output, `valueOut`, a CHOP; a text field's is a DAT.
+
+TD's native panel gadget COMPs (`sliderCOMP`, `buttonCOMP`) are for what the palette does not
+have. TouchDesigner fills one itself when it makes one (a knob, a label, an output `out1`), but
+a build writes only what the design lists, so one that lists nothing is an empty rectangle
+without an output. List inside it what it should show: a Text COMP with `clickthrough: true` is
+a label. What the mouse does on it is read either way.
+
+The widgets stand inside the panel: list them in the `operators` of `ui_panel` itself (see
+Output Format):
 
 ```yaml
 operators:
-  # Sliders
+  # From the palette: a slider and a button
   - name: "brightness"
-    type: "sliderCOMP"
-    parent: "ui_panel"
+    palette: "sliderVert"
     position: [50, 50]
 
+  - name: "scene1"
+    palette: "buttonToggle"
+    position: [200, 50]
+
+  # Native: a slider with a label of our own
   - name: "fx1"
     type: "sliderCOMP"
-    parent: "ui_panel"
-    position: [150, 50]
-
-  # Buttons
-  - name: "scene1"
-    type: "buttonCOMP"        # set button type param for toggle behavior
-    parent: "ui_panel"
-    position: [300, 50]
+    position: [350, 50]
+    operators:
+      - name: "label1"
+        type: "textCOMP"
+        position: [0, 0]
+        parameters:
+          text: "fx1"
+          clickthrough: true
 ```
 
-**Reading Widget Values**: gadget COMPs output their panel values as CHOP channels —
-a Slider COMP outputs 1-2 channels; a Panel CHOP (`type: "panel"`, family CHOP) reads any
-panel component's values by path. Confirm exact channel names via `get_operator_info` /
-`get_parameter_detail` — never guess them.
+**Reading Widget Values**: wire from a palette widget's output, `"from": "brightness/valueOut"`.
+A native gadget is read with a Panel CHOP beside it (`component: "fx1"`, `select: "u"`; `"v"` for
+a vertical slider, `"u v"` for an XY pad, `"state"` for a button), or in an expression with
+`op('fx1').panel.u`.
 
-### 3. Generate Wiring Operators
+### 3. Generate Wiring Operators and Connections
 
-Standard wiring chain to combine widget outputs:
+Standard chain to combine the widgets' values, one channel each, inside the panel too:
 
 ```yaml
 operators:
-  # Select all widget outputs
-  - name: "select1"
-    type: "selectCHOP"
-    parent: "ui_panel"
-    position: [400, 200]
-    parameters:
-      channames: "*"
+  # A palette widget gives its value at `valueOut`; name the channel
+  - name: "brightness"
+    palette: "sliderVert"
+    position: [50, 50]
 
-  # Rename channels if needed
   - name: "rename1"
     type: "renameCHOP"
-    parent: "ui_panel"
-    position: [500, 200]
+    position: [250, 50]
     parameters:
-      renamefrom: "v1 v1 v1"
-      renameto: "master fx1 fx2"
+      renamefrom: "*"
+      renameto: "brightness"
+
+  # A native gadget is read by a Panel CHOP, which names the channel itself
+  - name: "fx1"
+    type: "sliderCOMP"
+    position: [50, 200]
+    operators:
+      - name: "label1"
+        type: "textCOMP"
+        position: [0, 0]
+        parameters:
+          text: "fx1"
+          clickthrough: true
+
+  - name: "panel1"
+    type: "panelCHOP"
+    position: [250, 200]
+    parameters:
+      component: "fx1"
+      select: "u"
+      rename: "fx1"
 
   # Merge all channels
   - name: "merge1"
     type: "mergeCHOP"
-    parent: "ui_panel"
-    position: [600, 200]
+    position: [450, 50]
 
   # Output
   - name: "out1"
     type: "outCHOP"
-    parent: "ui_panel"
-    position: [700, 200]
-```
+    position: [600, 50]
 
-### 4. Generate Connections
-
-Wire the CHOP chain:
-
-```yaml
+# Wire the CHOP chain, in the panel's own `connections`
 connections:
-  - from: "select1"
+  - from: "brightness/valueOut"
     to: "rename1"
     type: "wire"
 
   - from: "rename1"
     to: "merge1"
     type: "wire"
+    input_index: 0
+
+  - from: "panel1"
+    to: "merge1"
+    type: "wire"
+    input_index: 1
 
   - from: "merge1"
     to: "out1"
@@ -127,16 +154,18 @@ connections:
 
 ## Available Widgets (Native Gadget COMPs)
 
+A Slider or Button COMP is built with what the design lists inside it, see step 2.
+
 | Control | Operator | Notes |
 |---------|----------|-------|
-| Vertical / horizontal slider, XY pad | `sliderCOMP` | X, Y, or XY mode; outputs 1-2 channels |
-| Toggle / momentary / radio button | `buttonCOMP` | button type set by parameter |
-| Text or numeric entry | `fieldCOMP` | string/numeric field |
+| Vertical / horizontal slider, XY pad | `sliderCOMP` | X, Y, or XY mode (`slidertype`); its value is the panel value `u`, `v` or both |
+| Toggle / momentary / radio button | `buttonCOMP` | kind set by `buttontype`; its value is the panel value `state` |
+| Text or numeric entry | `textCOMP` | `editmode: "editable"`; it replaced the Field COMP and needs nothing inside |
 | List / menu selection | `listCOMP` | |
 | Grouping / panel background | `containerCOMP` | |
 | Parameter editing surface | `parameterCOMP` | |
 
-Verify each operator's parameters and output channels with `get_operator_info` /
+Verify each operator's parameters and panel values with `get_operator_info` /
 `get_parameter_detail` before emitting the design — modes and channel names are
 parameter-driven, not implied by the type name.
 
@@ -161,45 +190,71 @@ design:
       parameters:
         w: 800
         h: 600
-        bgr: 0.1
-        bgg: 0.1
-        bgb: 0.12
+        bgcolorr: 0.1
+        bgcolorg: 0.1
+        bgcolorb: 0.12
+        bgalpha: 1
 
-    # Widgets (native gadget COMPs)
-    - name: "brightness"
-      type: "sliderCOMP"
-      parent: "ui_panel"
-      position: [50, 100]
+      operators:
+        # Widgets (from the palette)
+        - name: "brightness"
+          palette: "sliderVert"
+          position: [50, 50]
 
-    - name: "contrast"
-      type: "sliderCOMP"
-      parent: "ui_panel"
-      position: [150, 100]
+        - name: "contrast"
+          palette: "sliderVert"
+          position: [50, 200]
 
-    # Wiring
-    - name: "merge1"
-      type: "mergeCHOP"
-      parent: "ui_panel"
-      position: [300, 200]
+        # Wiring
+        - name: "rename1"
+          type: "renameCHOP"
+          position: [250, 50]
+          parameters:
+            renamefrom: "*"
+            renameto: "brightness"
 
-    - name: "out1"
-      type: "outCHOP"
-      parent: "ui_panel"
-      position: [400, 200]
+        - name: "rename2"
+          type: "renameCHOP"
+          position: [250, 200]
+          parameters:
+            renamefrom: "*"
+            renameto: "contrast"
 
-  connections:
-    - from: "merge1"
-      to: "out1"
-      type: "wire"
+        - name: "merge1"
+          type: "mergeCHOP"
+          position: [450, 50]
+
+        - name: "out1"
+          type: "outCHOP"
+          position: [600, 50]
+
+      connections:
+        - from: "brightness/valueOut"
+          to: "rename1"
+          type: "wire"
+        - from: "contrast/valueOut"
+          to: "rename2"
+          type: "wire"
+        - from: "rename1"
+          to: "merge1"
+          type: "wire"
+          input_index: 0
+        - from: "rename2"
+          to: "merge1"
+          type: "wire"
+          input_index: 1
+        - from: "merge1"
+          to: "out1"
+          type: "wire"
 
   ui_metadata:
     widget_manifest:
       - name: "brightness"
-        type: "sliderCOMP"
-        output_channel: "v1"
+        palette: "sliderVert"
+        output_channel: "brightness"
       - name: "contrast"
-        type: "sliderCOMP"
-        output_channel: "v1"
+        palette: "sliderVert"
+        output_channel: "contrast"
 
     output_channels:
       - name: "brightness"
@@ -220,18 +275,20 @@ design:
 ### Dark VJ Theme (Default)
 ```yaml
 parameters:
-  bgr: 0.08
-  bgg: 0.08
-  bgb: 0.1
+  bgcolorr: 0.08
+  bgcolorg: 0.08
+  bgcolorb: 0.1
+  bgalpha: 1
   # Accent: cyan [0, 0.8, 1.0]
 ```
 
 ### Light Installation Theme
 ```yaml
 parameters:
-  bgr: 0.95
-  bgg: 0.95
-  bgb: 0.95
+  bgcolorr: 0.95
+  bgcolorg: 0.95
+  bgcolorb: 0.95
+  bgalpha: 1
   # Accent: blue [0.2, 0.4, 0.8]
 ```
 
@@ -242,7 +299,7 @@ parameters:
 Before outputting design:
 
 - [ ] Every widget is either a `palette` name verified in `KB/palette_components.json` or a verified native operator type
-- [ ] All widgets have `parent` set to container
+- [ ] All widgets are listed in the container's own `operators`
 - [ ] All positions specified for layout
 - [ ] Wiring chain complete (widget → merge → out)
 - [ ] output_channels list matches widget outputs

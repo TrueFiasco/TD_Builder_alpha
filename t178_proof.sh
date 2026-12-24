@@ -45,6 +45,10 @@ case "$LANE" in
     done; done ;;
   hermthreads*) python -m pytest $ALL -m "$NOKB" -q -p t178_threads ; bad=$? ;;
   threads*)   python -m pytest $ALL -q -p t178_threads ; bad=$? ;;
+  hermopens*) python -m pytest $ALL -m "$NOKB" -q -p t178_opens ; bad=$? ;;
+  opens*)     python -m pytest $ALL -q -p t178_opens ; bad=$? ;;
+  unit*)      python "$T/t178/t178_unit_costs_a.py"; python "$T/t178/t178_unit_costs_b.py" 3
+              powershell -NoProfile -Command '$s = Get-MpComputerStatus; "real-time scan $($s.RealTimeProtectionEnabled)"' ;;
   gc-*)       T178_GC="${LANE#*-}" python -m pytest $ALL -q -p t178_gc ; bad=$? ;;
   hermgc-*)   T178_GC="${LANE#*-}" python -m pytest $ALL -m "$NOKB" -q -p t178_gc ; bad=$? ;;
   tmpf-*)     python -m pytest $ALL -q -o tmp_path_retention_policy=failed ; bad=$? ;;

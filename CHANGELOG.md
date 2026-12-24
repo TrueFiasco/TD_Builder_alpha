@@ -2786,10 +2786,12 @@
     The table docked to an operator (the `keys` of a Ramp TOP) takes text or rows, embedded
     or linked, and `table_data` under that table's name (`ramp1_keys`) fills it. Refused:
     rows given as objects, and a cell with a tab or a line end in a table that a build with
-    `"standalone": false` keeps in a tab-separated file. On a DAT that is no Table DAT a flat
-    list may as well be the lines of a script (`"content": ["def onStart():", "\treturn"]`),
-    so both tools refuse it and say how to write either; the build stopped on it and blamed
-    itself.
+    `"standalone": false` keeps in a tab-separated file. Only a Table DAT holds rows.
+    TouchDesigner 2025.33550 shows a Text DAT that was built with rows empty, so both tools
+    refuse rows on any other DAT, in `table_data` for one, and for a helper table that is
+    linked to one; they were built behind SUCCESS. The same sentence answers a script given as
+    a list of its lines (`"content": ["def onStart():", "\treturn"]`), on which the build
+    stopped and blamed itself.
   - *A carriage return is in no cell* (35). `\r\n` and a lone `\r` end a row. They stayed in
     the cells, and the check did not see it because it split the text with the writer's
     own code.

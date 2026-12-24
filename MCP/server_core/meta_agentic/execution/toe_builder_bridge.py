@@ -1645,12 +1645,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if is_table:                  # its rows, in whichever place the design gives them
             script, rows_given = "", next(
                 (v for _, v in _PARTS.table_places(op, table_data, name)), None)
-        else:
-            found = _PARTS.dat_rows(op, table_data, name)[1]
-            rows_given = found if isinstance(found, list) else None
         given = self._given(op)       # the text of the operator that links this DAT
         if given is not None:
-            if is_table or isinstance(given, list):
+            if is_table:
                 rows_given = given
             else:
                 script = given
@@ -1692,7 +1689,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # The text of a DAT in its .text file, the rows of a table in its .table file.
         if script and isinstance(script, str) and "DAT" in td_type:
             self._write_binary_text(f"{full_path}.text", script)
-        if rows_given and "DAT" in td_type:
+        if rows_given:
             self._write_binary_table(f"{full_path}.table", rows_given)
 
         # BUG-003 FIX: custom parameters live in a .cparm beside the COMP's .parm

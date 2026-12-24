@@ -301,6 +301,18 @@ def test_and_other_rows_on_the_operator_are_two_sets(tmp_path):
     assert "'ramp1_keys'" in said and '"keys"' in said and '"table_data"' in said, said
 
 
+def test_rows_for_a_name_of_a_table_and_of_another_dat_are_the_table_s(tmp_path):
+    """``table_data`` names no component. The Text DAT of that name got the rows too, in a
+    file TouchDesigner does not read for it."""
+    top, _b = run(tmp_path, {
+        "operators": [{"name": name, "type": "base", "family": "COMP", "operators": [
+            {"name": "cfg", "type": kind, "family": "DAT", **more}]} for name, kind, more in (
+                ("a", "text", {"content": "x"}), ("b", "table", {}), ("c", "text", {}))],
+        "table_data": {"cfg": GRID}}, False)
+    assert cells(top / "b" / "cfg.table") == GRID
+    assert not (top / "a" / "cfg.table").exists() and not (top / "c" / "cfg.table").exists()
+
+
 def test_rows_for_a_name_the_design_does_not_have_are_refused_as_before(tmp_path):
     said = refusal(tmp_path, {"operators": [{"name": "ramp1", "type": "ramp", "family": "TOP"}],
                               "table_data": {"nobody": GRID}}, False)

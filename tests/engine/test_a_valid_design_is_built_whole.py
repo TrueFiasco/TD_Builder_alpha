@@ -249,6 +249,8 @@ def test_an_operator_without_a_shader_does_not_show_another_s(tmp_path, tox):
 # ---------------------------------------------------------------------------
 # Refused by both tools, in a sentence about the design
 # ---------------------------------------------------------------------------
+NO_TABLES = [("DAT:text", "rows"), ("DAT:text", "content"), ("DAT:text", "data"),
+             ("DAT:execute", "tableData"), ("DAT:select", "rows"), ("DAT:null", "text")]
 # label: (the design, what the sentence has to say)
 REFUSED = {
     # finding 31: two names that are one file
@@ -297,9 +299,25 @@ REFUSED = {
                            ("DAT:execute", "content"), ("DAT:text", "rows"), ("DAT:text", "data"),
                            ("DAT:chopexec", "tableData"), ("DAT:text", "text"),
                            ("DAT:text", "script")))]},
-        [f"'s{i}' gives \"{field}\" as a list, and no build writes it there: the text of a DAT "
-         f"goes in \"content\" as one string" for i, field in enumerate(
+        [f"'s{i}' gives \"{field}\" as a list, and only a Table DAT holds rows. Give its text "
+         f"in \"content\" as one string" for i, field in enumerate(
              ("content", "rows", "data", "tableData", "text", "script"))]),
+    # their rows were in the file, and TouchDesigner 2025.33550 shows such a Text DAT empty
+    "rows on a DAT that is no Table DAT": (
+        {"operators": [_op(f"r{i}", kind, **{field: [["a", "b"], ["1", "2"]]})
+                       for i, (kind, field) in enumerate(NO_TABLES)] + [
+            _op("r9", "COMP:base", operators=[_op("r8", "DAT:text", rows=[["a"]])])]},
+        ["'r8' gives \"rows\" as a list"] + [
+            f"'r{i}' gives \"{field}\" as a list, and only a Table DAT holds rows"
+            for i, (_kind, field) in enumerate(NO_TABLES)]),
+    "rows in table_data for a Text DAT": (
+        {"operators": [_op("r6", "DAT:text")], "table_data": {"r6": [["a", "b"], ["1", "2"]]}},
+        ["\"table_data\" gives rows for 'r6', which is a DAT:text and holds a text"]),
+    "rows for a helper table, linked to a Text DAT": (
+        {"operators": [_op("rt", "TOP:ramp", keys=[["pos", "r"], ["0", "1"]],
+                           parameters={"dat": "r7"}), _op("r7", "DAT:text")]},
+        ["'rt' carries the text of its keys DAT in \"keys\"",
+         "'r7', which is a DAT:text and cannot hold rows. Name a Table DAT"]),
     "one line of a script in a list, and rows as objects": (
         {"operators": [_op("s7", "DAT:text", content=["one"]), _op("s8", "DAT:text", rows=[{"a": 1}])]},
         ["'s7' gives \"content\" as a list", "'s8' gives \"rows\" as a list"]),

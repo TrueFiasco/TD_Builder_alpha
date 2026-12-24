@@ -108,6 +108,8 @@ ROWS_FIELDS = ("content", "rows", "data", "tableData")
 # The places a Table DAT is given its rows in on the operator itself: any of the fields
 # above as a list of rows, and the script fields also as text with one row a line. A text
 # in a field of rows is refused: it may be tabs or commas, and a Table DAT knows only tabs.
+# No other DAT holds rows: TouchDesigner 2025.33550 shows a Text DAT that has a table file
+# beside it empty, and Select, Merge or Null make their own.
 TABLE_FIELDS = tuple(dict.fromkeys(SCRIPT_FIELDS + ROWS_FIELDS))
 # Every field a design may carry text or rows in.
 TEXT_FIELDS = tuple(sorted({f for fields in ROLE_FIELDS.values() for f in fields}
@@ -193,21 +195,6 @@ def table_places(op: dict, table_data, name) -> List[Tuple[str, Any]]:
         found.append(("table_data", table_data.get(name)))
     return [(field, value) for field, value in found
             if is_text(value) and (field in SCRIPT_FIELDS or isinstance(value, list))]
-
-
-def dat_rows(op: dict, table_data, name) -> Tuple[Optional[str], Any]:
-    """(field, value) of the rows of a DAT that is no Table DAT: the first of ``content``,
-    ``rows``, ``data``, ``tableData`` that holds anything, else the design's
-    ``table_data`` entry of its name (the field is then ``"table_data"``).
-
-    A list with no list in it is passed over, and ``settle`` refuses it: on a Table DAT it is
-    one row (``table_rows``), here it is the lines of a script as likely as not, and a script
-    written as a row of a table was gone behind SUCCESS."""
-    given = [(field, op.get(field)) for field in ROWS_FIELDS]
-    given.append(("table_data", table_data.get(name) if isinstance(table_data, dict) else None))
-    return next(((field, value) for field, value in given if _says(value) and not (
-        isinstance(value, list) and not any(isinstance(row, list) for row in value))),
-        (None, None))
 
 
 def plain_name(value) -> bool:
@@ -777,9 +764,6 @@ def _own_text(node, table_data):
     if is_table(node):
         return next(iter(table_places(node.raw, table_data, node.name)), (None, None))
     field, value = dat_script(node.raw)
-    if is_text(value):
-        return field, value
-    field, value = dat_rows(node.raw, table_data, node.name)
     return (field, value) if is_text(value) else (None, None)
 
 
@@ -1127,11 +1111,13 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                 made.setdefault((node.scope, target), []).append((node, spec, field, text))
                 parts.texts.append(Text(node, field, text, dat_path, kind))
                 continue
-            if not is_dat(dat):
+            rows = isinstance(text, list)
+            if not is_dat(dat) or rows and not is_table(dat):
                 parts.problems.append(
                     f"{what} and " + (f"sets \"{link_par}\" to" if link else "has beside it")
-                    + f" '{target}', which is a {written_token(dat) or 'component'} and "
-                    f"cannot hold text. Name a Text DAT, or "
+                    + f" '{target}', which is a {written_token(dat) or 'component'} and cannot "
+                    + ("hold rows. Name a Table DAT, or " if rows else
+                       "hold text. Name a Text DAT, or ")
                     + (f"remove \"{link_par}\" and the build makes one."
                        if link else f"give '{target}' another name."))
                 continue
@@ -1140,8 +1126,8 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                 before = parts.given.get(id(dat.raw))
                 if before is None or same_text(before, text):
                     parts.given[id(dat.raw)] = text
-                    parts.texts.append(Text(node, field, text, dat.path, (
-                        "table" if is_table(dat) or isinstance(text, list) else "text")))
+                    parts.texts.append(Text(
+                        node, field, text, dat.path, "table" if is_table(dat) else "text"))
                 else:
                     parts.problems.append(
                         f"{what} for '{target}', and another operator that links '{target}' "
@@ -1192,17 +1178,6 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                 parts.texts.append(Text(node, *places[0], node.path, "table"))
             continue
         field, script = dat_script(node.raw)
-        rows_field, rows = dat_rows(node.raw, table_data, node.name)
-        if isinstance(rows, list) and is_text(rows):
-            chose(node, ROWS_FIELDS, rows_field)
-            parts.texts.append(Text(node, rows_field, rows, node.path, "table"))
-            also = table_data.get(node.name)
-            if isinstance(also, list) and also:     # null and [] give none; text: refused
-                rows_used.add(node.name)
-                if not same_rows(also, rows):
-                    parts.problems.append(
-                        f"'{node.name}' gets its rows twice, from \"{rows_field}\" and from "
-                        f"\"table_data\", and they differ. Give the rows once.")
         if isinstance(script, str) and is_text(script):
             chose(node, SCRIPT_FIELDS, field)
             parts.texts.append(Text(node, field, script, node.path, "text"))
@@ -1229,6 +1204,11 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                     f"'{node.name}' gives one text twice, in \"{instead[field]}\" and in "
                     f"\"{field}\", with two contents: only \"{instead[field]}\" would be "
                     f"built. Give it once.")
+            elif isinstance(value, list) and is_dat(node):
+                parts.problems.append(
+                    f"'{node.name}' gives \"{field}\" as a list, and only a Table DAT holds "
+                    f"rows. Give its text in \"content\" as one string, or make "
+                    f"'{node.name}' a Table DAT (\"type\": \"table\").")
             elif is_dat(node):
                 parts.problems.append(
                     f"'{node.name}' gives \"{field}\" as {_design.kind_of(value)}, and no "

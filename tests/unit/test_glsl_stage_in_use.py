@@ -287,3 +287,14 @@ def test_an_older_component_s_receipt_says_nothing_new(client):
     status = _older([_there("pixeldat"), _there("computedat")], PIXEL_LOG)
     assert client._glsl_status_note(_receipt(status), _COMPUTE_DAT) == (
         "\n\n✅ GLSL compile OK on `/project1/glsl1`.")
+
+
+def test_the_receipt_goes_by_the_path_the_component_gives_back(client):
+    """Since MCP API 1.20.0 an edit answers with the node's own path. TouchDesigner finds the
+    DAT under other spellings too, and those are no path to compare with."""
+    reply = {"data": {"path": _COMPUTE_DAT, "updated": ["text"], "failed": [],
+                      "glslStatus": _receipt(_current())}}
+    asked = {"node_path": "/project1/./glsl1_compute", "properties": {"text": "void main(){}"}}
+    text = client._answer_update_td_node_parameters(reply, asked, dict(asked))[0].text
+    assert f"does not run the shader in `{_COMPUTE_DAT}`" in text
+    assert "GLSL compile OK" not in text

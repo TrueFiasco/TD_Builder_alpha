@@ -46,6 +46,12 @@ extends W0's de-hostage guarantee into CI. Corollary: a **new light
 dependency added to pyproject must also be added to requirements-light.txt**
 (drift fails loud as an ImportError in CI, never silent).
 
+**Temp folders.** In both Windows lanes of `ci.yml`, `TEMP` and `TMP` name the runner's
+own temp folder on its work drive, where the checkout is too. By default they lie on the
+system drive, and the tests write tens of thousands of small files there. The same tests on
+one machine with each of the two (ticket 178, 2026-12-24): 289 s and 221 s with the KB, 105 s
+and 79 s without it. The drives of a developer's computer do not change by this.
+
 ## Test partition (`requires_kb`)
 
 Two mechanisms, both required:

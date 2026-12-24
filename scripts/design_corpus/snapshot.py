@@ -120,6 +120,15 @@ def take(repo: Path, rows, work: Path, parts=PARTS, progress=None) -> dict:
         return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in sorted(root.rglob("*")) if p.is_file()}
 
+    def beside(b):
+        """In place of toecollapse: no built file, but the files a linked build puts beside
+        it once it is packed. A checkout from before ticket 208 wrote them on the way."""
+        def step(_name):
+            guard = b._guard() if hasattr(b, "_guard") else None
+            if hasattr(guard, "commit"):
+                guard.commit(b._linked_files)
+        return step
+
     def build(design, name, tox):
         if out.exists():
             shutil.rmtree(out)
@@ -128,11 +137,11 @@ def take(repo: Path, rows, work: Path, parts=PARTS, progress=None) -> dict:
         try:
             if tox:
                 b = ToxBuilder(str(out), verbose=False)
-                b._collapse_tox = lambda n: None
+                b._collapse_tox = beside(b)
                 b.build_tox(design, name)
             else:
                 b = ToeBuilderBridge(out, verbose=False)
-                b._collapse = lambda n: None
+                b._collapse = beside(b)
                 b.build_from_design(design, name)
             res["warnings"] = list(b.build_warnings)
             res["adjusted"] = b.adjusted()

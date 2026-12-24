@@ -2,7 +2,7 @@
 Version utilities shared across TouchDesigner MCP Python modules.
 """
 
-MCP_API_VERSION = "1.20.0"
+MCP_API_VERSION = "1.21.0"
 
 
 def get_mcp_api_version() -> str:

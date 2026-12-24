@@ -160,8 +160,9 @@ PLACES = {
 
 
 def _top_level_sentence():
-    """What td_validate says of the same operator at the top level."""
-    return FormatConverter()._type_problem(_null(), "operators[0]")
+    """What td_validate says of the same operator at the top level (the shared sentence:
+    ``test_the_top_levels_sentence_is_the_one_shared`` checks it with the KB)."""
+    return parts.no_family("operators[0] ('null1')")
 
 
 def test_a_guess_is_said_until_the_owner_rules():
@@ -170,8 +171,10 @@ def test_a_guess_is_said_until_the_owner_rules():
     assert parts.REFUSE_A_GUESS is False
 
 
+@pytest.mark.requires_kb      # td_validate's converter reads the operator registry
 def test_the_top_levels_sentence_is_the_one_shared():
-    assert _top_level_sentence() == parts.no_family("operators[0] ('null1')")
+    said = FormatConverter()._type_problem(_null(), "operators[0]")
+    assert said == _top_level_sentence()
 
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])

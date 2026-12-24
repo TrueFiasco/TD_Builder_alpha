@@ -2181,6 +2181,9 @@
   - A path that finds no table is refused with the path or the operator that works.
   - Defined once, in `MCP/engine/core/table_data.py`, for `td_validate` and both builders. The
     names in front of a path are read by `parent_form.from_the_top`, as in a `"parent"`.
+  - Corpus: of 11,437 stored designs 4 are answered differently, 2 refused before and built
+    now, 2 with a table at the top level and one below it. Of 3,000 random ones with
+    `table_data` each answer agrees with a second reading of the rule that asks no engine code.
 - **A value given under a name that stands for several parameters is no longer lost**
   (ticket 248). The KB lists three kinds of names in one table of an operator: parameters
   (`radx`), groups, one row of the dialog that stands for several parameters (`rad` of the

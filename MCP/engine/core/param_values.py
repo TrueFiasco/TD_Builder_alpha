@@ -94,8 +94,8 @@ NEVER_EXPR_PARAMS = {"externaltox"}
 
 # Nor is a component's extension (ticket 246): `ext0object`, and `extension1` as older files
 # name it. It holds Python as its *text*, op('./MyExt').module.MyExt(me), and TouchDesigner
-# runs that text itself. In expression mode the component comes up without its extension, and
-# errors() and warnings() stay empty.
+# runs that text itself. As an expression it gives the object, the component comes up without
+# its extension, and errors() and warnings() stay empty (read on 2025.33550).
 _EXTENSION = re.compile(r"ext\d+object|extension\d+", re.IGNORECASE)
 
 

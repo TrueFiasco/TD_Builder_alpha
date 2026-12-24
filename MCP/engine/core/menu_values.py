@@ -358,12 +358,21 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
             yield Step(entry.given, entry.written, entry.value, entry.expression)
 
 
+# An expression that reaches a class through a DAT's module (op('./MyExt').module.MyExt(me),
+# me.mod.MyExt.MyExt(me)) gives the extension object itself. One that builds the text names a
+# module inside quotes only, which are taken out before the look.
+_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+_MODULE = re.compile(r"\b(?:module|mod)\b")
+
+
 def extension_findings(parts, *, resolve=None) -> List[str]:
     """One sentence for each extension of a component that the design (``parts``,
-    ``design_parts.settle``) asks for as an expression, ``{"expr": ...}``. It is written as
-    asked; td_validate and both builders say it in these words (ticket 246). The same text
-    given plainly is written as the text it is (``param_values.is_extension``). Without a
-    knowledge base no name can be read, and nothing is said."""
+    ``design_parts.settle``) asks for as an expression, ``{"expr": ...}``, that gives the
+    object: td_validate and both builders say it in these words, and it is written as asked
+    (ticket 246). TouchDesigner does not build the extension from such a one, and does from an
+    expression that gives the text (both read on 2025.33550), so nothing is said of that. Nor
+    of the text given plainly, which is written as it is (``param_values.is_extension``), and
+    nothing at all without a knowledge base, where no name can be read."""
     said = []
     for node in parts.design.walk():
         # only an object holds an expression by name ("expressions" is merged as one)
@@ -374,13 +383,15 @@ def extension_findings(parts, *, resolve=None) -> List[str]:
         except OSError:
             return said
         for step in steps:
-            if step.expression and _values.is_extension(step.given, step.written):
-                said.append(
-                    f"'{node.name}': parameter '{step.given}' is an expression. TouchDesigner "
-                    f"runs the text of this parameter itself, so an expression that gives the "
-                    f"object leaves the component without its extension, and errors() stays "
-                    f"empty. Give the text itself: "
-                    f"\"{step.given}\": {_short(step.expression, 200)}")
+            if not (step.expression and _values.is_extension(step.given, step.written)
+                    and _MODULE.search(_QUOTED.sub("''", str(step.expression)))):
+                continue
+            said.append(
+                f"'{node.name}': parameter '{step.given}' is an expression that gives the "
+                f"extension object. TouchDesigner wants the text and runs it itself: from this "
+                f"expression the component comes up without its extension, and errors() stays "
+                f"empty. Give it as plain text: "
+                f"\"{step.given}\": {_short(step.expression, 200)}")
     return said
 
 

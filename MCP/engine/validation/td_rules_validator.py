@@ -141,8 +141,8 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="PARAMETER_GIVEN_TWICE", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
-            # A component's extension asked for as an expression, which TouchDesigner does
-            # not build (core/menu_values.py, ticket 246): written as asked.
+            # A component's extension asked for as an expression that gives the object, which
+            # TouchDesigner does not build (core/menu_values.py, ticket 246): written as asked.
             for note in getattr(network_json, "extension_findings", None) or []:
                 warnings.append(ValidationError(
                     code="EXTENSION_AS_EXPRESSION", stage="td_rules", severity="warning",

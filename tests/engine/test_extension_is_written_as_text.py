@@ -6,12 +6,18 @@ runs that text itself. The builder saw ``op(`` in it, took it for an expression 
 ``warnings()`` stay empty (``td-builder-howto/python.md``). In TouchDesigner's own files every
 filled line of this kind is plain text.
 
+Read in TouchDesigner 2025.33550 (24 December 2026, a built .tox): from the plain text the
+extension is there and answers, at the top and in a component, for ``ext0object``,
+``ext1object`` and the older ``extension1``; from the expression it is not, and only the
+component's ``scriptErrors()`` holds a ``SyntaxError``.
+
 The rule is one place, ``core/param_values.py`` (``is_extension``), by the pattern of the name:
 ``ext<n>object`` and the older ``extension<n>``. ``is_expression`` asks it, so the walk
 td_validate and both builders share never turns such a text into an expression.
 
-A design that asks for an expression by name (``{"expr": ...}``) gets one, and both tools say
-in one sentence what that does and what to write instead (``menu_values.extension_findings``).
+A design that asks for an expression by name (``{"expr": ...}``) gets one. When it makes the
+object itself both tools say in one sentence what that does and what to write instead
+(``menu_values.extension_findings``); one that gives the text works, and nothing is said.
 """
 import asyncio
 import copy
@@ -254,6 +260,17 @@ def test_the_advice_works(stack):
     params = json.loads("{" + advice[:advice.rindex('"') + 1] + "}")
     assert params == {"ext0object": CALL}
     assert not _said(_validate(stack, _top(_comp(**params)))[1])
+
+
+@kb
+def test_an_expression_that_gives_the_text_is_left_alone(stack):
+    """TouchDesigner builds the extension from such a one (read on 2025.33550), and the
+    advice, to give the expression as the text, would break it."""
+    comp = _comp(ext0object={"expr": "op('./code').text"},
+                 ext1object={"expr": f'"{CALL}"'},
+                 ext2object={"expr": "'op(\"./{}\").module.X(me)'.format(me.name)"},
+                 ext3object={"expr": "me.par.Code.eval()"})
+    assert not _said(_validate(stack, _top(comp))[1])
 
 
 @kb

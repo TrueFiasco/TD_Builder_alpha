@@ -833,20 +833,19 @@ def take(op, params, op_name, token) -> Taken:
                  [no_effect_message(op_name, token, lost)])
 
 
-def design_custom_par_findings(builder_json, as_tox: bool = False):
+def design_custom_par_findings(builder_json):
     """td_validate's half: [(severity, message)] for every operator of a builder-shape
     design that carries custom parameters, at any depth. "error" = the builder refuses
     the build with this same message; "warning" = they have no effect there. The nodes
     are the ones the builder writes, each with the parameters it merges and the
-    token it writes (core/design.py; ``as_tox`` reads the ``"parent"`` form as the
-    .tox builder does)."""
-    return findings_in(_design.read(builder_json, as_tox=as_tox))
+    token it writes (core/design.py: an external .tox is a Base COMP, which
+    carries them)."""
+    return findings_in(_design.read(builder_json))
 
 
 def findings_in(design):
     """``design_custom_par_findings`` of a design that is read already (``design.read``). A
     build asks it for the errors before it writes a file."""
-    from . import design_parts                  # it asks this module (writer_params)
     findings = []
     for node in design.in_design_order():
         raw = node.raw
@@ -854,8 +853,7 @@ def findings_in(design):
         if has_custom_pars(raw) and raw.get("palette"):
             findings.append(("warning", no_effect_message(name, f"palette '{raw['palette']}'")))
         elif has_custom_pars(raw):
-            token = node.token if node.parent_form else design_parts.written_token(node)
-            taken = take(raw, node.params_or_none(), name, token)
+            taken = take(raw, node.params_or_none(), name, node.written_token)
             findings.extend(("error", p) for p in taken.problems)
             findings.extend(("warning", w) for w in taken.warnings)
     return findings

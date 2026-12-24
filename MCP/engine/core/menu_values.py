@@ -413,10 +413,9 @@ def given_twice(design, *, resolve=None) -> List[str]:
     they are refused). Without a knowledge base no name can be read, and nothing is said."""
     said = []
     for node in design.walk():
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         op_type, given = design_type(node), node.params_or_none() or {}
-        if (node.is_palette and not node.parent_form) or len(given) < 2 \
-                or not isinstance(op_type, str):
+        if node.is_palette or len(given) < 2 or not isinstance(op_type, str):
             continue
         own = _custom_pars.declared_names(node.raw, given, token)
         for code, names in _custom_pars.given_for(node.raw, given, token).items():
@@ -470,7 +469,7 @@ def stands_for_several(parts, *, resolve=None) -> List[str]:
     ``adjusted`` lines, as a name written another way is."""
     said = []
     for node in parts.design.walk():
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         op_type = design_type(node)
         if not token or not isinstance(op_type, str):
             continue
@@ -498,14 +497,14 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
     is no parameter, and a value given again further on."""
     names = []
     for node in parts.design.walk():
-        if node.is_palette and not node.parent_form:
+        if node.is_palette:
             continue
         params = node.params_or_none() or {}
         asked = [k for k, v in params.items()
                  if any(_values.is_raw(x) for x in (v if isinstance(v, (list, tuple)) else [v]))]
         if not asked:
             continue
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         out = set()
         if token.startswith("DAT:") and _names.take_file_link(dict(params), node.raw.get("file"), token):
             out = {k for k in asked if str(k).lower() in _names.DAT_FILE_LINK_PARAMS}
@@ -544,8 +543,6 @@ class Step(NamedTuple):
 def design_type(node):
     """The type the name step is asked with for ``node``: the design's own word for it,
     or what its writer takes when the design gives none."""
-    if node.parent_form:
-        return node.raw.get("type", "base")
     if node.is_container:
         return node.raw.get("type", "container")
     return node.raw.get("type", "null")
@@ -560,7 +557,7 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     the build writes no parameter for, or whose type cannot be read, yields nothing; a
     value no build can write is passed over (the build refuses the design on it), and so is
     ``{"raw": X}``, which never gets there."""
-    token = node.token if node.parent_form else _parts.written_token(node)
+    token = _parts.written_token(node)
     op_type = design_type(node)
     if not token or not isinstance(op_type, str):
         return

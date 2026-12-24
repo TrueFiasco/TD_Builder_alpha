@@ -232,6 +232,63 @@ class GlslStatusService:
             log_message(f"GLSL receipt check skipped: {e}", LogLevel.WARNING)
             return None
 
+    # A script's answer (ticket 227): how many operators' shaders are read, and for how
+    # long a further one is begun. One forced cook of a changed shader took 24 to 537 ms.
+    _SCRIPT_SHADERS_READ = 10
+    _SCRIPT_SECONDS = 1.0
+
+    def states_after_script(self, changed: list, dats: list) -> dict:
+        """Ticket 227 (MCP API 1.25.0): the compile state of every GLSL operator whose
+        shader a script changed: those in ``changed`` (given another shader DAT) and those
+        that read one of ``dats`` (its text is another one now). Each is cooked by force
+        and read as in ``get_glsl_status``, but no Info DAT is made for one without.
+
+        ``{"shaders": [...], "shadersNotRead": [paths]}``. An entry has ``path`` and
+        ``state``, one of ``compiled``, ``failed``, ``missing`` (a shader DAT is not there
+        or is empty), ``cooking_off`` (with ``at``), ``not_run`` (the operator's Mode runs
+        none of the changed DATs), ``no_result`` (the Info DAT says neither) and
+        ``no_info_dat``."""
+        texts = {str(getattr(dat, "path", "")) for dat in dats}
+        found = {str(getattr(op, "path", "")): (op, False) for op in changed}
+        if texts:
+            for op in self._capped_project_ops(getattr(td, "root", None), "script"):
+                if not is_glsl_family(op):
+                    continue
+                path = str(getattr(op, "path", ""))
+                read = [name for name in SHADER_SOURCE_PARS if self._reads(op, name, texts)]
+                if read and path not in found:
+                    found[path] = (op, not set(read) - set(unused_shader_pars(op)))
+        begun = time.monotonic()
+        states, left = [], []
+        for path, (op, idle) in found.items():
+            if idle:
+                states.append({"path": path, "state": "not_run"})
+            elif (len(states) >= self._SCRIPT_SHADERS_READ
+                    or time.monotonic() - begun > self._SCRIPT_SECONDS):
+                left.append(path)
+            else:
+                states.append({"path": path, **self._state_of(op, path)})
+        return {**({"shaders": states} if states else {}),
+                **({"shadersNotRead": left} if left else {})}
+
+    def _reads(self, glsl_op: Any, par_name: str, dat_paths: set) -> bool:
+        par = getattr(getattr(glsl_op, "par", None), par_name, None)
+        dat = None if par is None else self._resolve_op_par(glsl_op, par)
+        return dat is not None and str(getattr(dat, "path", "")) in dat_paths
+
+    def _state_of(self, op: Any, path: str) -> dict:
+        off = cooking_off_at(op)
+        if off is not None:
+            return {"state": "cooking_off", "at": off}
+        if self._find_existing_info_dat(op) is None:
+            return {"state": "no_info_dat"}
+        data = self.get_glsl_status(path).get("data") or {}
+        if any(s["dat"] is None or s.get("empty") for s in data.get("shader_sources") or ()):
+            return {"state": "missing"}
+        if data.get("compile_failed"):
+            return {"state": "failed"}
+        return {"state": "compiled" if data.get("compiled") else "no_result"}
+
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------

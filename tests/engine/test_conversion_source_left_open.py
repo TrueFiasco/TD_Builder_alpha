@@ -182,11 +182,17 @@ def test_an_empty_source_parameter_with_no_wire_stays_as_written(tmp_path, mode)
 
 @BOTH
 def test_a_parameter_that_names_an_operator_is_kept(tmp_path, mode):
-    for i, value in enumerate(("b", "op('b')", {"expr": "op('b')"})):
-        design = _top(_op("b", "SOP", "box"), _op("s", "CHOP", "sopto", parameters={"sop": value}),
+    for i, (name, value, line) in enumerate((
+            ("sop", "b", "sop 0 b"), ("SOP", "b", "sop 0 b"),
+            ("sop", "op('b')", "sop 49 0 op('b')"),
+            ("sop", {"expr": "op('b').path"}, "sop 49 0 op('b').path"),
+            ("sop", {"value": "", "expr": "op('b').path"}, "sop 49 \"\" op('b').path"),
+            ("sop", {"value": "", "expression": "op('b').path"}, "sop 49 \"\" op('b').path"))):
+        design = _top(_op("b", "SOP", "box"), _op("s", "CHOP", "sopto", parameters={name: value}),
                       conns=[("b", "s")])
-        line, = _lines(_write(tmp_path / str(i), design, mode), "s", "sop")
-        assert line == ("sop 0 b" if value == "b" else "sop 49 0 op('b')"), value
+        # without a knowledge base a name keeps the case the design gives it
+        assert [ln.replace("SOP ", "sop ", 1) for ln in
+                _lines(_write(tmp_path / str(i), design, mode), "s", "sop")] == [line], (name, value)
 
 
 # ---------------------------------------------------------------------------

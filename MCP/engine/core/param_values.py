@@ -48,9 +48,8 @@ def is_empty(value) -> bool:
     to set: not given, or given with nothing in it. ``{"raw": ""}`` asks for the empty value,
     so it is none."""
     if isinstance(value, dict):     # {"value": "", "mode": "constant"}, as td_convert has it
-        return ("value" in value and value["value"] is not None and not is_raw(value)
-                and not value.get("expr") and not value.get("expression")
-                and is_empty(value["value"]))
+        return ("value" in value and value["value"] is not None and not value.get("expr")
+                and not value.get("expression") and is_empty(value["value"]))
     return value is None or (isinstance(value, str) and not value.strip())
 
 

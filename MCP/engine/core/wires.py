@@ -283,6 +283,23 @@ def which_parent(lbl: str, places: List[str], names: List[str], example: Tuple[s
             f"\"{example[1]}\"}}.")
 
 
+def by_its_path(lbl: str, scope: str, deep: List[Tuple[str, str, str]]) -> str:
+    """A wire of the ``"parent"`` form that names an operator inside a component without its
+    path, though it goes into that component or comes out of it. ``scope``: the path of the
+    component the wire is listed in; ``deep``: (``"from"`` or ``"to"``, the name as the wire
+    gives it, its path) of each such end."""
+    def all_of(words):
+        return " and ".join(words)
+    one = len(deep) == 1
+    ends = all_of(f"the {'source' if end == 'from' else 'target'} '{name}'" for end, name, _p in deep)
+    homes = all_of(f"'{path.rpartition('/')[0]}'" for _end, _name, path in deep)
+    return (f"Connection {lbl}: {ends} {'names' if one else 'name'} no operator "
+            f"{f'inside {scope!r}' if scope else 'at the top level'}. "
+            f"{'It is' if one else 'They are'} inside {homes}, and a wire from outside names "
+            f"{'it by its path' if one else 'them by their paths'}: "
+            + all_of(f"'{path}'" for _end, _name, path in deep) + ".")
+
+
 def no_such_operator(lbl: str, end: str, name: str, scope: Optional[str], there) -> str:
     """The sentence for the end (``"from"`` or ``"to"``) of a wire that names no operator:
     ``scope`` is the path of the component the wire is in (None at the top level) and

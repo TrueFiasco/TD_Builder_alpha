@@ -80,6 +80,10 @@ WHOLE = {
                        _op("my_frag", "DAT:text", content=SHADER)]},
         {"g": "TOP:glsl", "g_compute": "DAT:text", "g_info": "DAT:info", "my_frag": "DAT:text"},
         {"my_frag": SHADER}, {"g": {"pixeldat": "0 my_frag"}}),
+    "a DAT that keeps no text, named in the text field": (          # (ticket 296)
+        {"operators": [_op("g", "TOP:glsl", pixel_shader="sent"), _op("sent", "DAT:oscout")]},
+        {"g": "TOP:glsl", "g_compute": "DAT:text", "g_info": "DAT:info", "sent": "DAT:oscout"},
+        {}, {"g": {"pixeldat": "0 sent"}}),
     # finding 31: one folder for the files of a linked build
     "two shaders for one name, linked": (
         _two({"shader": SHADER}, {"shader": OTHER}), None,
@@ -126,7 +130,8 @@ def _judge(top, folder, case, prefix=""):
 @pytest.mark.parametrize("case", with_kb(
     WHOLE, "a component described twice, its inside only containers",
     "the callbacks DAT named in the text field", "a shader DAT named in the text field",
-    "a shader DAT named in the field and in the parameter"))
+    "a shader DAT named in the field and in the parameter",
+    "a DAT that keeps no text, named in the text field"))
 def test_it_is_built_whole(tmp_path, case, tox):
     top, _b = run(tmp_path, WHOLE[case][0], tox)
     _judge(top, tmp_path, case)
@@ -298,6 +303,11 @@ REFUSED = {
     "one line of a script in a list, and rows as objects": (
         {"operators": [_op("s7", "DAT:text", content=["one"]), _op("s8", "DAT:text", rows=[{"a": 1}])]},
         ["'s7' gives \"content\" as a list", "'s8' gives \"rows\" as a list"]),
+    # (whether this one keeps its rows is not read, ticket 296: rows alone are written and said)
+    "what is no rows alone on an Art-Net DAT": (
+        {"operators": [_op("n0", "DAT:artnet", rows=[["a"]], content="x"),
+                       _op("n1", "DAT:artnet", script=["a", "b"])]},
+        ["'n0' gives \"rows\" as a list", "'n1' gives \"script\" as a list"]),
     "a script given as a list of its lines in table_data": (
         {"operators": [_op("s9", "DAT:text")], "table_data": {"s9": ["a = 1", "b = 2"]}},
         ["\"table_data\" gives rows for 's9', which is a DAT:text and holds a text"]),

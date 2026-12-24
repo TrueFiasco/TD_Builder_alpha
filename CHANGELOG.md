@@ -3290,9 +3290,10 @@
     `"standalone": false` keeps in a tab-separated file. Only a Table DAT holds rows.
     TouchDesigner 2025.33550 shows a Text DAT that was built with rows empty, so both tools
     refuse rows on any other DAT, in `table_data` for one, and for a helper table that is
-    linked to one; they were built behind SUCCESS. The same sentence answers a script given as
-    a list of its lines (`"content": ["def onStart():", "\treturn"]`), on which the build
-    stopped and blamed itself.
+    linked to one; they were built behind SUCCESS. (An Art-Net DAT has not been read: rows
+    given to it are written, with the warning of ticket 296.) The same sentence answers a
+    script given as a list of its lines (`"content": ["def onStart():", "\treturn"]`), on
+    which the build stopped and blamed itself.
   - *A carriage return is in no cell* (35). `\r\n` and a lone `\r` end a row. They stayed in
     the cells, and the check did not see it because it split the text with the writer's
     own code.
@@ -3323,9 +3324,10 @@
     design does not describe is a Base COMP made for it, and both tools say so. A parent
     that says another place than the one the operator is listed in is said in a warning.
     Refused: a parent that is no component or loads its inside from a file, one further
-    down the path of such a node, a name two components have, two operators inside each
-    other, and a wire over the component's edge that goes through none of its In or Out
-    ops, which TouchDesigner drops.
+    down the path of such a node, a path with two names the design does not describe
+    (`"a/b"`), a name two components have, two operators inside each other, and a wire over
+    the component's edge that goes through none of its In or Out ops, which TouchDesigner
+    drops.
   - *One name in two components of that form* (review findings 85 and 88). Ticket 235 keeps
     the wires of `p/n` to `p/m` and `q/n` to `q/m` apart in a `.tox`. Its rule is part of
     the one reader now and holds in both builds and at every depth: a bare name that
@@ -3334,7 +3336,9 @@
     the wire in `p`, and with a second `m` at the top level both tools say how it was read.
     Two things are new: `p/out1` to `m` then leaves `p` through its Out op, and
     `/project1/m` is the one at the top level (review finding 99); both were written inside
-    `p`. Two components `p/m` and `q/m` shared the wires into their In ops; each gets its
+    `p`. A bare name is not looked for inside a component the wire goes into or comes out of:
+    `src` to `in1`, the In op of `p`, is refused in both forms, here with the path to write
+    (`p/in1`). Two components `p/m` and `q/m` shared the wires into their In ops; each gets its
     own (ticket 284). An operator of the top level that takes its input from one only `p`
     has is refused; the wire was written into the operator of its name in `p` (ticket 285).
     `"parent": "p/q"` made a second `q` at the top level beside the one in `p`, and an

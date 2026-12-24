@@ -82,10 +82,9 @@ PAIRS = {
         {"operators": [*_in("g", A, B), C], "connections": A_TO_B},
         {"operators": [C], "containers": [{**BASE, "operators": [A, B]}],
          "connections": A_TO_B_IN_G}),
-    "a path nobody describes": (
-        {"operators": _in("viz/g", A)},
-        {"operators": [], "containers": [{**_op("viz", "COMP:base"), "containers": [
-            {**BASE, "operators": [A]}]}]}),
+    "a path whose last name nobody describes": (
+        {"operators": [_op("viz", "COMP:base"), *_in("viz/g", A)]},
+        {"operators": [{**_op("viz", "COMP:base"), "containers": [{**BASE, "operators": [A]}]}]}),
     "a path from a component only a parent names": (       # ("/viz" is not the file's name)
         {"operators": [_op("q", "COMP:base"), *_in("q", BASE), *_in("viz", BASE), *_in("/viz/g", A)]},
         {"operators": [{**_op("q", "COMP:base"), "operators": [BASE]}],
@@ -437,7 +436,8 @@ READ_AS = ("the design describes no component", "its own name", 'and no "name"',
 # what is built of each, below the top level (without the helper DATs)
 TREES = {
     "a name": {"geo1": "COMP:geo", "geo1/in1": "SOP:in", "geo1/sphere1": "SOP:sphere", "c": "TOP:noise"},
-    "a path nobody describes": {"viz": "COMP:base", "viz/g": "COMP:base", "viz/g/a": "TOP:noise"},
+    "a path whose last name nobody describes": {
+        "viz": "COMP:base", "viz/g": "COMP:base", "viz/g/a": "TOP:noise"},
     "a chain": {"outer": "COMP:base", "outer/g": "COMP:base", "outer/g/a": "TOP:noise"},
     "a containers entry": {"g": "COMP:container", "g/c": "TOP:noise", "g/a": "TOP:noise",
                            "g/b": "TOP:null"},
@@ -692,6 +692,16 @@ REFUSED = {
         {"operators": [{**_op("p", "COMP:base"), "operators": [BASE]},
                        {**_op("q", "COMP:base"), "operators": [BASE]}, *_in("g", A)]},
         ["operators[2] ('a')", "'p/g'", "'q/g'"]),
+    # (one name nobody describes is a component made for it, and said; two are a guess)
+    "a path of two names nobody describes": (
+        {"operators": _in("/project1/v/w", A, B)},
+        ["'a', 'b': the design describes no component 'v/w'", "no 'v' to hold it", "is a guess"]),
+    "a path of two names nobody describes, below a component": (
+        {"operators": [BASE, *_in("g/v/w", A), *_in("g/v", B)]},
+        ["'a': the design describes no component 'g/v/w'", "no 'g/v' to hold it"]),
+    "a path of two names nobody describes, one above a component": (
+        {"operators": [BASE, *_in("v/g/w", A)]},
+        ["'a': the design describes no component 'v/g/w'", "no 'v/g' to hold it"]),
     "two that are inside each other": (
         {"operators": [*_in("h", BASE), *_in("g", _op("h", "COMP:base")), A]},
         ["'g' and 'h'", "inside each other"]),
@@ -760,6 +770,83 @@ def test_a_wire_over_the_edge_is_judged_as_in_the_nested_design(tmp_path, wire):
 
 
 # ---------------------------------------------------------------------------
+# A name without a path is never one inside a component the wire goes into or comes out of
+# ---------------------------------------------------------------------------
+IN1T, OUT1T, X = IN_OUT[0], _op("out1", "TOP:out"), _op("x", "COMP:base")
+
+
+def _wired(*operators):
+    return lambda ends: {"operators": list(operators),
+                         "connections": [dict(zip(("from", "to"), ends))]}
+
+
+# label: (the design in this form and nested, each for a wire; the wire as both forms refuse it;
+#         what the sentence says of it here; the wire with the path, which both build)
+TOO_DEEP = {
+    "into a component": (
+        _wired(A, BASE, *_in("g", IN1T)), _wired(A, {**BASE, "operators": [IN1T]}), ("a", "in1"),
+        ["the target 'in1' names no operator at the top level. It is inside 'g'",
+         "names it by its path: 'g/in1' (connections[0].to)"], ("a", "g/in1")),
+    "out of a component": (
+        _wired(B, BASE, *_in("g", OUT1T)), _wired(B, {**BASE, "operators": [OUT1T]}), ("out1", "b"),
+        ["the source 'out1' names no operator at the top level. It is inside 'g'",
+         "names it by its path: 'g/out1' (connections[0].from)"], ("g/out1", "b")),
+    "out of one into another": (
+        _wired(BASE, X, *_in("g", OUT1T), *_in("x", IN1T)),
+        _wired({**BASE, "operators": [OUT1T]}, {**X, "operators": [IN1T]}), ("out1", "in1"),
+        ["the source 'out1' and the target 'in1' name no operator at the top level. They are inside "
+         "'g' and 'x'", "names them by their paths: 'g/out1' and 'x/in1' (connections[0])"],
+        ("g/out1", "x/in1")),
+    "into a component beside the source, which has its path": (
+        _wired(X, *_in("x", A, BASE), *_in("x/g", IN1T)),
+        _wired({**X, "operators": [A, {**BASE, "operators": [IN1T]}]}), ("x/a", "in1"),
+        ["the target 'in1' names no operator at the top level. It is inside 'x/g'", "'x/g/in1'"],
+        ("x/a", "x/g/in1")),
+    "in an operator's own inputs": (
+        lambda end: {"operators": [BASE, *_in("g", OUT1T), {**B, "inputs": [end]}]},
+        lambda end: {"operators": [{**BASE, "operators": [OUT1T]}, {**B, "inputs": [end]}]}, "out1",
+        ["the source 'out1' names no operator at the top level. It is inside 'g'",
+         "names it by its path: 'g/out1' (operators[2].inputs[0])"], "g/out1"),
+    "in the inputs of an operator inside": (
+        lambda end: {"operators": [X, *_in("x", BASE, {**B, "inputs": [{"src": end}]}),
+                                   *_in("x/g", OUT1T)]},
+        lambda end: {"operators": [{**X, "operators": [{**BASE, "operators": [OUT1T]},
+                                                       {**B, "inputs": [{"src": end}]}]}]}, "out1",
+        ["the source 'out1' names no operator inside 'x'. It is inside 'x/g'",
+         "names it by its path: 'x/g/out1' (operators[2].inputs[0])"], "g/out1"),
+    "in the inputs, a name two components have": (
+        lambda end: {"operators": [BASE, X, *_in("g", OUT1T), *_in("x", OUT1T), {**B, "inputs": [end]}]},
+        lambda end: {"operators": [{**BASE, "operators": [OUT1T]}, {**X, "operators": [OUT1T]},
+                                   {**B, "inputs": [end]}]}, "out1",
+        ["'out1' -> 'b' could be the wire inside any of the parents ['g', 'x']: each holds 'out1'",
+         "\"from\": \"g/out1\"", "(operators[4].inputs[0])"], "x/out1"),
+}
+
+
+@pytest.mark.parametrize("case", list(TOO_DEEP))
+def test_a_name_inside_a_component_needs_its_path_in_both_forms(tmp_path, case):
+    """(the independent check of 24 December 2026: this form built what the nested one refuses)"""
+    named, nested, wire, words, by_path = TOO_DEEP[case]
+    said = refusal(tmp_path / "toe", named(wire), False)
+    assert refusal(tmp_path / "tox", named(wire), True) == said
+    assert said.count("Connection") == 1 and all(word in said for word in words), said
+    assert "names no operator" in refusal(tmp_path / "nested", nested(wire), False)
+    for tox in (False, True):
+        one, other = (files_in(run(tmp_path / f"{tox}{form}", design(by_path), tox)[1].project_dir)
+                      for form, design in (("named", named), ("nested", nested)))
+        assert one == other
+
+
+@pytest.mark.requires_kb
+def test_both_tools_say_the_path_a_wire_has_to_give(server, tmp_path):
+    said = refused(server, tmp_path, joined(
+        {f"k{i}_": named(wire) for i, (named, _n, wire, *_more) in enumerate(TOO_DEEP.values())}))
+    said = re.sub(r"\bk\d_", "", said)
+    for case, (*_more, words, _by_path) in TOO_DEEP.items():
+        assert all(word.split("(")[0].strip() in said for word in words), (case, said)
+
+
+# ---------------------------------------------------------------------------
 # A wire more than one component can hold (ticket 235)
 # ---------------------------------------------------------------------------
 TWO = [BASE, _op("h", "COMP:base")]
@@ -773,7 +860,8 @@ SEVERAL = {
                        *_in("g", B), *_in("h", B)], "connections": [C_TO_D, *A_TO_B]},
         "parents ['g', 'h']: each holds both 'a' and 'b'", ("g/a", "g/b"), "g/b.n"),
     "made-up components": (
-        {"operators": [*_in("v/w", A, B), *_in("u", A, B)], "connections": [C_TO_D, *A_TO_B]},
+        {"operators": [_op("v", "COMP:base"), *_in("v/w", A, B), *_in("u", A, B)],
+         "connections": [C_TO_D, *A_TO_B]},
         "parents ['u', 'v/w']: each holds both 'a' and 'b'", ("u/a", "u/b"), "u/b.n"),
     "into a component each of them has": (
         {"operators": [*TWO, *(node for name in "gh" for node in _in(

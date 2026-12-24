@@ -350,7 +350,19 @@ USED_FOR = {
     "mod of an operator": ("me.mod('{}').go()", "mod('ctrl')", "mod(parent().path)"),
     "a name": ("TARGET = '{}'\nop(TARGET).cook()", "op('ctrl').path", "parent().path"),
     "a list": ("for p in ('{}', 'x'):\n    op(p).cook()", "op('ctrl').path", "parent().path"),
-    "an object": ("AT = {{'a': '{}'}}", "op('ctrl').path", "parent().path"),
+    "a list with a name": ("ALL = ['{}', 'x']\nopened = [op(p) for p in ALL]",
+                           "op('ctrl').path", "parent().path"),
+    "an object": ("AT = {{'a': '{}'}}\nop(AT['a']).cook()", "op('ctrl').path",
+                  "parent().path"),
+    "a name of a class": ("class Go:\n    def __init__(self):\n        self.at = '{}'\n"
+                          "    def go(self):\n        op(self.at).cook()",
+                          "op('ctrl').path", "parent().path"),
+    "a name after a name": ("FIRST = '{}'\nat = FIRST\nmod(at).go()", "op('ctrl').path",
+                            "parent().path"),
+    "a name for a parameter": ("AT = '{}'\nop('x').par.top = AT", "op('ctrl').path",
+                               "parent().path"),
+    "a name that is compared": ("AT = '{}'\nok = me.path == AT", "op('ctrl').path",
+                                "parent().path"),
     "a default": ("def go(at='{}'):\n    op(at).cook()", "op('ctrl').path", "parent().path"),
     "a parameter": ("op('x').par.top = '{}'", "op('ctrl').path", "parent().path"),
     "compared": ("if op('x').path == '{}':\n    pass", "op('ctrl').path", "parent().path"),
@@ -421,6 +433,15 @@ QUIET = {
     "an address": "op('oscout1').sendOSC('/project1/ctrl', [1])",
     "an address that came in": "def onReceiveOSC(dat, row, m, b, t, address, *x):\n"
                                "    if address == '/project1/ctrl':\n        pass",
+    "an address with a name": "ADDRESS='/project1/ctrl'\nop('oscout1').sendOSC(ADDRESS,[1])",
+    "addresses in a list": "for a in ('/project1/ctrl', '/x'):\n    op('o').sendOSC(a, [1])",
+    "an address of a class": "class Out:\n    def __init__(self):\n"
+                             "        self.address = '/project1/ctrl'\n"
+                             "        self.out = op('oscout1')\n"
+                             "    def go(self):\n        self.out.sendOSC(self.address, [1])",
+    "an address as a default": "def go(address='/project1/ctrl'):\n"
+                               "    op('oscout1').sendOSC(address, [1])",
+    "a name nobody looks up here": "TARGET = '/project1/ctrl'",
     "an address in a list of what to do": "DO = {'/project1/ctrl': 1}\nDO['/project1/ctrl']()",
     "an argument of another call": "print('/project1/ctrl')\nself.go(at='/project1/ctrl')",
     "json": '{"path": "/project1/ctrl"}',
@@ -590,8 +611,8 @@ def test_without_the_key_a_toe_is_full_hd_and_a_tox_says_nothing(tmp_path):
 def test_no_panel_file_is_written(tmp_path):
     # Read on TouchDesigner 2025.33550: it passes over the form this build wrote, without a
     # word, and a container without the file has the size its "w" and "h" say.
-    ui = _op("ui", "container", "COMP", parameters={"w": 640, "h": 360})
-    _b, root = _build(tmp_path, dict(SIZED, operators=[ui]), tox=False)
+    _b, root = _build(tmp_path, dict(SIZED, operators=[_op("ui", "container", "COMP")]),
+                      tox=False)
     assert (root / "ui.n").is_file() and not list(tmp_path.rglob("*.panel"))
     toc = (tmp_path / "glow.toe.toc").read_text(encoding="utf-8")
     assert "project1.parm" in toc and ".panel" not in toc
@@ -638,7 +659,8 @@ def _loads(*paths):
     (False, "beside glow.toe"), (True, "beside the .toe that loads glow.tox")], ids=["toe", "tox"])
 def test_a_build_says_where_its_component_files_lie(tmp_path, tox, place):
     # Read on TouchDesigner 2025.33550: inside a loaded .tox the file is looked for beside the
-    # open project, never beside the .tox, and one that is not there is said nowhere.
+    # open project, and one that is not there is said nowhere. (Beside the .tox only where
+    # that was loaded by "externaltox" and the component's "relpath" says so.)
     b, _root = _build(tmp_path, _loads("comps/fx.tox", "comps/b.tox"), tox)
     assert b.files_needed() == (f"the 2 component file(s) it loads by relative path, {place}: "
                                 f"comps/b.tox, comps/fx.tox")

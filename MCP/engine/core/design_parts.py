@@ -522,6 +522,46 @@ def _unread_problems(tree) -> List[str]:
     return out
 
 
+def _parent_problems(tree) -> List[str]:
+    """What the ``"parent"`` form of a ``.tox`` build cannot follow (ticket 241): a parent
+    given as a path, which the build cut to its last part (``"p/q"`` became a second ``q`` at
+    the top level), and a parent that is an operator but no component, which cannot hold
+    what names it. Said in the words given for an operator that lists its own inside."""
+    out: List[str] = []
+    for node in tree.top if tree.as_tox else ():
+        if not node.parent_form:
+            continue
+        paths: Dict[str, list] = {}
+        named = []
+        for child in node.operators:
+            value = child.raw.get("parent")
+            if len(_design.parent_path(value)) > 1:
+                paths.setdefault(str(value), []).append(child.raw)
+            else:
+                named.append(child.raw)
+        for value, children in paths.items():
+            parts = _design.parent_path(value)
+            names, one = _names(children), len(children) == 1
+            inside = f"'{parts[-1]}'" + "".join(f" inside '{p}'" for p in reversed(parts[:-1]))
+            there = "in a new" if node.kind == "parent" else "in the"
+            out.append(f"{names} name{'s' if one else ''} \"parent\": \"{value}\", a path. A "
+                       f".tox build puts an operator only in a component of the top level, "
+                       f"by its name, and would write {'it' if one else 'them'} {there} "
+                       f"'{parts[-1]}' of the top level. List {'it' if one else 'them'} in "
+                       f"the \"operators\" of {inside} instead, or give \"parent\": "
+                       f"\"{parts[-1]}\" for a component '{parts[-1]}' of the top level.")
+        token = node.token if node.kind == "operator" else ""
+        if named and token and not token.startswith("COMP:"):
+            one = len(named) == 1
+            out.append(f"'{node.name}' is a {token}, not a component, so what it lists "
+                       f"inside it would not be built: {_names(named)}, which "
+                       f"{'names it as its' if one else 'name it as their'} \"parent\". "
+                       f"Make '{node.name}' a component (e.g. \"type\": \"base\", "
+                       f"\"family\": \"COMP\") or take \"parent\" off "
+                       f"{'it' if one else 'them'}.")
+    return out
+
+
 def _own_text(node, table_data):
     """(field, value) of the text or the rows a DAT of the design carries itself."""
     field, value = dat_script(node.raw)
@@ -565,6 +605,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_same_name_problems(tree))
         parts.problems.extend(_unread_problems(tree))
+        parts.problems.extend(_parent_problems(tree))
         parts.problems.extend(_value_problems(tree))
         _settle_texts(parts, _layout.load_docked_specs() if specs is None else specs)
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it

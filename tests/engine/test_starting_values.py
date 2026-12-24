@@ -741,12 +741,13 @@ def test_a_parameter_the_design_sets_is_never_overwritten(tmp_path, kb, tox, op,
 @pytest.mark.requires_kb
 @BOTH
 def test_a_name_the_design_reader_refuses_is_a_parameter_left_out(tmp_path, kb, tox):
-    """The reader takes no label with a space in it: the build says the value was left out,
-    and what is left out starts where a new operator starts."""
-    b, top = _build(tmp_path, {"operators": [_lag(parameters={"Time Slice": False})]}, tox)
+    """A label the operator does not have: the build says the value was left out, and what is
+    left out starts where a new operator starts. (The label it has, "Time Slice", is a name
+    like any other since ticket 273.)"""
+    b, top = _build(tmp_path, {"operators": [_lag(parameters={"Time Slicing": False})]}, tox)
     assert _parm(top, "lag1") == {"timeslice": "0 on", **SNAP}
     assert b.starting_values == 1
-    assert any("'Time Slice'" in w and "left out" in w for w in b.build_warnings)
+    assert any("'Time Slicing'" in w and "left out" in w for w in b.build_warnings)
 
 
 @pytest.mark.requires_kb

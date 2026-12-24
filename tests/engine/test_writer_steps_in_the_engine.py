@@ -138,7 +138,7 @@ def test_the_builder_reads_a_value_with_the_engines_functions():
 @pytest.mark.parametrize("op_type, family, given, written", [
     ("lfo", "CHOP", "freq", "frequency"), ("lfo", "CHOP", "Type", "wavetype"),
     ("LFO", "chop", " FREQ ", "frequency"), ("composite", "TOP", "Operation", "operand"),
-    ("level", "TOP", "brightness", "brightness1"), ("transform", "TOP", "scale", "sx"),
+    ("level", "TOP", "brightness", "brightness1"), ("transform", "TOP", "scalex", "sx"),
 ])
 def test_an_alias_gives_the_parameters_own_name(op_type, family, given, written):
     assert param_names.resolve_param_name(op_type, family, given) == written
@@ -147,7 +147,7 @@ def test_an_alias_gives_the_parameters_own_name(op_type, family, given, written)
 @pytest.mark.parametrize("given, written", [
     ("Monochrome", "mono"), ("monochrome", "mono"), ("MONO", "mono"), ("period", "period"),
     ("amplitude", "amp"),                       # the alias table, before the KB
-    ("Resolution", "resolutionw"),              # the first parameter of that label
+    ("Resolution", "Resolution"),               # the label of two: neither is guessed (ticket 273)
     ("No Such Label", "No Such Label"), ("nosuch", "nosuch"),
 ])
 def test_a_display_name_gives_the_parameters_own_name(fake_kb, given, written):
@@ -160,18 +160,19 @@ def test_a_display_name_gives_the_parameters_own_name(fake_kb, given, written):
     ("noise", "TOP", "Monochrome", "mono"), ("blur", "TOP", "FilterSize", "size"),
     ("null", "CHOP", "CookType", "cooktype"), ("level", "TOP", "Brightness1", "brightness1"),
     ("noise", "TOP", "Period", "period"), ("rename", "CHOP", "renamefrom", "renamefrom"),
-    # a label with a space in it is not found: the name step compares it as it is given
-    ("blur", "TOP", "Filter Size", "Filter Size"), ("null", "CHOP", "Cook Type", "Cook Type"),
+    # a label as the dialog shows it, spaces and all (ticket 273)
+    ("blur", "TOP", "Filter Size", "size"), ("null", "CHOP", "Cook Type", "cooktype"),
     ("group", "POP", "group", "group"),
 ])
-def test_a_name_of_the_real_kb_resolves_as_before_the_move(op_type, family, given, written):
+def test_a_name_of_the_real_kb_resolves(op_type, family, given, written):
     assert param_names.resolve_param_name(op_type, family, given) == written
     assert resolver.resolve_param_name(op_type, family, given) == written
 
 
 def test_the_sibling_rule_keeps_a_name_that_would_land_on_another_one_given(fake_kb):
     """``type`` is LFO CHOP's alias of ``wavetype``. A design that gives both would write
-    the line ``wavetype`` twice; the name it gave is kept."""
+    the line ``wavetype`` twice; the name it gave is kept here, and the writer leaves the
+    value out (ticket 261: TouchDesigner has no ``type`` there)."""
     assert param_names.written_name("lfo", "CHOP:lfo", "type", {"type"}) == "wavetype"
     assert param_names.written_name("lfo", "CHOP:lfo", "type", {"type", "wavetype"}) == "type"
     assert param_names.written_name("lfo", "CHOP:lfo", "Type", {"type", "wavetype"}) == "Type"
@@ -223,7 +224,7 @@ def test_the_aliases_of_an_operator(fake_kb):
         "type": "type", "period": "period", "amp": "amp", "harmon": "harmon", "seed": "seed",
         "mono": "mono", "resolutionw": "resolutionw", "resolutionh": "resolutionh",
         "amplitude": "amp", "harmonics": "harmon", "monochrome": "mono",
-        "resolution": "resolutionw", "roughness": "rough", "exponent": "exp"}
+        "roughness": "rough", "exponent": "exp"}       # "resolution" is the label of two
 
 
 @pytest.mark.parametrize("params, op_file, taken, left", [
@@ -281,7 +282,7 @@ def test_an_alias_reaches_the_menu_step_under_the_name_written():
 
 def test_the_sibling_rule_is_applied_before_the_menu_step(fake_kb):
     assert _entries({"type": "Sine", "wavetype": "ramp"}, "CHOP:lfo", "lfo") == [
-        (menu_values.STEP, "type", "type", "Sine", None),
+        (menu_values.NO_PLACE, "type", "type", "Sine", None),       # left out (ticket 261)
         (menu_values.STEP, "wavetype", "wavetype", "ramp", None)]
 
 
@@ -297,8 +298,8 @@ def test_a_constant_object_an_expression_and_a_display_name(fake_kb):
         (menu_values.STEP, "harmon", "harmon", 0, "me.digits"),       # promoted
         (menu_values.STEP, "seed", "seed", "me.digits", None),        # a constant, as said
         (menu_values.STEP, "Monochrome", "mono", True, None),
-        # the alias lands on ``amp``, which the design gives too: the sibling rule
-        (menu_values.STEP, "Amplitude", "Amplitude", "big", "me.digits")]
+        # the alias lands on ``amp``, which the design gives too: left out (ticket 261)
+        (menu_values.NO_PLACE, "Amplitude", "Amplitude", "big", "me.digits")]
 
 
 def test_the_list_forms_leave_before_the_menu_step(fake_kb):
@@ -352,6 +353,10 @@ def _lines(params, td_type, op_type):
             list(b.build_warnings), list(b._adjusted))
 
 
+# Ticket 261: no line for a word beside the parameter's own name. TouchDesigner has no
+# parameter of that name and dropped the line without a word.
+_BESIDE = ("'n1': \"{0}\" is another word for {1}, which the design gives too, so {2} was left "
+           "out: {1} counts.")
 _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left out. Use the "
              "parameter's own name (get_operator_info lists them).")
 
@@ -367,9 +372,9 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
     ({"Monochrome": True}, "TOP:noise", "noise", ["mono 0 on"], [],
      ["n1: Monochrome written as mono"]),
     ({"Monochrome": True, "mono": False}, "TOP:noise", "noise",
-     ["Monochrome 0 on", "mono 0 off"], [], []),
+     ["mono 0 off"], [_BESIDE.format("Monochrome", "mono", "true")], []),
     ({"type": "Sine", "wavetype": "ramp"}, "CHOP:lfo", "lfo",
-     ["type 0 Sine", "wavetype 0 ramp"], [], []),
+     ["wavetype 0 ramp"], [_BESIDE.format("type", "wavetype", '"Sine"')], []),
     # Ticket 248: ``group`` is the number of blocks of the Group POP's input groups, and a
     # text is no number of blocks, so it is left out, and said.
     ({"group": "a", "grname": "b"}, "POP:group", "group", ["grname 0 b"],

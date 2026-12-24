@@ -2840,7 +2840,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # a table given as null (ticket 215), a list with values left over (ticket 242)
         for note in parts.notes + parts.left_over:
             self._warn(note)
-        for note in parts.link_texts:   # a text where a DAT is named (ticket 270)
+        # a text where a DAT is named (ticket 270), one that may be lost (ticket 296)
+        for note in parts.link_texts + parts.unread_texts:
             self._warn(note)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's

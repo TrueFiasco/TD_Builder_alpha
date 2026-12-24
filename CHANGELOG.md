@@ -1180,10 +1180,11 @@
     or `class:Project` give each member with its type and one sentence. The short answer
     holds what a class adds to the classes above it and names those; `compact=false` gives
     every member with the class it comes from. An operator keeps its name, and so does a
-    guide page worth reading; both name the class. Eight names that answered with a page
-    marked "not useful" now give the class, which names the page: `Channel`, `COMP`, `OP`,
-    `Pane`, `Network Editor` and their spellings. The file has no class record for 176
-    operators; asked for one of those classes, the answer points to the family's class.
+    guide page worth reading; both name the class. Where the page is marked "not useful"
+    and the class has members, the class now answers and names the page: `Channel`, `COMP`,
+    `OP`, `Pane`, `Network Editor`. So it does for a redirect page without text (`NatNet In
+    CHOP`). The file has no class record for 176 operators; asked for one of those classes,
+    the answer points to the family's class.
   - *Block N of a repeating block.* The file describes block 0 (`const0value`). Asked for
     `const3value`, `sampler1top` or `vec1valuex`, `get_parameter_detail` answers from that
     entry and says so, with how to give the operator that many blocks

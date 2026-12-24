@@ -117,8 +117,10 @@
     `const0 0 0.5`) is refused with the block's fields as the KB lists them,
     `"const0name": "speed", "const0value": 0.5`, and no longer with the advice to write a
     list. A list goes over the components (`"vec0valuex": 1, "vec0valuey": 2`), and so do
-    `x` and `y`; a key no field takes is named. Each example, followed as printed, is valid
-    and builds every value.
+    `x` and `y`, and components by name (`"value": {"x": 1}`); a key no field takes is
+    named. A later block (`vec1`, `const5`) gets block 0's fields renumbered, the only ones
+    the KB lists. Each example, followed as printed, is valid and builds every value; a
+    block with no value a field takes gets no example.
   - A list for a parameter that takes one menu word or one text of operator names, where
     the build writes it as the Python text `"['over']"`, is warned of by both tools in one
     sentence (the owner's ruling of 24 December: only warn). The build goes ahead. The

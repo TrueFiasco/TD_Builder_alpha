@@ -321,7 +321,7 @@ def block_fields(token: str, param_name) -> tuple:
     const0value), as the KB lists them for the operator ``token``; () for a name that numbers
     no block, that is a parameter itself, and without a KB (ticket 253). A vector's own name
     is left out where the KB lists its fields too (``vec0value`` beside ``vec0valuex``): a
-    file holds the fields."""
+    file holds the fields. A later block (``vec1``) has block 0's fields, renumbered."""
     name = str(param_name).lower()
     if not name[-1:].isdigit():
         return ()
@@ -331,11 +331,23 @@ def block_fields(token: str, param_name) -> tuple:
         return ()
     if name in listed:
         return ()
-    fields = [code for codes in listed.values() for code in codes
-              if code.lower().startswith(name) and code[len(name):].isalpha()]
+    fields = _fields_under(listed, name)
+    head = re.sub(r"\d+$", "", name)
+    if not fields and head and head + "0" != name:
+        # the KB lists block 0 only: a later block's fields are block 0's, renumbered,
+        # where the KB's sequence says so (param_groups.block_zero)
+        number = str(param_name)[len(head):]
+        fields = [str(param_name)[:len(head)] + number + code[len(head) + 1:]
+                  for code in _fields_under(listed, head + "0")]
+        fields = [f for f in fields if _groups.block_zero(token, f)]
     return tuple(code for code in fields if not any(
         len(other) == len(code) + 1 and other.lower().startswith(code.lower())
         for other in fields))
+
+
+def _fields_under(listed, name: str) -> list:
+    return [code for codes in listed.values() for code in codes
+            if code.lower().startswith(name) and code[len(name):].isalpha()]
 
 
 def _one_of(token: str, written) -> tuple:

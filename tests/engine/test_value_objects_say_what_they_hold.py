@@ -364,6 +364,15 @@ FOLLOWED = {
                                   ["vec0name 0 uTime", "vec0valuex 0 1", "vec0valuey 0 2"]),
     "a name and a field": ("glsl", "TOP", {"vec0": {"name": "uTime", "valuex": 1}},
                            ["vec0name 0 uTime", "vec0valuex 0 1"]),
+    "a name and components by name": ("glsl", "TOP",
+                                      {"vec0": {"name": "uTime", "value": {"x": 1, "y": 2}}},
+                                      ["vec0name 0 uTime", "vec0valuex 0 1", "vec0valuey 0 2"]),
+    # the KB lists block 0 only: a later block gets block 0's fields, renumbered
+    "block 1, a name and a list": ("glsl", "TOP", {"vec1": {"name": "uTime", "value": [1, 2]}},
+                                   ["vec1name 0 uTime", "vec1valuex 0 1", "vec1valuey 0 2"]),
+    "block 5 of a Constant CHOP": ("constant", "CHOP",
+                                   {"const5": {"name": "speed", "value": 0.5}},
+                                   ["const5name 0 speed", "const5value 0 0.5"]),
 }
 _ADVICE = "give each field under its own name, "
 
@@ -407,6 +416,15 @@ def test_the_printed_example_followed_builds_every_value(tmp_path, label, mode):
     for line in lines:
         assert line in written, (example, line, written)
     assert not [w for w in warned if "written as the text" in w], (example, warned)
+
+
+def test_a_block_with_no_value_a_field_takes_prints_no_broken_example():
+    problem = param_values.object_problem(
+        "n1", "vec0", {"note": "x"},
+        ("vec0name", "vec0valuex", "vec0valuey", "vec0valuez", "vec0valuew"))
+    assert "..." not in problem and "no field of it takes 'note'" in problem, problem
+    assert problem.endswith("give each field you mean under its own name, with its value."), \
+        problem
 
 
 def test_a_key_no_field_of_the_block_takes_is_named_beside_the_example():

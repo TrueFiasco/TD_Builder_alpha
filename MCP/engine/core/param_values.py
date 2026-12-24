@@ -186,9 +186,10 @@ def object_problem(owner, pname, v, block=()) -> Optional[str]:
         example, homeless = _block_example(pname, v, block)
         none = (f"; no field of it takes {_and([repr(k) for k in homeless])}"
                 if homeless else "")
+        give = (f"give each field under its own name, {example}." if example else
+                "give each field you mean under its own name, with its value.")
         return (f"{lead} '{pname}' is no parameter: it numbers a block, {where}. No build "
-                f"splits an object into them{none}: give each field under its own name, "
-                f"{example}.")
+                f"splits an object into them{none}: {give}")
     if isinstance(expr, (list, tuple, dict)):
         return (f"'{owner}': parameter '{pname}' has an expression that is no text: "
                 f"{str(v)[:80]}. An expression is one line of Python, "
@@ -297,12 +298,20 @@ def _block_example(pname, v: dict, block) -> tuple:
         fields = _fields_of(pname, key, block)
         if not fields:
             homeless.append(key)
+        elif isinstance(one, dict) and not set(one) & set(READ_KEYS) and len(fields) > 1:
+            # components by name, {"x": 1}: each under the field that ends so
+            for part, x in one.items():
+                to = [f for f in fields if f.lower().endswith(str(part).lower())]
+                if len(to) == 1:
+                    said.append(f'"{to[0]}": {json.dumps(x, default=str)}')
+                else:
+                    homeless.append(f"{key}.{part}")
         elif isinstance(one, (list, tuple)) and len(fields) > 1:
             said += [f'"{f}": {json.dumps(x, default=str)}' for f, x in zip(fields, one)]
             homeless += [f"{key}[{i}]" for i in range(len(fields), len(one))]
         else:
             said.append(f'"{fields[0]}": {json.dumps(one, default=str)}')
-    return ", ".join(said) or f'"{block[0]}": ...', homeless
+    return ", ".join(said), homeless
 
 
 def value_and_expr(owner, pname, v, block=()) -> tuple:

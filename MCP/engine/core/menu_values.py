@@ -34,6 +34,7 @@ from . import custom_pars as _custom_pars
 from . import design_parts as _parts
 from . import item_lists as _item_lists
 from . import menu_index as _menu_index
+from . import op_paths as _op_paths
 from . import param_groups as _groups
 from . import param_names as _names
 from . import param_values as _values
@@ -273,6 +274,30 @@ def split_list(param_name, value, token: str) -> Optional[tuple]:
     return None
 
 
+# The last letter of a parameter that is one field of several (tx, colorr, fromrange1).
+_FIELD_ENDS = frozenset("xyzwrgbauv1234")
+
+
+def list_left_as_text(owner: str, given, token: str, code: str, text) -> str:
+    """The build's warning for a list it writes as one text (``split_list`` has no form for
+    it, and it is no list of operators for a parameter that takes them): it names the
+    fields to set when the KB lists them, and says that the parameter takes one value when
+    the KB knows it as one, or one operator (a Select TOP's "top"; ticket 251)."""
+    index = _menu_index.installed()
+    codes = index.codes(token)
+    fields = [c for c in codes if len(c) == len(code) + 1 and c.startswith(code)
+              and c[-1] in _FIELD_ENDS]
+    head = (f"'{owner}': '{given}' was given a list, which the builder cannot split for this "
+            f"parameter; it was written as the text {str(text)[:60]!r}.")
+    if fields:
+        return f"{head} Set each component by its own name: {', '.join(fields)}."
+    if _op_paths.takes_an_operator(index, token, code):
+        return f"{head} '{code}' takes one operator: give it one name."
+    if code in codes:
+        return f"{head} '{code}' takes one value: give it one."
+    return f"{head} Set each component by its own name."
+
+
 def component_names(param_name, value, token: str) -> Optional[tuple]:
     """The name each component of a list is written under, or None (``split_list``). A
     vector has as many as TouchDesigner gives it: a list with more is refused
@@ -344,6 +369,14 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             # no parameter of TouchDesigner has a space in its name: the line would be junk
             yield Entry(NO_LABEL, param_name, td_param_name, param_value, inline_expression)
             continue
+
+        # Several operators for a parameter that takes them: one text, as TouchDesigner
+        # writes it (core/op_paths.py, ticket 251).
+        if inline_expression is None:
+            joined = _op_paths.names_as_text(td_type, td_param_name, param_value)
+            if joined is not None:
+                yield Entry(STEP, param_name, td_param_name, joined, None)
+                continue
 
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):

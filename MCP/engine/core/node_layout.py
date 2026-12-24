@@ -37,6 +37,7 @@ import importlib
 import importlib.util
 import logging
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -161,6 +162,30 @@ def read_position(op: dict, default) -> Tuple[list, bool]:
             for v in got[:2]):
         return list(got[:2]), True
     return list(default), False
+
+
+def position_problem(name, pos, placed=None) -> str:
+    """The sentence for a position ``read_position`` cannot read: the build's warning, with
+    ``placed`` the place the node took, and td_validate's, without (ticket 251). The
+    example holds the design's own two numbers when its text has them, and never a place
+    that would lose the one meant."""
+    numbers = re.findall(r"-?\d+(?:\.\d+)?", pos) if isinstance(pos, str) else []
+    example = f"[{numbers[0]}, {numbers[1]}]" if len(numbers) == 2 else "[x, y], two numbers"
+    where = f"was placed at {list(placed)}" if placed is not None else "is placed for you"
+    return (f"'{name}': position {str(pos)[:60]!r} is not [x, y], so the node {where}. "
+            f"Write \"position\": {example}.")
+
+
+def position_findings(tree) -> List[str]:
+    """td_validate's sentence for each node of a builder design (``design.read``) whose
+    position cannot be read, in the build's words (``position_problem``): advice, never an
+    error."""
+    try:
+        return [position_problem(node.name, node.raw.get("position"))
+                for node in tree.walk()
+                if isinstance(node.raw, dict) and not read_position(node.raw, (0, 0))[1]]
+    except Exception:  # noqa: BLE001 -- an advisory must never break validation
+        return []
 
 
 # --------------------------------------------------------------------------------------

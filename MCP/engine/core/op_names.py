@@ -52,3 +52,29 @@ def problem(name, where: str = "", better: str = None) -> "str | None":
     return (f"Operator name '{name}' cannot contain {said}{f' ({where})' if where else ''}. "
             f"TouchDesigner takes the letters A to Z, digits and underscores. Name it "
             f"'{better or legal_name(name)}', also in the wires and expressions that name it.")
+
+
+def path_parts(name):
+    """(components, operator) of a name that is a path down into components: legal names
+    with a ``/`` between, ``'geo1/sphere1'`` -> ``(('geo1',), 'sphere1')``, ``'a/b/n'`` ->
+    ``(('a', 'b'), 'n')``. None for any other name."""
+    parts = str(name).split("/")
+    return (tuple(parts[:-1]), parts[-1]) if len(parts) > 1 and all(map(is_legal, parts)) \
+        else None
+
+
+def path_problem(name, where: str = "", parent_form: bool = False) -> str:
+    """The sentence for a name that reads as a path into a component of the design: the
+    operator goes where that component's other operators are given (ticket 251). An
+    underscore would put it beside the component, which then stays empty.
+    ``parent_form``: the component's operators name it with ``"parent"`` (a component of
+    the top level): the advice keeps to the form the design uses."""
+    comps, op = path_parts(name)
+    comp, last = "/".join(comps), comps[-1]
+    inside = "".join(f" inside '{c}'" for c in reversed(comps[:-1]))
+    fix = (f"Give it \"name\": \"{op}\" and \"parent\": \"{last}\", as the other operators of "
+           f"'{last}' have it" if parent_form else
+           f"List it as '{op}' under \"operators\" of '{last}'{inside}")
+    return (f"Operator name '{name}' cannot contain '/'{f' ({where})' if where else ''}: it "
+            f"reads as the path of '{op}' inside component '{comp}' of the design. {fix}; "
+            f"a wire may still name it '{name}'.")

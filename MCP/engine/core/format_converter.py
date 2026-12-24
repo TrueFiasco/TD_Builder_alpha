@@ -17,6 +17,7 @@ from .models import (
 from .operator_registry import OperatorRegistry
 from .glsl_uniforms import design_uniform_findings
 from .custom_pars import declared_names as _declared_custom_names
+from .custom_pars import loaded_names as _loaded_custom_names
 from .custom_pars import design_custom_par_findings
 from .item_lists import design_item_list_findings
 from . import built_empty as _built_empty
@@ -381,6 +382,11 @@ class FormatConverter:
         network.custom_par_names = {
             place: sorted(names) for place, node in enumerate(nodes)
             for names in [_declared_custom_names(node)] if names}
+        # The names an operator that loads a .tox gives for that .tox's own custom
+        # parameters, by its place too (ticket 251): the semantic stage does not look them up.
+        network.loaded_par_names = {
+            place: sorted(names) for place, node in enumerate(nodes)
+            for names in [_loaded_custom_names(node)] if names}
         network.nested_operators = self._nested_operators(tree, nodes, metadata.root_comp)
         # Every palette reference below the top level, for the component-wiring stage: the
         # build refuses a name nobody registered and drops parameter values at any depth,
@@ -430,6 +436,8 @@ class FormatConverter:
         # placed by the builder's own numbers and read by its own rules (core/node_layout.py:
         # the token the builder writes, the helpers it docks): advice, never an error.
         network.layout_findings = _node_layout.design_layout_findings(tree)
+        # A position that is not [x, y], in the words of the build's warning (ticket 251).
+        network.position_findings = _node_layout.position_findings(tree)
         # A "parent" that is not where the node is built: the build says the same.
         network.parent_findings = parts.remarks
         # A size that counts for nothing, in the words the build warns in (ticket 214).

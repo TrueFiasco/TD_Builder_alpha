@@ -286,6 +286,7 @@ class FormatConverter:
         reached: set = set()    # the objects of ``tree`` with a wire on their first input
         unchecked: List[dict] = []      # components a parameter fills, with a wire out of them
         counted: List[dict] = []    # components a number reaches by another place (ticket 277)
+        twice: List[dict] = []      # wires given in two lists (ticket 279)
         joined: List[dict] = []     # the parent wires between two components (ticket 231)
         empty: List[str] = []       # each DAT to SOP that has a table and holds nothing (ticket 286)
         problems.extend(parts.problems)
@@ -294,7 +295,8 @@ class FormatConverter:
             self._wire_input_limits, input_notes, tree.listed, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
             docked=_node_layout.docked_paths(tree), misfits=misfits, reached=reached,
-            unchecked=unchecked, joined=joined, counted=counted, empty=empty))
+            unchecked=unchecked, joined=joined, counted=counted, twice=twice,
+            empty=empty))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -313,7 +315,8 @@ class FormatConverter:
         wires = tree.network.get("connections")
         connections, top_wires = self._place_top_level_wires(
             wires if isinstance(wires, list) else [], nodes, operators, paths,
-            metadata.root_comp, registry_cache, written_at, entries)
+            metadata.root_comp, registry_cache, written_at, entries,
+            set().union(*(t["keys"] for t in twice)))
         # ... and in step with them where each of them is written (ticket 157)
         wire_places = [entries.get(id(inp)) for op in operators for inp in op.inputs]
 
@@ -362,6 +365,11 @@ class FormatConverter:
             {"sentence": c["sentence"], "place": _wires.place_of(
                 f"/{metadata.root_comp}/{c['entry']}" if c["nested"] else c["entry"], "to")}
             for c in counted]
+        # ... and the wires that stand in two lists and are one: the same (ticket 279).
+        network.twice_wired_findings = [
+            {"sentence": t["sentence"], "place": _wires.place_of(
+                f"/{metadata.root_comp}/{t['entry']}" if t["nested"] else t["entry"], "to")}
+            for t in twice]
         # ... and where the parent wires between two components stand, which take no Out op
         # (ticket 231): the component-wiring stage does not ask for one.
         network.parent_wires = {j["entry"] for j in joined}
@@ -983,7 +991,7 @@ class FormatConverter:
 
     def _place_top_level_wires(self, top_level, nodes, operators, paths, root_comp: str,
                                registry_cache: Dict[str, Any], written_at,
-                               entries: Dict[int, str]
+                               entries: Dict[int, str], given_again: set
                                ) -> Tuple[List[Connection], List[Connection]]:
         """Top-level wires and the top-level operators' own `inputs`, numbered the way
         the builder numbers them (core/wires.py): a wire's number decides its input,
@@ -995,7 +1003,8 @@ class FormatConverter:
         ``paths`` are the paths of the operators below the top level, as the wires name
         them: ``g/noise1`` for one that names the ``"parent"`` ``g``. ``entries`` receives
         where the design holds each Input and Connection made here (``written_at``:
-        core/wires.py ``inputs_at``)."""
+        core/wires.py ``inputs_at``). ``given_again``: the ``wire_key`` of each wire another
+        list has too (core/wires.py ``once``); it is left out."""
         by_path = {path: (node, op) for path, node, op in zip(paths, nodes, operators)}
         plain = {path for path, (_, op) in by_path.items()
                  if not (op.custom_data or {}).get("component_io")}
@@ -1022,13 +1031,14 @@ class FormatConverter:
         wires = []
         for i, conn in enumerate(top_level):
             w, _ = _wires.read_wire(conn, "")
-            if w:
+            if w and _wires.wire_key(None, i) not in given_again:
                 wires.append(dict(w, op=None, home=[],
                                   entry=written_at(conn) or f"connections[{i}]"))
         for path, node, op in zip(paths, nodes, operators):
             got, _ = _wires.read_op_inputs(node, "", None if "name" in node else op.name)
             wires.extend(dict(w, op=op, to=path, home=path.split("/")[:-1],
-                              entry=written_at(node, w["at"])) for w in got)
+                              entry=written_at(node, w["at"])) for w in got
+                         if _wires.wire_key(None, w["at"], node) not in given_again)
         groups: Dict[str, List[dict]] = {}
         for w in wires:
             home, source, target = w["home"], steps(w["from"], w["home"]), steps(w["to"])

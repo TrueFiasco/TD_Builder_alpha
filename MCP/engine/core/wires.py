@@ -30,8 +30,9 @@ refused. How many inputs an ordinary operator type takes comes from TouchDesigne
 class registry (core/input_limits.py, asked through the caller's ``input_limits``): a wire
 to an input past the last one is refused, numbered or placed in order; an operator type
 the caller cannot resolve is not judged. Two wires past the last input are not refused,
-because TouchDesigner dropping them changes nothing: a wire from an operator the target's
-parameters already name (a Render TOP wired from the ``geometry`` it names), and a
+because TouchDesigner dropping them changes nothing: a wire from an operator that one of the
+target's parameters takes already (a Render TOP wired from the ``geometry`` it names; a mention
+in a parameter that takes no operator is none, ``may_name_a_source``, ticket 279), and a
 conversion operator's first wire, which the builder turns into its source parameter.
 Fewer wires than an operator needs is work in progress, never refused: it is reported
 only to a caller that asks for ``notes`` (td_validate, as a warning). So is a conversion
@@ -99,6 +100,11 @@ the source parameter from it, which may name any operator.
 A component up there is read by its Out op, ``op('../shape/out1')``: the component's own name
 gives TouchDesigner nothing.
 
+One wire can stand in two lists: in the ``inputs`` of its target and in ``connections``, or in
+the ``connections`` of a component and in those of a list above it. It is one wire
+(``once``; ticket 279), and both tools say so (``in_two_lists``). Given twice in one list it is
+two wires, a source on two inputs.
+
 A wire joins operators of one family (``two_families``; ticket 216). At a component the
 family is that of the In or Out op the wire takes.
 
@@ -115,6 +121,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import built_empty as _built_empty
 from . import design as _design
+from . import menu_index as _menu_index
 from . import param_values as _values
 from .input_limits import NO_LIMIT as _NO_LIMIT, source_family
 
@@ -471,6 +478,14 @@ def read_wire(conn, where: str) -> Tuple[Optional[dict], Optional[str]]:
     return {"from": ends[0], "to": ends[1], "input": number, "label": label(*ends)}, None
 
 
+def wire_key(scope: Optional[str], at: int, op: Optional[dict] = None) -> tuple:
+    """Which wire of a design this is, the same for every reader of it: (its list, its place
+    there). A list is the ``connections`` of ``scope`` (a component's path below the top level,
+    None at the top), or the ``inputs`` of the operator ``op``, wherever it stands: one that
+    names a ``"parent"`` is read in it by one reader and from the top level by another."""
+    return ((scope, None) if op is None else (None, id(op))), at
+
+
 def read_op_inputs(op: dict, where: str, name: Optional[str] = None) \
         -> Tuple[List[dict], List[str]]:
     """An operator's own ``inputs`` list -> (wires into it, problems). ``"at"`` is a wire's
@@ -561,6 +576,49 @@ def place(target: str, wires: List[dict]) -> Tuple[List[Tuple[int, dict]], Optio
             nxt += 1
         taken[nxt] = w
     return sorted(taken.items(), key=lambda kv: kv[0]), None
+
+
+def once(wires: List[dict], source: Callable[[dict], tuple]) -> Tuple[List[dict], List[tuple]]:
+    """The wires into one operator, each one given in two lists only once -> (the wires that
+    count, [(the one left out, the one that stands for it)]). ``"key"`` says where a wire
+    stands, its list first; ``source(wire)`` names the output it comes from. Two wires are one
+    when they come from the same output, stand in two lists and do not ask for two inputs. The
+    one that gives the number stays. A source given twice in one list is on two inputs
+    (ticket 279)."""
+    if len({w["key"][0] for w in wires}) < 2:
+        return wires, []
+    kept: List[dict] = []       # {"wire", "of": its source, "lists": where it was given}
+    left_out: List[tuple] = []
+    for w in wires:
+        of, where = source(w), w["key"][0]
+        n = w.get("input")
+        twins = [k for k in kept if k["of"] == of and where not in k["lists"]
+                 and (n is None or k["wire"].get("input") in (None, n))]
+        if not twins:
+            kept.append({"wire": w, "of": of, "lists": {where}})
+            continue
+        twin = next((k for k in twins if k["wire"].get("input") == n), twins[0])
+        twin["lists"].add(where)
+        if n is not None and twin["wire"].get("input") is None:
+            twin["wire"], w = w, twin["wire"]
+        left_out.append((w, twin["wire"]))
+    return [k["wire"] for k in kept], left_out
+
+
+def in_two_lists(target: str, left_out: List[tuple]) -> str:
+    """The warning of both tools for wires that ``once`` counts once."""
+    def named(w):
+        scope, op = w["key"][0]
+        return "its own \"inputs\"" if op is not None else (
+            f"the \"connections\" of '{scope}'" if scope else "the design's \"connections\"")
+    labels = list(dict.fromkeys(w["label"] for w, _ in left_out))
+    lists = list(dict.fromkeys(named(w) for pair in left_out for w in pair))
+    more = f" and {len(labels) - _MOST_NAMED} more" if len(labels) > _MOST_NAMED else ""
+    n = len(left_out)
+    return (f"'{target}' has {n} wire{'' if n == 1 else 's'} given in more than one list "
+            f"({', '.join(lists)}): {', '.join(labels[:_MOST_NAMED])}{more}. "
+            f"{'It is' if n == 1 else 'Each is'} built once. Give a wire in one list only; to "
+            f"wire a source in twice, write it twice in that list.")
 
 
 # More wires than a component has In ops: what to do instead (ticket 251). An In op is
@@ -1142,15 +1200,40 @@ def two_sources(target: str, optype: str, reference: str, named: str, w: dict,
 _NAME_TOKEN = re.compile(r"[A-Za-z_][\w./]*")
 
 
-def parameter_names(node: dict, listed: Optional[dict] = None) -> set:
+def may_name_a_source(token: str, params: dict) -> dict:
+    """The parameters of ``params`` whose value can make a wire's reference: those that take an
+    operator, by the KB. ``op('mask1').width`` in a Level TOP's ``opacity`` reads the mask and
+    draws nothing of it, so it is no reason to pass a wire TouchDesigner drops (ticket 279). A
+    parameter the KB does not have, or gives no type, stays: its silence is no proof."""
+    from . import param_names as _param_names      # it reads the KB, and wires.py does not
+    index = _menu_index.installed()
+    lower, kept = {str(p).lower() for p in params}, {}
+    for given, value in params.items():
+        found = index.find(token, str(given))
+        if not found:
+            try:
+                found = index.find(token, str(_param_names.written_name(
+                    token.partition(":")[2], token, str(given), lower)))
+            except (OSError, ValueError):       # no KB to ask
+                pass
+        if not found or found.menu.get("type") in (None, "op", "unknown"):
+            kept[given] = value
+    return kept
+
+
+def parameter_names(node: dict, listed: Optional[dict] = None,
+                    token: Optional[str] = None) -> set:
     """Every operator name a node's parameter values mention (plain values, expressions,
     ``op('...')`` paths, space-separated lists), by its last path segment. The parameters
     are the merged set the builder writes (core/design.py): ``params``, ``parameters``,
-    the node's ``expressions`` and ``listed``, its share of the expressions listed apart."""
+    the node's ``expressions`` and ``listed``, its share of the expressions listed apart.
+    With the node's ``token``, only in the parameters ``may_name_a_source`` leaves."""
     try:
         params = _design.merged_params(node, listed)
     except ValueError:      # a parameter key that is not an object: the build refuses it
         params = {}
+    if token:
+        params = may_name_a_source(token, params)
     texts = []
     for v in map(_values.plain, params.values()):
         if isinstance(v, dict):
@@ -1269,6 +1352,7 @@ def design_wire_problems(design: dict,
                          unchecked: Optional[List[dict]] = None,
                          joined: Optional[List[dict]] = None,
                          counted: Optional[List[dict]] = None,
+                         twice: Optional[List[dict]] = None,
                          repeated: Optional[set] = None,
                          empty: Optional[List[str]] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
@@ -1321,6 +1405,10 @@ def design_wire_problems(design: dict,
     ``counted``, when given, receives one entry per component whose numbered wires reach
     another In op than its list has in that place: {"entry", "nested"} of the first of them as
     in ``missing``, "sentence": ``counted_by_name``}. Both tools warn of them (ticket 277).
+    ``twice``, when given, receives one entry per operator with wires that stand in two lists
+    (``once``): {"entry", "nested"} of the first one left out as in ``missing``, "keys": the
+    ``wire_key`` of each one left out, which no build writes, "sentence": ``in_two_lists``}.
+    Both tools warn of them (ticket 279).
     ``repeated``, when given, receives the ``id`` of each conversion operator's object whose
     first wire comes from what another of its source parameters names
     (``is_another_source``): the build does not set the first one from it (ticket 286).
@@ -1710,7 +1798,8 @@ def design_wire_problems(design: dict,
                 problems.append(problem)
             elif w:
                 wires.append(dict(w, entry=entry, nested=not top,
-                                  label=as_given(w, conn, written_at)))
+                                  label=as_given(w, conn, written_at),
+                                  key=wire_key(scope_label, i)))
         for o in ops + nested:
             where = f"'{name_of[id(o)]}'" + ("" if top else f" in '{scope_label}'")
             got, probs = read_op_inputs(o, f"operator {where}", name_of[id(o)])
@@ -1718,7 +1807,8 @@ def design_wire_problems(design: dict,
             for w in got:       # where the caller wrote it, else its path in the design
                 entry = written_at(o, w["at"]) if written_at else None
                 below = entry is None and not top
-                wires.append(dict(w, nested=below, label=as_given(w, o, written_at), entry=(
+                wires.append(dict(w, nested=below, label=as_given(w, o, written_at),
+                                  key=wire_key(scope_label, w["at"], o), entry=(
                     f"{scope_label}/{name_of[id(o)]}.inputs[{w['at']}]" if below else entry)))
         groups: Dict[str, List[dict]] = {}
         parent_wires: List[tuple] = []
@@ -1879,8 +1969,21 @@ def design_wire_problems(design: dict,
                     "pair": (target, source), "entry": w.get("entry"),
                     "nested": w.get("nested", False), "sentence": said,
                     "unseen": link == UNSEEN})
-        for target, ws in groups.items():
-            shown = target if top else f"{scope_label}/{target}"
+
+        def comes_from(w):
+            """The output a wire comes from, however it is spelled: ``fx`` and ``fx/out1``."""
+            _, outs, shown = taken(w) or ("", (), "/".join(w["source"]))
+            return (shown, *outs)
+
+        for target, given in groups.items():
+            node, shown = nodes[target], target if top else f"{scope_label}/{target}"
+            ws, left_out = once(given, comes_from)
+            groups[target] = ws
+            if left_out and twice is not None:
+                first = left_out[0][0]
+                twice.append({"entry": first.get("entry"), "nested": first.get("nested", False),
+                              "keys": {w["key"] for w, _ in left_out},
+                              "sentence": in_two_lists(shown, left_out)})
             placed, problem = place(shown, ws)
             if problem:
                 problems.append(problem)
@@ -1901,7 +2004,8 @@ def design_wire_problems(design: dict,
                                        w.get("entry"), "from") for w in above)
             over = [(slot, w) for slot, w in placed if lim and slot >= most]
             if over:
-                named = parameter_names(nodes.get(target), listed.get(id(nodes.get(target))))
+                named = parameter_names(node, listed.get(id(node)), _design.token(
+                    node, scope_name or _design.PROJECT_ROOT))
                 over = [(slot, w) for slot, w in over
                         if w["from"].rstrip("/").split("/")[-1] not in named]
             past = [(slot, w) for slot, w in placed if slot and w.get("parent")

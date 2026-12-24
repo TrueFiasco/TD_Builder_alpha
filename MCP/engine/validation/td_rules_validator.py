@@ -147,6 +147,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="INPUT_COUNTED_BY_NAME", stage="td_rules", severity="warning",
                     message=found["sentence"], location=found["place"], suggestion=None))
+            # A wire that stands in two lists of the design (core/wires.py, ticket 279): it is
+            # built once, and the build says so in the same words.
+            for found in getattr(network_json, "twice_wired_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="WIRE_GIVEN_IN_TWO_LISTS", stage="td_rules", severity="warning",
+                    message=found["sentence"], location=found["place"], suggestion=None))
             # A Geometry COMP that a Render TOP would draw nothing of (it may be filled
             # later), and flags with no effect: warnings, never errors
             # (core/operator_flags.py, ticket 212).

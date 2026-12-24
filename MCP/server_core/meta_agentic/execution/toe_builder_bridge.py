@@ -2383,6 +2383,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         missing, misfits = [], []   # ends that name no operator, wires between two families
         unchecked = []              # components a parameter fills, with a wire out of them
         counted = []    # numbers that reach another In op than listed there (ticket 277)
+        twice = []      # wires given in two lists (ticket 279)
         self._reached = set()     # the design's objects with a wire on their first input
         self._repeated = set()    # ... whose wire is a source they name already (ticket 286)
         joined = []     # the parent wires between two components (ticket 231)
@@ -2392,7 +2393,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
             docked=self._docked, misfits=misfits, reached=self._reached,
-            unchecked=unchecked, joined=joined, counted=counted,
+            unchecked=unchecked, joined=joined, counted=counted, twice=twice,
             repeated=self._repeated, empty=empty)
         self._parent_wires = {j["pair"] for j in joined}
         problems += [_WIRES.with_place(
@@ -2407,8 +2408,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if j["sentence"]:       # it may have been meant for data, or nobody checked it
                 self._warn(_WIRES.with_place(j["sentence"], (
                     f"/{self._place_root}/{j['entry']}" if j["nested"] else j["entry"]), "to"))
-        for found in counted:
+        for found in counted + twice:
             self._warn(found["sentence"])
+        self._given_again = set().union(*(found["keys"] for found in twice))
         top_ops = network.get("operators", []) or []
         self._warn_unread_keys(list(top_ops) + list(network.get("containers", []) or []))
         self._sort_expressions(network)
@@ -2548,7 +2550,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if problem:
                 raise ValueError(problem)
             wires.append(dict(w, entry=(None if path else self._inputs_at(conn))
-                              or f"{lists}[{i}]"))
+                              or f"{lists}[{i}]", key=_WIRES.wire_key(scope_name, i)))
         for o in carriers or ():
             if isinstance(o, dict):
                 # only a "containers" entry comes here without a name (_design_tree)
@@ -2556,23 +2558,21 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 got, problems = _WIRES.read_op_inputs(o, f"operator '{name}'", name)
                 if problems:
                     raise ValueError(problems[0])
-                wires.extend(dict(w, entry=self._inputs_at(o, w["at"]) or (
-                    f"{path}/{name}.inputs[{w['at']}]" if path else None)) for w in got)
+                wires.extend(dict(w, key=_WIRES.wire_key(scope_name, w["at"], o), entry=(
+                    self._inputs_at(o, w["at"]) or (
+                        f"{path}/{name}.inputs[{w['at']}]" if path else None))) for w in got)
         for w in wires:
+            if w["key"] in self._given_again:   # another list has it too: one wire
+                continue
             key, key_src, number = self._settle_wire(scope_name, children, names, w["from"],
                                                      w["to"], w["input"], w["label"], w["entry"])
             if key is None:
                 continue
             self._declared_wires.add((key, key_src))
             self._wire_entries.setdefault((key, key_src), w["entry"])
-            bucket = self.connections.setdefault(key, [])
-            info = self.wire_info.setdefault(key, [])
-            # Top-level duplicates are kept (and written twice); container-local ones are
-            # de-duplicated (a duplicate is the same source AND input).
-            if scope_name is None or not any(
-                    s == key_src and inf["input"] == number for s, inf in zip(bucket, info)):
-                bucket.append(key_src)
-                info.append({"input": number, "label": w["label"]})
+            # One source twice in one list is on two inputs, at every level (ticket 279).
+            self.connections.setdefault(key, []).append(key_src)
+            self.wire_info.setdefault(key, []).append({"input": number, "label": w["label"]})
         for entry in children.values():
             self._sort_scope_wires(entry["rel_path"], entry["connections"], entry["children"],
                                    entry["names"], entry.get("carriers"),
@@ -2689,13 +2689,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         """A compinputs source: relative to the component's parent; a bare component
         source resolves to its single Out op (or fails loud)."""
         s, node, scope = wire["src"], wire["node"], wire["scope"]
-        if len(s) > 1:
-            return "/".join(s)
         sibling = node.get(s[0])
         if sibling is not None:
+            if len(s) > 1:
+                return "/".join(s)
             return f"{s[0]}/{self._design_single_output(sibling, s[0], consumer=comp_name)}"
-        qualified = f"{scope}/{s[0]}" if scope else s[0]
-        resolved = self._wire_source(qualified, comp_name, wire["pair"])
+        # Of a loaded component an Out op that is named is checked too (ticket 279).
+        resolved = self._wire_source(self._scoped(scope, s), comp_name, wire["pair"])
         if scope and resolved.startswith(scope + "/"):
             resolved = resolved[len(scope) + 1:]
         return resolved

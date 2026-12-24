@@ -2275,6 +2275,22 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **Every wire of a design is in the file once, from a source that is there** (ticket 279).
+  Four kinds of wire passed `td_validate` and the build and were wrong in the file.
+  - `"from": "ext/out7"`, where `ext` loads a `.tox` that has only `out1` and `out2`, into a
+    component of the design: the build wrote it, though `td_validate` promises that it stops
+    there. It does now, as it did for a wire into an ordinary operator, and names the Out ops.
+    So it does for a palette component.
+  - The same wire in an operator's `inputs` and in `connections` (or in the `connections` of a
+    component and of a list above it) was written twice into an operator with many inputs: an
+    adding Composite TOP was twice as bright. Into one with a single input it was refused as a
+    second wire. It is one wire now, built once, and both tools say so in one sentence.
+  - One source wired in twice in a component's own `connections` (`noise1`, `ramp1`, `noise1`
+    into a Switch TOP) lost the last wire. It is written, as at the top level.
+  - A wire past the last input passed when any parameter of the operator mentioned its source,
+    also `"opacity": {"expr": "op('mask1').width / 1920"}`. Only a parameter that takes an
+    operator (a Render TOP's `geometry`) excuses such a wire now. A parameter the knowledge base
+    does not know, or gives no type, still does.
 - **A refusal's advice works when it is followed word by word** (ticket 251, from ticket
   175's hunt). Each sentence below sent the caller to a design that lost something without a
   word, or to the next refusal; each is said once, for both tools.

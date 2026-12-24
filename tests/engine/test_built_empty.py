@@ -199,8 +199,8 @@ SILENT = {
     "a clone, of a type not read": {"operators": [
         _comp(kind, kind, parameters={"clone": "/sys/local/time"})
         for kind in ("field", "table", "animation", "time")]},
-    # not a Bone COMP: it is built empty as well, and it is not said yet. An Annotate COMP is
-    # said to be empty: test_annotate_comp.py (ticket 282)
+    # not a Bone COMP: it is built empty as well, and it is not said yet. For an
+    # Annotate COMP: test_annotate_comp.py (ticket 282)
     "types that need nothing inside, or are to be filled": {"operators": [
         _comp(kind, kind) for kind in ("text", "container", "base", "list", "geo", "cam",
                                        "light", "null", "widget")]},

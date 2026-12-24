@@ -520,12 +520,12 @@ def test_a_design_holding_every_operator_of_the_kb_half(tmp_path, monkeypatch,
         per_family[family] = per_family.get(family, 0) + len(set(data[operator]) - left_out)
     assert {family: n for family, n in per_family.items() if n} == WRITTEN_PER_FAMILY
     assert b.starting_values == 182
-    # among the 135, with nothing inside: a Geometry COMP, and the seven TouchDesigner fills
+    # among the 135, with nothing inside: a Geometry COMP, and the six TouchDesigner fills
     bare = [w for w in b.build_warnings if " COMP) will be empty" in w]
     [empty] = [w for w in b.build_warnings if w not in bare]
     assert "(Geometry COMP) will draw nothing" in empty
     assert sorted(w.partition(" COMP) will be empty")[0].partition("(")[2] for w in bare) == [
-        "Animation", "Annotate", "Button", "Field", "Slider", "Table", "Time"]
+        "Animation", "Button", "Field", "Slider", "Table", "Time"]
 
 
 # --------------------------------------------------------------------------------------

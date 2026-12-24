@@ -1017,7 +1017,7 @@ def designs() -> dict:
         op("w1", "webserver", "DAT", parameters={"minprotocol": "tls13", "MinProtocol": "tls11"})]}
     out["letter case/an empty link to a helper DAT"] = {"operators": [
         op("g1", "glsl", "TOP", parameters={"pixeldat": ""})]}
-    # a note: what comes with TouchDesigner's own clone, and its size (ticket 282)
+    # a note: the inside TouchDesigner clones into it, and its size (ticket 282)
     said = {"Titletext": "Audio part", "Bodytext": "Reads the microphone"}
     clone = {"expr": "op.TDAnnotate.op('annotate', includeUtility=True)"}
     for what, more in {
@@ -1026,6 +1026,7 @@ def designs() -> dict:
             "TouchDesigner's own clone": {"parameters": {"clone": clone, **said}},
             "declared parameters": {"parameters": said, "customPars": [
                 {"name": "Titletext", "style": "Str"}, {"name": "Bodytext", "style": "Str"}]},
+            "its clone switched off": {"parameters": {"enablecloning": False, **said}},
             "a size": {"position": [0, 0, 600, 400]},
             "a size in tile": {"position": {"tile": [0, 0, 600, 400]}},
             "a size of nothing": {"position": [0, 0, 0, 0]},

@@ -12,20 +12,14 @@ and saved. The palette widgets come from the palette list (``component_registry`
 is a Geometry, Camera or Light COMP: a new one holds something too, but is there to be filled.
 A Bone COMP is built empty as well, which neither tool says yet.
 
-The Annotate COMP is a case of its own (ticket 282). What it shows, and its parameters with a
-capital letter (``Titletext``, ``Bodytext``, ``Mode``, ``Backcolorr`` ..., which the KB lists
-like built-in ones), come with a clone of TouchDesigner's own component. A build writes no
-``clone`` line, so the component is empty and the lines of these parameters are skipped when
-the file opens (read in 2025.33550: a warning in the log, none on the component). With a
-``clone`` in the design both arrive.
+The Annotate COMP is a case of its own (ticket 282): its clone does fill it, so a build writes
+the lines that ask for it, and ``core/annotate.py`` says when one is empty all the same.
 
   ``left_empty(node)``
       which of these types a component is, when nothing is inside it and nothing fills it.
   ``findings(design)``
-      what both tools warn about: one sentence per type, which names the components.
-  ``notes(design)``
-      the sentence about the Annotate COMPs, one for all of them: which are empty, and which
-      of the values given to them are lost. ``findings`` holds it too.
+      what both tools warn about: one sentence per type, which names the components, and
+      what ``annotate.findings`` says.
   ``no_output(kind, ...)``
       the same about a wire out of one, for the sentence that refuses it (core/wires.py
       ``no_out_ops``). "Add an Out op inside it" is no help: that one carries nothing.
@@ -35,10 +29,9 @@ from __future__ import annotations
 import re
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
+from . import annotate as _annotate
 from . import component_registry as _registry
-from . import custom_pars as _custom_pars
 from . import design as _design
-from . import param_names as _names
 from .operator_flags import _listed
 
 CODE = "COMPONENT_BUILT_EMPTY"         # td_validate's
@@ -164,58 +157,7 @@ def findings(design) -> List[str]:
             paths.append(node.rel_path)
             cloned.append(clones_nothing(node.raw, _design.value_of(node.params, "clone")))
     return [_sentence(kind, paths, any(cloned))
-            for kind, (paths, cloned) in found.items()] + notes(design)
-
-
-NOTE = "COMP:annotate"      # its token
-
-
-def _lost_values(node) -> List[str]:
-    """The parameters given to an Annotate COMP that only its clone would bring, as the
-    design writes them: those TouchDesigner spells with a capital letter, as every custom
-    parameter, but for those the design declares itself (``customPars``)."""
-    params, own = node.params_or_none() or {}, {
-        str(name).lower() for name in _custom_pars.declared_names(node.raw)}
-    given_lower, lost = {str(name).lower() for name in params}, []
-    for name in params:
-        try:
-            code = str(_names.written_name(NOTE, NOTE, name, given_lower))
-        except (OSError, ValueError, ImportError):      # no KB to ask
-            code = str(name)
-        if code[:1].isupper() and not {code.lower(), str(name).lower()} & own:
-            lost.append(str(name))
-    return lost
-
-
-def notes(design) -> List[str]:
-    """What a build of the Annotate COMPs of ``design`` loses, in one sentence."""
-    from .wires import filled_elsewhere     # which asks this module too
-    empty, lost = [], []
-    for node in design.in_design_order():
-        if node.family != "COMP" or _design.base_type(node.raw).lower() != "annotate" \
-                or filled_elsewhere(node.raw, node.listed):
-            continue
-        ops, _, nested = _design.children(node.raw)
-        if not (ops or nested or node.children()):
-            empty.append(node.rel_path)
-        names = _lost_values(node)
-        if names:
-            shown = ", ".join(f'"{n}"' for n in names[:5])
-            more = f" and {len(names) - 5} more" if len(names) > 5 else ""
-            lost.append(f"{shown}{more} of '{node.rel_path}'")
-    said = []
-    if empty:
-        said.append(f"{_listed(empty)} (Annotate COMP) will be empty: TouchDesigner fills an "
-                    f"Annotate COMP itself when it makes one (the title, the text, the "
-                    f"parameters for them), but the build writes only what the design lists.")
-    if lost:
-        more = f", and {len(lost) - 3} more such components" if len(lost) > 3 else ""
-        said.append(f"Lost in the built file: {'; '.join(lost[:3])}{more}. An Annotate COMP has "
-                    f"these parameters only with what TouchDesigner puts into it.")
-    if said:
-        said.append("Put the words in a Text DAT beside it (\"content\"), or make the note in "
-                    "TouchDesigner, save it as a .tox and give that file in \"external_tox\".")
-    return [" ".join(said)] if said else []
+            for kind, (paths, cloned) in found.items()] + _annotate.findings(design)
 
 
 def design_findings(builder_json, as_tox: bool = False) -> List[str]:

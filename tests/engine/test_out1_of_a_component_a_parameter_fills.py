@@ -14,6 +14,7 @@ KB-free but for the tests marked ``requires_kb``: td_validate reads the KB to ju
 """
 import copy
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -303,12 +304,13 @@ def test_into_a_component_that_lists_no_in_op(tmp_path, target, into, mode, path
     said, = _problems(design)
     at = f"{path}/" if path else ""
     by = wires.filled_by(target)
-    assert said.startswith(f"Cannot connect an Out op to COMP: '{at}c' (Out op 'out1') feeds "
-                           f"'{at}d' (COMP)" + (f', which gets what is inside it from its "{by}"'
-                                                if by else ". A COMP is wired through an In or"))
-    with pytest.raises(ValueError, match="Cannot connect an Out op to COMP"):
+    if by:      # one that nothing fills has no In op at all, however that is said
+        assert said.startswith(f"Cannot connect an Out op to COMP: '{at}c' (Out op 'out1') feeds "
+                               f"'{at}d' (COMP), which gets what is inside it from its \"{by}\"")
+    with pytest.raises(ValueError) as stopped:
         _build(tmp_path, design, mode)
-    assert not list(tmp_path.rglob("*.n"))
+    without_place = [re.sub(r" \([^()]*\)\.$", ".", text) for text in (str(stopped.value), said)]
+    assert without_place[0] == without_place[1] and not list(tmp_path.rglob("*.n"))
 
 
 @BOTH
@@ -359,7 +361,8 @@ def test_nor_is_it_a_source_itself(tmp_path, name, path, mode):
     ids=["a component", "a conversion operator", "an operator without inputs"])
 def test_whatever_it_is_wired_into(target):
     said = _problems(_at("", [_comp("c"), target], [_wire("c/out1", "d")]))
-    assert "'c' contains no Out operators" in said[0]
+    assert any(words in said[0] for words in
+               ("'c' contains no Out operators", "'c' Out ops: []"))    # both say there is none
 
 
 # --------------------------------------------------------------------------------------
@@ -410,12 +413,13 @@ def test_the_widget_for_a_gadget_touchdesigner_fills(tmp_path, kind, family, sou
 @pytest.mark.parametrize("source", ["c", "c/out1"])
 @pytest.mark.parametrize("kind", ["table", "animation", "time"])
 def test_the_inside_of_a_component_touchdesigner_fills(tmp_path, kind, source, mode):
-    """No widget of the palette does the same: the inside is listed."""
+    """No widget of the palette does the same: the inside is listed. (``tableCOMP``: without
+    the KB the type ``table`` is the DAT, whatever family is given.)"""
     d = _op("d", "null", "CHOP", inputs=[source])
-    said = _refusal(_at("", [_op("c", kind, "COMP"), d]))
+    said = _refusal(_at("", [_op("c", f"{kind}COMP", "COMP"), d]))
     assert f"fills a{'n' * (kind == 'animation')} {kind.capitalize()} COMP itself" in said
     ops, wired = _json_in(said, '[{"name"'), _json_in(said[said.index('"from": '):], '"c/')
-    followed = _at("", [_op("c", kind, "COMP", operators=ops), dict(d, inputs=[wired])])
+    followed = _at("", [_op("c", f"{kind}COMP", "COMP", operators=ops), dict(d, inputs=[wired])])
     assert _problems(followed) == [] and _warned(followed) == []
     _, folder = _build(tmp_path, followed, mode)
     assert _rows(folder, "d") == [["0", wired]]

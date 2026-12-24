@@ -103,7 +103,7 @@ jobs:
           echo "hermetic tests collected: $n (floor 1224)"
           test "$n" -ge 1224
       - name: Hermetic tests (no KB, no ML deps)
-        run: python -m pytest tests/engine tests/unit -m "not requires_kb" -q
+        run: python -m pytest tests/engine tests/unit -m "not requires_kb" -q --every-file-runs
       # Ticket 67: the agent-eval harness's own tests (scorer, trial isolation,
       # the nightly compare and its minimum, preflight's verdict) need no KB,
       # no ML deps, no model and no TouchDesigner. They ran only in the nightly
@@ -188,4 +188,4 @@ jobs:
           echo "engine+unit tests collected: $n (floor 1643)"
           test "$n" -ge 1643
       - name: Engine + unit tests (KB present; TD-binary tests self-skip)
-        run: python -m pytest tests/engine tests/unit -q
+        run: python -m pytest tests/engine tests/unit -q --every-file-runs

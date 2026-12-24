@@ -552,6 +552,7 @@ operators:
   - name: "geo1"
     type: "geoCOMP"
     parameters:
+      instancing: on        # without it TouchDesigner does not read instanceop
       instanceop: "grid1"   # the parameter that holds the reference
     operators:
       - {name: "sphere1", type: "sphereSOP", flags: {render: on, display: on}}

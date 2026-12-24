@@ -149,6 +149,9 @@ Sweet 16 includes: noise, math, null, constant, analyze, filter, select, merge (
 | Position + UVs | `"P uv"` | tx, ty, tz, u, v |
 | Custom attributes | `"P customAttr"` | tx, ty, tz, customAttr |
 
+`attribscope` counts only with `custom: on`. Set `position: off` beside it, and give the channels
+their names in `renamescope` (`"tx ty tz"`).
+
 **HARD RULE**: Unless user explicitly asks for normals/UVs/other attributes, ALWAYS use `attribscope: "P"`.
 
 ---
@@ -932,7 +935,10 @@ the CHOP output and confuse downstream processing):
   family: "CHOP"
   parameters:
     sop: "sphere1"
+    custom: on        # without it TouchDesigner does not read attribscope and renamescope
+    position: off     # its own tx, ty, tz would come as well
     attribscope: "P"  # Position only - DEFAULT
+    renamescope: "tx ty tz"
 ```
 
 ### 5. Text DAT Content (`content` field)

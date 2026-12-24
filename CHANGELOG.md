@@ -1745,6 +1745,22 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **`td_validate` names a palette name nobody registered at every depth, as the build does**
+  (ticket 217). `{"name": "pal", "palette": "nosuchthing"}` was refused by both tools at the
+  top level, and inside a component (in `operators` or `containers`, at any depth) only by
+  the build: `td_validate` said the design was valid. It now refuses it there in the build's
+  sentence, with the nearest names, one error for each such component, and with the path the
+  build gives it (`/project1/c/pal`) as the `location`. The warning that parameter values on a
+  palette reference are not applied is given at the same depths. (Wires into and out of a
+  palette component were judged at every depth already.)
+- **One name in two parents of the `"parent"` form is two operators for `td_validate` too**
+  (ticket 217, pull request 287). A `.tox` build writes `a` in `p` and `a` in `q` as `p/a` and
+  `q/a`. `td_validate` refused the design as "Duplicate operator path: '/a' appears 2 times",
+  and checked the custom parameters of one `a` against the other's list ("Parameter 'Speed'
+  does not exist for COMP:base"). It now counts each operator where the build writes it. One
+  name twice in one parent, and any of these designs read as a `.toe`, are still refused by
+  both tools in one sentence. Proof: 8,784 designs, 6 moved from refused to valid, all of
+  this shape.
 - **The live tools never send the bridge token through a proxy** (ticket 182). With a proxy
   set in the environment (`HTTP_PROXY`, `ALL_PROXY`) or switched on in the Windows settings,
   each live call went to that proxy first, in plain text, with the token and the script in

@@ -321,6 +321,11 @@ class FormatConverter:
             for names in [_declared_custom_names(node)] if names}
         network.nested_operators = self._nested_operators(
             builder_json, nodes, metadata.root_comp, as_tox)
+        # Every palette reference below the top level, for the component-wiring stage: the
+        # build refuses a name nobody registered and drops parameter values at any depth,
+        # where the converted operators carry only the top level's (ticket 217).
+        network.nested_palettes = self._nested_palettes(
+            builder_json, nodes, metadata.root_comp, as_tox, registry_cache)
         # Same reason for GLSL `uniforms`: judged on the design, at any depth, by the rule
         # set the builder uses (core/glsl_uniforms.py); the td_rules stage reports them.
         network.uniform_findings = design_uniform_findings(builder_json, as_tox)
@@ -625,6 +630,24 @@ class FormatConverter:
                         "custom_parameters": sorted(_declared_custom_names(raw)),
                         "location": "/" + node.path, "stated": raw.get("type"),
                         "placed": placed})
+        return out
+
+    def _nested_palettes(self, builder_json, converted, root_comp: str, as_tox: bool,
+                         registry_cache: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Every palette reference the build writes that is not one of the ``converted``
+        top-level nodes, in design order: {"path", "name", "interface"}. ``path`` is the
+        one the build gives it (``/project1/c/pal``), the form of every nested finding's
+        location; ``interface`` is what ``_component_interface`` gives a top-level one."""
+        seen = {id(n) for n in converted}
+        out: List[Dict[str, Any]] = []
+        for node in _design.read(builder_json, as_tox=as_tox, root=root_comp).in_design_order():
+            raw = node.raw
+            if id(raw) in seen or not isinstance(raw, dict) or not raw.get("palette"):
+                continue
+            out.append({"path": "/" + node.path, "name": node.name,
+                        "interface": self._component_interface(
+                            raw, {"kind": "palette", "palette": raw["palette"]},
+                            registry_cache)})
         return out
 
     def _component_interface(self, node: Dict[str, Any], io: Dict[str, Any],

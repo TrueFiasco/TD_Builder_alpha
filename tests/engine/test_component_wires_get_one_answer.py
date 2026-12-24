@@ -427,6 +427,15 @@ def test_a_wire_out_of_a_palette_component(tools, level, palette, source):
         assert tools.build(design, mode)["status"] == "SUCCESS"
 
 
+@pytest.mark.parametrize("palette,source", [("one", "pal/out9"), ("pair", "pal"),
+                                            ("blind", "pal"), ("blind", "pal/out1")])
+def test_a_wire_out_of_one_is_refused_in_one_sentence_at_the_top_level_too(tools, palette, source):
+    design = _beside(palette, 0, [(source, "k")])
+    ((message, place),) = tools.errors(design)
+    assert place == "connections[0].from"
+    assert message.rstrip(".") in tools.build(design)["message"], message
+
+
 @pytest.mark.parametrize("key", ["operators", "containers"])
 def test_a_wire_written_above_the_component(tools, key):
     """Both ends inside one component, the wire in the list above it."""

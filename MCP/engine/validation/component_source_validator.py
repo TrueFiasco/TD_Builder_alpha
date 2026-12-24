@@ -72,7 +72,7 @@ sys.path.insert(0, str(_Path(__file__).parent.parent))
 from core.component_registry import (  # noqa: E402
     connectors, load_registry, palette_param_drop_message, unknown_component_message)
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
-from core.wires import connection_place, into_loaded, two_wires  # noqa: E402
+from core.wires import connection_place, into_loaded, out_of_loaded, two_wires  # noqa: E402
 
 _OUT_ALNUM = "out"
 _INPUT_CODES = {"no_inputs": "COMPONENT_HAS_NO_INPUTS", "unknown": "UNKNOWN_COMPONENT_INPUT",
@@ -302,15 +302,18 @@ class ComponentSourceValidator:
     # "Unambiguous" multi-output = a live-harvested palette entry whose connector order IS
     # index-truth (the builder binds index 0 deterministically); an in-design container or a
     # name-authority registration has no connector-truth ordering, so multi-output is ambiguous.
-    def _finding_for_source(self, base: str, iface: dict, idx: int):
+    def _finding_for_source(self, base: str, iface: dict, consumer: str):
         kind = iface.get("kind")
         if kind not in ("palette", "comp") or not iface.get("known"):
             return None  # unknown name / external .tox: reported per component
         outs = [o["name"] for o in (iface.get("outputs") or []) if o.get("name")]
         index_authority = bool(iface.get("index_authority")) and kind == "palette"
-        what = (f"palette component '{iface.get('palette')}'" if kind == "palette"
-                else f"component '{base}'")
-
+        what = f"component '{base}'"
+        if kind == "palette":   # refused by the build's rule, in its words (core/wires.py)
+            problem = out_of_loaded(base, iface.get("tox") or "", outs, index_authority, None,
+                                    consumer)[1]
+            if problem:
+                return ("error", problem, f"{base}/{outs[0] if outs else 'out1'}")
         if not outs:
             return ("error", f"Cannot wire from component '{base}': a component is never itself "
                     f"a data source, and {what} has no inner out operator. Add an Out op inside "
@@ -366,7 +369,8 @@ class ComponentSourceValidator:
                 if iface.get("kind") == "external_tox":
                     unchecked.setdefault(src, []).append(label)
                 else:
-                    found = self._finding_for_source(src.split("/")[-1], iface, i)
+                    found = self._finding_for_source(src.split("/")[-1], iface,
+                                                     (dst or "").split("/")[0])
                     if found:
                         sev, msg, sugg = found
                         add(sev, "COMPONENT_AS_SOURCE", msg, place(i, "from"), sugg)
@@ -377,13 +381,10 @@ class ComponentSourceValidator:
                     unchecked.setdefault(head, []).append(label)
                 elif iface is not None and iface.get("kind") == "palette" and iface.get("known"):
                     outs = [o["name"] for o in iface.get("outputs") or []]
-                    if rest not in outs:
-                        fix = (f"Use \"from\": \"{head}/{outs[0]}\"." if outs else
-                               f"'{head}' has no Out ops, so nothing can be wired from it.")
-                        add("error", "UNKNOWN_COMPONENT_OUTPUT",
-                            f"Connection source '{src}': component '{head}' ({iface.get('tox')}) "
-                            f"has no out op named '{rest}', so TouchDesigner would drop the wire. "
-                            f"Its out ops: {outs}. {fix}", place(i, "from"),
+                    problem = out_of_loaded(head, iface.get("tox") or "", outs, False, rest,
+                                            (dst or "").split("/")[0])[1]
+                    if problem:
+                        add("error", "UNKNOWN_COMPONENT_OUTPUT", problem, place(i, "from"),
                             f"{head}/{outs[0]}" if outs else None)
             # TARGET: a wire into a palette / external_tox component.
             if not dst:

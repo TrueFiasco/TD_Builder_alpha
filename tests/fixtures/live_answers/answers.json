@@ -2216,6 +2216,42 @@
    }
   ]
  },
+ "glsl.file_only_idle": {
+  "input": "8f074bd23d6894da",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?file_path=shaders%2Fc.glsl",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "⚠️ THIS SHADER WAS NOT COMPILED — shader file shaders/c.glsl\nChecked: /project1/glsl1 (via /project1/glsl1_compute)\n\n⚠️ NOT COMPILED: `/project1/glsl1` (glslTOP) does not run this shader. Set its `mode` to `compute` to run it.\n  What it does run:\n  ✅ GLSL COMPILE OK: `/project1/glsl1` (glslTOP)"
+   }
+  ]
+ },
+ "glsl.file_idle_and_run": {
+  "input": "dc286429a96b586a",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?file_path=shaders%2Fc.glsl",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "⚠️ NOT EVERY SHADER WAS COMPILED — shader file shaders/c.glsl\nChecked: /project1/glsl1, /project1/glsl2 (via /project1/glsl1_compute)\n\n⚠️ NOT COMPILED: `/project1/glsl1` (glslTOP) does not run this shader. Set its `mode` to `compute` to run it.\n  What it does run:\n  ✅ GLSL COMPILE OK: `/project1/glsl1` (glslTOP)\n\n✅ GLSL COMPILE OK: `/project1/glsl2` (glslTOP)"
+   }
+  ]
+ },
  "glsl.file_not_compiled": {
   "input": "24fc2d235f676719",
   "events": [
@@ -5287,6 +5323,24 @@
    {
     "type": "text",
     "text": "Updated 1 parameters, read back as asked.\n\n✅ GLSL compile OK on `/project1/glsl1`."
+   }
+  ]
+ },
+ "update.glsl_edit_of_the_stage_not_in_use": {
+  "input": "7d9ad63cfe803591",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/glsl1_compute\",\"properties\":{\"text\":\"void main(){}\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ NOT COMPILED: `/project1/glsl1` does not run the shader in `/project1/glsl1_compute`, so this edit was not checked. Set its `mode` to `compute` to run it. If another operator runs this shader, call get_glsl_status on that one."
    }
   ]
  },

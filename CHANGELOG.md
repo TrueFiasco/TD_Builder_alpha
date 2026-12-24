@@ -1352,6 +1352,13 @@
     answer ended at `Types must match:`; now the varying and its two types follow. With an
     older component the client takes those lines from the Info DAT text of the status; a
     receipt carries no such text, so there it says that they are left out.
+- **An edit of a shader that a GLSL TOP does not run is not reported as a pass** (ticket 183; the
+  live client only, no new component). A GLSL TOP or GLSL Multi TOP compiles the stage its Mode
+  names. Asked about the file of the other stage, `get_glsl_status` said ALL SHADERS COMPILE OK,
+  and the receipt after an edit of that DAT said compile OK. Both now say that this shader was not
+  compiled, and which Mode runs it. A file that one operator runs and another does not is reported
+  for each. For a component older than 1.18.0 the client reads the stage from the Info DAT text
+  where the answer carries one; a receipt after an edit does not, and is as before.
 - **Live bridge, MCP API 1.18.0: the folder a script's relative save is read in, and the
   GLSL stage in use** (ticket 135: findings 46 and 47 of the code review of range 8, both
   of which came in with 1.16.0; rebuilt `mcp_webserver_base.tox`, swap or reload the

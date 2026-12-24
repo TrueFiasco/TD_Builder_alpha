@@ -1347,11 +1347,58 @@ def test_the_receipt_after_an_edit_judges_the_same_stage(monkeypatch):
     assert receipt["unused_shader_pars"] == ["computedat"]
 
 
-def test_a_shader_file_still_finds_the_top_through_the_stage_not_in_use(monkeypatch):
+# Ticket 183, from the component's reply to the words the client says: the shader asked
+# about, or just edited, is that of the stage the TOP does not run.
+_IDLE = [("vertexpixel", "computedat", COMPILED_LOG, "compute"),
+         ("compute", "pixeldat", COMPUTE_COMPILED_LOG, "vertexpixel")]
+
+
+def _idle_stage(monkeypatch, optype, mode, par, log):
+    top = _two_stage_top(optype, mode, info_text=log)
+    parent = top.parent()
+    dat = parent.op("glsl1_" + par[:-3])
+    dat.par.file = FakePar("shaders/idle.glsl")
+    mod = _load_service_with_root(
+        monkeypatch, {op.path: op for op in (parent, top, dat)}, parent)
+    return mod.GlslStatusService(), top, dat
+
+
+@pytest.mark.parametrize("optype", _TWO_STAGES)
+@pytest.mark.parametrize("mode, par, log, needed", _IDLE)
+def test_a_shader_file_still_finds_the_top_through_the_stage_not_in_use(
+        monkeypatch, live_server, optype, mode, par, log, needed):
     """The file_path form looks for every GLSL operator a DAT is named by, whatever its
-    Mode: an edit of the compute shader's file is checked on the TOP that names it."""
-    top = _two_stage_top("glslTOP", "vertexpixel", info_text=COMPILED_LOG)
-    compute = top.parent().op("glsl1_compute")
-    assert compute is not None
-    mod = _load_service(monkeypatch, {top.path: top})
-    assert mod.GlslStatusService()._op_references_dats(top, {compute.path}) is True
+    Mode. It said ALL SHADERS COMPILE OK about a shader that was not compiled."""
+    service, top, dat = _idle_stage(monkeypatch, optype, mode, par, log)
+    reply = service.get_glsl_status(file_path="shaders/idle.glsl")
+    assert reply["data"]["checked_ops"] == [top.path]
+    text = live_server.td_live_client._answer_get_glsl_status(
+        reply, {"file_path": "shaders/idle.glsl"}, {})[0].text
+    assert text.splitlines()[0] == ("⚠️ THIS SHADER WAS NOT COMPILED — shader file "
+                                    "shaders/idle.glsl")
+    assert (f"⚠️ NOT COMPILED: `{top.path}` ({optype}) does not run this shader. Set its "
+            f"`mode` to `{needed}` to run it.") in text
+
+
+@pytest.mark.parametrize("optype", _TWO_STAGES)
+@pytest.mark.parametrize("mode, par, log, needed", _IDLE)
+def test_the_receipt_of_an_edit_of_the_stage_not_in_use_is_no_pass(
+        monkeypatch, live_server, optype, mode, par, log, needed):
+    service, top, dat = _idle_stage(monkeypatch, optype, mode, par, log)
+    receipt = service.receipt_for_mutation(dat, {"text": "void main(){}"})
+    assert receipt["checked_node"] == top.path and receipt["ok"] is True
+    note = live_server.td_live_client._glsl_status_note(receipt, dat.path)
+    assert note == (
+        f"\n\n⚠️ NOT COMPILED: `{top.path}` does not run the shader in `{dat.path}`, so this "
+        f"edit was not checked. Set its `mode` to `{needed}` to run it. If another operator "
+        "runs this shader, call get_glsl_status on that one.")
+
+
+def test_the_client_knows_the_component_s_modes(live_server):
+    """Which Mode runs which shader DAT parameters is written down on both sides."""
+    ours = _load_by_path("glsl_utils_modes", os.path.join(str(_MODULES_DIR), "utils", "glsl.py"))
+    client = live_server.td_live_client
+    for mode, not_run in ours._NOT_RUN_IN_MODE.items():
+        for par in not_run:
+            assert client._glsl_mode_for(par) != mode
+            assert par not in ours._NOT_RUN_IN_MODE[client._glsl_mode_for(par)]

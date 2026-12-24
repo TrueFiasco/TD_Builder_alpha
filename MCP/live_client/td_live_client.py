@@ -4276,7 +4276,8 @@ def _of_a_callback(entry: dict) -> bool:
     return bool(entry.get("isCallbackError")) and not str(entry.get("opType")).endswith("COMP")
 
 
-_A_PATH = re.compile(r"(?<!\w)/\w[\w/]*")
+_A_PATH = re.compile(r"(?<![\w.])/\w[\w/]*")
+_STEPS = re.compile(r"\.\.|/")            # what is left of a relative path without its names
 
 
 def _begins(word: str):
@@ -4294,16 +4295,19 @@ class _Told:
     def __init__(self, entry: dict):
         self.entry, self.text = entry, _text_of(entry)
         self.path = str(entry.get("nodePath")).split("/")
+        self.around = self.path[:-1]
         self.names = {name for word in re.findall(r"\w+", self.text) for name in _begins(word)}
-        self.bare: Dict[frozenset, str] = {}
+        self.bare: Dict[tuple, str] = {}
 
-    def without(self, names: frozenset) -> str:
-        """The text once ``names`` are taken out of it, in a path or alone."""
-        names = names & self.names
-        if names not in self.bare:
-            self.bare[names] = re.sub(r"/?(\w+)", lambda word: next(
+    def without(self, names: frozenset, elsewhere: bool) -> str:
+        """The text once ``names`` are taken out of it, in a path or alone. ``elsewhere``: the
+        other problem is in another component, from where a relative path has other steps."""
+        key = names, elsewhere = names & self.names, elsewhere
+        if key not in self.bare:
+            text = re.sub(r"/?(\w+)", lambda word: next(
                 (word[1][len(name):] for name in _begins(word[1]) if name in names), word[0]), self.text)
-        return self.bare[names]
+            self.bare[key] = _STEPS.sub("", text) if elsewhere else text
+        return self.bare[key]
 
 
 def _names_changed(was: list, now: list) -> Tuple[frozenset, int]:
@@ -4318,13 +4322,15 @@ def _names_changed(was: list, now: list) -> Tuple[frozenset, int]:
             max(len(was), len(now)) - start - end)
 
 
-def _moved_along(old: list, new: list) -> Tuple[set, set]:
+def _moved_along(old: list, new: list) -> Tuple[set, set, set]:
     """The ``id`` of each problem of ``old`` that one of ``new`` may be at another place: a
     renamed operator takes its problems along (ticket 289). They are the same when their
     texts are, but for the names in which the two operators' paths differ: a shader's text
     names the DATs beside it and a traceback its file, by the new path or still by the old
-    one. A new one stands for the nearest old one, or for all that are as near.
-    Then the ids of those that were not compared: _PAIRED pairs are, the rarest texts first."""
+    one. Between two components the steps of a relative path may differ as well.
+    A new one stands for the nearest old one, and for the first in ``old`` of those that are
+    as near. The second set has the others: nobody can tell which one moved.
+    The third has those that were not compared: _PAIRED pairs are, the rarest texts first."""
     alike: Dict[tuple, tuple] = {}
     names = {name.partition("_")[0] for entry in (*old, *new)
              for name in str(entry.get("nodePath")).split("/")}
@@ -4332,8 +4338,8 @@ def _moved_along(old: list, new: list) -> Tuple[set, set]:
         for one in map(_Told, entries):     # without any path or name; only these can be the same
             words = re.sub(r"\w+", lambda word: "" if word[0].partition("_")[0] in names else word[0],
                            _A_PATH.sub("", one.text))
-            alike.setdefault((one.entry["severity"], words), ([], []))[n].append(one)
-    moved, uncompared, pairs = set(), set(), 0
+            alike.setdefault((one.entry["severity"], _STEPS.sub("", words)), ([], []))[n].append(one)
+    as_near, moved, uncompared, pairs = [], set(), set(), 0
     for were, are in sorted(alike.values(), key=lambda both: len(both[0]) * len(both[1])):
         pairs += len(were) * len(are)
         if pairs > _PAIRED:
@@ -4343,14 +4349,16 @@ def _moved_along(old: list, new: list) -> Tuple[set, set]:
             near: Dict[int, list] = {}
             for one in were:
                 names, distance = _names_changed(one.path, now.path)
-                near.setdefault(distance, []).append((one, names))
+                near.setdefault(distance, []).append((one, (names, one.around != now.around)))
             for distance in sorted(near):
-                same = {id(one.entry) for one, names in near[distance]
-                        if one.without(names) == now.without(names)}
+                same = [id(one.entry) for one, what in near[distance]
+                        if one.without(*what) == now.without(*what)]
                 if same:
-                    moved |= same
+                    as_near.append(same)
                     break
-    return moved, uncompared
+    for same in sorted(as_near, key=len):
+        moved.update([one for one in same if one not in moved][:1])
+    return moved, set().union(*as_near) - moved, uncompared
 
 
 def _cut(text: str, room: int) -> str:
@@ -4435,7 +4443,7 @@ def _what_else(head: str, scan_unread: dict, past: dict, left_out: dict, timelin
                nowhere: list) -> Tuple[str, str]:
     """``(the missing paths, the old problems)``: two texts that stay within _ADDED_CHARS
     together with ``head`` and ``timeline``. ``past`` has the old problems for each of the
-    four sentences above, ``left_out`` how many were not looked up or not compared. Each list
+    four sentences above, ``left_out`` how many nothing is known about, by the reason. Each list
     gets its share of the room; what one does not need goes to the next. The last two
     sentences need room for 50 characters in each list; without it their problems are only
     counted, with those that were left out."""
@@ -4675,7 +4683,8 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=(),
     The failure of a callback is not called gone either (ticket 297): TouchDesigner drops it
     as soon as the DAT's text is written, whatever was written, until the callback fails again.
     What was in ``deleted``, the operator that the edit itself deletes, is gone. An old problem
-    that was not looked up or not compared with the new ones is counted.
+    that was not looked up, not compared with the new ones or cannot be told from one that
+    moved is counted.
     A GLSL COMP that is not checked is no problem (ticket 165). Those the read after the
     edit left out because its limit was reached are named in a line of their own: the
     edit may have broken them. A project with more operators at the top level than the
@@ -4709,13 +4718,15 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=(),
     still = sorted((entry for key, entry in after.found.items() if key in before.found),
                    key=_worst_first)
     over = [entry for key, entry in before.found.items() if key not in after.found]
-    moved, uncompared = _moved_along(over, new)
     changed = {entry.get("nodePath") for entry in new}
-    over = sorted((entry for entry in over
-                   if entry.get("nodePath") not in changed and not _not_looked_at(entry, after)
-                   and id(entry) not in moved), key=_worst_first)
-    gone = [entry for entry in over if id(entry) not in uncompared]
-    left_out = {"looked up": 0, "compared one by one": len(over) - len(gone)}
+    to_say = {id(entry) for entry in over
+              if entry.get("nodePath") not in changed and not _not_looked_at(entry, after)}
+    moved, either, uncompared = _moved_along(sorted(over, key=lambda entry: id(entry) in to_say), new)
+    to_say -= moved
+    left_out = {"looked up": 0, "compared one by one": len(to_say & uncompared),
+                "told from one that moved": len(to_say & either)}
+    to_say -= uncompared | either
+    gone = sorted((entry for entry in over if id(entry) in to_say), key=_worst_first)
     asked = dict.fromkeys(entry.get("nodePath") for entry in gone
                           if scope != _PROJECT_SCOPE or after.listed or _of_a_callback(entry)
                           or after.unread and entry.get("isGlslCompileFailure"))

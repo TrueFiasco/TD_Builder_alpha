@@ -20,6 +20,7 @@ import importlib.util
 import json
 import os
 import sys
+import threading
 import types
 from unittest import mock
 
@@ -1524,3 +1525,144 @@ def test_a_script_nested_too_deep_for_the_guard_is_refused_with_a_reason(
     finally:
         sys.setrecursionlimit(limit)
     assert refusal and "too deeply" in refusal and "Nothing was run" in refusal
+
+
+# ---- ticket 230: a stored value TouchDesigner cannot save ---------------------------
+#
+# Storage is saved in the file. A value in it that cannot be saved opens a dialog at the
+# save, which stops every later request until someone clicks it. So the save looks first,
+# at the moment it runs, names the operator and the key, and does not save.
+
+class _NeverSaved:
+    def __reduce_ex__(self, protocol):
+        raise RuntimeError("a word of its own")
+
+
+_NOT_SAVED = {
+    "a lock": threading.Lock,
+    "a function made in place": lambda: (lambda: 1),
+    "a generator": lambda: (n for n in "ab"),
+    "a module": lambda: os,
+    "deep inside a good one": lambda: {"rows": [1, 2, {"held": threading.Lock()}]},
+    "an error of its own": _NeverSaved,
+}
+
+
+def _bad(path="/project1/logger", key="held", **others):
+    return _Op(path, comp=True, storage={**others, key: threading.Lock()})
+
+
+@pytest.mark.parametrize("kind", _NOT_SAVED)
+def test_a_stored_value_that_cannot_be_saved_refuses_the_save_and_is_named(setup, kind):
+    held = _Op("/project1/logger", storage={"level": 3, "held": _NOT_SAVED[kind]()})
+    svc, proj = setup(ops=[_Op("/project1/fine", storage={"a": [1, "b"]}), held])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == []
+    said = r["error"]
+    assert "/project1/logger" in said and "'held'" in said and "dialog" in said
+    assert "Nothing was saved" in said and "unstore('held')" in said
+    assert "/project1/fine" not in said and "'level'" not in said
+    assert "\n" not in said
+
+
+def test_the_refusal_says_what_the_value_is_and_what_python_says(setup):
+    svc, _ = setup(ops=[_bad()])
+    said = svc.save_project(mode="increment")["error"]
+    assert ("/project1/logger, key 'held' (_thread.lock, TypeError: cannot pickle "
+            "'_thread.lock' object). Take it out") in said
+
+
+def test_a_long_word_of_python_is_cut(setup):
+    class Long:
+        def __reduce_ex__(self, protocol):
+            raise RuntimeError("first line " + "x" * 5000 + "\nsecond line")
+    svc, _ = setup(ops=[_Op("/project1/logger", storage={"held": Long()})])
+    said = svc.save_project(mode="increment")["error"]
+    assert "first line xxx" in said and len(said) < 1200 and "second line" not in said
+
+
+def test_many_are_counted_and_the_first_five_named(setup):
+    svc, _ = setup(ops=[_bad(f"/project1/c{i}") for i in range(8)])
+    said = svc.save_project(mode="increment")["error"]
+    assert "8 stored values" in said and "and 3 more" in said
+    assert "/project1/c4" in said and "/project1/c5" not in said
+
+
+def test_the_storage_of_the_root_counts_too(setup, monkeypatch):
+    svc, proj = setup()
+    root = _Root(())
+    root.path, root.storage = "/", {"held": threading.Lock()}
+    monkeypatch.setattr(api.td, "op", lambda p: root if p == "/" else None)
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == [] and "op('/').unstore('held')" in r["error"]
+
+
+def test_a_save_refused_for_a_stored_value_leaves_the_viewers_alone(setup, monkeypatch):
+    gone = []
+    monkeypatch.setattr(api.temp_viewers, "remove_all", lambda: gone.append(1))
+    svc, _ = setup(ops=[_bad()])
+    assert svc.save_project(mode="increment")["success"] is False
+    assert gone == []
+
+
+def test_the_look_keeps_to_the_time_limit(setup, monkeypatch):
+    """Past the limit nothing more is read: the save goes ahead and says that it did."""
+    monkeypatch.setattr(api, "_SAVE_CHECK_SECONDS", 0.0)
+    svc, proj = setup(ops=[_bad()])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is True and proj.calls
+    assert any("stopped" in w and "stored values" in w for w in r["data"]["warnings"])
+
+
+def _run(td_like, monkeypatch, tmp_path, script, ops):
+    svc, proj = td_like(name="other.toe", files={"other.toe": b"open"})
+    root = _Root(ops)
+    by_path = {"/": root, **{o.path: o for o in ops}}
+    monkeypatch.setattr(api.td, "op", by_path.get)
+    return svc.exec_python_script(script.replace("<dir>", str(tmp_path).replace("\\", "/"))), proj
+
+
+@pytest.mark.parametrize("script", [
+    "before = 1\nproject.save('<dir>/new.1.toe')",
+    "before = 1\ntd.project.save(path='<dir>/new.1.toe')",
+    "before = 1\ndone = project.save('new.1.toe')\nresult = done",
+    "def keep():\n    project.save('<dir>/new.1.toe')\nkeep()",
+    "p = '<dir>/new' + '.1.toe'\nproject.save(p)",
+])
+def test_a_save_by_script_is_stopped_by_such_a_value(td_like, monkeypatch, tmp_path, script):
+    r, proj = _run(td_like, monkeypatch, tmp_path, script, [_bad()])
+    assert r["success"] is False and proj.calls == []
+    said = r["error"]
+    assert "/project1/logger" in said and "'held'" in said and "dialog" in said
+    assert "line 2" in said and "project.save" in said
+
+
+def test_a_script_that_takes_the_value_out_first_may_save(td_like, monkeypatch, tmp_path):
+    script = "op('/project1/logger').storage.pop('held')\nproject.save('<dir>/new.1.toe')"
+    r, proj = _run(td_like, monkeypatch, tmp_path, script, [_bad(level=3)])
+    assert r["success"] is True, r.get("error")
+    assert len(proj.calls) == 1
+
+
+def test_a_script_that_stores_such_a_value_and_saves_is_stopped(td_like, monkeypatch, tmp_path):
+    script = ("import threading\nop('/project1/a').storage['held'] = threading.Lock()\n"
+              "project.save('<dir>/new.1.toe')")
+    r, proj = _run(td_like, monkeypatch, tmp_path, script, [_Op("/project1/a", storage={"n": 1})])
+    assert r["success"] is False and proj.calls == [] and "line 3" in r["error"]
+
+
+def test_a_script_that_catches_the_refusal_still_did_not_save(td_like, monkeypatch, tmp_path):
+    script = "try:\n    project.save('<dir>/new.1.toe')\nexcept Exception as e:\n    result = str(e)"
+    r, proj = _run(td_like, monkeypatch, tmp_path, script, [_bad()])
+    assert r["success"] is True and proj.calls == [] and "/project1/logger" in r["data"]["result"]
+
+
+def test_the_answer_of_a_save_by_script_is_the_one_touchdesigner_gives(td_like, monkeypatch, tmp_path):
+    r, proj = _run(td_like, monkeypatch, tmp_path, "project.save('<dir>/new.1.toe')", [])
+    assert r["success"] is True and r["data"]["result"] is True and len(proj.calls) == 1
+
+
+def test_a_script_without_a_save_looks_at_no_storage(td_like, monkeypatch, tmp_path):
+    monkeypatch.setattr(api, "_look_before_save", lambda seconds: pytest.fail("looked"))
+    r, _ = _run(td_like, monkeypatch, tmp_path, "result = 1 + 1", [_bad()])
+    assert r["success"] is True and r["data"]["result"] == 2

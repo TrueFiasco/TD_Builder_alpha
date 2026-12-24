@@ -796,13 +796,17 @@ def set_menu(op_or_path, name, value):
 
 
 # --- save_td_project(mode="increment") (build-review ticket 08) -----------------
-# Pre-save checks are warnings only and stop after this many seconds, so a large
-# project is never stalled by them.
+# The checks before a save stop after this many seconds, so a large project is never
+# stalled by them. They only warn, but for a stored value that cannot be saved.
 _SAVE_CHECK_SECONDS = 2.0
 # Operator storage above this (pickled bytes, all operators together) is warned about:
 # storage is saved inside the .toe (a long real-world build shipped 35 MB of bench
 # frames that way).
 _STORAGE_WARN_BYTES = 1024 * 1024
+# Stored values that cannot be saved: how many a refusal names, and how much of what
+# Python says about one it gives.
+_NOT_SAVED_SHOWN = 5
+_WHY_NOT_SAVED_MAX = 200
 _NUMBERED_TOE = re.compile(r"^(?P<base>.+?)(?:\.(?P<n>\d+))?\.toe$", re.IGNORECASE)
 
 
@@ -900,23 +904,61 @@ def _remove_old_restore_copies(folder: str) -> int:
 	return removed
 
 
-def _storage_bytes(storage) -> int:
-	"""Approximate saved size of an operator's storage (pickled, as TD saves it)."""
+def _pickled_bytes(value) -> int:
+	return len(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL))
+
+
+def _read_storage(storage) -> tuple:
+	"""About how much an operator's storage adds to the file (pickled, as TouchDesigner
+	saves it), and the entries that cannot be saved: ``(key, what it is and why)``."""
+	values = dict(storage)
 	try:
-		return len(pickle.dumps(dict(storage), protocol=pickle.HIGHEST_PROTOCOL))
-	except Exception:  # noqa: BLE001 — unpicklable values: fall back to repr size
+		return _pickled_bytes(values), []
+	except Exception:  # noqa: BLE001 - one of them: which?
+		pass
+	size, cannot = 0, []
+	for key, value in values.items():
 		try:
-			return len(repr(storage))
-		except Exception:  # noqa: BLE001
-			return 0
+			size += _pickled_bytes(value)
+		except Exception as e:  # noqa: BLE001 - whatever the value raises, it is not saved
+			kind = type(value)
+			name = (kind.__qualname__ if kind.__module__ == "builtins"
+					else f"{kind.__module__}.{kind.__qualname__}")
+			why = exception_words(e).splitlines()[0]
+			if len(why) > _WHY_NOT_SAVED_MAX:
+				why = why[:_WHY_NOT_SAVED_MAX].rstrip() + "..."
+			cannot.append((key, f"{name}, {why}"))
+	return size, cannot
 
 
-def _pre_save_warnings(seconds: float):
-	"""Warnings about what a save would write. Never blocks, never raises.
+def _stored_value_refusal(cannot: list) -> Optional[str]:
+	"""Why nothing is saved while operators hold values that cannot be saved (ticket 230):
+	``cannot`` has (path, key, what it is and why). None when there are none."""
+	if not cannot:
+		return None
+	path, key, _why = cannot[0]
+	shown = "; ".join(f"{p}, key {k!r} ({why})" for p, k, why in cannot[:_NOT_SAVED_SHOWN])
+	if len(cannot) > _NOT_SAVED_SHOWN:
+		shown += f"; and {len(cannot) - _NOT_SAVED_SHOWN} more"
+	many = len(cannot) > 1
+	return (
+		f"Nothing was saved: {f'{len(cannot)} stored values' if many else 'a stored value'} "
+		f"cannot be written to the file, and TouchDesigner opens a dialog for "
+		f"{'them' if many else 'it'} that stops every later request until someone clicks it: "
+		f"{shown}. Take {'each' if many else 'it'} out of the operator's storage, for example "
+		f"op({path!r}).unstore({key!r}), then save again. Keep such an object in a variable of "
+		"an extension or a module, not in storage."
+	)
 
-	Components with cooking switched off, large operator storage (the biggest named),
-	and the webserver component itself being part of the project. Stops after
-	``seconds``; returns (warnings, complete).
+
+def _look_before_save(seconds: float) -> tuple:
+	"""What a save would write: ``(warnings, complete, refusal)``. Never raises.
+
+	Warnings, which stop nothing: components with cooking switched off, large operator
+	storage (the biggest named), and the webserver component itself being part of the
+	project. The refusal (None without one) is for a stored value that cannot be saved,
+	because only a save that cannot open a dialog is attempted (ticket 230). Stops after
+	``seconds``: what was not reached by then is not refused, and a warning says so.
 	"""
 	warnings = []
 	deadline = time.monotonic() + seconds
@@ -933,10 +975,11 @@ def _pre_save_warnings(seconds: float):
 		pass
 	cooking_off = []
 	storage = []
+	cannot = []
 	checked = total = 0
 	try:
 		root = td.op("/")
-		ops = list(root.findChildren()) if root is not None else []
+		ops = [root, *root.findChildren()] if root is not None else []
 		total = len(ops)
 		for o in ops:
 			if time.monotonic() >= deadline:
@@ -948,7 +991,9 @@ def _pre_save_warnings(seconds: float):
 					cooking_off.append(o.path)
 				st = getattr(o, "storage", None)
 				if st:
-					storage.append((_storage_bytes(st), o.path))
+					size, not_saved = _read_storage(st)
+					storage.append((size, o.path))
+					cannot += [(o.path, key, why) for key, why in not_saved]
 			except Exception:  # noqa: BLE001
 				continue
 	except Exception as e:  # noqa: BLE001
@@ -972,9 +1017,33 @@ def _pre_save_warnings(seconds: float):
 	if not complete and total:
 		warnings.append(
 			f"Pre-save checks stopped after {seconds:g} s ({checked} of {total} operators "
-			"checked); the save went ahead."
+			"checked, also for stored values that cannot be saved); the save went ahead."
 		)
-	return warnings, complete
+	return warnings, complete, _stored_value_refusal(cannot)
+
+
+# The name under which a script's ``project.save`` finds ``_looked_before``.
+_LOOKED_BEFORE = "__looked_before_save__"
+
+
+def _looked_before(save):
+	"""``save`` itself, after the look every save takes (ticket 230). A script's
+	``project.save(...)`` is run as ``_looked_before(project.save)(...)``, so the look is at
+	the moment of the save: a script may take the value out, or put one in, before it."""
+	_warnings, _complete, refusal = _look_before_save(_SAVE_CHECK_SECONDS)
+	if refusal:
+		raise ValueError(refusal)
+	return save
+
+
+def _look_before_each_save(tree: ast.Module) -> None:
+	"""Have every ``project.save(...)`` of a script go through ``_looked_before``."""
+	for node in ast.walk(tree):
+		if _is_project_save(node):
+			looked = ast.Call(
+				func=ast.Name(id=_LOOKED_BEFORE, ctx=ast.Load()), args=[node.func], keywords=[])
+			node.func = ast.copy_location(looked, node.func)
+			ast.copy_location(looked.func, looked)
 
 
 # TouchDesigner's Increment Filename preference (ticket 15, measured on 2025.33550
@@ -2427,8 +2496,9 @@ class TouchDesignerApiService(IApiService):
 		beside it, and the project moves to that file (owner ruling: intended). Only a
 		save that cannot raise a dialog is attempted: an explicit path that does not
 		exist, with the next number up free too. Refuses an untitled project, a folder that
-		is missing or cannot be written, and a target that exists. Pre-save checks only warn. The viewers of
-		captures still going on are taken out first, so they are not saved. After
+		is missing or cannot be written, a target that exists, and a stored value that
+		cannot be saved (``_look_before_save``, whose other checks only warn). The viewers
+		of captures still going on are taken out first, so they are not saved. After
 		saving, the file really written is read back from project.name/project.folder;
 		if it is not on disk, the save failed.
 		"""
@@ -2472,8 +2542,10 @@ class TouchDesignerApiService(IApiService):
 				"then retry."
 			)
 
+		warnings, complete, refusal = _look_before_save(_SAVE_CHECK_SECONDS)
+		if refusal:
+			return error_result(refusal)
 		temp_viewers.remove_all()
-		warnings, complete = _pre_save_warnings(_SAVE_CHECK_SECONDS)
 
 		def same(a, b):
 			return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
@@ -3721,6 +3793,8 @@ class TouchDesignerApiService(IApiService):
 		save_refusal = self._script_save_refusal(tree)
 		if save_refusal:
 			return error_result(save_refusal)
+		_look_before_each_save(tree)
+		local_vars[_LOOKED_BEFORE] = _looked_before
 
 		if (
 			tree.body

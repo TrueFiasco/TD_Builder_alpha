@@ -243,6 +243,11 @@ and the one whose token is not in the file refuses every call until it is restar
 that somebody saves into the empty file at that moment is lost too. Nothing in the client says
 so. Without a token file the two use one token since 1.22.0.
 
+A component older than 1.24.0 does not look at the stored values before a save. One that cannot
+be saved opens a dialog in TouchDesigner, for `save_td_project(mode="increment")` and for a
+`project.save` in a script alike, and no call is answered until someone clicks it. Nothing in
+the client says so.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -785,6 +790,22 @@ after each save.
 Since MCP API 1.22.0 a folder in which no file can be made is found out before the save, by
 making and removing a small file there. What TouchDesigner itself does with such a save, an
 error or a dialog that stops every later request, is not measured.
+
+**A stored value that cannot be saved.** An operator's storage is saved in the file. TouchDesigner
+opens a dialog when a value in it cannot be: a lock, a thread, an open file, a function made in
+place, or an object that holds one of these. Since MCP API 1.24.0 the stored values are looked
+at before each save, by `save_td_project(mode="increment")` and by every `project.save(...)` of
+a script. When one cannot be saved nothing is, and the answer names the operator, the key, what
+the value is and what Python says about it.
+
+- The test is Python's `pickle`, tried on each value. The bytes are thrown away.
+- In a script the look comes at the moment of the save, so a script may take the value out
+  and save right after. A save that is refused raises a `ValueError` in the script; what the
+  script did before that line is done.
+- It is one of the checks before a save and stops with them after 2 seconds. What was not
+  reached by then is not refused; `save_td_project` says that the checks stopped.
+- Not looked at: a save called through another name, a component saved to a `.tox`, and a save
+  the user makes from the menu.
 
 A preference that reads as nothing or as a word (not a number) is left alone
 since MCP API 1.15.0: it is not switched off for the save and not written back.

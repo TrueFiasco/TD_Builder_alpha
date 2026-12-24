@@ -1808,11 +1808,11 @@
     (ticket 283). `td_validate` reads no files: it says such a thing where a rule of the
     writer finds it in the design (tickets 242 and 248 have two; 254, 261 and 275 are next).
   - Looked at with it: 2,017 files TouchDesigner saved itself (15,575 parameter lines, no
-    switch, number, row or text's end at fault), and 10,300 recorded designs. 279 of these get
-    a sentence: 255 made at random or to find faults, 22 for a line the build itself writes
+    switch, number, row or text's end at fault), and 10,300 recorded designs. 277 of these get
+    a sentence: 253 made at random or to find faults, 22 for a line the build itself writes
     wrong on a GLSL Advanced POP (`outputattrs`, ticket 280), and two written as a person would
     ask (`radius: 0.25` on a Circle TOP, `extrude: 0.2` on a Text SOP, where it is a switch).
-    Each of the 196 different ones was read for a false alarm, and there was none. The names
+    Each of the 195 different ones was read for a false alarm, and there was none. The names
     the builder makes of a design's and the KB's switches and numbers were held against the
     parameters measured in 2025.33550 on 659 of the 669 operators: no name TouchDesigner has is
     called unknown, and every switch and number is one there.

@@ -173,12 +173,32 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     second run. It was then loaded into the open project by Re-Init Network: 34 of 34 embedded files
     matched the merged commit, no errors on the component, and the project was saved. The reload
     switched the component's Follow Agent off; it was set again before the save.
-  - MCP API 1.20.0 (tickets 189 to 193 and 197) has not run live yet. Read by script for it, in a
-    scratch container that was deleted afterwards (ticket 202, 23 December 2026): an empty
-    expression text raises nothing, deletes the expression and makes the parameter constant; a
-    number parameter refuses an object and a missing value, a text parameter takes either and then
-    holds the text of the object, or none; `password` can be set on a custom text parameter and
-    reads back `True`; TouchDesigner's own objects have no `__dict__`.
+  - MCP API 1.20.0 (tickets 189 to 193, 197 and 218, pull request 273) ran as a second copy on a
+    port of its own beside the installed 1.19.0, 104 calls, in scratch components that were
+    deleted; nothing was saved, and the open project read the same before and after. The script
+    result that hung TouchDesigner (an extension with two helpers that point back to it) answers in
+    0.14 s, and a counter without an end stops at 100,000 values after about a second. A parameter
+    comes as its value; its page and its mode, the project, a connector, a vector, a DAT's module
+    and a TOP's pixels each as one short text. An expression sent under the wrong key, and a text a
+    number parameter refuses, leave the expression in place. A pattern is refused by all five
+    editing tools, and both nodes it matched are still there. The viewer of a capture nobody came
+    back for is removed by a capture a minute later, and a younger one is left alone. Ten failing
+    scripts name the kind of error and the line, also for an error in a DAT's module, in an
+    extension's method and in Python's own library; a method that raises is named with the kind.
+    `project` and `ui` are listed without one value, and a password field of a custom page and of a
+    Web Server DAT is not shown. An ordinary round (create, wire, set, read, capture, delete) works
+    as before.
+    - The run corrected two things that only the stand-ins had: TouchDesigner finds no node for a
+      path with a slash at the end, or without one at the start.
+    - A reload, tried on two small components: with Reload Custom Parameters on, their own
+      parameters go back to the file's values; with it off they stay, and a parameter only the new
+      file has still arrives. A component that has the option on keeps it on, whatever the new file
+      says, until it is switched off in the project.
+    - Not run: the numbered save that removes left viewers, and a reload of the bridge component
+      itself with the option off.
+    - Read by script the day before (ticket 202): an empty expression text raises nothing, deletes
+      the expression and makes the parameter constant; a number parameter refuses an object and a
+      missing value, a text parameter takes either and then holds the text of the object, or none.
   - Ticket 183 (a shader the operator does not run) has not run live. Its stand-ins follow the
     replies measured for ticket 135.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,

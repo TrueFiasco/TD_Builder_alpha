@@ -768,7 +768,7 @@ class FormatConverter:
         # A palette placeholder takes no parameter values (the builder drops them with a
         # warning, reported by the component-wiring stage), so none are checked here.
         parameters = ({} if node.get("palette")
-                      else self._deserialize_parameters(node.get("params", {})))
+                      else self._each_parameter(node.get("params", {})))
 
         # Optional position (so builder JSON can preserve network layout)
         position = None
@@ -1141,7 +1141,7 @@ class FormatConverter:
             viewport = node_record[5]
             tile = node_record[6]
             flags_bitmask = node_record[7]
-            parameters = self._deserialize_parameters(node_record[8])
+            parameters = self._each_parameter(node_record[8])
 
             position = Position(viewport=viewport, tile=tile) if (viewport or tile) else None
             flags = self._bitmask_to_flags(flags_bitmask)
@@ -1197,6 +1197,14 @@ class FormatConverter:
             return [self._serialize_parameters(v) for v in params]
 
         return params
+
+    def _each_parameter(self, params: Any) -> Any:
+        """The parameters of one operator, each value read on its own. The map itself is
+        never one value, though its names may be those of a value object's keys: an Examine
+        DAT's ``expression`` (ticket 253)."""
+        if isinstance(params, dict):
+            return {k: self._deserialize_parameters(v) for k, v in params.items()}
+        return self._deserialize_parameters(params)
 
     def _deserialize_parameters(self, params: Any) -> Any:
         """Convert JSON parameter objects into ParameterValue instances when applicable."""

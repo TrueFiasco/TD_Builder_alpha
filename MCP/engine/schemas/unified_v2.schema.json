@@ -317,7 +317,7 @@
                   },
                   "mode": {
                     "type": "string",
-                    "enum": ["constant", "expression", "export", "bind"],
+                    "enum": ["constant", "expression"],
                     "default": "constant",
                     "description": "Parameter mode"
                   },

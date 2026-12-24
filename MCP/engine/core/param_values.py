@@ -17,6 +17,11 @@ judgement touches it; the name of the parameter is resolved like any other.
   ``is_raw(value)``                   whether it is the raw form
   ``raw_problem(owner, name, value)`` the sentence for a form that is not well made
 
+And what a value object says beyond what a build reads (ticket 253):
+
+  ``unread_keys(value)``                         the keys of an object no build reads
+  ``object_problem(owner, name, value, block)``  the sentence for such an object
+
 And when a source parameter counts as left out (ticket 174):
 
   ``is_empty(value)``                 a value with nothing in it; ``{"raw": ""}`` is none
@@ -25,10 +30,16 @@ Nothing else is here, and nothing is read: no KB, no file.
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Optional
 
 RAW = "raw"
+# The keys of a value object a build reads, and the two it keeps from what td_convert
+# writes; any other key is read by nobody (ticket 253). A mode is constant or expression.
+READ_KEYS = ("value", "expr", "expression", "mode")
+KEPT_KEYS = ("language", "td_mode")
+MODES = ("", "constant", "expression", "expr")
 
 
 def is_raw(value) -> bool:
@@ -105,19 +116,105 @@ def no_value(owner, pname, given) -> str:
             f"component of a vector its own parameter or write a list.")
 
 
-def value_and_expr(owner, pname, v) -> tuple:
+def unread_keys(value) -> list:
+    """The keys of the value object ``value`` that no build reads, in the order given: []
+    for every other value, and for an object that uses ``raw`` (``raw_problem``)."""
+    if not isinstance(value, dict) or RAW in value:
+        return []
+    return [k for k in value if k not in READ_KEYS + KEPT_KEYS]
+
+
+def _unread_mode(value: dict) -> Optional[str]:
+    mode = value.get("mode")
+    return None if mode is None or str(mode).lower() in MODES else str(mode)
+
+
+def _and(items) -> str:
+    items = list(items)
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def object_problem(owner, pname, v, block=()) -> Optional[str]:
+    """The sentence td_validate and the build refuse a value object with when it says more
+    than a build reads, or None (ticket 253): a key no build reads, a mode other than
+    constant and expression, an expression that is no text. What it says would be lost
+    without a word: a bind, an export, the name of a block.
+
+    ``block``: the fields of the block ``pname`` numbers, as the KB lists them for the
+    operator ("const0" -> const0name, const0value), or () where nobody knows them. A block
+    given as an object is named with its fields; a name that ends in a digit, given a
+    ``name``, is taken for one too. An object that holds nothing a build reads and says
+    nothing else keeps the sentence of ``no_value``, which says how to write a vector."""
+    if not isinstance(v, dict) or RAW in v:
+        return None
+    keys, mode = unread_keys(v), _unread_mode(v)
+    expr = v.get("expr") or v.get("expression")
+    lead = f"'{owner}': parameter '{pname}' is {str(v)[:80]}."
+    if keys and (block or (str(pname)[-1:].isdigit() and "name" in keys)):
+        where = (f"whose fields are {_and(block[:8])}" if block else
+                 "whose fields have names of their own")
+        return (f"{lead} '{pname}' is no parameter: it numbers a block, {where}. No build "
+                f"splits an object into them: give each field under its own name, "
+                f"{_block_example(pname, v, block)}.")
+    if isinstance(expr, (list, tuple, dict)):
+        return (f"'{owner}': parameter '{pname}' has an expression that is no text: "
+                f"{str(v)[:80]}. An expression is one line of Python, "
+                f"{{\"expr\": \"absTime.seconds\"}}; for a list, give each component its "
+                f"own: [{{\"expr\": \"me.digits\"}}, 0, 0].")
+    value = v.get("value")
+    holds = expr or (value is not None and not isinstance(value, dict))
+    if mode is None and (not keys or not holds):
+        return None
+    said = ([("the key " if len(keys) == 1 else "the keys ")
+             + _and([repr(k) for k in keys[:5]] + (["more"] if len(keys) > 5 else []))]
+            if keys else []) + ([f"mode {mode!r}"] if mode is not None else [])
+    lost = len(keys) + (mode is not None)
+    if any(word in str(x).lower() for x in keys + [mode or ""] for word in ("bind", "export")):
+        advice = ("A design can neither bind nor export a parameter: write the value "
+                  "itself, or an expression that reads the source, "
+                  "{\"expr\": \"op('ctl').par.Speed\"} for a parameter or "
+                  "{\"expr\": \"op('lfo1')['chan1']\"} for a channel. In the open "
+                  "project update_td_node_parameters binds.")
+    else:
+        advice = ("A value object holds \"value\", or \"expr\" for an expression, and "
+                  "\"mode\" constant or expression: {\"value\": 3} or "
+                  "{\"expr\": \"absTime.seconds\"}.")
+    return (f"{lead} No build reads {' and '.join(said)}; the file would not hold "
+            f"{'it' if lost == 1 else 'them'}. {advice}")
+
+
+def _block_example(pname, v: dict, block) -> str:
+    """Each key of a block given as an object under the field it belongs to, as a design
+    writes it: ``"const0name": "speed", "const0value": 0.5``. Without the fields, the name."""
+    if not block:
+        return f'"{pname}name": {json.dumps(v.get("name"), default=str)}'
+    said = []
+    for key, one in v.items():
+        if key in ("mode", "language", "td_mode"):
+            continue
+        if key in ("expr", "expression"):
+            key, one = "value", {"expr": one}
+        field = next((f for f in block if f.lower() == f"{pname}{key}".lower()), None) or \
+            next((f for f in block if f.lower().startswith(f"{pname}{key}".lower())), None)
+        if field:
+            said.append(f'"{field}": {json.dumps(one, default=str)}')
+    return ", ".join(said) or f'"{block[0]}": ...'
+
+
+def value_and_expr(owner, pname, v, block=()) -> tuple:
     """One parameter value of a design -> (value, expression or None, may be promoted).
     A value is written plainly, as {"expr": ...} / {"expression": ...}, or the way
     td_convert gives it ({"value": ..., "mode": "constant"|"expression"}). {"raw": X} is X,
     never an expression. Any other object would land in the file as its own Python text,
-    and ``null`` as the word None (ticket 207), so it fails the build."""
+    and ``null`` as the word None (ticket 207), so it fails the build. So does an object
+    that says more than that (``object_problem``; ``block`` is its argument)."""
     if v is None:
         raise ValueError(no_value(owner, pname, "null"))
     if not isinstance(v, dict):
         return v, None, True
     if is_raw(v):
         return v[RAW], None, False
-    problem = raw_problem(owner, pname, v)
+    problem = raw_problem(owner, pname, v) or object_problem(owner, pname, v, block)
     if problem:
         raise ValueError(problem)
     mode, value = str(v.get("mode") or "").lower(), v.get("value")

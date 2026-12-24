@@ -624,7 +624,9 @@ def _value_problems(tree) -> List[str]:
     stands under (ticket 166) and the build refuses it before it writes anything.
 
     So is ``null``, for a parameter or in a list of components, and a list that has too few
-    values for a parameter of several fields (tickets 207 and 213).
+    values for a parameter of several fields (tickets 207 and 213). So is a value object
+    that says more than a build reads, a block given as one, and a list for a parameter
+    that takes one word of a menu or one text of operator names (ticket 253).
 
     ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
     rest a value is left alone where the build does not write the parameter from it: a
@@ -655,9 +657,11 @@ def _value_problems(tree) -> List[str]:
             rest, items = ((left, items) if not faults else
                            ({k: v for k, v in renamed.items()
                              if not item_lists.is_item(token, str(k))}, []))
+        given_lower = {str(k).lower() for k in params}
         for pname, value in [(k, v) for k, v in rest.items() if k not in own] + list(items):
+            block = menu_values.block_fields(token, pname) if _values.unread_keys(value) else ()
             try:
-                value, expr, _promote = _values.value_and_expr(node.name, pname, value)
+                value, expr, _promote = _values.value_and_expr(node.name, pname, value, block)
             except ValueError as e:
                 said.append(str(e))
                 continue
@@ -669,6 +673,12 @@ def _value_problems(tree) -> List[str]:
                             f"{needs}")
                 continue
             names = menu_values.component_names(pname, value)
+            one = None if expr or names is not None else menu_values.list_for_one(
+                pname, value, token, menu_values.design_type(node), given_lower)
+            if one:
+                said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
+                            f"{one}")
+                continue
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):
                 continue

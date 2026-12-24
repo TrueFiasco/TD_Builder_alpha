@@ -154,6 +154,57 @@ def component_names(param_name, value) -> Optional[tuple]:
     return tuple(f"{names[0]}{i + 1}" for i in range(len(value))) if kind == INDEXED else names
 
 
+def block_fields(token: str, param_name) -> tuple:
+    """The fields of the block whose number ends ``param_name`` ("const0" -> const0name,
+    const0value), as the KB lists them for the operator ``token``; () for a name that numbers
+    no block, that is a parameter itself, and without a KB (ticket 253). A vector's own name
+    is left out where the KB lists its fields too (``vec0value`` beside ``vec0valuex``): a
+    file holds the fields."""
+    name = str(param_name).lower()
+    if not name[-1:].isdigit():
+        return ()
+    try:
+        listed = _names.codes_of(token)
+    except Exception:  # noqa: BLE001 -- no KB, or none to read: the plain sentence stands
+        return ()
+    if name in listed:
+        return ()
+    fields = [code for codes in listed.values() for code in codes
+              if code.lower().startswith(name) and code[len(name):].isalpha()]
+    return tuple(code for code in fields if not any(
+        len(other) == len(code) + 1 and other.lower().startswith(code.lower())
+        for other in fields))
+
+
+def list_for_one(param_name, value, token: str, op_type: str, given_lower) -> Optional[str]:
+    """The end of a sentence for a list given for a parameter that takes one word of a menu
+    or one text of operator names, as the KB says, or None (ticket 253). No build splits
+    such a list: it would be written as the Python text ``['a', 'b']``, which is no word of
+    the menu and names no operator. ``given_lower``: all names the design gives the
+    operator, in lower case (``param_names.written_name``). Nothing is said without a KB,
+    or for a parameter it does not know, and nothing raises: it runs inside
+    ``design_parts.settle``, where an error would hide every later sentence."""
+    if split_list(param_name, value) is not None:
+        return None
+    try:
+        written = _names.written_name(str(op_type or ""), token, param_name, given_lower)
+        found = _menu_index.installed().find(token, written)
+    except Exception:  # noqa: BLE001 -- no KB, or a node no lookup can read (type null)
+        return None
+    kind = found.menu.get("type") if found else None
+    words = [one for one in value if isinstance(one, str)]
+    if kind == "menu":
+        word = (words[0] if words else
+                str(found.menu.get("default") or (found.menu.get("menuNames") or ("word",))[0]))
+        return (f"It is a menu, which takes one of its words, not a list: "
+                f"{{\"{param_name}\": {json.dumps(word)}}}.")
+    if kind == "op":
+        names = " ".join(words) if words and len(words) == len(value) else "a b"
+        return (f"It takes one text, not a list: the name of an operator, or several with a "
+                f"space between them, {{\"{param_name}\": {json.dumps(names)}}}.")
+    return None
+
+
 def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             strict: bool = True) -> Iterator[Entry]:
     """Each parameter of ``params`` on its way into the file, in the order written, and no

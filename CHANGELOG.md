@@ -93,6 +93,25 @@
     split is refused with a sentence that says how to write it.
   - Unchanged: an unknown parameter name is reported under `params` at the top level only
     (the owner's ruling of 23 December 2026).
+- **A value object says no more than a build reads** (ticket 253). The build read `value`
+  and `expr` out of any object and passed over the rest, and so did `td_validate`: what
+  stood under another key was lost without a word.
+  - A key no build reads, a mode other than constant and expression, and an expression that
+    is no text are refused by both tools in one sentence that names them, under `params`
+    and `parameters` and at any depth. `{"value": 3, "mode": "bind", "bindExpr": ...}` wrote
+    `period 0 3`; the sentence says that a design cannot bind and gives the expression to
+    write. `language` and `td_mode`, which `td_convert` writes, stay read as before.
+  - A block given as an object (`"const0": {"name": "speed", "value": 0.5}`, which wrote
+    `const0 0 0.5`) is refused with the block's fields as the KB lists them,
+    `"const0name": "speed", "const0value": 0.5`, and no longer with the advice to write a
+    list.
+  - A list for a parameter that takes one menu word or one text of operator names is
+    refused with the form it takes, `{"chops": "a b"}` or `{"operand": "over"}`, where the
+    KB says what the parameter takes. `"operand": ["over"]` ended the build in an internal
+    error. A list the build still writes as text gets advice that fits it.
+  - `td_validate` no longer ends in a Python error on an operator whose parameters are named
+    like the keys of a value object (an Examine DAT's `"params": {"expression": ...}`), and
+    the schema it prints offers the modes `constant` and `expression` only.
 - **`null` and short lists in a design get one answer from `td_validate` and the build**
   (ticket 207). `td_validate` called these designs valid; the build ended on them with an
   internal error, or wrote the word `None` into the file.

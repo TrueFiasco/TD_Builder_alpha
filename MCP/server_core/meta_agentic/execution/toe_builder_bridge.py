@@ -1362,7 +1362,9 @@ end
             if isinstance(param_value, (list, tuple)) and not expression:
                 self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
                            f"split for this parameter; it was written as the text "
-                           f"{str(td_value)[:60]!r}. Set each component by its own name.")
+                           f"{str(td_value)[:60]!r}. A parameter of one field takes one "
+                           f"value (operator names in one text, with a space between them); "
+                           f"for one of several fields, set each field by its own name.")
             # another name, or the parameter's own in another letter case (ticket 156)
             renamed = str(td_param_name) != str(param_name)
             revalued = (not expression and not isinstance(param_value, bool)

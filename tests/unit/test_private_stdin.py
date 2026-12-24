@@ -64,7 +64,9 @@ os._exit(0)
 """
 
 # Starts programs of its own, as the server does for toeexpand. Results go to a file:
-# pythonw.exe has no standard output. argv: server_core, result file.
+# pythonw.exe has no standard output, and no console either: without CREATE_NO_WINDOW
+# Windows opens a terminal for each program, 5 to 12 s on a busy computer, and the 20 s were
+# not always enough. argv: server_core, result file.
 _PARENT_CHILD = r"""
 import subprocess, sys, threading
 sys.path.insert(0, sys.argv[1])
@@ -75,7 +77,8 @@ said = []
 for _ in range(4):
     try:
         done = subprocess.run([sys.argv[3], "-c", "import sys; print(len(sys.stdin.read()))"],
-                              capture_output=True, text=True, timeout=20)
+                              capture_output=True, text=True, timeout=20,
+                              creationflags=subprocess.CREATE_NO_WINDOW)
         said.append(done.stdout.strip() or done.stderr[-200:])
     except Exception as exc:
         said.append(repr(exc))

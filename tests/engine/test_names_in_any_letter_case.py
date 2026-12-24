@@ -260,19 +260,19 @@ def test_a_parameter_given_twice_is_written_once(tmp_path, fake_kb, mode, parame
                                        "parameters": parameters})
     assert _of(lines, "period") == [f"period 0 {kept}"]
     said = [w for w in b.build_warnings if "period" in w]
-    shown = ", ".join(str(v) for v in parameters.values())
-    assert said == [f"'n1': the parameter period is given more than once ({shown}); only the "
-                    f"last, {kept}, was written."]
+    shown = ", ".join(f'"{name}": {value}' for name, value in parameters.items())
+    assert said == [f"'n1': the parameter period is given more than once: {shown}. Only the "
+                    f'last, "{list(parameters)[-1]}", counts.']
 
 
 @both
-def test_a_value_and_its_expression_under_two_spellings_are_one_parameter(tmp_path, fake_kb,
-                                                                         mode):
+def test_a_value_and_an_expression_under_two_spellings_are_not_mixed(tmp_path, fake_kb, mode):
+    """The last one gives the whole line (ticket 211)."""
     lines, b = _built(mode, tmp_path, {"name": "n1", "type": "noise", "family": "TOP",
                                        "parameters": {"Period": 3},
                                        "expressions": {"period": "absTime.seconds"}})
-    assert _of(lines, "period") == ["period 49 3 absTime.seconds"]
-    assert not [w for w in b.build_warnings if "more than once" in w]
+    assert _of(lines, "period") == ["period 49 0 absTime.seconds"]
+    assert len([w for w in b.build_warnings if "more than once" in w]) == 1
 
 
 def _unchecked(builder):

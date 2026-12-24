@@ -72,14 +72,16 @@ case "$LANE" in
         grep -E "^SUMS| in [0-9.]+s" "$OUT/$which-$i.txt" | sed "s/^/PAIR $which $i: /"
       done
     done ;;
-  hermcommonpair*|commonpair*)   # the commit to compare with as its lane ran then (temp folders on the drive of the user),
+  hermcommonpair*|commonpair*|hermsamepair*|samepair*)   # the commit to compare with as its lane ran then (temp folders on the drive of the user),
     # the commit to test as the lane runs now (on the drive of the checkout); the tests both have
-    case "$LANE" in hermcommonpair*) M="$NOKB"; N=2 ;; *) M="requires_kb or not requires_kb"; N=2 ;; esac
+    case "$LANE" in herm*) M="$NOKB"; N=3 ;; *) M="requires_kb or not requires_kb"; N=2 ;; esac
     A=""; B=""
     for i in $(seq 1 $N); do
       for which in before after; do
         rm -rf "$RUNNER_TEMP/tt" "$(cygpath -u "$OLDTMP")"/pytest-of-* ; mkdir -p "$RUNNER_TEMP/tt"
-        if [ $which = before ]; then D="$RUNNER_TEMP/base"; export TMP="$OLDTMP" TEMP="$OLDTMP"; else D="$PWD"; export TMP="$RUNNER_TEMP\\tt" TEMP="$RUNNER_TEMP\\tt"; fi
+        [ $which = before ] && D="$RUNNER_TEMP/base" || D="$PWD"
+        # samepair: both write on the drive of the checkout; commonpair: the first as its lane ran then
+        case "$which $LANE" in "before "*common*) export TMP="$OLDTMP" TEMP="$OLDTMP" ;; *) export TMP="$RUNNER_TEMP\\tt" TEMP="$RUNNER_TEMP\\tt" ;; esac
         ( cd "$D" && T178_EACH="$OUT/$which-$i.json" python -m pytest $ALL -m "$M" -q -p t178_each > "$OUT/$which-$i.txt" 2>&1 ) || { bad=1; tail -60 "$OUT/$which-$i.txt"; }
         grep -E " in [0-9.]+s" "$OUT/$which-$i.txt" | tail -1 | sed "s/^/PAIR $which $i: /"
         [ $which = before ] && A="$A $OUT/$which-$i.json" || B="$B $OUT/$which-$i.json"

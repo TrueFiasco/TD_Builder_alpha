@@ -23,3 +23,8 @@ for side in sides:
     print(f"COMMON largest files {side}: " + ", ".join(f"{f.split('/')[-1]} {s:.1f}" for f, s in files.most_common(14)))
 gone = set(sides["before"][0]["each"]) - set(sides["after"][0]["each"])
 print(f"COMMON tests of before that are not in after under the same name: {len(gone)}")
+per = {}
+for side in sides:
+    for t, s in mean[side].items(): per.setdefault(t.split("::")[0], {"before": 0.0, "after": 0.0})[side] += s
+diff = sorted(per.items(), key=lambda kv: kv[1]["after"] - kv[1]["before"])
+for f, v in diff[:14] + diff[-8:]: print(f"COMMON file {v['before']:7.2f} -> {v['after']:7.2f}  {f}")

@@ -15,7 +15,8 @@ callbacks DAT (``webserver_callbacks.py``), the schema hand-off in
 
 Booting imports the td-webserver ``mcp`` package, which would shadow the MCP SDK
 in this pytest process, so every boot runs in a child Python process with
-MagicMock ``td``/``tdu`` stubs. No TouchDesigner or knowledge base needed.
+MagicMock ``td``/``tdu`` stubs. No TouchDesigner or knowledge base needed. The
+child processes start before their tests, side by side (``boots``).
 """
 from __future__ import annotations
 
@@ -107,8 +108,8 @@ _CLEARED_FOR_CHILD = (
 )
 
 
-def _child_env() -> dict:
-	env = dict(os.environ)
+def _child_env(environment=os.environ) -> dict:
+	env = dict(environment)
 	env["TD_API_TOKEN"] = "test-token"  # never write ~/.td_builder/api_token
 	env.pop(boot_mod.MODULES_ENV, None)
 	for name in _CLEARED_FOR_CHILD:
@@ -127,26 +128,34 @@ def test_child_boots_never_see_this_machines_live_settings(monkeypatch):
 	assert not set(_CLEARED_FOR_CHILD) & set(env)
 
 
-def _run(body: str, tmp_path: Path) -> dict:
-	"""Run ``body`` after the prelude; it must print one JSON line last."""
-	script = tmp_path / "child.py"
-	script.write_text(_PRELUDE + textwrap.dedent(body), encoding="utf-8")
-	env = _child_env()
-	# -S: no site-packages, like TouchDesigner's Python (which has no MCP SDK). The
-	# SDK case is covered by a pip-style `mcp` package in the user-modules test.
-	proc = subprocess.run(
-		[sys.executable, "-S", str(script), str(WEBSERVER / "import_modules.py"), str(WEBSERVER)],
-		capture_output=True, text=True, timeout=120, env=env, cwd=str(tmp_path),
-	)
-	assert proc.returncode == 0, proc.stdout + proc.stderr
-	return json.loads(proc.stdout.strip().splitlines()[-1])
+def boots(body, before=""):
+	"""Mark a test with the script it reads the answer of: ``body``, or what ``body`` makes
+	of the test's folder. It runs in a child process, before the test and beside the ones
+	of the file's other tests (``ahead``, ticket 178)."""
+	def start(folder, environment):
+		text = body(folder) if callable(body) else body
+		script = folder / "child.py"
+		script.write_text(_PRELUDE + before + textwrap.dedent(text), encoding="utf-8")
+		# -S: no site-packages, like TouchDesigner's Python (which has no MCP SDK). The
+		# SDK case is covered by a pip-style `mcp` package in the user-modules test.
+		return subprocess.run(
+			[sys.executable, "-S", str(script), str(WEBSERVER / "import_modules.py"), str(WEBSERVER)],
+			capture_output=True, text=True, timeout=120, env=_child_env(environment), cwd=str(folder),
+		)
+	return pytest.mark.ahead(job=start)
 
 
 @pytest.fixture
-def old_modules(tmp_path):
+def out(ahead) -> dict:
+	"""What the test's script printed last: one JSON line."""
+	assert ahead.returncode == 0, ahead.stdout + ahead.stderr
+	return json.loads(ahead.stdout.strip().splitlines()[-1])
+
+
+def _old_modules(folder: Path) -> Path:
 	"""An OLDER webserver tree: today's files, but the pre-standalone
 	``bootstrap_mcp.setup(modules_path)`` signature and a marked version."""
-	old = tmp_path / "old_install" / "modules"
+	old = folder / "old_install" / "modules"
 	shutil.copytree(MODULES, old, ignore=shutil.ignore_patterns("__pycache__"))
 	boot_py = old / "bootstrap_mcp.py"
 	src = boot_py.read_text(encoding="utf-8")
@@ -156,9 +165,16 @@ def old_modules(tmp_path):
 	boot_py.write_text(src, encoding="utf-8")
 	ver = old / "utils" / "version.py"
 	ver_text = ver.read_text(encoding="utf-8")
-	assert f'"{MCP_API_VERSION}"' in ver_text, "bump MCP_API_VERSION in this test too"
 	ver.write_text(ver_text.replace(f'"{MCP_API_VERSION}"', '"0.0-old"'), encoding="utf-8")
 	return old
+
+
+@pytest.fixture
+def old_modules(tmp_path):
+	"""Where the test's script made its ``_old_modules``."""
+	ver_text = (MODULES / "utils" / "version.py").read_text(encoding="utf-8")
+	assert f'"{MCP_API_VERSION}"' in ver_text, "bump MCP_API_VERSION in this test too"
+	return tmp_path / "old_install" / "modules"
 
 
 # --------------------------------------------------------------------------------
@@ -235,8 +251,7 @@ def test_read_embedded_reports_an_old_thin_tox():
 # --------------------------------------------------------------------------------
 
 
-def test_embedded_copy_boots_the_real_controller(tmp_path):
-	out = _run(
+@boots(
 		"""
 		r = boot_embedded()
 		import mcp
@@ -248,9 +263,8 @@ def test_embedded_copy_boots_the_real_controller(tmp_path):
 			"mcp_file": sys.modules["mcp.controllers.api_controller"].__file__,
 			"unauth": request(r["controller"])[0],
 		}))
-		""",
-		tmp_path,
-	)
+		""")
+def test_embedded_copy_boots_the_real_controller(out):
 	assert out["result"]["ok"] is True, out
 	assert out["result"]["source"] == "embedded"
 	assert out["source"]["built_from"] == "test build"
@@ -259,10 +273,7 @@ def test_embedded_copy_boots_the_real_controller(tmp_path):
 	assert out["unauth"] == 401  # the real controller: auth is enforced
 
 
-def test_public_info_route_gives_the_open_project_only_with_the_token(tmp_path):
-	"""get_td_info's route answers without a token ("is TouchDesigner up"); which
-	project file is open, and the timeline, are only for a caller with the token."""
-	out = _run(
+@boots(
 		"""
 		import types
 		td = sys.modules["td"]
@@ -280,9 +291,10 @@ def test_public_info_route_gives_the_open_project_only_with_the_token(tmp_path):
 			"tokenless": info({}),
 			"with_token": info({"Authorization": "Bearer test-token"}),
 		}))
-		""",
-		tmp_path,
-	)
+		""")
+def test_public_info_route_gives_the_open_project_only_with_the_token(out):
+	"""get_td_info's route answers without a token ("is TouchDesigner up"); which
+	project file is open, and the timeline, are only for a caller with the token."""
 	code, project, timeline = out["tokenless"]
 	assert code == 200 and set(project) == {"withheld"} and timeline is None
 	code, project, timeline = out["with_token"]
@@ -338,13 +350,7 @@ _LOCK_HELPERS = textwrap.dedent(
 )
 
 
-def _run_lock(body: str, tmp_path: Path) -> dict:
-	return _run(_LOCK_HELPERS + textwrap.dedent(body), tmp_path)
-
-
-def test_a_body_that_is_not_json_is_called_that(tmp_path):
-	"""It was taken for an empty one: "Missing required parameter: nodePath" (ticket 201, F25)."""
-	out = _run_lock(
+@boots(
 		"""
 		c = boot_embedded()["controller"]
 		def post(path, data, method="POST"):
@@ -361,9 +367,9 @@ def test_a_body_that_is_not_json_is_called_that(tmp_path):
 			"none": post("/api/nodes", ""),
 			"object": post("/api/nodes", b'{"parentPath": "/project1"}'),
 		}))
-		""",
-		tmp_path,
-	)
+		""", before=_LOCK_HELPERS)
+def test_a_body_that_is_not_json_is_called_that(out):
+	"""It was taken for an empty one: "Missing required parameter: nodePath" (ticket 201, F25)."""
 	for error in out["cut"]:
 		assert "The request body is not JSON" in error and "Nothing was done" in error
 		assert "Missing" not in error and "secret" not in error
@@ -373,9 +379,7 @@ def test_a_body_that_is_not_json_is_called_that(tmp_path):
 	assert "Missing required parameter: nodeType" in out["object"]
 
 
-def test_without_the_lock_a_network_caller_is_treated_as_before(tmp_path):
-	"""Variable unset (the default): where the caller is makes no difference."""
-	out = _run_lock(
+@boots(
 		"""
 		c = boot_embedded()["controller"]
 		print(json.dumps({
@@ -384,15 +388,14 @@ def test_without_the_lock_a_network_caller_is_treated_as_before(tmp_path):
 			"origin": call(c, NETWORK, {**TOKEN, "Origin": "http://evil.example"}),
 			"no_address": call(c, None, TOKEN),
 		}))
-		""",
-		tmp_path,
-	)
+		""", before=_LOCK_HELPERS)
+def test_without_the_lock_a_network_caller_is_treated_as_before(out):
+	"""Variable unset (the default): where the caller is makes no difference."""
 	assert out["no_token"][0] == 401
 	assert [out[k][0] for k in ("token", "origin", "no_address")] == [200, 200, 200]
 
 
-def test_the_lock_refuses_a_network_caller_whatever_token_it_sends(tmp_path):
-	out = _run_lock(
+@boots(
 		"""
 		c = boot_embedded()["controller"]
 		os.environ[LOCK] = "1"
@@ -406,9 +409,8 @@ def test_the_lock_refuses_a_network_caller_whatever_token_it_sends(tmp_path):
 			"local_token": call(c, LOCAL, {**TOKEN, "Host": "127.0.0.1:9981"}),
 			"local_no_token": call(c, LOCAL, path="/api/td/nodes"),
 		}))
-		""",
-		tmp_path,
-	)
+		""", before=_LOCK_HELPERS)
+def test_the_lock_refuses_a_network_caller_whatever_token_it_sends(out):
 	refused = ("network_token", "network_health", "network_exec", "no_address",
 	           "local_origin", "local_other_host")
 	for leg in refused:
@@ -421,10 +423,7 @@ def test_the_lock_refuses_a_network_caller_whatever_token_it_sends(tmp_path):
 	assert out["local_no_token"][0] == 401  # on this machine the token is still needed
 
 
-def test_a_request_over_the_size_limit_is_refused_before_any_script_runs(tmp_path):
-	"""Ticket 36: 413 naming the limit, from the real controller; the exec route
-	is never reached. A body within the limit goes through as before."""
-	out = _run_lock(
+@boots(
 		"""
 		c = boot_embedded()["controller"]
 		svc = sys.modules["mcp.services.api_service"]
@@ -445,9 +444,10 @@ def test_a_request_over_the_size_limit_is_refused_before_any_script_runs(tmp_pat
 		small = post("result = 1")
 		print(json.dumps({"big": big, "big_no_token": big_no_token, "small": small,
 		                  "ran": ran}))
-		""",
-		tmp_path,
-	)
+		""", before=_LOCK_HELPERS)
+def test_a_request_over_the_size_limit_is_refused_before_any_script_runs(out):
+	"""Ticket 36: 413 naming the limit, from the real controller; the exec route
+	is never reached. A body within the limit goes through as before."""
 	status, body = out["big"]
 	assert status == 413, out
 	assert body["success"] is False
@@ -458,11 +458,7 @@ def test_a_request_over_the_size_limit_is_refused_before_any_script_runs(tmp_pat
 	assert out["ran"] == ["result = 1"]  # only the small one reached the service
 
 
-def test_the_lock_moves_the_listen_address_at_server_start_and_on_the_first_request(tmp_path):
-	"""A new callbacks DAT calls the controller's onServerStart. A component that
-	still has the old callbacks DAT, running new code from disk, is covered by the
-	first request it serves."""
-	out = _run_lock(
+@boots(
 		"""
 		c = boot_embedded()["controller"]
 		os.environ[LOCK] = "1"
@@ -480,9 +476,11 @@ def test_the_lock_moves_the_listen_address_at_server_start_and_on_the_first_requ
 			"said_locked": said_locked, "locked": locked,
 			"said_open": said_open, "opened": [new.par.localaddress.val, dict(new.storage)],
 		}))
-		""",
-		tmp_path,
-	)
+		""", before=_LOCK_HELPERS)
+def test_the_lock_moves_the_listen_address_at_server_start_and_on_the_first_request(out):
+	"""A new callbacks DAT calls the controller's onServerStart. A component that
+	still has the old callbacks DAT, running new code from disk, is covered by the
+	first request it serves."""
 	assert out["first"][0] == 200
 	assert out["after_first"] == "127.0.0.1" and out["after_second"] == ""
 	assert out["locked"][0] == "127.0.0.1" and len(out["locked"][1]) == 1
@@ -491,8 +489,7 @@ def test_the_lock_moves_the_listen_address_at_server_start_and_on_the_first_requ
 	assert "open to the network" in out["said_open"]
 
 
-def test_without_the_lock_the_listen_address_is_never_written(tmp_path):
-	out = _run_lock(
+@boots(
 		"""
 		c = boot_embedded()["controller"]
 		typed, blank = Dat("127.0.0.1"), Dat("")
@@ -504,18 +501,14 @@ def test_without_the_lock_the_listen_address_is_never_written(tmp_path):
 			"typed": [typed.par.localaddress.val, dict(typed.storage)],
 			"said_blank": said_blank, "said_typed": said_typed,
 		}))
-		""",
-		tmp_path,
-	)
+		""", before=_LOCK_HELPERS)
+def test_without_the_lock_the_listen_address_is_never_written(out):
 	assert out["blank"] == ["", {}] and out["typed"] == ["127.0.0.1", {}]
 	assert "open to the network" in out["said_blank"]
 	assert "127.0.0.1 only" in out["said_typed"]
 
 
-def test_callbacks_dat_asks_its_controller_who_can_reach_the_server(tmp_path):
-	"""onServerStart prints what its controller says about the lock. The 503
-	stand-in of a failed boot has no such method, and the server still starts."""
-	out = _run_lock(
+@boots(
 		f"""
 		import contextlib, io
 		class _Op:
@@ -533,40 +526,37 @@ def test_callbacks_dat_asks_its_controller_who_can_reach_the_server(tmp_path):
 		good = start(boot_embedded(), dat)
 		failed = start(im.boot([], None, None, None, "no embedded copy inside this .tox"), Dat())
 		print(json.dumps({{"good": good, "address": dat.par.localaddress.val, "failed": failed}}))
-		""",
-		tmp_path,
-	)
+		""", before=_LOCK_HELPERS)
+def test_callbacks_dat_asks_its_controller_who_can_reach_the_server(out):
+	"""onServerStart prints what its controller says about the lock. The 503
+	stand-in of a failed boot has no such method, and the server still starts."""
 	assert out["good"].startswith("[MCP] HTTP server started on port 9981: local only")
 	assert out["address"] == "127.0.0.1"
 	assert out["failed"] == "[MCP] HTTP server started on port 9981"
 
 
-def test_disk_modules_win_over_the_embedded_copy(tmp_path):
-	out = _run(
+@boots(
 		f"""
 		r = im.boot([("beside", {str(MODULES)!r})], {{"x.py": ""}}, {{}}, "unused")
 		import mcp
 		print(json.dumps({{"result": ours(r), "source": mcp.modules_source,
 		                  "file": sys.modules["mcp.controllers.api_controller"].__file__}}))
-		""",
-		tmp_path,
-	)
+		""")
+def test_disk_modules_win_over_the_embedded_copy(out):
 	assert out["result"] == {"ok": True, "source": "disk", "path": str(MODULES), "message": None}
 	assert out["source"]["kind"] == "disk"
 	assert out["file"] == str(MODULES / "mcp" / "controllers" / "api_controller.py")
 
 
-def test_nothing_found_answers_503_naming_every_place(tmp_path):
-	missing = tmp_path / "dev" / "modules"
-	out = _run(
+@boots(lambda folder:
 		f"""
-		r = im.boot([("beside the component's External .tox file", {str(missing)!r})],
+		r = im.boot([("beside the component's External .tox file", {str(folder / "dev" / "modules")!r})],
 		            None, None, None, "no embedded copy inside this .tox")
 		c = r["controller"]
 		print(json.dumps({{"result": ours(r), "routes": [request(c, p) for p in ("/api/td/server/td", "/api/td/nodes")]}}))
-		""",
-		tmp_path,
-	)
+		""")
+def test_nothing_found_answers_503_naming_every_place(tmp_path, out):
+	missing = tmp_path / "dev" / "modules"
 	assert out["result"]["ok"] is False
 	for status, body in out["routes"]:
 		assert status == 503
@@ -575,18 +565,25 @@ def test_nothing_found_answers_503_naming_every_place(tmp_path):
 		assert boot_mod.MODULES_ENV in body["error"]
 
 
-def test_broken_disk_module_answers_503_with_the_error(tmp_path):
-	broken = tmp_path / "modules"
+def _boot_a_copy(folder, change):
+	"""The script that boots from a copy of the modules folder, once ``change(copy)`` broke it."""
+	broken = folder / "modules"
 	shutil.copytree(MODULES, broken, ignore=shutil.ignore_patterns("__pycache__"))
-	target = broken / "mcp" / "controllers" / "openapi_router.py"
-	target.write_text(target.read_text(encoding="utf-8") + "\ndef oops(:\n", encoding="utf-8")
-	out = _run(
-		f"""
+	change(broken)
+	return f"""
 		r = im.boot([("beside", {str(broken)!r})], {{"x.py": ""}}, {{}}, "unused")
 		print(json.dumps({{"result": ours(r), "route": request(r["controller"])}}))
-		""",
-		tmp_path,
-	)
+		"""
+
+
+def _a_syntax_error(broken):
+	target = broken / "mcp" / "controllers" / "openapi_router.py"
+	target.write_text(target.read_text(encoding="utf-8") + "\ndef oops(:\n", encoding="utf-8")
+
+
+@boots(lambda folder: _boot_a_copy(folder, _a_syntax_error))
+def test_broken_disk_module_answers_503_with_the_error(tmp_path, out):
+	broken = tmp_path / "modules"
 	status, body = out["route"]
 	assert out["result"]["ok"] is False
 	assert status == 503
@@ -627,18 +624,10 @@ def test_no_module_of_the_component_uses_tempfile():
 	assert len(files) > 20 and users == []
 
 
-def test_a_module_file_that_cannot_be_read_is_named(tmp_path):
-	broken = tmp_path / "modules"
-	shutil.copytree(MODULES, broken, ignore=shutil.ignore_patterns("__pycache__"))
-	target = broken / "utils" / "result.py"
-	target.write_bytes(b"name = '\xe9'\n")
-	out = _run(
-		f"""
-		r = im.boot([("beside", {str(broken)!r})], {{"x.py": ""}}, {{}}, "unused")
-		print(json.dumps({{"result": ours(r), "route": request(r["controller"])}}))
-		""",
-		tmp_path,
-	)
+@boots(lambda folder: _boot_a_copy(
+	folder, lambda broken: (broken / "utils" / "result.py").write_bytes(b"name = '\xe9'\n")))
+def test_a_module_file_that_cannot_be_read_is_named(tmp_path, out):
+	target = tmp_path / "modules" / "utils" / "result.py"
 	status, body = out["route"]
 	assert out["result"]["ok"] is False and status == 503
 	assert str(target) in body["error"] and "UTF-8" in body["error"]
@@ -665,10 +654,7 @@ def test_the_old_entry_script_answers_where_touchdesigner_reads(monkeypatch):
 	assert body["success"] is False and "failed to handle the request" in body["error"]
 
 
-def test_callbacks_dat_serves_its_own_components_controller(tmp_path):
-	"""webserver_callbacks.py takes the controller from op('import_modules').module,
-	never from sys.modules by name."""
-	out = _run(
+@boots(
 		f"""
 		r = im.boot([], None, None, None, "no embedded copy inside this .tox")
 		im._boot_result = r
@@ -679,9 +665,10 @@ def test_callbacks_dat_serves_its_own_components_controller(tmp_path):
 		resp = ns["onHTTPRequest"](None, {{"method": "GET", "uri": "/api/td/nodes", "pars": {{}}, "data": ""}}, {{}})
 		print(json.dumps({{"status": resp["statusCode"], "body": json.loads(resp["data"]),
 		                  "mcp_loaded": "mcp" in sys.modules}}))
-		""",
-		tmp_path,
-	)
+		""")
+def test_callbacks_dat_serves_its_own_components_controller(out):
+	"""webserver_callbacks.py takes the controller from op('import_modules').module,
+	never from sys.modules by name."""
 	assert out["status"] == 503
 	assert "modules folder not found" in out["body"]["error"]
 	assert out["mcp_loaded"] is False  # a failed boot leaves no stand-in behind
@@ -692,10 +679,9 @@ def test_callbacks_dat_serves_its_own_components_controller(tmp_path):
 # --------------------------------------------------------------------------------
 
 
-def test_new_boot_works_after_an_old_webserver_and_the_old_one_keeps_serving(tmp_path, old_modules):
-	out = _run(
+@boots(lambda folder:
 		f"""
-		old_ctrl = load_old({str(old_modules)!r})
+		old_ctrl = load_old({str(_old_modules(folder))!r})
 		old_ctrl_module = sys.modules["mcp.controllers.api_controller"]
 		r = boot_embedded()
 		import utils.version
@@ -708,9 +694,8 @@ def test_new_boot_works_after_an_old_webserver_and_the_old_one_keeps_serving(tmp
 			"old_still_answers": request(old_ctrl)[0],
 			"new_answers": request(r["controller"])[0],
 		}}))
-		""",
-		tmp_path,
-	)
+		""")
+def test_new_boot_works_after_an_old_webserver_and_the_old_one_keeps_serving(old_modules, out):
 	assert out["result"]["ok"] is True, out
 	assert out["new_is_new"]
 	assert "modules [embedded in .tox]" in out["new_file"]
@@ -721,10 +706,9 @@ def test_new_boot_works_after_an_old_webserver_and_the_old_one_keeps_serving(tmp
 	assert out["old_still_answers"] == 401 and out["new_answers"] == 401
 
 
-def test_failed_new_boot_leaves_an_old_webserver_exactly_as_it_was(tmp_path, old_modules):
-	out = _run(
+@boots(lambda folder:
 		f"""
-		old_ctrl = load_old({str(old_modules)!r})
+		old_ctrl = load_old({str(_old_modules(folder))!r})
 		before = webserver_modules()
 		path_before, meta_before = list(sys.path), [id(f) for f in sys.meta_path]
 		files = gen.collect_module_files()
@@ -738,24 +722,22 @@ def test_failed_new_boot_leaves_an_old_webserver_exactly_as_it_was(tmp_path, old
 			"meta_same": [id(f) for f in sys.meta_path] == meta_before,
 			"old_still_answers": request(old_ctrl)[0],
 		}}))
-		""",
-		tmp_path,
-	)
+		""")
+def test_failed_new_boot_leaves_an_old_webserver_exactly_as_it_was(old_modules, out):
 	assert out == {
 		"ok": False, "new": 503, "modules_same": True, "path_same": True,
 		"meta_same": True, "old_still_answers": 401,
 	}
 
 
-def test_user_utils_and_a_pip_style_mcp_keep_their_names(tmp_path):
-	site = tmp_path / "site"
+def _beside_a_users_utils_and_mcp(folder):
+	site = folder / "site"
 	(site / "utils").mkdir(parents=True)
 	(site / "utils" / "__init__.py").write_text("WHOSE = 'user'\n", encoding="utf-8")
 	(site / "utils" / "helpers.py").write_text("X = 7\n", encoding="utf-8")
 	(site / "mcp").mkdir()
 	(site / "mcp" / "__init__.py").write_text("WHOSE = 'sdk'\n", encoding="utf-8")
-	out = _run(
-		f"""
+	return f"""
 		sys.path.insert(0, {str(site)!r})
 		import utils, utils.helpers, mcp
 		user_utils, sdk = utils, mcp
@@ -773,16 +755,32 @@ def test_user_utils_and_a_pip_style_mcp_keep_their_names(tmp_path):
 			"path_same": sys.path == path_before,
 			"meta_same": sys.meta_path == meta_before,
 		}}))
-		""",
-		tmp_path,
-	)
+		"""
+
+
+@boots(_beside_a_users_utils_and_mcp)
+def test_user_utils_and_a_pip_style_mcp_keep_their_names(out):
 	assert out == {
 		"ok": True, "utils_is_users": True, "mcp_is_sdk": True, "glsl_is_ours": True,
 		"user_helper": 7, "controller": 401, "path_same": True, "meta_same": True,
 	}
 
 
-def test_an_older_openapi_server_on_the_path_is_never_imported(tmp_path, old_modules):
+def _with_an_older_openapi_server(folder):
+	old_modules = _old_modules(folder)
+	pkg = old_modules / "td_server" / "openapi_server"
+	(pkg / "__init__.py").write_text("raise RuntimeError('old openapi_server imported')\n", encoding="utf-8")
+	return f"""
+		load_old({str(old_modules)!r})
+		path_before = list(sys.path)
+		r = boot_embedded()
+		print(json.dumps({{"ok": r["ok"], "imported": "openapi_server" in sys.modules,
+		                  "path_same": sys.path == path_before}}))
+		"""
+
+
+@boots(_with_an_older_openapi_server)
+def test_an_older_openapi_server_on_the_path_is_never_imported(old_modules, out):
 	"""The old bootstrap appended modules/td_server to sys.path. Nothing imports
 	from it (the schema is read as a file), and the new boot adds no path at all."""
 	for py in MODULES.rglob("*.py"):
@@ -793,35 +791,22 @@ def test_an_older_openapi_server_on_the_path_is_never_imported(tmp_path, old_mod
 			elif isinstance(node, ast.ImportFrom) and node.module:
 				names = [node.module]
 			assert not any(n.split(".")[0] in ("openapi_server", "td_server") for n in names), py
-	pkg = old_modules / "td_server" / "openapi_server"
-	(pkg / "__init__.py").write_text("raise RuntimeError('old openapi_server imported')\n", encoding="utf-8")
-	out = _run(
-		f"""
-		load_old({str(old_modules)!r})
-		path_before = list(sys.path)
-		r = boot_embedded()
-		print(json.dumps({{"ok": r["ok"], "imported": "openapi_server" in sys.modules,
-		                  "path_same": sys.path == path_before}}))
-		""",
-		tmp_path,
-	)
 	assert out == {"ok": True, "imported": False, "path_same": True}
 
 
-def _readme_snippet(marker: str) -> str:
+README_SNIPPETS = "# 1. BEFORE", "# 2. UNDO"
+
+
+def _readme_blocks(marker: str) -> list:
 	text = README.read_text(encoding="utf-8")
 	blocks = re.findall(r"```python\n(.*?)```", text, flags=re.S)
-	matching = [b for b in blocks if b.startswith(marker)]
-	assert len(matching) == 1, f"README needs exactly one python block starting with {marker!r}"
-	return matching[0]
+	return [b for b in blocks if b.startswith(marker)]
 
 
-def test_readme_undo_snippet_puts_the_old_modules_back(tmp_path, old_modules):
-	snapshot = _readme_snippet("# 1. BEFORE")
-	undo = _readme_snippet("# 2. UNDO")
-	out = _run(
-		f"""
-		old_ctrl = load_old({str(old_modules)!r})
+def _with_the_readme_snippets(folder):
+	snapshot, undo = ("".join(_readme_blocks(marker)) for marker in README_SNIPPETS)
+	return f"""
+		old_ctrl = load_old({str(_old_modules(folder))!r})
 		old_mods = webserver_modules()
 		path_before, meta_before = list(sys.path), list(sys.meta_path)
 		exec({snapshot!r}, {{}})
@@ -837,9 +822,14 @@ def test_readme_undo_snippet_puts_the_old_modules_back(tmp_path, old_modules):
 			"meta_same": sys.meta_path == meta_before,
 			"old_answers": request(old_ctrl)[0],
 		}}))
-		""",
-		tmp_path,
-	)
+		"""
+
+
+@boots(_with_the_readme_snippets)
+def test_readme_undo_snippet_puts_the_old_modules_back(old_modules, out):
+	for marker in README_SNIPPETS:
+		matching = _readme_blocks(marker)
+		assert len(matching) == 1, f"README needs exactly one python block starting with {marker!r}"
 	assert out == {
 		"ok": True, "changed": True, "restored": True, "version": "0.0-old",
 		"path_same": True, "meta_same": True, "old_answers": 401,
@@ -959,11 +949,7 @@ def test_generated_tox_collapses(tmp_path):
 REBUILD = "py -3.11 MCP/td-webserver/build_standalone_tox.py"
 
 
-def test_booted_component_keeps_a_script_result_and_hands_it_over_by_id(tmp_path):
-	"""The whole server side on the files the .tox embeds: the id arrives in the
-	request body, the result is kept, and the status route returns it for the id
-	in the query string, without the script running a second time."""
-	out = _run(
+@boots(
 		"""
 		import builtins
 		builtins._runs = 0
@@ -982,9 +968,11 @@ def test_booted_component_keeps_a_script_result_and_hands_it_over_by_id(tmp_path
 		other = call("GET", "/api/td/server/mutation_status", pars={"script_id": "nope0000"})
 		print(json.dumps({"ran": ran, "by_id": by_id, "last": last, "plain": plain,
 		                  "other": other, "runs": builtins._runs}))
-		""",
-		tmp_path,
-	)
+		""")
+def test_booted_component_keeps_a_script_result_and_hands_it_over_by_id(out):
+	"""The whole server side on the files the .tox embeds: the id arrives in the
+	request body, the result is kept, and the status route returns it for the id
+	in the query string, without the script running a second time."""
 	assert out["ran"]["success"] is True and out["ran"]["data"]["result"] == {"rows": 3}
 	kept = out["by_id"]["data"]["script"]
 	assert kept["id"] == "abc12345" and kept["outcome"] == "ok"

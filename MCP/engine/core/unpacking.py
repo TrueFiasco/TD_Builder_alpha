@@ -22,6 +22,13 @@ LONGEST_FOLDER = 247   # and for a folder: it keeps room for a file's name in it
 _NOT_WRITTEN = re.compile(r"Unable to create file '(.+?)'\s*$", re.MULTILINE)
 _NUMBER = re.compile(r" (\d+)$")
 _SHOWN = 3
+_LONGEST_NAME = 300    # of a file in a sentence: more than any path that can be unpacked
+
+
+def in_short(text: str, most: int = 60) -> str:
+    """A piece of a damaged file as a sentence names it. A word there can have any length,
+    and the sentence is a part of an answer that may not."""
+    return text if len(text) <= most else text[:most - 3] + "..."
 
 
 def on_disk(entry: str) -> str:
@@ -82,14 +89,15 @@ def half_expanded(folder: Path, said: bytes = b"", toeexpand=None,
                        f"'{toeexpand or 'toeexpand'}' on the copy and pass the folder that "
                        f"makes ({short}.dir).")
         return (f"Only a part of '{packed}' was read. TouchDesigner's toeexpand stopped at "
-                f"'{at}' and left out that and everything after it; {len(listed)} files were "
+                f"'{in_short(at, _LONGEST_NAME)}' and left out that and everything after it; "
+                f"{len(listed)} files were "
                 f"read. {reason} What is missing in this answer may well be in the file.")
     lost = [entry for entry in listed if not (folder / on_disk(entry)).is_file()]
     if lost:
         return (f"Only a part of '{packed}' was read: {len(lost)} of the {len(listed)} files "
                 f"that '{toc.name}' lists are not in '{folder.name}' or cannot be opened, the "
-                f"first is '{lost[0]}'. What is missing in this answer may well be in the "
-                f"file.")
+                f"first is '{in_short(lost[0], _LONGEST_NAME)}'. What is missing in this "
+                f"answer may well be in the file.")
     return None
 
 

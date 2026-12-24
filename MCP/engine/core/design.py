@@ -511,7 +511,8 @@ def _one_component(op: dict, entry: dict, at_op: str, at_entry: str):
     return one, None
 
 
-def joined(network, copies: Optional[dict] = None, place=None, named: Optional[dict] = None):
+def joined(network, copies: Optional[dict] = None, place=None, named: Optional[dict] = None,
+           remarks: Optional[list] = None):
     """(``network`` with every component that is described twice read as one, [one
     sentence per pair that cannot be one node]).
 
@@ -523,9 +524,10 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
     names both places (``operators[3]`` and ``containers[0]``).
 
     ``named`` is where the nodes of the top level stand by their ``"parent"``
-    (``parent_form.named_places``). Two of them in two components are two nodes; where only
-    one names a parent, they are one component when the entry tells what the operator
-    leaves out (``_tells_the_inside``).
+    (``parent_form.named_places``). Two of them in two components are two nodes. Where only
+    one names a parent and the entry tells what the operator leaves out
+    (``_tells_the_inside``), they are read as one component, and ``remarks`` receives a
+    sentence that says so: the author may mean two.
 
     The design passed in is not written to: a level that holds such a pair is copied and
     everything else is the same object. A design with no pair comes back as it is, so
@@ -537,14 +539,16 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
     copies = {} if copies is None else copies
     place, named = place or (lambda node: ""), named or {}
 
-    def pair_of(entry, ops, found) -> List[int]:
-        """Which operator of its name ``entry`` describes: [its index], or none."""
+    def pair_of(entry, ops, found) -> Tuple[Optional[int], bool]:
+        """(the index of the operator of its name that ``entry`` describes, or None; only
+        one of the two names the component they are in)."""
         same = [i for i in found if named.get(id(ops[i]), ()) == named.get(id(entry), ())]
-        if not same and len(found) == 1:
-            op = ops[found[0]]
-            if (id(op) in named) != (id(entry) in named) and _tells_the_inside(entry, op):
-                same = found
-        return same if len(same) == 1 else []       # (two: two nodes of one name)
+        if same:
+            return same[0] if len(same) == 1 else None, False    # (two: two nodes of one name)
+        op = ops[found[0]] if len(found) == 1 else None
+        apart = op is not None and (id(op) in named) != (id(entry) in named) \
+            and _tells_the_inside(entry, op)
+        return found[0] if apart else None, apart
 
     def level(node, where, top=False):
         if not isinstance(node, dict):
@@ -566,18 +570,24 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
         for j, entry in enumerate(nested):
             found = by_name.get(entry.get("name"), []) \
                 if isinstance(entry, dict) and isinstance(entry.get("name"), str) else []
-            found = pair_of(entry, ops, found)
-            if not found:
+            i, apart = pair_of(entry, ops, found)
+            if i is None:
                 kept.append((j, entry))
                 continue
-            i = found[0]
-            one, why = _one_component(
-                ops[i], entry, place(ops[i]) or f"{ops_where}{ops_key}[{i}]",
-                place(entry) or f"{nested_where}containers[{j}]")
+            ats = [place(ops[i]) or f"{ops_where}{ops_key}[{i}]",
+                   place(entry) or f"{nested_where}containers[{j}]"]
+            one, why = _one_component(ops[i], entry, *ats)
             if why:
                 problems.append(why)
                 kept.append((j, entry))
             else:
+                if apart and remarks is not None:
+                    first, other = ats if id(ops[i]) in named else ats[::-1]
+                    remarks.append(
+                        f"'{entry['name']}' is described twice, {first} with the \"parent\" "
+                        f"'{one['parent']}' and {other} with none: the two are read as one "
+                        f"component, in '{one['parent']}'. If two are meant, give {other} "
+                        f"\"parent\": \"/{PROJECT_ROOT}\", the top level.")
                 copies[id(one)] = (one, ops[i])
                 ops[i], changed = one, True
         for i, op in enumerate(ops):
@@ -1081,7 +1091,7 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None,
     try:
         from . import parent_form
         out.listed_as, out.described_twice = joined(
-            network, out.copies, named=parent_form.named_places(network))
+            network, out.copies, named=parent_form.named_places(network), remarks=out.remarks)
     except Exception:  # noqa: BLE001 -- lists that cannot be walked; the build names them
         pass
     out.network = out.listed_as
@@ -1091,7 +1101,8 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None,
         out.network = folded.network
         if out.network is not out.listed_as and not out.described_twice:
             out.network, out.described_twice = joined(out.network, out.copies, out.place_of)
-        out.misplaced, out.remarks, out.made = folded.problems, folded.remarks, folded.made
+        out.remarks = out.remarks + folded.remarks
+        out.misplaced, out.made = folded.problems, folded.made
     except Exception:  # noqa: BLE001 -- lists that cannot be walked; the build names them
         pass
     _fill(out, roots)

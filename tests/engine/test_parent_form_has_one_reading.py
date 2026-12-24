@@ -17,6 +17,7 @@ TouchDesigner drops; all of it behind the answer SUCCESS or against a design tha
 before anything else reads it. So the tests put the two designs side by side.
 """
 import copy
+import random
 import re
 
 import pytest
@@ -110,10 +111,6 @@ PAIRS = {
         {"operators": [GEO, *_in("geo1", EXTRA)], "containers": [
             {"name": "geo1", "parent": "/project1", "operators": [IN1, SPHERE]}]},
         {"operators": [{**GEO, "operators": [IN1, SPHERE, EXTRA]}]}),
-    "an operator in a component, and an entry with its inside": (
-        {"operators": [BASE, *_in("g", GEO)],
-         "containers": [{"name": "geo1", "operators": [IN1, SPHERE]}]},
-        {"operators": [{**BASE, "operators": [{**GEO, "operators": [IN1, SPHERE]}]}]}),
     "an operator and an entry in one component, its name written in two ways": (
         {"operators": [BASE, *_in("g", GEO)],
          "containers": _in("/project1/g", {"name": "geo1", "operators": [IN1, SPHERE]})},
@@ -126,6 +123,11 @@ PAIRS = {
             {**GEO, "operators": [IN1, SPHERE]}, EXTRA]}]}],
          "connections": [{"from": "x/g/extra", "to": "x/g/geo1"}]}),
     # one name in two places is two nodes, whichever list they stand in
+    "two components of one name, the first with the root as its parent": (
+        {"operators": [BASE, *_in("/project1", _op("q", "COMP:base")), *_in("q", A)],
+         "containers": _in("g", {"name": "q", "operators": [B]})},
+        {"operators": [{**BASE, "containers": [{"name": "q", "operators": [B]}]},
+                       {**_op("q", "COMP:base"), "operators": [A]}]}),
     "an entry beside a component of its name in another": (
         {"operators": [_op("q", "COMP:base"), *_in("q", BASE), *_in("q/g", A), *_in("g", B)],
          "containers": [BASE]},
@@ -329,6 +331,84 @@ def test_td_validate_judges_the_wires_that_are_built(pair):
     assert named >= nested      # an operator's own "inputs" are listed only at the top level
 
 
+def _said(network):
+    """{the path of a node: (its type, the paths of what is wired into it, in order)} of a
+    design that lists its nodes inside."""
+    kinds, wired = {}, {}
+
+    def level(node, at):
+        ops, wires, nested = reader.children(node)
+        for w in wires:
+            source, target = (at + tuple(w[end].split("/")) for end in ("from", "to"))
+            wired.setdefault(target, []).append(source)
+        for child in [*ops, *nested]:
+            path = at + (child["name"],)
+            kinds[path] = child["type"]
+            for source in child.get("inputs", ()):
+                wired.setdefault(path, []).append(at + tuple(source.split("/")))
+            level(child, path)
+    level(network, ())
+    return {path: (kind, wired.pop(path, [])) for path, kind in kinds.items()}, wired
+
+
+def _of_few_names(rnd):
+    """A random design that uses five names again and again, at every depth: (its "parent"
+    form, what it says). Each wire and each parent is written in one of the ways that name
+    one place only."""
+    kinds, wires = {}, []
+
+    def level(at, depth):
+        names = rnd.sample("abcgh", rnd.randint(2, 4))
+        for name in names:
+            kinds[at + (name,)] = "base" if depth and rnd.random() < 0.5 else "composite"
+        plain = [n for n in names if kinds[at + (n,)] == "composite"]
+        wires.extend((at + (source,), at + (target,)) for target in plain
+                     for source in rnd.sample(plain, rnd.randint(0, len(plain)))
+                     if source != target)
+        for name in names:
+            if kinds[at + (name,)] == "base":
+                level(at + (name,), depth - 1)
+    level((), 3)
+    rnd.shuffle(wires)
+
+    def ways(source, target):
+        """Every way to write the wire that means these two."""
+        one, two, up = "/".join(source), "/".join(target), len(target) - 1
+        found = [(one, two)] + [("../" * up + one, two)] * bool(up)
+        for name, end in ((one, target), (two, source)):    # one by path, the other by name
+            if up == 0 or end[-1:] not in kinds:
+                found.append((one, end[-1]) if end is target else (end[-1], two))
+        if sum(at + source[-1:] in kinds and at + target[-1:] in kinds
+               for at in {path[:-1] for path in kinds}) == 1:
+            found.append((source[-1], target[-1]))
+        return found
+
+    nodes = []
+    for path, kind in kinds.items():
+        node = _op(path[-1], "COMP:base" if kind == "base" else "TOP:composite")
+        if len(path) > 1:
+            named = [p for p, k in kinds.items() if k == "base" and p[-1] == path[-2]]
+            node["parent"] = rnd.choice(["/".join(path[:-1]), "/project1/" + "/".join(path[:-1])]
+                                        + [path[-2]] * (len(named) == 1))
+        nodes.append((node, "containers" if kind == "base" and rnd.random() < 0.3 else "operators"))
+    rnd.shuffle(nodes)
+    design = {key: [n for n, at in nodes if at == key] for key in ("operators", "containers")}
+    design["connections"] = [dict(zip(("from", "to"), rnd.choice(ways(*w)))) for w in wires]
+    return design, {path: (kind, [s for s, t in wires if t == path])
+                    for path, kind in kinds.items()}
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_random_designs_of_few_names_say_what_they_say_nested(seed):
+    """(review of December 2026, finding 85, and what stood beside it)"""
+    rnd = random.Random(seed)
+    for _ in range(80):
+        design, said = _of_few_names(rnd)
+        tree = reader.read(design)
+        assert not (tree.described_twice or tree.misplaced or tree.remarks), design
+        assert _said(tree.network) == (said, {}), design
+
+
 def test_a_node_is_named_by_the_place_the_caller_wrote_it_in():
     design = {"operators": [BASE, *_in("g", A, {"name": "x", "type": 5}), C]}
     tree = reader.read(design)
@@ -403,6 +483,17 @@ REMARKED = {
     "a component that stands elsewhere": (
         {"operators": [_op("p", "COMP:base"), BASE, *_in("p/g", A)]},
         "g/a", ["('a') names the parent 'p/g'", "has that component at 'g'", "built there"]),
+    # one component or two: read as one, and the way to write two is said
+    "a component told in two lists, the operator with its parent": (
+        {"operators": [BASE, *_in("g", _op("c1", "COMP:base"))],
+         "containers": [{"name": "c1", "operators": [A]}]},
+        "g/c1/a", ["'c1' is described twice", "operators[1]", "containers[0]",
+                   "read as one component", "'g'", '"parent": "/project1"']),
+    "a component told in two lists, the entry with its parent": (
+        {"operators": [BASE, _op("c1", "COMP:base")],
+         "containers": _in("g", {"name": "c1", "operators": [A]})},
+        "g/c1/a", ["'c1' is described twice", "operators[1]", "containers[0]",
+                   "read as one component", "'g'", '"parent": "/project1"']),
     "a component nobody describes": (           # the name may be written wrong
         {"operators": [GEO, *_in("geo", A)]},
         "geo/a", ["'a': the design describes no component 'geo'", "a Base COMP is made for it"]),

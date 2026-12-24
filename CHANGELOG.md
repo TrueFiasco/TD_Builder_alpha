@@ -2757,7 +2757,8 @@
     `"parent": "p/q"` made a second `q` at the top level beside the one in `p`, and an
     operator with a Noise TOP as its `"parent"` was written inside that TOP. An operator and
     a `containers` entry of one name were one component whatever their `"parent"`s said; in
-    two places they are two.
+    two places they are two. Where only one of the two names a parent and the entry tells
+    what the operator leaves out, they are read as one, and both tools say so.
   - *A number as the text of a DAT* is that text (review finding 90). `"content": 5` left
     the DAT empty behind SUCCESS; a number as a shader ended the build in a Python error and
     is refused. `true` is no text: the DAT is built empty and both tools say so.

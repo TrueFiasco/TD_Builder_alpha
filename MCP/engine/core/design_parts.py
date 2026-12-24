@@ -22,7 +22,8 @@ What ``settle`` refuses:
   two nodes of one name in one place
       the second would be written over the first. Two names that differ only in capitals
       are one file on Windows and macOS, so they are one name here, for a helper DAT the
-      build makes too; a name with a character no file can have is none.
+      build makes too.
+  a name TouchDesigner does not take                        (``core/op_names.py``)
   an operator or a wire listed where no build reads it
       under a second key of one node (the same list again is no loss), inside an operator
       that is no component, inside a component that loads its inside from a file, in a key
@@ -76,7 +77,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import design as _design
 from . import node_layout as _layout
+from . import op_names as _op_names
 from . import op_types as _op_types
+from . import param_names as _param_names
 from . import param_values as _values
 
 # The seven families in the order the sentences name them.
@@ -281,9 +284,6 @@ def same_rows(a, b) -> bool:
 # --------------------------------------------------------------------------------------
 # Names
 # --------------------------------------------------------------------------------------
-
-_NOT_IN_A_FILE_NAME = re.compile(r'[:*?"<>|\\\x00-\x1f]')
-
 
 def one_file(name: str) -> str:
     """``name`` as Windows and macOS tell file names apart: without its capitals. Each
@@ -530,23 +530,30 @@ def _form_problems(tree) -> List[str]:
     return out
 
 
-def _name_problems(tree, helpers) -> List[str]:
-    """Names a build cannot write as given: two nodes that would be written to one path,
-    and a name no file can have. An operator and one ``containers`` entry of its name are
-    one component, or a sentence of their own (``design.joined``). ``helpers`` are the
-    helper DATs the build makes: [(scope, name, operator's name)]."""
+def _names_not_taken(tree) -> List[str]:
+    """One sentence for each node with a name TouchDesigner does not take
+    (``core/op_names.py``), with a name no node beside it has."""
+    taken = {scope: {n.name.lower() for n in nodes} for scope, nodes in tree.scopes().items()}
+    out: List[str] = []
+    for node in tree.in_design_order():
+        if not _design.usable_name(node.name) or _op_names.is_legal(node.name):
+            continue                     # no name: _form_problems says so
+        better = _op_names.free_name(node.name, taken[node.scope])
+        taken[node.scope].add(better.lower())
+        out.append(_op_names.problem(node.name, tree.place_of(node), better))
+    return out
+
+
+def _same_name_problems(tree, helpers) -> List[str]:
+    """Two nodes that would be written to one path. An operator and one ``containers``
+    entry of its name are one component, or a sentence of their own (``design.joined``).
+    ``helpers`` are the helper DATs the build makes: [(scope, name, operator's name)]."""
     out = []
     at: Dict[tuple, list] = {}
     for node in tree.in_design_order():
         if not _design.usable_name(node.name):    # no name: _form_problems says so
             continue
         at.setdefault((node.scope, one_file(node.name)), []).append(node)
-        bad = _NOT_IN_A_FILE_NAME.search(node.name)
-        if bad:
-            shown = _NOT_IN_A_FILE_NAME.sub("_", node.name)
-            out.append(f"'{node.name}' {_where(node)} holds {bad.group()!r}, which no operator "
-                       f"name and no file name can hold: it would not be in the built file. "
-                       f"Use letters, digits and underscores, e.g. '{shown}'.")
     for nodes in at.values():
         names = list(dict.fromkeys(n.name for n in nodes))
         operators = sum(n.kind == "operator" for n in nodes)
@@ -719,12 +726,13 @@ def _named_file(node) -> Optional[str]:
     return node.raw.get("file") or taken.get("file")
 
 
-def _takes_default_text(host, own, spec: dict, host_params: dict, table_data) -> bool:
+def _takes_default_text(host, own, spec: dict, link, table_data) -> bool:
     """``own``, the design's node with the name of a helper of ``host``, is that helper
     and has no text from anywhere: the build gives it the text TouchDesigner puts in a
-    new one, as in a helper it makes itself. Not when the design sets the link itself (it
-    then names a DAT of its own), nor for a DAT of another kind or one that names a file."""
-    if not spec.get("stub") or _design.value_of(host_params, spec.get("host_param")):
+    new one, as in a helper it makes itself. Not when the design sets the link itself
+    (``link``: it then names a DAT of its own), nor for a DAT of another kind or one that
+    names a file."""
+    if not spec.get("stub") or link:
         return False
     if own is host or own.is_container or written_token(own) != f"DAT:{spec['dat']}":
         return False
@@ -740,6 +748,16 @@ def _helper_specs(node, specs: dict) -> list:
     if node.is_container or node.is_palette:
         return []
     return [s for s in specs.get(written_token(node)) or [] if s.get("dat") in ("text", "table")]
+
+
+def _helpers(node, specs: dict) -> list:
+    """[(helper, what the design links it to, or None)] for ``_helper_specs``: a link set by
+    its label in one word (``pixelshader`` for ``pixeldat``) is one too (ticket 172)."""
+    helpers = _helper_specs(node, specs)
+    params = (node.params_or_none() if helpers else None) or {}
+    codes = _param_names.codes_given(params, written_token(node)) if params else {}
+    return [(spec, _design.value_of(params, spec["host_param"], codes)
+             if spec.get("host_param") else None) for spec in helpers]
 
 
 def helper_fields(node, specs: dict) -> set:
@@ -776,14 +794,13 @@ def _adapted(tree, specs: dict) -> list:
     try:
         table_data, scopes = _table_data(tree), _by_scope(tree)
         for node in tree.in_design_order():
-            params = node.params_or_none()
-            if params is None:
+            if node.params_or_none() is None:
                 continue
             one, generic = node.raw, _generic(node, specs)
-            for spec in _helper_specs(node, specs):
+            for spec, given in _helpers(node, specs):
                 role, link_par = spec.get("role", ""), spec.get("host_param")
                 field, text = docked_text(one, role, generic)
-                link = _values.plain(_design.value_of(params, link_par)) if link_par else None
+                link = _values.plain(given)
                 beside = scopes.get(node.scope, {})
                 if is_text(text):
                     named = text.strip() if isinstance(text, str) else None
@@ -793,8 +810,8 @@ def _adapted(tree, specs: dict) -> list:
                         continue
                     one = {k: v for k, v in one.items()
                            if k not in role_fields(role, generic) or v != text}
-                    one["parameters"] = {**(one.get("parameters") or {}), link_par: named}
-                    params = {**params, link_par: named}
+                    if link != named:
+                        one["parameters"] = {**(one.get("parameters") or {}), link_par: named}
                 elif spec["dat"] == "table" and (not link or plain_name(link)):
                     child = link or f"{node.name}{spec.get('suffix', '')}"
                     if is_text(table_data.get(child)) and child not in beside:
@@ -825,12 +842,13 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     try:
         parts.problems.extend(_not_as_read(tree.given_design))
         parts.problems.extend(_form_problems(tree))
+        parts.problems.extend(_names_not_taken(tree))
         wrong = table_data_problem(tree.network.get("table_data"))
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_unread_problems(tree))
         parts.problems.extend(_value_problems(tree))
         helpers = _settle_texts(parts, specs)
-        parts.problems.extend(_name_problems(tree, helpers))
+        parts.problems.extend(_same_name_problems(tree, helpers))
         if not _design.truthy(tree.network.get("standalone", True)):
             _settle_files(parts, specs)
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
@@ -947,18 +965,15 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
     without_text = []   # (a DAT of the design that is a helper, its operator, default text)
     for node in tree.in_design_order():
         generic = _generic(node, specs)
-        params = node.params_or_none() or {}
-        for spec in _helper_specs(node, specs):
-            role = spec.get("role", "")
+        for spec, given in _helpers(node, specs):
+            role, link_par = spec.get("role", ""), spec.get("host_param")
             field, text = docked_text(node.raw, role, allow_generic=generic)
-            link_par = spec.get("host_param")
-            given = _design.value_of(params, link_par) if link_par else None
             link = _values.plain(given)
             usual = f"{node.name}{spec.get('suffix', '')}"
             beside = scopes.get(node.scope, {})
             if not is_text(text) and not no_text(text):
                 own = beside.get(usual)
-                if own is not None and _takes_default_text(node, own, spec, params, table_data):
+                if own is not None and _takes_default_text(node, own, spec, given, table_data):
                     without_text.append((own, node, spec["stub"]))
                 elif own is None and not link and not _values.is_raw(given):
                     made.setdefault((node.scope, usual), []).append((node, spec, None, None))
@@ -1175,10 +1190,8 @@ def _settle_files(parts: Parts, specs: dict) -> None:
                 f"texts, and one file holds one text. Give each a file of its own.")
     beside = _by_scope(tree)
     for node in tree.in_design_order():     # the same names in a .toe and in a .tox
-        for spec in _helper_specs(node, specs):
-            suffix = spec.get("suffix", "")
-            link = _values.plain(_design.value_of(node.params_or_none() or {},
-                                                  spec.get("host_param")))
+        for spec, given in _helpers(node, specs):
+            suffix, link = spec.get("suffix", ""), _values.plain(given)
             child = parts.docked_as.get((id(node.raw), suffix)) or f"{node.name}{suffix}"
             if child in beside.get(node.scope, {}) or (link and link != child):
                 continue              # the design's own DAT: no helper is made
@@ -1407,17 +1420,17 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     if own:
         params.update(own)
     host = glsl_uniforms.uniform_host(token)
-    named = {str(k).lower() for k in params}
-    if token == "CHOP:sopto" and not named & {"attribscope", "attscope"}:
+    codes = param_names.codes_given(params, token)      # the parameter each name is written as
+    if token == "CHOP:sopto" and not {"attribscope", "attscope"} & set(codes.values()):
         params["attribscope"] = "P"
-    if host == "POP" and "outputattrs" not in named:
+    if host == "POP" and "outputattrs" not in codes.values():
         params["outputattrs"] = "P"
     wired = set(_linked(node, parts, token, given) if linked is None else linked)
     if host == "TOP":
         uniforms, problems = glsl_uniforms.check_uniforms(raw.get("uniforms"), name)
         if uniforms and not problems:
             wired |= {"pixeldat", "shader_dat"}
-    return {k: v for k, v in params.items() if str(k).lower() not in wired}
+    return {k: v for k, v in params.items() if codes.get(k, k) not in wired}
 
 
 def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:
@@ -1427,6 +1440,7 @@ def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:
         return []
     docked = dict(_layout.docked_children(node.raw, node.name, token, specs, node.listed,
                                           parts.beside(node.raw)))
+    codes = _param_names.codes_given(given, token)
     return [spec["host_param"] for slot, spec in enumerate(specs[token])
-            if spec.get("host_param") and not _design.value_of(given, spec["host_param"])
+            if spec.get("host_param") and not _design.value_of(given, spec["host_param"], codes)
             and not parts.no_dat_beside(node.raw, docked.get(slot))]

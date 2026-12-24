@@ -106,6 +106,18 @@ def is_reference(node: dict) -> bool:
     return bool(node.get("palette") or node.get("external_tox") or node.get("externaltox"))
 
 
+def filled_elsewhere(node: dict, listed: Optional[dict] = None) -> bool:
+    """A node that gets what is inside it from somewhere else when TouchDesigner loads the
+    file: a reference, or a COMP whose parameters load a .tox or clone another COMP."""
+    if is_reference(node):
+        return True
+    try:
+        params = _design.merged_params(node, listed)
+    except ValueError:      # a parameter key that is not an object: the build refuses it
+        return True
+    return any(_design.value_of(params, name) for name in ("externaltox", "clone"))
+
+
 def inputs_at(design, copies: Optional[dict] = None) -> Callable[..., Optional[str]]:
     """A function: (a top-level node, M) -> where entry M of its ``inputs`` stands in
     ``design`` as the caller wrote it (``operators[1].inputs[0]``, ``containers[0].inputs[0]``),
@@ -748,12 +760,11 @@ def design_wire_problems(design: dict,
     ``missing``, when given, receives each end of a wire, at any depth, that names no
     operator: {"entry": where the wire is written (inside a component a path below the top
     level), "end": "from" or "to", "nested": whether the entry is such a path, "sentence":
-    ``no_such_operator``, "written": whether the build writes the wire as it stands}. The
-    build stops on any other before a file is written; td_validate's reference stage reports
-    them all.
+    ``no_such_operator``}. The build stops on them before a file is written; td_validate's
+    reference stage reports them all.
     ``docked_specs``: see ``names_an_operator``. ``docked``: the helper DATs the build docks
-    (core/node_layout.py ``docked_paths``); with it a source at the top level that only looks
-    like one (``noise1_pixel``) is missing too. ``written_at``: ``inputs_at`` of the design
+    (core/node_layout.py ``docked_paths``); with it a source that only looks like one
+    (``noise1_pixel``) is missing too. ``written_at``: ``inputs_at`` of the design
     as the caller wrote it, for the wires of its top level.
 
     ``design`` is the design as it is built (``Design.network``): a node that names a
@@ -862,16 +873,16 @@ def design_wire_problems(design: dict,
             names the components on the way down."""
             return w.get("prefix", "") + name
 
-        def names_nothing(w, end, name, written_so=False):
+        def names_nothing(w, end, name):
             if missing is None or name == "..":
                 return
             said = no_such_operator(w["label"], end, name, scope_label, nodes)
             if all(m["sentence"] != said for m in missing):    # a wire written twice: once
-                missing.append({"entry": w.get("entry"), "end": end, "written": written_so,
+                missing.append({"entry": w.get("entry"), "end": end,
                                 "nested": w.get("nested", False), "sentence": said})
-        # the helper DATs of the top level's own operators
-        helpers = {path for path, host in (docked or {}).items() if top
-                   and host in nodes and "/" not in path}
+        # the helper DATs of this list's own operators
+        helpers = {path.rpartition("/")[2] for path, host in (docked or {}).items()
+                   if host in nodes and path.rpartition("/")[0] == ("" if top else scope_label)}
         wires = list(carried)
         prefix = "connections" if top else f"{scope_label}.connections"
         for i, conn in enumerate(conns if isinstance(conns, list) else []):
@@ -913,16 +924,15 @@ def design_wire_problems(design: dict,
                                "prefix": written(w, s[0]) + "/"}))
                 continue
             if missing is not None:
-                if not names_an_operator(s[0], nodes, docked_specs):
+                node = nodes.get(s[0], {})
+                there = s[0] in nodes or s[0] in helpers
+                if not there and (docked is not None or not
+                                  names_an_operator(s[0], nodes, docked_specs)):
                     names_nothing(w, "from", s[0])
-                elif top and s[0] in nodes and s[0] not in inside \
-                        and not is_reference(nodes[s[0]]) \
-                        and (len(s) > 2 or (len(s) == 2 and not out_suffix(s[1]))):
-                    # 'noise1/x': nothing is in it. The build writes the wire as it stands.
-                    names_nothing(w, "from", "/".join(s), written_so=True)
-                elif top and docked is not None and s[0] not in nodes and s[0] not in inside \
-                        and s[0] not in helpers:
-                    names_nothing(w, "from", s[0], written_so=True)
+                elif there and s[0] not in inside \
+                        and (len(s) > 2 or (len(s) == 2 and not out_suffix(s[1]))) \
+                        and not filled_elsewhere(node, listed.get(id(node))):
+                    names_nothing(w, "from", "/".join(s))   # 'noise1/x': nothing is in it
             # A wire joins operators that share a parent. The build found each of the
             # faults below as it wrote the component; said here, in its words,
             # td_validate says them too, at any depth and before a file is written. A
@@ -987,17 +997,17 @@ def design_wire_problems(design: dict,
                     continue
                 elif enters and len(d) == 1:
                     bare.setdefault(d[0], []).append(w)
+                plain = len(s) == 2 and out_suffix(s[1]) and s[0] not in inside \
+                    and not is_reference(nodes.get(s[0]) or {})     # noise1/out1 is noise1
+                w = dict(w, source=s[0] if plain else "/".join(s))
                 if not top and connectors_of(d[0]) is not None:
-                    plain = len(s) == 2 and out_suffix(s[1]) and s[0] not in inside \
-                        and connectors_of(s[0]) is None     # noise1/out1 is noise1
-                    into.setdefault(d[0], []).append(dict(
-                        w, source=s[0] if plain else "/".join(s),
-                        in_op=named or "/".join(d[1:]) or None))
+                    into.setdefault(d[0], []).append(
+                        dict(w, in_op=named or "/".join(d[1:]) or None))
                 if named:  # an In op takes one wire
                     ws = claims.setdefault((d[0], named), [])
                     # Written twice, one wire is two to the build, except into a palette
                     # or external_tox component: there it writes it once.
-                    if enters or all(w["from"] != other["from"] for other in ws):
+                    if enters or all(w["source"] != other["source"] for other in ws):
                         ws.append(w)
                 continue
             if len(d) > 2:

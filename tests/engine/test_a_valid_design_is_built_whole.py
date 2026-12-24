@@ -384,14 +384,6 @@ def test_both_tools_refuse_two_texts_for_one_file(server, tmp_path):
     assert "both name the file" in refused(server, tmp_path, TWO_TEXTS)
 
 
-@pytest.mark.parametrize("name", ["a:b", "a*b", "a?b", "a|b"])
-def test_a_name_no_file_can_have_is_refused(tmp_path, name):
-    """td_validate refuses such a name by its pattern. The build answered SUCCESS, and on
-    Windows the operator ``a:b`` was a hidden part of an empty file ``a``."""
-    said = refusal(tmp_path, {"operators": [_op(name, "TOP:noise")]}, False)
-    assert repr(name)[1:-1] in said and "file name" in said, said
-
-
 # ---------------------------------------------------------------------------
 # A component that is a file of its own (finding 45 and the two notes)
 # ---------------------------------------------------------------------------

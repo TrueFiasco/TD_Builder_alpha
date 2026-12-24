@@ -20,9 +20,10 @@ takes three things from the builder's own rules and nothing from a second copy:
     ``TOP:glsl`` there, and gets the three helper DATs of a GLSL TOP;
   * the helper DATs of a token: ``load_docked_specs`` is the builder's loader too
     (KB/docked_dats.json, else the built-in table), looked up by the exact token;
-  * the level a node is on: the ``.tox`` builder puts an operator that names a
-    ``"parent"`` inside that parent and writes operators before containers
-    (``design_layout(..., as_tox=True)``); the ``.toe`` builder does not read ``"parent"``.
+  * the level a node is on, and the order of a level: ``core/design.read``, which puts an
+    operator that names a ``"parent"`` inside that component, as if the design listed it
+    there. The ``.tox`` builder writes operators before containers
+    (``design_layout(..., as_tox=True)``), the ``.toe`` builder after them.
 
 Measured on TouchDesigner 2025.33070 (ticket 18): a node tile is 130 wide and 90 high; the
 docked helper DATs sit 120 below their operator, 160 apart, so two GLSL TOPs 150 apart get
@@ -254,15 +255,17 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     if not specs:
         return [(INFO_FALLBACK_SLOT, f"{name}_info")] if "glsl" in op_type.lower() else []
     parts, design = _sibling("design_parts"), _sibling("design")
-    values = _sibling("param_values")
+    names, values = _sibling("param_names"), _sibling("param_values")
     try:
         params = design.merged_params(op, listed)
     except ValueError:      # a parameter key that is not an object: the build refuses it
         params = {}
+    codes = names.codes_given(params, op_type)
     has_pixel = any(s.get("role") == "pixel" for s in specs)
     out = []
     for slot, spec in enumerate(specs):
-        given = design.value_of(params, spec["host_param"]) if spec.get("host_param") else None
+        link_par = spec.get("host_param")
+        given = design.value_of(params, link_par, codes) if link_par else None
         link = values.plain(given)
         carries = spec.get("dat") in ("text", "table") and parts.is_text(
             parts.docked_text(op, spec.get("role", ""), allow_generic=not has_pixel)[1])

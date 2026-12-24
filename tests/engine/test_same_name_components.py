@@ -30,7 +30,7 @@ for _p in (str(_REPO_ROOT), str(_REPO_ROOT / "MCP" / "server_core")):
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
-from core import input_limits, wires  # noqa: E402
+from core import input_limits, op_names, wires  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 
@@ -74,7 +74,7 @@ def _write(folder, design, mode, name="p"):
             b.build_from_design(copy.deepcopy(design), name)
     finally:
         logging.disable(logging.NOTSET)
-    return b.project_dir / (name if mode == "tox" else "project1")
+    return b.project_dir / (op_names.legal_name(name) if mode == "tox" else "project1")
 
 
 def _wires(root):

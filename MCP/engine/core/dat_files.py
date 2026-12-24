@@ -28,6 +28,7 @@ from . import design as _design
 from . import design_parts as _parts
 from . import file_parameters as _files
 from . import node_layout as _layout
+from . import op_paths as _op_paths
 from . import operator_flags as _flags
 from . import param_names as _names
 from . import param_values as _values
@@ -159,30 +160,102 @@ def _or(words) -> str:
     return " or ".join([", ".join(words[:-1]), words[-1]] if len(words) > 1 else words)
 
 
-def _way(node, token: str, file) -> str:
+def _link(node, code: str, given) -> Tuple[Optional[str], bool]:
+    """(the text the parameter ``code`` is written with, it is an expression)."""
+    try:
+        value, expr, promote = _values.value_and_expr(node.rel_path, code, given)
+    except ValueError:                  # a value no build writes; another check names it
+        return None, False
+    if expr or (promote and isinstance(value, str) and _values.is_expression(value, code)):
+        return None, True
+    return (value.strip() if isinstance(value, str) else None), False
+
+
+def _dat_at(parts, node, text: Optional[str]) -> Tuple[Optional[Any], bool, bool]:
+    """(the operator of the design ``text`` finds from a parameter of ``node``, whether it is
+    a DAT that keeps its text in a file, whether it has one). A path from the root is not
+    followed: in a .tox nobody can tell what it finds."""
+    root = (parts.design.root,)
+    place = _op_paths.finds(root + node.scope + (node.name,), text) \
+        if text and not text.startswith("/") else None
+    dat = next((n for n in parts.design.walk() if root + n.scope + (n.name,) == place), None)
+    if dat is None or dat is node:
+        return None, False, False
+    keeps = not dat.is_container and _parts.written_token(dat) in _names.DATS_WITH_OWN_TEXT_FILE
+    given = None if id(dat.raw) in parts.defaulted else parts.given.get(id(dat.raw))
+    return dat, keeps, keeps and text_given(
+        dat.raw, given, parts.design.network.get("table_data"), dat.name) is not None
+
+
+def _instead(held: str, thing: str, fields, dats) -> str:
+    """... where the operator reads no DAT of the design yet."""
+    said = f"give its {held} as {_or(fields)}"
+    if thing != "file":                                        # no DAT takes this path
+        return f"{said}."
+    kind = "Table DAT" if held == "rows" else "Text DAT"
+    return f"{said}, or the file to a {kind} named {_or(dats)} beside it."
+
+
+def _for_helper(parts, node, spec: dict, given, held: str, thing: str):
+    """What works for one helper DAT of ``node`` whose link parameter the design gives as
+    ``given``: (the field for its text, the name for a DAT of the design) while both are open,
+    else a sentence without a capital, "" when nothing works. The build reads the DAT the link
+    names, or the one called ``<name><suffix>`` (``design_parts``, ``node_layout``)."""
+    code, own = str(spec.get("host_param")).lower(), f"{node.name}{spec['suffix']}"
+    plain = _values.plain(given)
+    linked = bool(plain) or _values.is_raw(given)
+    text, is_expression = _link(node, code, given) if linked else (own, False)
+    dat, keeps, full = _dat_at(parts, node, text)
+    if (not linked or _parts.plain_name(plain)) and (dat is None or keeps and not full):
+        return f"\"{_parts.role_fields(spec['role'])[0]}\"", f"'{text}'"
+    if keeps:
+        which = f"the DAT its \"{code}\" names" if linked else "the DAT beside it that it reads"
+        return (f"give the {thing} to '{dat.rel_path}', {which}"
+                + (f", in place of the {held} there." if full else "."))
+    if not linked:
+        return ""
+    without = _for_helper(parts, node, spec, None, held, thing)
+    if isinstance(without, tuple):
+        without = _instead(held, thing, without[:1], without[1:])
+    said = f"its parameter \"{code}\" is "
+    if is_expression:
+        said += (f"an expression, and no build can tell which DAT it names: give the {thing} to "
+                 f"that DAT in place of its {held}")
+        return f"{said}, or take that parameter out and {without}" if without else f"{said}."
+    said += f"{_shown(plain)}: take that parameter out"
+    return f"{said} and {without}" if without else f"{said}."
+
+
+def _way(parts, node, token: str, file) -> str:
     """What does what a ``file`` on this operator, which has no such parameter, may have
     meant: a sentence with a space before it, or "" when nothing does."""
     if isinstance(file, str) and file.lower().endswith(".tox") and \
             _files.style(token, "externaltox"):
-        return " To load the component from that file give it as \"external_tox\"."
-    params = {str(k).lower(): v for k, v in (node.params_or_none() or {}).items()}
-    fields, dats, kinds = [], [], []
-    specs = _layout.load_docked_specs().get(token) or []
-    for spec in sorted(specs, key=lambda spec: spec.get("role") != "pixel"):
-        if spec.get("dat") not in ("text", "table"):
-            continue
-        # The DAT the design links itself takes the helper's place (design_parts).
-        link = _values.plain(params.get(str(spec.get("host_param")).lower()))
-        fields.append(f"\"{_parts.role_fields(spec['role'])[0]}\"")
-        dats.append(f"'{link}'" if _parts.plain_name(link) else f"'{node.name}{spec['suffix']}'")
-        kinds.append(spec["dat"])
-    if not fields:
+        return (" To load the component from that file give it as \"external_tox\""
+                + (" and take out what the design lists inside it." if node.children() else "."))
+    specs = [spec for spec in _layout.load_docked_specs().get(token) or []
+             if spec.get("dat") in ("text", "table")]
+    if not specs:
         return ""
-    held, kind = ("rows", "Table DAT") if set(kinds) == {"table"} else ("text", "Text DAT")
-    if isinstance(file, str) and relative_file(node.name, file)[1]:
-        return f" Give its {held} as {_or(fields)}."            # no DAT takes this path
-    return (f" Give its {held} as {_or(fields)}, or the file to a {kind} named {_or(dats)} "
-            f"beside it.")
+    held = "rows" if all(spec["dat"] == "table" for spec in specs) else "text"
+    thing = held if isinstance(file, str) and relative_file(node.name, file)[1] else "file"
+    pixel = [spec for spec in specs if spec.get("role") == "pixel"]
+    params = node.params_or_none() or {}
+    codes = _names.codes_given(params, token)
+    ways = []
+    for spec in pixel + [spec for spec in specs if spec not in pixel]:
+        field, text = _parts.docked_text(node.raw, spec["role"], allow_generic=not pixel)
+        ways.append(f"its {held} {'are the ones' if held == 'rows' else 'is the one'} in "
+                    f"\"{field}\"." if _parts.is_text(text) else _for_helper(
+                        parts, node, spec, _design.value_of(
+                            params, str(spec.get("host_param")).lower(), codes), held, thing))
+    # A file on a GLSL TOP or MAT is its pixel shader; elsewhere any helper may be meant.
+    meant = ways[:1] if pixel else ways
+    if any(isinstance(way, tuple) for way in meant):
+        said = _instead(held, thing, *zip(*[way for way in ways if isinstance(way, tuple)]))
+    else:
+        said = meant[0]
+    return said and f" {said[0].upper()}{said[1:]}"
 
 
 def not_read(parts) -> List[str]:
@@ -198,7 +271,7 @@ def not_read(parts) -> List[str]:
         who = f"'{node.rel_path}' ({token or 'a palette component'})"
         if not _files.has(token, "file"):
             said.append(f"{who} has no parameter \"file\", so \"file\" beside \"name\" has no "
-                        f"effect here.{_way(node, token, own)}")
+                        f"effect here.{_way(parts, node, token, own)}")
             continue
         if not _design.is_dat(node.raw):
             said.append(f"{who}: \"file\" beside \"name\" is read on a DAT only, so it has no "

@@ -630,6 +630,15 @@ def designs() -> dict:
                          ("moviefileout", "TOP"), ("null", "DAT")):
         out[f"files/file beside name on {family}:{kind}"] = {"operators": [
             {"name": "x1", "type": kind, "family": family, "file": "a.txt"}]}
+    for label, link in (("a path", "../d1"), ("an expression", {"expr": "op('../d1')"})):
+        out[f"files/file beside name, its DAT linked by {label}"] = {"operators": [
+            dict(left["text"], text="x"), {"name": "c1", "type": "base", "family": "COMP",
+                                           "operators": [
+                {"name": "x1", "type": "script", "family": "CHOP", "file": "a.py",
+                 "parameters": {"callbacks": link}}]}]}
+    out["files/a .tox beside name of a component with an inside"] = {"operators": [
+        {"name": "c1", "type": "base", "family": "COMP", "file": "a.tox", "operators": [
+            {"name": "n1", "type": "null", "family": "DAT"}]}]}
     out["files/two on one file, linked"] = {"standalone": False, "operators": [
         dict(left["text"], text="void main(){}"), dict(left["text"], name="d2")]}
     for kind in ("text", "filein"):

@@ -20,7 +20,8 @@ bootstrap.setup()
 from meta_agentic.execution.toe_builder_bridge import (  # noqa: E402
     ToeBuilderBridge, _table_text)
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
-from core import dat_files, design as design_reader, design_parts, node_layout  # noqa: E402
+from core import (  # noqa: E402
+    dat_files, design as design_reader, design_parts, file_parameters, node_layout)
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
 from validation.td_rules_validator import TDRulesValidator  # noqa: E402
 
@@ -386,6 +387,17 @@ def test_a_folder_that_is_there_is_no_file(tmp_path, more, standalone, kind):
 
 
 @KINDS
+def test_a_file_that_is_not_utf_8_is_named(tmp_path, kind):
+    """The answer was "'utf-8' codec can't decode byte 0xe9 in position 3"."""
+    (tmp_path / "a.txt").write_bytes("caf\xe9".encode("cp1252"))
+    with pytest.raises(ValueError) as stopped:
+        _build(tmp_path, _design(_dat(file="a.txt")), kind)
+    assert str(stopped.value) == (
+        "operator 'f': the file 'a.txt' in the output folder is not UTF-8 (byte 0xe9 at "
+        "position 3). Save it as UTF-8, or put its text in the design.")
+
+
+@KINDS
 @pytest.mark.parametrize("standalone", [True, False])
 def test_a_file_that_cannot_be_read_or_written_is_named_as_the_design_does(
         tmp_path, monkeypatch, standalone, kind):
@@ -474,6 +486,12 @@ def test_a_file_that_is_left_out_stays_left_out(tmp_path, nothing):
 NO_PARAMETER = "has no parameter \"file\", so \"file\" beside \"name\" has no effect here."
 UNDER = ("\"file\" beside \"name\" is read on a DAT only, so it has no effect here. Give it "
          "under \"parameters\".")
+
+
+def _component(**more):
+    return {"name": "c", "type": "base", "family": "COMP", **more}
+
+
 NOT_READ = {
     "a Movie File In TOP": (
         {"name": "m", "type": "moviefilein", "family": "TOP", "file": "media/a.mov"},
@@ -507,6 +525,10 @@ NOT_READ = {
         {"name": "c", "type": "base", "family": "COMP", "file": "parts/a.TOX"},
         f"'c' (COMP:base) {NO_PARAMETER} To load the component from that file give it as "
         f"\"external_tox\"."),
+    "a component from a .tox that lists its inside": (
+        _component(file="parts/a.tox", operators=[_dat("n", "null")]),
+        f"'c' (COMP:base) {NO_PARAMETER} To load the component from that file give it as "
+        f"\"external_tox\" and take out what the design lists inside it."),
     "a component": ({"name": "c", "type": "base", "family": "COMP", "file": {"value": "a"}},
                     f"'c' (COMP:base) {NO_PARAMETER}"),
     "one with no file and no text": (_dat("n", "null", file="a.txt"),
@@ -567,6 +589,177 @@ def test_the_advice_works_for_every_operator_with_a_helper(tmp_path, token, spec
 def test_td_validate_names_it_too(case):
     design = _design(NOT_READ[case][0])
     assert _validate(design)["FILE_NOT_READ"] == _by_the_rule(design)["FILE_NOT_READ"]
+
+
+# ---- ... on an operator that reads a DAT of the design already ------------------------
+
+def _script(name="s", **more):
+    return {"name": name, "type": "script", "family": "CHOP", "file": "s/a.py", **more}
+
+
+def _inside(*operators, **more):
+    return {"name": "c", "type": "base", "family": "COMP", "operators": list(operators), **more}
+
+
+def _to(link, par="callbacks"):
+    return {"parameters": {par: link}}
+
+
+OUT = ("take that parameter out and give its text as \"callbacks\", or the file to a Text DAT "
+       "named 's_callbacks' beside it.")
+AN_EXPRESSION = ("Its parameter \"callbacks\" is an expression, and no build can tell which DAT "
+                 f"it names: give the file to that DAT in place of its text, or {OUT}")
+OLD = _dat("cb", text="OLD")
+# (the operators, what is said after "has no effect here.")
+READS_ANOTHER = {
+    "a path to a DAT with a text": (
+        [OLD, _inside(_script(**_to("../cb")))],
+        "Give the file to 'cb', the DAT its \"callbacks\" names, in place of the text there."),
+    "a path to a DAT without one": (
+        [_dat("cb"), _inside(_script(**_to("../cb")))],
+        "Give the file to 'cb', the DAT its \"callbacks\" names."),
+    "a path down": (
+        [_script(**_to("c/cb")), _inside(OLD)],
+        "Give the file to 'c/cb', the DAT its \"callbacks\" names, in place of the text there."),
+    "a path to a table": (
+        [_dat("cb", "table", rows=[["a"]]), _inside(
+            {"name": "s", "type": "ramp", "family": "TOP", "file": "k.tsv",
+             **_to("../cb", "dat")})],
+        "Give the file to 'cb', the DAT its \"dat\" names, in place of the rows there."),
+    "a name of a DAT with a text": (
+        [OLD, _script(**_to("cb"))],
+        "Give the file to 'cb', the DAT its \"callbacks\" names, in place of the text there."),
+    "a name of a DAT without one": (
+        [_dat("cb"), _script(**_to("cb"))],
+        "Give its text as \"callbacks\", or the file to a Text DAT named 'cb' beside it."),
+    "a name as an object": (
+        [_dat("cb"), _script(**_to({"value": "cb"}))],
+        "Give the file to 'cb', the DAT its \"callbacks\" names."),
+    "an expression": ([OLD, _script(**_to({"expr": "op('cb')"}))], AN_EXPRESSION),
+    "an expression as a text": ([OLD, _script(**_to("op('cb')"))], AN_EXPRESSION),
+    "a path to nothing": (
+        [_inside(_script(**_to("../cb")))], f"Its parameter \"callbacks\" is \"../cb\": {OUT}"),
+    "a path out of the project": (
+        [_script(**_to("../../cb"))], f"Its parameter \"callbacks\" is \"../../cb\": {OUT}"),
+    "a path from the root": (
+        [OLD, _script(**_to("/project1/cb"))],
+        f"Its parameter \"callbacks\" is \"/project1/cb\": {OUT}"),
+    "a path to no DAT": (
+        [{"name": "cb", "type": "null", "family": "CHOP"}, _inside(_script(**_to("../cb")))],
+        f"Its parameter \"callbacks\" is \"../cb\": {OUT}"),
+    "a DAT that keeps no text": (
+        [_dat("cb", "null"), _script(**_to("cb"))],
+        f"Its parameter \"callbacks\" is \"cb\": {OUT}"),
+    "nothing, as asked": (
+        [_script(**_to({"raw": ""}))], f"Its parameter \"callbacks\" is \"\": {OUT}"),
+    "its own helper's name, with a text": (
+        [_dat("s_callbacks", text="OLD"), _script()],
+        "Give the file to 's_callbacks', the DAT beside it that it reads, in place of the text "
+        "there."),
+    "its own helper's name, no DAT": (
+        [{"name": "s_callbacks", "type": "null", "family": "CHOP"}, _script()], ""),
+    "an expression, and a helper's name with a text": (
+        [_dat("s_callbacks", text="OLD"), _script(**_to({"expr": "op('cb')"}))],
+        AN_EXPRESSION.split("take that")[0] + "take that parameter out and give the file to "
+        "'s_callbacks', the DAT beside it that it reads, in place of the text there."),
+    "a text of its own": ([_script(callbacks="NEW")], "Its text is the one in \"callbacks\"."),
+    "a path, and a file no DAT can link": (
+        [OLD, _inside(_script(**{**_to("../cb"), "file": "C:/a.py"}))],
+        "Give the text to 'cb', the DAT its \"callbacks\" names, in place of the text there."),
+    "an expression, and a file no DAT can link": (
+        [_script(**{**_to({"expr": "op('cb')"}), "file": "C:/a.py"})],
+        "Its parameter \"callbacks\" is an expression, and no build can tell which DAT it "
+        "names: give the text to that DAT in place of its text, or take that parameter out and "
+        "give its text as \"callbacks\"."),
+    "a GLSL TOP, a path": (
+        [_dat("sim", text="OLD"), _inside(_glsl("s", file=FILE, **_to("../sim", "pixeldat")))],
+        "Give the file to 'sim', the DAT its \"pixeldat\" names, in place of the text there."),
+    "a GLSL TOP, an expression": (
+        [_dat("sim"), _glsl("s", file=FILE, **_to({"expr": "op('sim')"}, "pixeldat"))],
+        AN_EXPRESSION.replace("parameter \"callbacks\"", "parameter \"pixeldat\"").replace(
+            "as \"callbacks\"", "as \"shader\"").replace("s_callbacks", "s_pixel")),
+    "a GLSL TOP, a path of its compute shader": (
+        [_dat("sim"), _inside(_glsl("s", file=FILE, **_to("../sim", "computedat")))],
+        "Give its text as \"shader\", or the file to a Text DAT named 's_pixel' beside it."),
+    "a GLSL TOP with its pixel shader": (
+        [_glsl("s", file=FILE, shader="x")], "Its text is the one in \"shader\"."),
+    "a GLSL TOP with its compute shader": (
+        [_glsl("s", file=FILE, compute="x")],
+        "Give its text as \"shader\", or the file to a Text DAT named 's_pixel' beside it."),
+}
+
+
+def _advice(design):
+    said, = _by_the_rule(design)["FILE_NOT_READ"]
+    return said.split(NO_PARAMETER)[1].strip()
+
+
+@pytest.mark.parametrize("case", READS_ANOTHER)
+def test_the_dat_it_reads_is_named(case):
+    """The advice was a DAT with the helper's name also when the operator read another one:
+    followed, it was valid and SUCCESS, and the file was read by nobody."""
+    operators, said = READS_ANOTHER[case]
+    assert _advice(_design(*operators)) == said
+
+
+@needs_kb
+@KINDS
+@pytest.mark.parametrize("case", READS_ANOTHER)
+def test_both_tools_name_the_dat_it_reads(tmp_path, case, kind):
+    operators, said = READS_ANOTHER[case]
+    design = _design(*operators)
+    want = _by_the_rule(design)["FILE_NOT_READ"]
+    assert want[0].endswith(f"effect here.{' ' * bool(said)}{said}")
+    assert _validate(design)["FILE_NOT_READ"] == want
+    assert [w for w in _build(tmp_path, design, kind).build_warnings
+            if NO_PARAMETER in w] == want
+
+
+OF_THEIR_OWN = [(token, spec) for token, spec in HELPERS
+                if not file_parameters.has(token, "file") and spec.get("host_param")]
+
+
+@needs_kb
+@pytest.mark.parametrize("link", ["path", "expression"])
+@pytest.mark.parametrize("token, spec", OF_THEIR_OWN,
+                         ids=[t + s["suffix"] for t, s in OF_THEIR_OWN])
+def test_the_advice_works_for_every_operator_that_links_its_dat(tmp_path, token, spec, link):
+    """Followed to the letter, the file's text is in the DAT the operator's parameter names."""
+    family, type_ = token.split(":")
+    par, table = spec["host_param"], spec["dat"] == "table"
+    params = {par: "../old" if link == "path" else {"expr": "op('../old')"}}
+    host = {"name": "h", "type": type_, "family": family}
+    old = _dat("old", spec["dat"], **({"rows": [["OLD"]]} if table else {"text": "OLD"}))
+    said = _advice(_design(old, _inside(dict(host, file="a.txt", parameters=params))))
+    mine, given = {"file": "a.txt"}, [["mine", "x"]] if table else "mine\tx"
+    if len([1 for t, _ in OF_THEIR_OWN if t == token]) > 1 and spec["role"] != "pixel":
+        # it advises the operator's other helpers, which are open, and not this one
+        assert said.startswith("Give its ") and f"h{spec['suffix']}'" not in said
+        return
+    followed = {}
+    if link == "path":
+        assert said.startswith(f"Give the file to 'old', the DAT its \"{par}\" names, in place")
+        followed["old"] = [_dat("old", spec["dat"], **mine),
+                           _inside(dict(host, parameters=params))]
+    else:
+        assert said.startswith(f'Its parameter "{par}" is an expression')
+        field = re.search(r'give its \w+ as "(\w+)"', said)[1]
+        name = re.search(r"named '(\w+)' beside", said)[1]
+        followed[name] = [old, _inside(dict(host, **{field: given}))]
+        followed[f"{name} "] = [old, _inside(host, _dat(name, spec["dat"], **mine))]
+    for name, operators in followed.items():
+        out = tmp_path / str(len(name))
+        _put(out, "a.txt", "mine\tx")
+        assert not _by_the_rule(_design(*operators)).get("FILE_NOT_READ")
+        _build(out, _design(*operators))
+        root, name = _root(out, "toe"), name.strip()
+        held = root / name if name == "old" else root / "c" / name
+        if table:
+            assert design_parts.read_table_file(f"{held}.table") == [["mine", "x"]]
+        else:
+            assert design_parts.read_text_file(f"{held}.text") == "mine\tx"
+        reads = "../old" if name == "old" else name
+        assert f"{par} 0 {reads}\n" in (root / "c" / "h.parm").read_text()
 
 
 @KINDS

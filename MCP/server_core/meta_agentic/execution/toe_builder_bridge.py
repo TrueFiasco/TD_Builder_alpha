@@ -1925,6 +1925,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 except OSError as e:
                     raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
                                      f"could not be read ({e.strerror or e}).") from e
+                except UnicodeDecodeError as e:
+                    raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
+                                     f"is not UTF-8 (byte 0x{e.object[e.start]:02x} at position "
+                                     f"{e.start}). Save it as UTF-8, or put its text in the "
+                                     f"design.") from e
             self._files_spoken_for.add(rel)   # this warning names it already
             if text is None and not script:
                 return script

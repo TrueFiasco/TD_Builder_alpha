@@ -31,6 +31,15 @@ changes chunk counts (the cache key rotates via scripts/vector_db_release.json).
 A config.n_queries mismatch is a hard FAIL: it means the two files scored
 different query sets and the comparison is meaningless.
 
+A category the candidate has and the committed baseline does not (new questions,
+such as ticket 210's `parameter_late`) is REPORTED as NEW and not gated: there is
+nothing committed to hold it to. Its questions are then left out of the query
+count, and the aggregate is compared over the committed categories only (the
+n-weighted mean of their per-category metrics, on both sides), so new questions
+neither fail the gate nor hide a drop elsewhere. A re-bless
+(`run_eval.py --write-baseline`) puts the category into the baseline; from then
+on it is gated like the others.
+
 Usage:
     python scripts/ci_compare_eval.py <committed_baseline.json> <candidate.json>
 Exit codes: 0 pass, 1 regression/malformed comparison, 2 usage/self-error.
@@ -61,6 +70,19 @@ def _metrics_block(doc: dict, label: str) -> dict:
 
 def _metric_names(agg: dict) -> list[str]:
     return sorted(k for k in agg if _METRIC_KEY.match(k))
+
+
+def _weighted(cats: dict, names: list[str], metric: str):
+    """The n-weighted mean of one metric over the named categories (None if missing)."""
+    total, n_all = 0.0, 0
+    for c in names:
+        block = cats.get(c) or {}
+        v, n = block.get(metric), block.get("n")
+        if not isinstance(v, (int, float)) or not isinstance(n, int):
+            return None
+        total += v * n
+        n_all += n
+    return round(total / n_all, 4) if n_all else None
 
 
 def main(argv: list[str]) -> int:
@@ -97,10 +119,19 @@ def main(argv: list[str]) -> int:
         print(f"ci_compare_eval: {exc}", file=sys.stderr)
         return 1
 
+    comm_cats = comm_b.get("per_category") or {}
+    cand_cats = cand_b.get("per_category") or {}
+    # Categories the committed baseline does not have yet: reported, not gated.
+    new_cats = sorted(set(cand_cats) - set(comm_cats))
+    new_n = sum((cand_cats[c] or {}).get("n") or 0 for c in new_cats)
+    only = " (committed categories)" if new_cats else ""
+
     # Same experiment? Different query sets are not comparable.
     comm_nq = (committed.get("config") or {}).get("n_queries")
     cand_nq = (candidate.get("config") or {}).get("n_queries")
-    check("config", "n_queries", comm_nq, cand_nq, comm_nq == cand_nq)
+    if new_cats and isinstance(cand_nq, int):
+        cand_nq -= new_n
+    check("config", "n_queries" + only, comm_nq, cand_nq, comm_nq == cand_nq)
 
     comm_cc = committed.get("collection_count")
     cand_cc = candidate.get("collection_count")
@@ -113,13 +144,17 @@ def main(argv: list[str]) -> int:
         print("ci_compare_eval: committed aggregate has no recognizable metrics", file=sys.stderr)
         return 1
     for m in names:
-        comm_v, cand_v = comm_agg.get(m), cand_agg.get(m)
-        check("aggregate", m, comm_v, cand_v,
-              isinstance(cand_v, (int, float)) and cand_v >= comm_v - AGG_TOL)
+        if new_cats:
+            # the candidate's aggregate holds the new questions too: compare like with like
+            comm_v = _weighted(comm_cats, sorted(comm_cats), m)
+            cand_v = _weighted(cand_cats, sorted(comm_cats), m)
+        else:
+            comm_v, cand_v = comm_agg.get(m), cand_agg.get(m)
+        check("aggregate" + only, m, comm_v, cand_v,
+              isinstance(cand_v, (int, float)) and isinstance(comm_v, (int, float))
+              and cand_v >= comm_v - AGG_TOL)
 
     # Per-category metrics: every committed category must exist and hold.
-    comm_cats = comm_b.get("per_category") or {}
-    cand_cats = cand_b.get("per_category") or {}
     for cat, comm_metrics in sorted(comm_cats.items()):
         cand_metrics = cand_cats.get(cat)
         if cand_metrics is None:
@@ -129,6 +164,10 @@ def main(argv: list[str]) -> int:
             comm_v, cand_v = comm_metrics.get(m), cand_metrics.get(m)
             check(f"category:{cat}", m, comm_v, cand_v,
                   isinstance(cand_v, (int, float)) and cand_v >= comm_v - CAT_TOL)
+    for cat in new_cats:
+        cand_metrics = cand_cats[cat] or {}
+        for m in ["n"] + _metric_names(cand_metrics):
+            rows.append(("NEW", f"category:{cat}", m, "-", cand_metrics.get(m), ""))
 
     # Name integrity: strictly no worse than committed (both 0 today).
     comm_ni, cand_ni = comm_b.get("name_integrity") or {}, cand_b.get("name_integrity") or {}
@@ -150,6 +189,10 @@ def main(argv: list[str]) -> int:
         print(f"{status:4s} {scope:{width}s} {metric:28s} {str(comm_v):>10s} {str(cand_v):>10s}")
     print(f"ci_compare_eval: {failures} failure(s), {warns} warning(s) "
           f"(AGG_TOL={AGG_TOL}, CAT_TOL={CAT_TOL})")
+    if new_cats:
+        print(f"ci_compare_eval: {len(new_cats)} new categor{'y' if len(new_cats) == 1 else 'ies'} "
+              f"({', '.join(new_cats)}; {new_n} questions) reported, not gated: not in the committed "
+              f"baseline until a re-bless (run_eval.py --write-baseline)")
     return 1 if failures else 0
 
 

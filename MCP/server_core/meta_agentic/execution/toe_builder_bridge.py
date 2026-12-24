@@ -2823,6 +2823,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                               toe=not as_tox)
         if parts.problems:
             raise ValueError(" ".join(parts.problems))
+        # Ticket 257: what is written is the settled copy, the families guessed written in
+        self._inputs_at = _WIRES.inputs_at(network, parts.design.network)
         # a table given as null (ticket 215), a list with values left over (ticket 242)
         for note in parts.notes + parts.left_over:
             self._warn(note)

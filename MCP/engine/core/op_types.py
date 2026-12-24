@@ -27,10 +27,10 @@ give it whenever that is an operator the KB has. Where it is none and the KB has
 in one family only, it is that family's operator (``timer`` in a Base COMP: the rules gave
 the Timer TOP, which does not exist; it is the Timer CHOP), so no design these rules build
 is built otherwise. For a word more than one family has (``families_to_choose``: ``null``,
-``noise``, ``text``, ``in``) the rules guess: at the top level it is refused, and below it
-both tools say the family taken and the others, in one sentence at every depth
-(``core/design_parts.py``; whether it is refused there too is the owner's decision,
-``design_parts.REFUSE_A_GUESS``).
+``noise``, ``text``, ``in``) the rules guess: at the top level it is refused; below it the
+family comes first from the operators wired to it and the one listed before it
+(``core/family_guess.py``), and these rules only when they give none, and both tools say
+it, in one sentence at every depth.
 """
 import functools
 import logging
@@ -578,8 +578,9 @@ def families_to_choose(op_type, family=None) -> tuple:
 
     Ticket 257: inside a component such a word was guessed by a table of words and by the
     component's name, and nobody was told: ``noise``, ``null``, ``out`` in a row became a
-    Noise TOP, a Null CHOP and an Out TOP, and ``text`` an empty Text DAT. Both tools now
-    say the guess (``core/design_parts.guessed_family``), and the wire check marks it."""
+    Noise TOP, a Null CHOP and an Out TOP, and ``text`` an empty Text DAT. Such a word now
+    takes the family of what it is wired to first, and both tools say the guess
+    (``core/family_guess.py``)."""
     if stated_family(op_type, family):
         return ()
     found = families_of(op_type)

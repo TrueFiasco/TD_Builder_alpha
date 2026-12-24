@@ -1,9 +1,9 @@
 """Ticket 257 in both tools, on the real KB: td_validate and td_build_project (.toe and .tox).
 
 The rows of the ticket (ticket 175's findings R109, R05, R162) and the same operator at
-the top level, one and two levels down and in a ``containers`` entry: one sentence at
-every level, the top level's, in both tools. The rule itself, KB-free:
-``test_inner_operator_family.py``.
+the top level (refused, as before), one and two levels down and in a ``containers`` entry:
+one sentence at every level below the top, in both tools, and the same tokens written. The
+rule itself, KB-free: ``test_inner_operator_family.py``.
 """
 import asyncio
 import copy
@@ -23,6 +23,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 from core import design_parts as parts  # noqa: E402
+from core import family_guess as fg  # noqa: E402
 from core import op_types  # noqa: E402
 
 MODES = ("toe", "tox")
@@ -100,18 +101,13 @@ def _both_say(server, tmp_path, design, guesses, written):
         assert {p: tokens[p] for p in written} == written, (mode, tokens)
 
 
-def _guess(label, word, token):
-    return parts.guessed_family(label, word, token, op_types.families_of(word))
+def _guess(label, word, token, *how, **kw):
+    """The sentence of an operator whose family was guessed (core/family_guess.py)."""
+    return fg.said(label, word, op_types.families_of(word), token, *how, **kw)
 
 
 def _base(*kids, name="fx"):
     return {"name": name, "type": "base", "family": "COMP", "operators": list(kids)}
-
-
-@pytest.fixture
-def refused(monkeypatch):
-    """The other answer to the owner's question: a guess is refused."""
-    monkeypatch.setattr(parts, "REFUSE_A_GUESS", True)
 
 
 # ---------------------------------------------------------------------------
@@ -125,26 +121,17 @@ def _in_a_row():
 
 
 def test_noise_null_out_in_a_row(server, tmp_path):
-    """R109: a Noise TOP, a Null CHOP and an Out TOP. Since pull request 305 both tools
-    refuse the two wires between a TOP and a CHOP; the sentence now says that the families
-    are the builder's guesses and that giving them is the repair."""
-    verdict = _validate(server, _in_a_row())
-    assert verdict["valid"] is False
-    wires = [e for e in _errors(verdict) if e.startswith("Cannot connect")]
-    assert len(wires) == 2 and all("a guess" in e for e in wires), _errors(verdict)
-    assert "'fx/null1' (CHOP, a guess)" in wires[0]
-    for mode in MODES:
-        answer, tokens = _build(server, tmp_path, _in_a_row(), mode)
-        assert answer["status"] == "ERROR" and tokens == {}, (mode, answer)
-        # the build names the place before the full stop
-        assert all(e.rstrip(".") in answer["message"] for e in wires), (mode, answer["message"])
-
-
-def test_with_the_refusal_noise_null_out_are_refused_for_their_families(server, tmp_path,
-                                                                         refused):
-    _both_refuse(server, tmp_path, _in_a_row(), [
-        parts.no_family(f"operators[0].operators[{i}] ('{name}')")
-        for i, name in enumerate(("noise1", "null1", "out1"))])
+    """R109: a Noise TOP, a Null CHOP and an Out TOP, whose two wires both tools refused
+    since pull request 305. Now ``noise1`` is the builder's TOP, ``null1`` takes the family
+    of the wire from it and ``out1`` of the wire from ``null1``: all three TOPs, wired."""
+    _both_say(server, tmp_path, _in_a_row(), [
+        _guess("operators[0].operators[0] ('noise1')", "noise", "TOP:noise",
+               connected=("fx/null1",)),
+        _guess("operators[0].operators[1] ('null1')", "null", "TOP:null", fg.WIRE,
+               "fx/noise1", False, ("fx/noise1", "fx/out1")),
+        _guess("operators[0].operators[2] ('out1')", "out", "TOP:out", fg.WIRE, "fx/null1",
+               False, ("fx/null1",))],
+        {"fx/noise1": "TOP:noise", "fx/null1": "TOP:null", "fx/out1": "TOP:out"})
 
 
 def test_a_text_inside_a_component(server, tmp_path):
@@ -162,39 +149,72 @@ def _r05(name):
         "connections": [{"from": "noise1", "to": "comp1"}, {"from": "ramp1", "to": "comp1"}]}]}
 
 
-def test_in_visuals_the_guess_is_said(server, tmp_path):
-    """R05: ``comp`` in a component called ``visuals`` is the Composite TOP, as on ``main``,
-    and now said; ``ramp``, a TOP only, is not."""
-    _both_say(server, tmp_path, _r05("visuals"), [
-        _guess("containers[0].operators[0] ('noise1')", "noise", "TOP:noise"),
-        _guess("containers[0].operators[2] ('comp1')", "comp", "TOP:comp")],
-        {"visuals/noise1": "TOP:noise", "visuals/comp1": "TOP:comp"})
+@pytest.mark.parametrize("name", ["visuals", "audio_visuals"])
+def test_r05_takes_the_family_of_the_wires(server, tmp_path, name):
+    """R05: ``comp1`` takes the family of the wire from ``ramp1`` (a TOP), and ``noise1``
+    of its wire to ``comp1``. In ``audio_visuals`` the component's name made both CHOPs on
+    ``main``, and the two wires from the TOPs were refused; in ``visuals`` the same TOPs as
+    on ``main``, now said."""
+    _both_say(server, tmp_path, _r05(name), [
+        _guess("containers[0].operators[0] ('noise1')", "noise", "TOP:noise", fg.WIRE,
+               f"{name}/comp1", True, (f"{name}/comp1",)),
+        _guess("containers[0].operators[2] ('comp1')", "comp", "TOP:comp", fg.WIRE,
+               f"{name}/ramp1", False, (f"{name}/noise1", f"{name}/ramp1"))],
+        {f"{name}/noise1": "TOP:noise", f"{name}/comp1": "TOP:comp"})
 
 
-def test_in_audio_visuals_the_wire_says_the_family_was_guessed(server, tmp_path):
-    """R05: in ``audio_visuals`` the component's name makes ``comp`` the Composite CHOP, as
-    on ``main``, and the wires from two TOPs into it are refused as before. The sentence now
-    says that the CHOP is a guess."""
-    verdict = _validate(server, _r05("audio_visuals"))
-    wires = [e for e in _errors(verdict) if e.startswith("Cannot connect TOP to CHOP")]
-    assert len(wires) == 2 and all("'audio_visuals/comp1' (CHOP, a guess)" in e
-                                   for e in wires), _errors(verdict)
-    for mode in MODES:
-        answer, tokens = _build(server, tmp_path, _r05("audio_visuals"), mode)
-        assert answer["status"] == "ERROR" and tokens == {}, (mode, answer)
-        assert all(e.rstrip(".") in answer["message"] for e in wires), (mode, answer["message"])
-
-
-def test_a_word_in_an_audio_component_stays_the_chop(server, tmp_path):
-    """``trail`` in a component whose name holds "audio" is the Trail CHOP, as on ``main``
-    (the review's design): valid, built, and said, for the KB has a Trail SOP and POP too."""
+def test_a_word_in_an_audio_component_takes_the_chop_it_is_wired_to(server, tmp_path):
+    """``trail`` fed by an Audio File In CHOP in ``audio_fx`` is the Trail CHOP, as on
+    ``main``, now by its wire (the review's design)."""
     design = {"operators": [{"name": "audio_fx", "type": "base", "family": "COMP", "operators": [
         {"name": "a", "type": "audiofilein", "family": "CHOP"}, {"name": "x", "type": "trail"},
         {"name": "z", "type": "null", "family": "CHOP"}],
         "connections": [{"from": "a", "to": "x"}, {"from": "x", "to": "z"}]}]}
     _both_say(server, tmp_path, design, [
-        _guess("operators[0].operators[1] ('x')", "trail", "CHOP:trail")],
+        _guess("operators[0].operators[1] ('x')", "trail", "CHOP:trail", fg.WIRE, "audio_fx/a",
+               False, ("audio_fx/a", "audio_fx/z"))],
         {"audio_fx/x": "CHOP:trail"})
+
+
+def test_a_wire_of_another_family_is_left_out_and_said(server, tmp_path):
+    """A Text fed by a Math CHOP: there is no Text CHOP. Both tools refused the wire; now
+    the Text is the builder's DAT, the wire is left out of the build, and both say so."""
+    design = {"operators": [_base({"name": "m", "type": "math", "family": "CHOP"},
+                                  {"name": "t", "type": "text"})]}
+    design["operators"][0]["connections"] = [{"from": "m", "to": "t"}]
+    said = _guess("operators[0].operators[1] ('t')", "text", "DAT:text", unconnected=(
+        ("fx/m", "that is a CHOP, and there is no CHOP called 'text'"),))
+    _both_say(server, tmp_path, design, [said], {"fx/t": "DAT:text"})
+
+
+def test_a_wire_on_an_input_the_operator_has_not_is_left_out_and_said(server, tmp_path):
+    """A Null fed by two TOPs: the Null TOP has one input. Both tools refused the second."""
+    design = {"operators": [_base({"name": "a", "type": "noise", "family": "TOP"},
+                                  {"name": "b", "type": "ramp", "family": "TOP"},
+                                  {"name": "n", "type": "null"})]}
+    design["operators"][0]["connections"] = [{"from": "a", "to": "n"}, {"from": "b", "to": "n"}]
+    said = _guess("operators[0].operators[2] ('n')", "null", "TOP:null", fg.WIRE, "fx/a",
+                  False, ("fx/a",), (("fx/b", "TOP:null has 1 input, and the wire is on "
+                                              "input 2"),))
+    _both_say(server, tmp_path, design, [said], {"fx/n": "TOP:null"})
+
+
+def test_a_conversion_operator_gives_the_family_it_reads(server, tmp_path):
+    """A Null into a CHOP to TOP is the Null CHOP the CHOP to TOP reads, not a TOP."""
+    design = {"operators": [_base({"name": "n", "type": "null"},
+                                  {"name": "c", "type": "choptotop", "family": "TOP"})]}
+    design["operators"][0]["connections"] = [{"from": "n", "to": "c"}]
+    said = _guess("operators[0].operators[0] ('n')", "null", "CHOP:null", fg.WIRE, "fx/c",
+                  True, ("fx/c",))
+    _both_say(server, tmp_path, design, [said], {"fx/n": "CHOP:null"})
+
+
+def test_without_a_wire_the_operator_before_it_decides(server, tmp_path):
+    design = {"operators": [_base({"name": "r", "type": "ramp", "family": "TOP"},
+                                  {"name": "n", "type": "null"})]}
+    _both_say(server, tmp_path, design, [_guess(
+        "operators[0].operators[1] ('n')", "null", "TOP:null", fg.BEFORE, "fx/r")],
+        {"fx/n": "TOP:null"})
 
 
 @pytest.mark.parametrize("name", ["audio_in", "visuals", "c"])
@@ -335,15 +355,10 @@ def test_the_same_sentence_at_every_level(server, tmp_path, level):
               {path: "CHOP:null"})
 
 
-@pytest.mark.parametrize("level", list(LEVELS))
-def test_with_the_refusal_the_top_levels_sentence_at_every_level(server, tmp_path, level,
-                                                                  refused):
-    design, where, _path = LEVELS[level]
-    _both_refuse(server, tmp_path, design, [parts.no_family(f"{where} ('null1')")])
-
-
 def test_the_tool_description_says_when_a_family_is_needed(server):
     tools = {t.name: t for t in asyncio.run(server.list_tools())}
     text = tools["td_build_project"].description
     assert "places the type itself" not in text
     assert "more than one family" in text and "containers" in text, text
+    assert "family of an operator wired to it, else of the one listed just before it" in text
+    assert "a top-level operator is refused" in text

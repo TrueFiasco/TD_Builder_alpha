@@ -289,24 +289,27 @@ def in_the_root(above: List[str], own: Optional[str]) -> bool:
     return len(below_root([*above, ""], (), own=own)) == 1
 
 
-def inputs_at(design) -> Callable[[dict, int], Optional[str]]:
+def inputs_at(design, settled=None) -> Callable[[dict, int], Optional[str]]:
     """A function: (a top-level node, M) -> where entry M of its ``inputs`` stands in
     ``design`` as the caller wrote it (``operators[1].inputs[0]``, ``containers[0].inputs[0]``),
     or None for any other node. ``design`` is the one the caller gave, before a component
     described twice is joined (core/design.py ``joined``): the joined node is a copy, and is
     known by its ``inputs`` list, so a list that came from the ``containers`` entry is named
-    there."""
+    there. ``settled``: the copy both tools read after ``design_parts.settle`` (ticket 257's
+    families written in), whose nodes are known by their place there when the caller's are
+    not: a list a left-out wire changed is a copy too, its places those of ``design``."""
     by_node: Dict[int, str] = {}
     by_list: Dict[int, str] = {}
-    for key in ("operators", "containers"):
-        nodes = design.get(key) if isinstance(design, dict) else None
-        for i, node in enumerate(nodes if isinstance(nodes, list) else []):
-            if isinstance(node, dict):
-                by_node.setdefault(id(node), f"{key}[{i}]")
-                if isinstance(node.get("inputs"), list):
-                    by_list.setdefault(id(node["inputs"]), f"{key}[{i}]")
+    for one in (design, settled):
+        for key in ("operators", "containers"):
+            nodes = one.get(key) if isinstance(one, dict) else None
+            for i, node in enumerate(nodes if isinstance(nodes, list) else []):
+                if isinstance(node, dict):
+                    by_node.setdefault(id(node), f"{key}[{i}]")
+                    if isinstance(node.get("inputs"), list):
+                        by_list.setdefault(id(node["inputs"]), f"{key}[{i}]")
 
-    def at(node, m, _alive=design):    # the ids hold while the design does
+    def at(node, m, _alive=(design, settled)):    # the ids hold while the designs do
         where = by_node.get(id(node)) or by_list.get(id(node.get("inputs")))
         return where and f"{where}.inputs[{m}]"
     return at
@@ -1153,7 +1156,9 @@ def design_wire_problems(design: dict,
                          misfits: Optional[List[dict]] = None,
                          reached: Optional[set] = None,
                          joined: Optional[List[dict]] = None,
-                         counted: Optional[List[dict]] = None) -> List[str]:
+                         counted: Optional[List[dict]] = None,
+                         seen: Optional[List[dict]] = None,
+                         over_wires: Optional[List[dict]] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
     two wires on one input, an input number a component does not have, a wire that
     enters or leaves a component the design defines other than through its In and Out
@@ -1199,7 +1204,14 @@ def design_wire_problems(design: dict,
     (ticket 231).
     ``counted``, when given, receives one entry per component whose numbered wires reach
     another In op than its list has in that place: {"entry", "nested"} of the first of them as
-    in ``missing``, "sentence": ``counted_by_name``}. Both tools warn of them (ticket 277)."""
+    in ``missing``, "sentence": ``counted_by_name``}. Both tools warn of them (ticket 277).
+    ``seen``, when given, receives each wire whose two families are judged, judged or not:
+    {"own": (the list it is written in, its place there, "connections" or "inputs"),
+    "entry", "source", "target": the design's objects of its two ends ({} when the design
+    has none), "families": (source's, target's), "reads": the family a conversion target
+    reads, or ""}: two families that differ are refused unless the source's is "reads". ``over_wires``, when given, receives each wire on an input its target does
+    not have: {"own", "entry", "source", "target", "slot": the input, "optype", "most": the
+    inputs it has}. Both are core/family_guess.py's (ticket 257)."""
     problems: List[str] = []
     if not isinstance(design, dict):
         return problems
@@ -1355,6 +1367,11 @@ def design_wire_problems(design: dict,
             return _end(family, f"'{shown}' (Out op '{outs[0]}' is {family})" if outs else
                         f"'{shown}' ({family})", node)
 
+        def in_node(name, in_op):
+            """The design's object of that In op, {} when the design has none."""
+            return {} if name not in defined else next(
+                (e["node"] for e in ends_of(name)[0] if e["name"] == in_op), {}) or {}
+
         def in_end(name, in_op):
             """``out_end`` for an In op of the component a wire goes into."""
             family, node = (connectors_of(name)[4].get(in_op), {}) if name not in defined \
@@ -1362,12 +1379,24 @@ def design_wire_problems(design: dict,
                            if e["name"] == in_op), ("", {}))
             return _end(family, f"'{path_of(name)}' (In op '{in_op}' is {family})", node)
 
-        def judge_families(w, target, lim=None):
+        def end_node(w):
+            """The design's object of the operator a wire comes from, {} when none."""
+            got = taken(w)
+            return (got[3] or {}) if got else {}
+
+        def judge_families(w, target, lim=None, target_node=None):
             """``lim``: ``limits_of`` the target; a conversion operator takes its first wire
-            from the family it converts."""
+            from the family it converts. ``target_node``: the design's object of the
+            target, for ``seen``."""
             reads = lim and lim[3] and lim[3].upper()
-            source = out_end(w) if misfits is not None else None
-            if not source or not source[0] or not target[0] or source[0] in (target[0], reads):
+            source = out_end(w) if misfits is not None or seen is not None else None
+            if seen is not None and source is not None:
+                seen.append({"own": w.get("own"), "entry": w.get("entry"),
+                             "source": end_node(w), "target": target_node or {},
+                             "families": (source[0] or "", target[0] or ""),
+                             "reads": reads or ""})
+            if misfits is None or not source or not source[0] or not target[0] \
+                    or source[0] in (target[0], reads):
                 return
             said = two_families(source, target, lim[0] if lim else "")
             if all(m["sentence"] != said for m in misfits):    # a wire written twice: once
@@ -1594,13 +1623,14 @@ def design_wire_problems(design: dict,
             if problem:
                 problems.append(problem)
             elif w:
-                wires.append(dict(w, entry=f"{prefix}[{i}]", nested=not top))
+                wires.append(dict(w, entry=f"{prefix}[{i}]", nested=not top,
+                                  own=(conns, i, "connections")))
         for o in ops + nested:
             where = f"'{name_of[id(o)]}'" + ("" if top else f" in '{scope_label}'")
             got, probs = read_op_inputs(o, f"operator {where}", name_of[id(o)])
             problems.extend(probs)
             got = [in_its_parent(o, w, homes) for w in got] if top else got
-            wires.extend(dict(w, nested=not top, entry=(
+            wires.extend(dict(w, nested=not top, own=(o.get("inputs"), w["at"], "inputs"), entry=(
                 (written_at(o, w["at"]) if written_at else None) if top else
                 f"{scope_label}/{name_of[id(o)]}.inputs[{w['at']}]")) for w in got)
         groups: Dict[tuple, List[dict]] = {}
@@ -1812,9 +1842,13 @@ def design_wire_problems(design: dict,
                 if (slot, w) not in over and w not in above and not w.get("parent"):
                     family = family_at(target, home)
                     judge_families(w, _end(family, f"'{shown}' ({family})",
-                                           standing(target, home)), lim)
+                                           standing(target, home)), lim, standing(target, home))
             if lim is None:
                 continue
+            if over and over_wires is not None:
+                over_wires.extend({"own": w.get("own"), "entry": w.get("entry"),
+                                   "source": end_node(w), "target": node, "slot": slot,
+                                   "optype": lim[0], "most": lim[2]} for slot, w in over)
             if over:
                 problems.append(input_problem(shown, lim[0], lim[2], over[0][0], over[0][1],
                                               len(over) - 1, lim[3],
@@ -1850,7 +1884,8 @@ def design_wire_problems(design: dict,
                 problems.append(which_in_op(path_of(comp), ins, ws[0]["label"],
                                             written(ws[0], comp)))
             else:
-                judge_families(dict(ws[0], source=ws[0]["path"]), in_end(comp, ins[0]))
+                judge_families(dict(ws[0], source=ws[0]["path"]), in_end(comp, ins[0]),
+                               target_node=in_node(comp, ins[0]))
         for comp, got in by_name.items():
             first = min(got, key=lambda r: r[0])[2]
             counted.append({"entry": first.get("entry"), "nested": first.get("nested", False),
@@ -1863,10 +1898,12 @@ def design_wire_problems(design: dict,
             for _kind, problem, w, _in_op in refused if judged_here(comp) else ():
                 problems.append(with_place(problem, w.get("entry"), "to"))
             for in_op, w in ((name, w) for name, taken in bound.items() for w in taken):
-                judge_families(dict(w, source=w["path"]), in_end(comp, in_op))
+                judge_families(dict(w, source=w["path"]), in_end(comp, in_op),
+                               target_node=in_node(comp, in_op))
         for (comp, in_op), ws in claims.items():
             for w in ws if comp in defined else ():
-                judge_families(dict(w, source=w["path"]), in_end(comp, in_op))
+                judge_families(dict(w, source=w["path"]), in_end(comp, in_op),
+                               target_node=in_node(comp, in_op))
             if len(ws) > 1:
                 shown = comp if top else f"{scope_label}/{comp}"
                 problems.append(two_wires(shown, f"In op '{in_op}'", ws))

@@ -244,8 +244,11 @@ class FormatConverter:
             root_comp=_root_comp(meta)
         )
 
-        written_at = _wires.inputs_at(builder_json)    # before two descriptions are joined
+        given = builder_json
         builder_json, part_problems, parts = self._as_built(builder_json, meta)
+        # places as the caller wrote them: before two descriptions are joined, and in the
+        # settled copy for a node that is only there (ticket 257)
+        written_at = _wires.inputs_at(given, builder_json)
 
         # Every node is checked before conversion: a malformed one becomes a sentence in
         # DesignError (reported as a validation error), never a Python exception.
@@ -518,7 +521,10 @@ class FormatConverter:
                     toe={"toe": True, "tox": False}.get(mode))
             except Exception:  # noqa: BLE001 -- a design no reader can walk; named below
                 parts = None
-        return builder_json, parts.problems if parts else [], parts
+        # Ticket 257: the settled copy, each family guessed inside a component written in and
+        # each wire that family cannot keep left out, is what the build writes
+        return (parts.design.network if parts else builder_json,
+                parts.problems if parts else [], parts)
 
     def _top_level(self, builder_json: Dict[str, Any]):
         """(where, the node, the sentence for what is wrong with it or None, whether that
@@ -678,10 +684,6 @@ class FormatConverter:
         try:
             as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
                       and _design.uses_parent_form(builder_json))
-            # Ticket 257: a node whose family nobody can tell has the sentence the parts
-            # check gives it (td_validate's), said here before the build as well.
-            unreadable.extend({"message": said, "stated": None} for said in _design_parts.unplaced(
-                _design.read(builder_json, as_tox=as_tox, root=root_comp)).values())
             nested = self._nested_operators(builder_json, top_level, root_comp, as_tox)
         except Exception as fault:  # noqa: BLE001 -- not judged is refused, never passed
             nested = []
@@ -713,7 +715,6 @@ class FormatConverter:
         seen = {id(n) for n in converted}
         out: List[Dict[str, Any]] = []
         tree = _design.read(builder_json, as_tox=as_tox, root=root_comp)
-        seen |= set(_design_parts.unplaced(tree))   # no family to judge: its own sentence
         for node in tree.in_design_order():
             raw = node.raw
             if id(raw) in seen:

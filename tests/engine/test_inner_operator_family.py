@@ -4,31 +4,31 @@ At the top level both tools refuse an operator that names no family. Inside a co
 a fixed table of words decided (``null`` a CHOP, ``noise`` and ``out`` TOPs, ``text`` a
 DAT), then the name of the component (``audio`` in it made a CHOP of any other word), then
 TOP; only the server's log said so. ``noise``, ``null``, ``out`` in a row became a Noise
-TOP, a Null CHOP and an Out TOP, and ``text`` with a ``text`` parameter an empty Text DAT.
-A ``containers`` entry, a component by its place, got the same guess: ``"type": "null"``
-became a Null CHOP with a camera inside it.
+TOP, a Null CHOP and an Out TOP, and both wires were refused; ``text`` with a ``text``
+parameter an empty Text DAT. A ``containers`` entry, a component by its place, got the same
+guess: ``"type": "null"`` became a Null CHOP with a camera inside it.
 
-Now (``core/op_types.py``, beside ``in_family`` and ``type_judged``):
+Now, by the owner's ruling of 24 December 2026 (``core/family_guess.py``):
 
-  a word more than one family has     is built as the builder takes it, and both tools say
-  (``families_to_choose``)            which family that is and which others there are, in
-                                      one sentence at every depth (``guessed_family``).
-                                      Whether it is refused instead, in the top level's
-                                      sentence (``no_family``), is the owner's decision:
-                                      ``design_parts.REFUSE_A_GUESS``, tested both ways
-  the guess itself                    as before (the table, the component's name, TOP): no
-                                      design that was built is built otherwise. Where it is
-                                      no operator and the KB has the word in one family, it
-                                      is that family's (``timer`` in a Base COMP is the
-                                      Timer CHOP, not the Timer TOP that does not exist)
-  a word the KB does not have         as before, and the type check refuses what is none
-  a ``containers`` entry              the component of its word when the KB has one
-                                      (``null`` is the Null COMP); a word no component has
-                                      (``noise``) is built as before, and said
-  a wire between two families         says which family was guessed
+  a word more than one family has     takes the family of the operator at the other end of
+  inside a component                  one of its wires; else of the operator listed just
+  (``families_to_choose``)            before it; else the builder's guess as before (the
+                                      table, the component's name, TOP). Never refused:
+                                      both tools say, in one sentence at every depth, the
+                                      family, what it came from, the operators it is
+                                      connected to and those it could not be connected to
+                                      and why (``family_guess.said``); that wire is left out
+  the top level                       refused, as before
+  a word one family has               that operator in any component (``timer`` in a Base
+                                      COMP is the Timer CHOP, not the Timer TOP that does
+                                      not exist); a word the KB does not have: as before,
+                                      and the type check refuses what is none
+  a ``containers`` entry              the component of its word when the KB has one and it
+                                      lists something inside it (``null`` is the Null COMP);
+                                      else built as before, and said
 
-KB-free: the resolver gets a KB of a few operators. Both tools on the real KB:
-``test_inner_operator_family_both_tools.py``.
+KB-free: the resolver gets a KB of a few operators (and no inputs counted: an input the
+operator does not have is the KB file's, ``test_inner_operator_family_both_tools.py``).
 """
 import copy
 import sys
@@ -45,6 +45,7 @@ bootstrap.setup()
 
 from core import design as reader  # noqa: E402
 from core import design_parts as parts  # noqa: E402
+from core import family_guess as fg  # noqa: E402
 from core import op_types  # noqa: E402
 from core.format_converter import FormatConverter  # noqa: E402
 
@@ -55,7 +56,7 @@ _KB = {
     ("CHOP", "out"): "CHOP:out", ("TOP", "out"): "TOP:out",
     ("DAT", "text"): "DAT:text", ("TOP", "text"): "TOP:text", ("COMP", "text"): "COMP:text",
     ("CHOP", "speed"): "CHOP:speed", ("CHOP", "timer"): "CHOP:timer",
-    ("TOP", "ramp"): "TOP:ramp",
+    ("TOP", "ramp"): "TOP:ramp", ("CHOP", "comp"): "CHOP:comp", ("TOP", "comp"): "TOP:comp",
     ("COMP", "base"): "COMP:base", ("COMP", "container"): "COMP:container",
     ("COMP", "camera"): "COMP:cam", ("COMP", "cam"): "COMP:cam",
     ("COMP", "geometry"): "COMP:geo", ("COMP", "geo"): "COMP:geo",
@@ -65,12 +66,6 @@ _KB = {
 @pytest.fixture
 def kb(monkeypatch):
     monkeypatch.setattr(op_types, "_BUILD_TOKEN_INDEX", dict(_KB))
-
-
-@pytest.fixture
-def refused(monkeypatch):
-    """The other answer to the owner's question: a guess is refused."""
-    monkeypatch.setattr(parts, "REFUSE_A_GUESS", True)
 
 
 NULL_FAMILIES = ("CHOP", "TOP", "COMP")
@@ -144,12 +139,15 @@ def test_the_components_name_guesses_as_before(kb, path, family):
 
 def test_an_empty_family_part_gives_an_example_of_a_type(kb):
     """``":noise"`` names no family: its example is ``"TOP:noise"``, not ``"TOP::noise"``."""
-    said = parts.guessed_family("x", ":noise", "CHOP:noise", ("CHOP", "TOP"))
+    said = fg.said("x", ":noise", ("CHOP", "TOP"), "CHOP:noise")
+    assert said.endswith('e.g. "type": "CHOP:noise".'), said
+    said = parts.guessed_family("x", ":noise", "CHOP:noise", ("CHOP", "TOP"), "TOP")
     assert said.endswith('e.g. "type": "TOP:noise".'), said
     alone = parts.no_component("x", ":noise", ("CHOP", "TOP"), "", "TOP:noise")
     assert alone.endswith('e.g. "type": "TOP:noise".'), alone
     settled = parts.settle({"operators": [_base({"name": "x1", "type": ":noise"})]})
     assert settled.guesses and "::" not in settled.guesses[0], settled.guesses
+    assert settled.guesses[0].endswith('e.g. "type": "TOP:noise".'), settled.guesses
     from core import wires
     said = wires.two_families(("TOP", "'n' (TOP, a guess)", ":noise"),
                               ("CHOP", "'c' (CHOP)", ""))
@@ -182,7 +180,7 @@ def test_a_guess_that_is_an_operator_is_kept(kb):
 
 
 # ---------------------------------------------------------------------------
-# Said at every level, in one sentence; refused in the top level's, if the owner says so
+# Said at every level, in one sentence
 # ---------------------------------------------------------------------------
 PLACES = {
     # where the design lists it -> (the design, the place its sentence names)
@@ -208,10 +206,9 @@ def _top_level_sentence():
     return parts.no_family("operators[0] ('null1')")
 
 
-def test_a_guess_is_said_until_the_owner_rules():
-    """The owner decides whether a guessed family is refused (ticket 257). Until then it is
-    built and said: their answer is this line and this test."""
-    assert parts.REFUSE_A_GUESS is False
+def test_no_switch_refuses_a_guess():
+    """The owner ruled (24 December 2026): a guessed family is never refused."""
+    assert not hasattr(parts, "REFUSE_A_GUESS") and not hasattr(parts, "unplaced")
 
 
 @pytest.mark.requires_kb      # td_validate's converter reads the operator registry
@@ -227,36 +224,40 @@ def test_a_guess_is_said_in_one_sentence_at_every_level(kb, place, tox):
     settled = parts.settle(copy.deepcopy(design), as_tox=tox)
     assert settled.problems == []
     label = f"{where} ('null1')"
-    assert settled.guesses == [parts.guessed_family(label, "null", "CHOP:null", NULL_FAMILIES)]
-    assert settled.guesses[0].replace(label, "") == parts.guessed_family(
-        "X", "null", "CHOP:null", NULL_FAMILIES).replace("X", "", 1)
+    assert settled.guesses == [fg.said(label, "null", NULL_FAMILIES, "CHOP:null")]
+    assert settled.guesses[0].replace(label, "") == fg.said(
+        "X", "null", NULL_FAMILIES, "CHOP:null").replace("X", "", 1)
 
 
-def test_the_sentence_names_the_family_taken_and_the_others():
-    said = parts.guessed_family("operators[0].operators[0] ('null1')", "null", "CHOP:null",
-                                NULL_FAMILIES)
-    assert said == ("operators[0].operators[0] ('null1'): 'null' names no family, and there "
-                    "is a CHOP, TOP or COMP of that name: it is built as CHOP:null. Give its "
-                    "family if that is not the one, e.g. \"type\": \"TOP:null\".")
-
-
-@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
-@pytest.mark.parametrize("place", list(PLACES))
-def test_with_the_refusal_a_guess_is_refused_at_every_level(kb, refused, place, tox):
-    design, where = PLACES[place]
-    settled = parts.settle(copy.deepcopy(design), as_tox=tox)
-    said = parts.no_family(f"{where} ('null1')")
-    assert said in settled.problems and settled.guesses == [], settled.problems
-    top = _top_level_sentence()
-    assert said.replace(f"{where} ('null1')", "") == top.replace("operators[0] ('null1')", "")
+def test_the_sentence_names_the_family_where_it_came_from_and_the_repair():
+    label = "operators[0].operators[1] ('null1')"
+    assert fg.said(label, "null", NULL_FAMILIES, "CHOP:null") == (
+        "operators[0].operators[1] ('null1'): 'null' names no family, and there is a CHOP, "
+        "TOP or COMP of that name: it is built as CHOP:null, the builder's own choice for "
+        "that word. Write the type with its family, e.g. \"type\": \"CHOP:null\".")
+    assert fg.said(label, "null", NULL_FAMILIES, "TOP:null", fg.WIRE, "c/noise1", False,
+                   ("c/noise1", "c/out1"), (("c/s1", "that is a CHOP, and a wire joins "
+                                              "operators of one family"),)) == (
+        "operators[0].operators[1] ('null1'): 'null' names no family, and there is a CHOP, "
+        "TOP or COMP of that name: it is built as TOP:null, the family of 'c/noise1', which "
+        "feeds it. It is connected to 'c/noise1' and 'c/out1'. It could not be connected to "
+        "'c/s1': that is a CHOP, and a wire joins operators of one family; that wire is left "
+        "out. Write the type with its family, e.g. \"type\": \"TOP:null\".")
+    assert "the family of 'c/ramp1', listed just before it." in fg.said(
+        label, "null", NULL_FAMILIES, "TOP:null", fg.BEFORE, "c/ramp1")
+    assert "the family of 'c/out1', which it feeds." in fg.said(
+        label, "null", NULL_FAMILIES, "TOP:null", fg.WIRE, "c/out1", True)
 
 
 def test_the_top_level_is_left_to_its_own_check(kb):
     """At the top level td_validate's check of a type has the sentence (a refusal); the
-    parts check says nothing of it."""
-    settled = parts.settle({"operators": [_null()]})
+    parts check says nothing of it, and writes no family in."""
+    design = {"operators": [_null(), {"name": "r", "type": "ramp", "family": "TOP"}],
+              "connections": [{"from": "r", "to": "null1"}]}
+    settled = parts.settle(copy.deepcopy(design))
     assert settled.guesses == []
     assert not any("has no operator family" in p for p in settled.problems)
+    assert settled.design.network == design
 
 
 def test_a_family_in_any_form_is_enough(kb):
@@ -267,6 +268,9 @@ def test_a_family_in_any_form_is_enough(kb):
         assert (settled.problems, settled.guesses) == ([], []), kid
 
 
+# ---------------------------------------------------------------------------
+# The order of the guess
+# ---------------------------------------------------------------------------
 def _in_a_row():
     """The row of ticket 175 (R109): noise, null, out, wired, inside a component."""
     fx = _base({"name": "noise1", "type": "noise"}, _null(), {"name": "out1", "type": "out"})
@@ -274,22 +278,168 @@ def _in_a_row():
     return {"operators": [fx]}
 
 
-def test_the_three_in_a_row_are_three_guesses(kb):
-    settled = parts.settle(_in_a_row())
+def _families(settled, scope=0, key="operators"):
+    return {o["name"]: o.get("family") for o in settled.design.network[key][scope]["operators"]}
+
+
+def test_the_three_in_a_row_take_the_family_of_their_wires(kb):
+    """``noise1`` has nothing decided at either end and nothing before it: the builder's
+    TOP. ``null1`` takes it from the wire, ``out1`` from ``null1``. Both wires are kept,
+    where both tools refused them."""
+    design = _in_a_row()
+    settled = parts.settle(design)
     assert settled.problems == []
-    assert [g.split(":")[0] for g in settled.guesses] == [
-        f"operators[0].operators[{i}] ('{n}')" for i, n in enumerate(("noise1", "null1", "out1"))]
+    at = [f"operators[0].operators[{i}] ('{n}')" for i, n in enumerate(("noise1", "null1",
+                                                                        "out1"))]
+    assert settled.guesses == [
+        fg.said(at[0], "noise", ("CHOP", "TOP"), "TOP:noise", connected=("c/null1",)),
+        fg.said(at[1], "null", NULL_FAMILIES, "TOP:null", fg.WIRE, "c/noise1", False,
+                ("c/noise1", "c/out1")),
+        fg.said(at[2], "out", ("CHOP", "TOP"), "TOP:out", fg.WIRE, "c/null1", False,
+                ("c/null1",))]
+    assert _families(settled) == {"noise1": None, "null1": "TOP", "out1": None}
+    assert settled.design.network["operators"][0]["connections"] == \
+        design["operators"][0]["connections"]
+    assert design == _in_a_row()                   # the design passed in is not written to
 
 
-def test_with_the_refusal_the_three_are_three_sentences(kb, refused):
-    assert parts.settle(_in_a_row()).problems == [
-        parts.no_family(f"operators[0].operators[{i}] ('{n}')")
-        for i, n in enumerate(("noise1", "null1", "out1"))]
+def test_an_end_decided_later_counts_once_it_is_decided(kb):
+    """R05 in ``audio_fx``: ``noise1`` feeds ``comp1``, which ``ramp1`` (a TOP) feeds too.
+    ``comp1`` is decided first, by its wire from the TOP; then ``noise1`` by its wire to
+    ``comp1``. The component's name made ``comp`` a CHOP, and both wires were refused."""
+    design = {"containers": [{"name": "audio_fx", "operators": [
+        {"name": "noise1", "type": "noise"}, {"name": "ramp1", "type": "ramp"},
+        {"name": "comp1", "type": "comp"}],
+        "connections": [{"from": "noise1", "to": "comp1"}, {"from": "ramp1", "to": "comp1"}]}]}
+    assert op_types.resolve("comp", "project1/audio_fx") == "CHOP:comp"
+    settled = parts.settle(design)
+    assert settled.problems == []
+    assert settled.guesses == [
+        fg.said("containers[0].operators[0] ('noise1')", "noise", ("CHOP", "TOP"), "TOP:noise",
+                fg.WIRE, "audio_fx/comp1", True, ("audio_fx/comp1",)),
+        fg.said("containers[0].operators[2] ('comp1')", "comp", ("CHOP", "TOP"), "TOP:comp",
+                fg.WIRE, "audio_fx/ramp1", False, ("audio_fx/noise1", "audio_fx/ramp1"))]
+    assert _families(settled, key="containers") == {"noise1": None, "ramp1": None,
+                                                    "comp1": "TOP"}
+
+
+def test_without_a_wire_the_operator_before_it_decides(kb):
+    settled = parts.settle({"operators": [_base({"name": "r", "type": "ramp"}, _null())]})
+    assert settled.guesses == [fg.said("operators[0].operators[1] ('null1')", "null",
+                                       NULL_FAMILIES, "TOP:null", fg.BEFORE, "c/r")]
+    assert _families(settled)["null1"] == "TOP"
+
+
+def test_a_wire_comes_before_the_operator_before_it(kb):
+    settled = parts.settle({"operators": [_base(
+        {"name": "r", "type": "ramp"}, {"name": "s", "type": "speed"}, _null(),
+        {"name": "t", "type": "timer"})]})
+    assert settled.guesses[0].startswith("operators[0].operators[2] ('null1'): ")
+    assert "built as CHOP:null, the family of 'c/s', listed just before it." in \
+        settled.guesses[0]
+    wired = _base({"name": "r", "type": "ramp"}, {"name": "s", "type": "speed"}, _null())
+    wired["connections"] = [{"from": "r", "to": "null1"}]
+    said = parts.settle({"operators": [wired]}).guesses
+    assert "built as TOP:null, the family of 'c/r', which feeds it." in said[0], said
+
+
+@pytest.mark.parametrize("before", [
+    _base(name="inner"),                                       # a component
+    {"name": "x", "type": "madeup"},                           # no family of its word
+], ids=["a component", "no family of its word"])
+def test_an_operator_before_it_that_gives_no_family_of_its_word_is_passed_over(kb, before):
+    settled = parts.settle({"operators": [_base(before, _null())]})
+    assert any(g.startswith("operators[0].operators[1] ('null1')") and
+               "built as CHOP:null, the builder's own choice" in g for g in settled.guesses), \
+        settled.guesses
+
+
+def test_wires_of_two_families_the_first_decides_and_the_other_is_left_out(kb):
+    """A Null that feeds an Out TOP, then a Speed CHOP: the first wire decides, and the
+    second, between two families, is left out of both tools' design and said."""
+    fx = _base(_null(), {"name": "o1", "type": "out", "family": "TOP"},
+               {"name": "s1", "type": "speed"})
+    fx["connections"] = [{"from": "null1", "to": "o1"}, {"from": "null1", "to": "s1"}]
+    settled = parts.settle({"operators": [fx]})
+    assert settled.problems == []
+    assert settled.guesses == [fg.said(
+        "operators[0].operators[0] ('null1')", "null", NULL_FAMILIES, "TOP:null", fg.WIRE,
+        "c/o1", True, ("c/o1",),
+        (("c/s1", "that is a CHOP, and a wire joins operators of one family"),))]
+    assert settled.design.network["operators"][0]["connections"] == [
+        {"from": "null1", "to": "o1"}]
+
+
+def test_a_wire_on_an_input_the_family_taken_has_not_is_left_out(kb):
+    """A Null fed by a Noise TOP, then a Ramp TOP: the Null TOP has one input."""
+    fx = _base({"name": "n1", "type": "noise", "family": "TOP"},
+               {"name": "r1", "type": "ramp"}, _null())
+    fx["connections"] = [{"from": "n1", "to": "null1"}, {"from": "r1", "to": "null1"}]
+    settled = parts.settle({"operators": [fx]})
+    assert settled.problems == []
+    assert settled.guesses == [fg.said(
+        "operators[0].operators[2] ('null1')", "null", NULL_FAMILIES, "TOP:null", fg.WIRE,
+        "c/n1", False, ("c/n1",),
+        (("c/r1", "TOP:null has 1 input, and the wire is on input 2"),))]
+    assert settled.design.network["operators"][0]["connections"] == [
+        {"from": "n1", "to": "null1"}]
+
+
+def test_a_wire_to_a_family_its_word_does_not_have_is_left_out(kb):
+    """A Text fed by a Speed CHOP: there is no Text CHOP. It is the builder's DAT, and the
+    wire, which both tools refused, is left out and said."""
+    fx = _base({"name": "s1", "type": "speed"}, {"name": "t1", "type": "text"})
+    fx["connections"] = [{"from": "s1", "to": "t1"}]
+    settled = parts.settle({"operators": [fx]})
+    assert settled.problems == []
+    assert settled.guesses == [fg.said(
+        "operators[0].operators[1] ('t1')", "text", ("TOP", "DAT", "COMP"), "DAT:text",
+        unconnected=(("c/s1", "that is a CHOP, and there is no CHOP called 'text'"),))]
+    assert settled.design.network["operators"][0]["connections"] == []
+
+
+def test_a_wire_left_out_of_inputs_leaves_its_input_empty(kb):
+    """In an ``inputs`` list the place is the input: a wire left out becomes null, and the
+    one after it stays on its input."""
+    fx = _base({"name": "n1", "type": "noise", "family": "TOP"},
+               {"name": "s1", "type": "speed"},
+               {"name": "r1", "type": "ramp"},
+               {"name": "c1", "type": "comp", "inputs": ["n1", "s1", "r1"]})
+    settled = parts.settle({"operators": [fx]})
+    assert settled.problems == []
+    assert settled.design.network["operators"][0]["operators"][3]["inputs"] == [
+        "n1", None, "r1"]
+    assert fx["operators"][3]["inputs"] == ["n1", "s1", "r1"]
+    assert "It is connected to 'c/n1' and 'c/r1'. It could not be connected to 'c/s1'" in \
+        settled.guesses[0], settled.guesses
+
+
+def test_a_guessed_end_at_both_ends(kb):
+    """Two operators without a family wired to each other, nothing else known: the first
+    is the builder's, the second takes it from the wire."""
+    fx = _base({"name": "a", "type": "noise"}, _null())
+    fx["connections"] = [{"from": "a", "to": "null1"}]
+    said = parts.settle({"operators": [fx]}).guesses
+    assert "built as TOP:noise, the builder's own choice for that word. It is connected to " \
+        "'c/null1'." in said[0], said
+    assert "built as TOP:null, the family of 'c/a', which feeds it." in said[1], said
+
+
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_the_parent_form_decides_the_same(kb, tox):
+    """The ``"parent"`` form: the operators inside a parent are inside a component."""
+    design = {"operators": [{"name": "c", "type": "base", "family": "COMP"},
+                            {"name": "r", "type": "ramp", "family": "TOP", "parent": "c"},
+                            {"name": "null1", "type": "null", "parent": "c"}],
+              "connections": [{"from": "r", "to": "null1"}]}
+    settled = parts.settle(copy.deepcopy(design), as_tox=tox)
+    assert settled.guesses == []      # listed at the top level: td_validate's own check
 
 
 def test_a_wire_between_two_families_says_the_family_was_guessed(kb):
-    """Since pull request 305 the wire from the Noise TOP into the Null CHOP is refused, in
-    a sentence that spoke of a family the design never named."""
+    """The wire check alone, on a design ``settle`` has not decided: since pull request
+    305 the wire from the Noise TOP into the Null CHOP is refused, and the sentence marks
+    the guessed families. Both tools read the decided design, where the wire is kept."""
     from core import wires
     misfits = []
     wires.design_wire_problems(_in_a_row(), misfits=misfits)
@@ -299,6 +449,10 @@ def test_a_wire_between_two_families_says_the_family_was_guessed(kb):
                               "'c/null1' (CHOP, a guess). A family marked a guess is the "
                               "builder's: the design names none. Give it, e.g. "
                               "\"type\": \"TOP:null\"; otherwise connect TOP -> TOP"), said[0]
+    decided = parts.settle(_in_a_row()).design.network
+    misfits = []
+    wires.design_wire_problems(decided, misfits=misfits)
+    assert misfits == []
 
 
 def test_the_example_names_an_operator_there_is(kb):
@@ -321,20 +475,16 @@ def test_a_wire_between_two_stated_families_says_no_guess(kb):
     misfits = []
     wires.design_wire_problems(design, misfits=misfits)
     assert misfits and not any("guess" in m["sentence"] for m in misfits)
+    assert parts.settle(design).guesses == []   # td_validate's wire check refuses them
 
 
 def test_an_operator_that_lists_an_inside_says_its_family_is_a_guess(kb):
+    """One with children inside it is not decided here: the parts check refuses it, as
+    before, and says its family is a guess."""
     problems = parts.settle({"operators": [_base(_null(operators=[
         {"name": "cam1", "type": "camera"}]))]}).problems
     assert any("'null1' is a CHOP:null (a guess: it names no family), not a component" in p
                for p in problems), problems
-
-
-def test_with_the_refusal_an_inside_is_not_called_a_guessed_family(kb, refused):
-    problems = parts.settle({"operators": [_base(_null(operators=[
-        {"name": "cam1", "type": "camera"}]))]}).problems
-    assert parts.no_family("operators[0].operators[0] ('null1')") in problems
-    assert not any("CHOP:null" in p for p in problems), problems
 
 
 # ---------------------------------------------------------------------------
@@ -386,10 +536,6 @@ def test_an_entry_with_nothing_inside_is_built_as_before_and_said(kb, extra):
     assert settled.guesses[0].endswith('e.g. "type": "COMP:null".'), settled.guesses
 
 
-def test_with_the_refusal_an_entry_with_nothing_inside_is_refused(kb, refused):
-    assert parts.settle(_empty_entry()).problems == [parts.no_family("containers[0] ('rig')")]
-
-
 def test_an_entry_of_one_family_with_nothing_inside_is_silent(kb):
     design = {"containers": [{"name": "rig", "type": "geometry"}]}
     assert {n.rel_path: n.token for n in reader.read(copy.deepcopy(design)).walk()}["rig"] \
@@ -433,13 +579,6 @@ def test_an_entry_whose_word_no_component_has_is_built_as_before_and_said(kb):
                                      '"type": "TOP:noise".'), alone.guesses
 
 
-def test_with_the_refusal_an_entry_no_component_has_is_refused(kb, refused):
-    problems = parts.settle({"containers": [_rig("noise")]}).problems
-    assert problems == [parts.no_component("containers[0] ('rig')", "noise", ("CHOP", "TOP"),
-                                           "'cam1'")]
-    assert "TOP:noise" not in problems[0]
-
-
 # ---------------------------------------------------------------------------
 # Both builders, without the server
 # ---------------------------------------------------------------------------
@@ -470,29 +609,34 @@ def test_both_builders_build_the_guess_and_say_it(kb, tmp_path, place, tox):
     b = _builder(tmp_path, tox)
     b.build_tox(copy.deepcopy(design), "p") if tox else b.build_from_design(
         copy.deepcopy(design), "p")
-    assert parts.guessed_family(f"{where} ('null1')", "null", "CHOP:null",
-                                NULL_FAMILIES) in b.build_warnings
+    assert fg.said(f"{where} ('null1')", "null", NULL_FAMILIES, "CHOP:null") in b.build_warnings
     written = [f.read_text(encoding="utf-8").split()[0]
                for f in Path(b.project_dir).rglob("null1.n")]
     assert written == ["CHOP:null"]
 
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
-@pytest.mark.parametrize("place", list(PLACES))
-def test_with_the_refusal_both_builders_refuse_it_at_every_level(kb, refused, tmp_path,
-                                                                  place, tox):
-    design, where = PLACES[place]
-    with pytest.raises(ValueError) as stopped:
-        _build(tmp_path, design, tox)
-    assert parts.no_family(f"{where} ('null1')") in str(stopped.value)
+def test_both_builders_write_the_row_in_one_family_and_say_it(kb, tmp_path, tox):
+    b = _builder(tmp_path, tox)
+    b.build_tox(_in_a_row(), "p") if tox else b.build_from_design(_in_a_row(), "p")
+    assert parts.settle(_in_a_row(), as_tox=tox).guesses == [
+        w for w in b.build_warnings if "names no family" in w]
+    written = {f.stem: f.read_text(encoding="utf-8").split()[0]
+               for f in Path(b.project_dir).rglob("*.n")}
+    assert (written["noise1"], written["null1"], written["out1"]) == (
+        "TOP:noise", "TOP:null", "TOP:out")
 
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
-def test_both_builders_refuse_the_wire_and_say_the_family_was_guessed(kb, tmp_path, tox):
-    with pytest.raises(ValueError) as stopped:
-        _build(tmp_path, _in_a_row(), tox)
-    assert "Cannot connect TOP to CHOP" in str(stopped.value)
-    assert "(CHOP, a guess)" in str(stopped.value)
+def test_both_builders_leave_out_the_wire_they_cannot_keep(kb, tmp_path, tox):
+    fx = _base({"name": "s1", "type": "speed"}, {"name": "t1", "type": "text"})
+    fx["connections"] = [{"from": "s1", "to": "t1"}]
+    b = _builder(tmp_path, tox)
+    b.build_tox({"operators": [fx]}, "p") if tox else b.build_from_design(
+        {"operators": [fx]}, "p")
+    assert any("It could not be connected to 'c/s1'" in w for w in b.build_warnings)
+    text = next(Path(b.project_dir).rglob("t1.n")).read_text(encoding="utf-8")
+    assert text.split()[0] == "DAT:text" and "s1" not in text
 
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
@@ -524,14 +668,6 @@ def test_both_builders_write_an_entry_no_component_has_as_before(kb, tmp_path, t
     written = [f.read_text(encoding="utf-8").split()[0]
                for f in Path(b.project_dir).rglob("rig.n")]
     assert written == ["TOP:noise"]
-
-
-@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
-def test_with_the_refusal_both_builders_refuse_an_entry_no_component_has(kb, refused,
-                                                                         tmp_path, tox):
-    with pytest.raises(ValueError) as stopped:
-        _build(tmp_path, {"containers": [_rig("noise")]}, tox)
-    assert "no component" in str(stopped.value)
 
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])

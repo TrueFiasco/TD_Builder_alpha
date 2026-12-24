@@ -77,12 +77,12 @@ build_rules:
           requires_explicit_request: true
         "P uv":
           description: "Position and UV coordinates"
-          output_channels: ["tx", "ty", "tz", "u", "v"]
+          output_channels: ["tx", "ty", "tz", "u", "v", "w"]  # uv has three values
           use_when: "Texture coordinate manipulation"
           requires_explicit_request: true
         "P Cd":
           description: "Position and vertex Color"
-          output_channels: ["tx", "ty", "tz", "Cdr", "Cdg", "Cdb"]
+          output_channels: ["tx", "ty", "tz", "Cdr", "Cdg", "Cdb", "Cda"]  # Cd has four values
           use_when: "Color attribute transfer"
           requires_explicit_request: true
         custom:
@@ -96,6 +96,9 @@ build_rules:
         - mistake: "Setting attribscope without custom: on"
           problem: "TouchDesigner does not read it: the position alone comes out (tx ty tz), whatever attribscope says"
           fix: "custom: on, position: off, attribscope, and renamescope with one name for each value"
+        - mistake: "Fewer names in renamescope than the attributes have values, such as tx ty tz u v for P uv"
+          problem: "The operator fails and gives no channel at all"
+          fix: "Write output_channels above as renamescope: tx ty tz u v w"
         - mistake: "Using position: 1 parameter instead of attribscope"
           problem: "Legacy parameter, less control"
           fix: "Use custom: on + attribscope: 'P'"
@@ -216,20 +219,7 @@ connection_rules:
     TOP_to_TOP: true
     SOP_to_SOP: true
     DAT_to_DAT: true
-  requires_conversion:
-    TOP_to_CHOP: toptoCHOP
-    CHOP_to_TOP: choptoTOP
-    CHOP_to_SOP: choptoSOP
-    SOP_to_CHOP: soptoCHOP
-    CHOP_to_POP: choptoPOP
-    SOP_to_POP: soptoPOP
-    TOP_to_POP: toptoPOP
-    DAT_to_POP: dattoPOP
-    DAT_to_SOP: dattoSOP
-    POP_to_CHOP: poptoCHOP
-    POP_to_SOP: poptoSOP
-    POP_to_TOP: poptoTOP
-    POP_to_DAT: poptoDAT
+  requires_conversion: "Every pair in the conversions list of build_rules above"
   invalid_connections:
     MAT_to_CHOP: Materials cannot connect to CHOPs
     MAT_to_COMP: Name the material in the Geometry COMP's material parameter instead

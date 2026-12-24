@@ -29,6 +29,7 @@ import os
 import socket
 import sys
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -52,10 +53,14 @@ def _td_reachable(host: str = "127.0.0.1", port: int = 9981, timeout: float = 1.
         return False
 
 
+# Asked beside the import: where nobody listens, the answer takes the whole second. In a run
+# of all tests it is there long before the first test of this file (ticket 178).
+_REACHABLE = ThreadPoolExecutor(1).submit(_td_reachable)
+
 pytestmark = [
     pytest.mark.live_td,
     pytest.mark.skipif(
-        not _td_reachable(),
+        "not _REACHABLE.result()",
         reason="TouchDesigner WebServer not on 127.0.0.1:9981 "
                "(NOTE: a MINIMIZED TouchDesigner accepts the socket but never "
                "answers -- if this hangs rather than skips, restore the window)"),

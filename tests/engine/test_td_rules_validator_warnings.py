@@ -1,9 +1,10 @@
 """Regression test for the Stage-5 validator NameError (audit #3).
 
-Before the fix, validating any operator with a relative/default path or a
-digit-leading name raised NameError ('warnings' was undefined inside
-_validate_operator_rules). After the fix it returns a StageReport with those
-findings as *warnings* (not errors), so they don't crash and don't fail the stage.
+Before the fix, validating any operator with a relative/default path raised NameError
+('warnings' was undefined inside _validate_operator_rules). After the fix it returns a
+StageReport with that finding as a *warning* (not an error), so it doesn't crash and
+doesn't fail the stage. A digit-leading name had a warning too, until ticket 209:
+TouchDesigner takes it (core/op_names.py).
 """
 import sys
 from pathlib import Path
@@ -22,7 +23,7 @@ from validation.td_rules_validator import TDRulesValidator  # noqa: E402
 pytestmark = pytest.mark.requires_kb
 
 
-def test_relative_path_and_bad_name_are_warnings_not_crash():
+def test_a_relative_path_is_a_warning_not_a_crash():
     net = {
         "metadata": {"project_name": "p", "mode": "toe"},
         "operators": [
@@ -33,7 +34,6 @@ def test_relative_path_and_bad_name_are_warnings_not_crash():
     # to keep this a fast, KB-independent unit test.
     report = TDRulesValidator(registry=object()).validate(net)  # pre-fix: NameError
     codes = {(w.code, w.severity) for w in report.warnings}
-    assert ("INVALID_OPERATOR_NAME", "warning") in codes      # digit-leading name
-    assert ("RELATIVE_OPERATOR_PATH", "warning") in codes     # path missing leading /
+    assert codes == {("RELATIVE_OPERATOR_PATH", "warning")}   # path missing leading /
     assert report.errors == []      # warnings must not be miscounted as errors
     assert report.status == "PASS"  # warnings must not fail the stage

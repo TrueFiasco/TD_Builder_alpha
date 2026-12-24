@@ -722,6 +722,8 @@ class ToeBuilderBridge:
         self._declared_wires = set()
         self._written_wires = set()
         self._wire_entries = {}        # a declared wire -> where the caller wrote it
+        self._as_tox = False          # which builder's reading of "parent" (_settle)
+        self._docked: dict = {}       # path below the project of each helper DAT -> its host
         self._inputs_at = _WIRES.inputs_at(None)    # ... for a top-level node's `inputs`
         self._place_root = "project1"
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
@@ -2296,12 +2298,14 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
         missing = []    # the ends that name no operator, in td_validate's words too
+        self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
-            missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at)
+            missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
+            docked=self._docked)
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
-            m["end"]) for m in missing if not m["written"]]
+            m["end"]) for m in missing]
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
@@ -2499,7 +2503,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             node = node[s[0]]["children"]
             s, d = s[1:], d[1:]
 
-        if not self._names_an_operator(s[0], names):
+        if self._scoped(scope, s[:1]) not in self._docked \
+                and not self._names_an_operator(s[0], names):
             raise ValueError(_WIRES.with_place(_WIRES.no_such_operator(
                 _WIRES.label(src, dst), "from", s[0], scope, names or ()), entry, "from"))
         if names.get(s[0]) == "plain" and len(s) == 2 and _WIRES.out_suffix(s[1]):
@@ -2644,6 +2649,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         A part no build would write stops the build here, with td_validate's sentence.
         The design passed in is not written to."""
         self._parts = None
+        self._as_tox = as_tox
         if not isinstance(network, dict):
             return network
         self._inputs_at = _WIRES.inputs_at(network)

@@ -2354,6 +2354,21 @@
   level, one and two components down: 453 were valid and not built, none is now. 405 of
   them are refused by both tools, 48 are built (one wire written twice). Five that were
   built are refused: each has a number beside a wrong name.
+- **The build refuses a wire from a node that is not in the file** (ticket 204). It took
+  any operator's name with a helper's ending for a source, and any path below an ordinary
+  operator: `n_pixel` beside a Noise TOP, `n/zzz`, and `g_pixel` where the GLSL TOP `g`
+  names a shader DAT of its own. The answer was SUCCESS, and the wire's source was nowhere
+  in the file. `td_validate` refused them at the top level and accepted them inside a
+  component. Both tools now refuse them at every level, in one sentence with the wire's
+  place, before a file is written. A helper DAT the build does dock is a source, now also
+  one that carries the name its link gives (`"pixeldat": "shade"` beside a `pixel_shader`
+  text), which both tools refused. So is what a COMP gets from its `externaltox` or `clone`
+  parameter, which nobody can see in the design (`td_validate` refused that at the top
+  level).
+- **The root in front of a name makes no second wire** (ticket 205). `project1/c/out1` in
+  the list and `c/out1` in an operator's `inputs` were two sources to `td_validate`, which
+  refused the palette component they go into; the build wrote one wire. `project1/pal/out9`
+  is now refused like `pal/out9`.
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name

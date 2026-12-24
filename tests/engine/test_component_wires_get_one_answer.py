@@ -297,14 +297,17 @@ def test_no_wire_goes_into_a_helper_dat(tools, level):
 
 @LEVELS
 def test_a_shader_dat_under_a_name_the_design_gives(tools, level):
-    """The build makes ``mine`` for the shader text, and knows a helper by its host's name
-    only: it stops on a wire from ``mine``, so td_validate refuses the wire too."""
+    """The build makes ``mine`` for the shader text, so a wire can come from it (ticket
+    204). Until then both tools knew a helper by its host's name only and refused it."""
     design = _at(level, [_op("g", "glsl", pixel_shader="void main() {}",
                              parameters={"pixeldat": "mine"}),
                          _op("s", "select", "DAT", inputs=["mine"])])
-    ((message, _location),) = tools.errors(design)
-    assert ": the source 'mine' names no operator " in message
-    assert tools.build(design)["status"] == "ERROR"
+    assert tools.errors(design) == []
+    for mode in ("toe", "tox"):
+        answer = tools.build(design, mode)
+        assert answer["status"] == "SUCCESS", answer["message"]
+        (dat,), (reader,) = ([*(tools.out_dir / mode).rglob(n)] for n in ("mine.n", "s.n"))
+        assert dat.parent == reader.parent and "0\tmine" in reader.read_text(encoding="utf-8")
 
 
 def test_a_helper_dat_inside_a_component_wired_from_the_list_above(tools):
@@ -434,6 +437,41 @@ def test_a_wire_out_of_one_is_refused_in_one_sentence_at_the_top_level_too(tools
     ((message, place),) = tools.errors(design)
     assert place == "connections[0].from"
     assert message.rstrip(".") in tools.build(design)["message"], message
+
+
+ROOTS = pytest.mark.parametrize("root", ["project1/", "/project1/"])
+
+
+@ROOTS
+@pytest.mark.parametrize("palette,wires,rows", [
+    ("one", [("*c/out1", "pal"), ("c/out1", "pal")], [("c/out1", "in1")]),
+    ("one", [("*c/out1", "pal/in1"), ("c/out1", "pal/in1")], [("c/out1", "in1")]),
+    ("one", [("n", "*pal"), ("*n", "pal/in1"), ("n/out1", "pal")], [("n", "in1")]),
+    ("two", [("*n", "pal/in2"), ("m", "*pal/in1")], [("m", "in1"), ("n", "in2")]),
+])
+def test_the_root_in_front_of_a_name_makes_no_second_wire(tools, root, palette, wires, rows):
+    """Ticket 205: 'project1/c/out1' and 'c/out1' are one source."""
+    design = _beside(palette, 0, [[end.replace("*", root) for end in w] for w in wires])
+    design["operators"].append(_fx())
+    design["operators"][-1]["name"] = "c"
+    assert tools.errors(design) == []
+    for mode in ("toe", "tox"):
+        answer = tools.build(design, mode)
+        assert answer["status"] == "SUCCESS", answer["message"]
+        assert _rows(tools, mode) == rows
+
+
+@ROOTS
+@pytest.mark.parametrize("palette,wire,words", [
+    ("one", ("*pal/out9", "k"), "no out op named 'out9'"),
+    ("blind", ("*pal", "k"), "never itself a data source"),
+    ("one", ("n", "*pal/in9"), "no in op named 'in9'"),
+])
+def test_the_root_in_front_of_a_name_hides_nothing(tools, root, palette, wire, words):
+    design = _beside(palette, 0, [[end.replace("*", root) for end in wire]])
+    ((message, _),) = tools.errors(design)
+    assert words in message, message
+    assert message.rstrip(".") in tools.build(design)["message"]
 
 
 @pytest.mark.parametrize("key", ["operators", "containers"])

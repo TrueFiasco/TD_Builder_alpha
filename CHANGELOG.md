@@ -3187,7 +3187,8 @@
     operator with a Noise TOP as its `"parent"` was written inside that TOP. An operator
     and a `containers` entry of one name were one component whatever their `"parent"`s
     said; in two places they are two. Where only one of the two names a parent and the
-    entry tells what the operator leaves out, they are read as one, and both tools say so.
+    entry tells what the operator leaves out, they are read as one, and both tools say so,
+    in the refusal too when that puts two operators of one name into it.
   - *A node is not inside itself.* An operator `geo1` and a `containers` entry `geo1` with
     `"parent": "geo1"` are one component with the entry's inside; the `.tox` was written with
     a second `geo1` in the first. A `containers` entry that gives a `"parent"` and nothing

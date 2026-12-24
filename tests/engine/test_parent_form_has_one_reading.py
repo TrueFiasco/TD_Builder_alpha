@@ -219,6 +219,11 @@ PAIRS = {
     "the same for a component nobody describes": (
         {"operators": [C], "containers": _in("g", {"operators": [A, B], "connections": A_TO_B})},
         {"operators": [C], "containers": [{**BASE, "operators": [A, B], "connections": A_TO_B}]}),
+    "the same beside a component of that name elsewhere": (                    # (a random design)
+        {"operators": [BASE, _op("r", "COMP:base")],
+         "containers": [*_in("r", {"name": "g", "operators": [A, C]}), *_in("g", {"operators": [A, B]})]},
+        {"operators": [{**BASE, "operators": [A, B]}, {**_op("r", "COMP:base"), "containers": [
+            {"name": "g", "operators": [A, C]}]}]}),
     "an entry with a parent and a type, and no name": (           # a component of its own
         {"operators": [BASE],
          "containers": _in("g", {"type": "base", "family": "COMP", "operators": [A]})},
@@ -694,6 +699,11 @@ REFUSED = {
         {"operators": [{**BASE, "operators": [C]}],
          "containers": _in("g", {"name": "g", "operators": [A]})},
         ["'g' is described twice", "both descriptions list what is inside it"]),
+    "a component told in two lists, an operator of one name in both": (      # (how it was read is said)
+        {"operators": [BASE, _op("r", "COMP:base"), *_in("g", A)],
+         "containers": _in("r", {"name": "g", "operators": [C, A]})},
+        ["'a' names 2 nodes inside 'r/g'", "'g' is described twice", "read as one component, in 'r'",
+         '"parent": "/project1"']),
     "an entry with no name, its parent a name two components have": (
         {"operators": [{**_op("p", "COMP:base"), "operators": [BASE]},
                        {**_op("q", "COMP:base"), "operators": [BASE]}],

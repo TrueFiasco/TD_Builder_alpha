@@ -126,13 +126,15 @@ def out_of_themselves(network: dict, copies: dict, remarks: list) -> dict:
     return _design.replaced(network, new, copies) if new else network
 
 
-def named_places(network: dict) -> Dict[int, tuple]:
-    """{id(node): the path of the component it is in, by its ``"parent"``, () for the top
-    level} for every node of the top level that names one."""
+def named_places(network: dict) -> Tuple[Dict[int, tuple], set]:
+    """({id(node): the path of the component it is in, by its ``"parent"``, () for the top
+    level} for every node of the top level that names one, {the path of each component whose
+    inside an entry without a name lists (``_only_an_inside``)})."""
     fold = _Fold(network, {}, None)
     fold._read_parents()
-    return {id(n): fold.want[id(n)] for n in fold.tops
-            if isinstance(n.get("parent"), str) and not _blank(n["parent"])}
+    return ({id(n): fold.want[id(n)] for n in fold.tops
+             if isinstance(n.get("parent"), str) and not _blank(n["parent"])},
+            {fold.want[i] for i in fold.insides})
 
 
 def not_read(network: dict, error: Exception) -> List[str]:

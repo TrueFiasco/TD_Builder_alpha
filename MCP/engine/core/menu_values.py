@@ -328,10 +328,15 @@ def list_for_one(param_name, value, token: str, op_type: str, given_lower) -> Op
                 str(found.menu.get("default") or (found.menu.get("menuNames") or ("word",))[0]))
         return (f"It is a menu, which takes one of its words, not a list: "
                 f"{{\"{param_name}\": {json.dumps(word)}}}.")
-    if kind == "op":
+    if kind == "op" and found.menu.get("several"):
         names = " ".join(words) if words and len(words) == len(value) else "a b"
         return (f"It takes one text, not a list: the name of an operator, or several with a "
                 f"space between them, {{\"{param_name}\": {json.dumps(names)}}}.")
+    if kind == "op":
+        name = words[0] if words else "a"
+        return (f"It takes one text, not a list: the name of an operator, "
+                f"{{\"{param_name}\": {json.dumps(name)}}}. The knowledge base does not say "
+                f"whether it takes more than one.")
     return None
 
 

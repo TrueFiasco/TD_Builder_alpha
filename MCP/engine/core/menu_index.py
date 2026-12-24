@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 from typing import Dict, Iterator, NamedTuple, Optional
 
@@ -23,6 +24,24 @@ logger = logging.getLogger(__name__)
 # The fields of a KB record the rule reads, by the KB's names.
 _LISTS = ("menuNames", "menuLabels")
 _FIELDS = ("type", "default", "former_words", "machine_menu", "keeps_any_word")
+
+# A parameter of operator names that the KB says takes several (ticket 253): its label is the
+# plural of a family ("CHOPs", "Mesh POP(s)", "Camera(s)"), or its text gives TouchDesigner's
+# Pattern Matching, or a pattern of paths, for it. A label ending in one family ("Allow URLs
+# DAT") names one operator, whatever its text says of what that DAT holds. The index keeps
+# that as "several": True, and nothing of the text.
+_FAMILIES = r"(?:TOP|CHOP|SOP|DAT|MAT|COMP|POP|OP)"
+_SEVERAL_LABEL = re.compile(rf"(?:\b{_FAMILIES}s|\(s\))$")
+_ONE_LABEL = re.compile(rf"\b{_FAMILIES}$")
+_SEVERAL_TEXT = re.compile(rf"Pattern Matching|a pattern of {_FAMILIES} paths")
+
+
+def takes_several(p: dict) -> bool:
+    """Whether the KB record ``p`` of a parameter of operator names says it takes several."""
+    label = str(p.get("display_name") or p.get("label") or "").strip()
+    if _SEVERAL_LABEL.search(label):
+        return True
+    return not _ONE_LABEL.search(label) and bool(_SEVERAL_TEXT.search(str(p.get("description") or "")))
 
 
 class Found(NamedTuple):
@@ -106,6 +125,8 @@ def _entry(op: dict) -> _Entry:
         code = p.get("code")
         record = {k: p[k] for k in _FIELDS if p.get(k) is not None}
         record.update((k, tuple(p[k])) for k in _LISTS if p.get(k))
+        if record.get("type") == "op" and takes_several(p):
+            record["several"] = True
         menus[code] = record if menus.setdefault(code, record) == record else _DISAGREE
         for old in p.get("former_names") or ():
             old_names[old] = code if old_names.setdefault(old, code) == code else ""

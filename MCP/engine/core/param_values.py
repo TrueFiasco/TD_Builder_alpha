@@ -149,6 +149,21 @@ def _and(items) -> str:
     return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
 
 
+def two_expressions(owner, pname, v) -> Optional[str]:
+    """The warning for a value object that holds two expressions that differ, ``expr`` and
+    ``expression``, or None. A design gives it in one object, or as its ``"expressions"``
+    beside an object that has its own: the build writes the first, ``expr``, and the other
+    is in no file (ticket 253). Not refused: designs of the corpus give it, and built."""
+    if not isinstance(v, dict) or RAW in v:
+        return None
+    first, second = v.get("expr"), v.get("expression")
+    if not first or not second or first == second:
+        return None
+    shown = (json.dumps(x, default=str) for x in (first, second))
+    return (f"'{owner}': parameter '{pname}' is given two expressions, {next(shown)} and "
+            f"{next(shown)}. The build writes the first; the second is in no file. Give one.")
+
+
 def object_problem(owner, pname, v, block=()) -> Optional[str]:
     """The sentence td_validate and the build refuse a value object with when it says more
     than a build reads, or None (ticket 253): a key no build reads, a mode other than
@@ -168,9 +183,12 @@ def object_problem(owner, pname, v, block=()) -> Optional[str]:
     if keys and (block or (str(pname)[-1:].isdigit() and "name" in keys)):
         where = (f"whose fields are {_and(block[:8])}" if block else
                  "whose fields have names of their own")
+        example, homeless = _block_example(pname, v, block)
+        none = (f"; no field of it takes {_and([repr(k) for k in homeless])}"
+                if homeless else "")
         return (f"{lead} '{pname}' is no parameter: it numbers a block, {where}. No build "
-                f"splits an object into them: give each field under its own name, "
-                f"{_block_example(pname, v, block)}.")
+                f"splits an object into them{none}: give each field under its own name, "
+                f"{example}.")
     if isinstance(expr, (list, tuple, dict)):
         return (f"'{owner}': parameter '{pname}' has an expression that is no text: "
                 f"{str(v)[:80]}. An expression is one line of Python, "
@@ -178,7 +196,7 @@ def object_problem(owner, pname, v, block=()) -> Optional[str]:
                 f"own: [{{\"expr\": \"me.digits\"}}, 0, 0].")
     value = v.get("value")
     holds = expr or (value is not None and not isinstance(value, dict))
-    if mode is None and (not keys or not holds):
+    if mode is None and (not keys or (not holds and _only_components(keys))):
         return None
     said = ([("the key " if len(keys) == 1 else "the keys ")
              + _and([repr(k) for k in keys[:5]] + (["more"] if len(keys) > 5 else []))]
@@ -198,22 +216,53 @@ def object_problem(owner, pname, v, block=()) -> Optional[str]:
             f"{'it' if lost == 1 else 'them'}. {advice}")
 
 
-def _block_example(pname, v: dict, block) -> str:
-    """Each key of a block given as an object under the field it belongs to, as a design
-    writes it: ``"const0name": "speed", "const0value": 0.5``. Without the fields, the name."""
+def _fields_of(pname, key, block) -> tuple:
+    """The fields of ``block`` that the key ``key`` of a block's object stands for: the one
+    named so (``name`` -> ``vec0name``), the components of the one named so (``value`` ->
+    ``vec0valuex`` ... ``vec0valuew``), or the one component it names (``x`` ->
+    ``vec0valuex``, where only one field ends so)."""
+    stem = f"{pname}{key}".lower()
+    exact = tuple(f for f in block if f.lower() == stem)
+    if exact:
+        return exact
+    parts = tuple(f for f in block if f.lower().startswith(stem))
+    if parts:
+        return parts
+    ends = tuple(f for f in block if f.lower().startswith(str(pname).lower())
+                 and f.lower().endswith(str(key).lower()) and len(f) > len(stem))
+    return ends if len(ends) == 1 else ()
+
+
+# The names of a vector's components: an object of them alone keeps the sentence of
+# ``no_value``, which says how to write a vector (ticket 166).
+_COMPONENTS = frozenset("xyzwrgbauv")
+
+
+def _only_components(keys) -> bool:
+    return all(str(k).lower() in _COMPONENTS for k in keys)
+
+
+def _block_example(pname, v: dict, block) -> tuple:
+    """-> (each key of a block given as an object under the field it belongs to, as a design
+    writes it: ``"const0name": "speed", "const0value": 0.5``; the keys no field takes). A list
+    goes over the components, one value each. Without the fields, the name alone."""
     if not block:
-        return f'"{pname}name": {json.dumps(v.get("name"), default=str)}'
-    said = []
+        return f'"{pname}name": {json.dumps(v.get("name"), default=str)}', []
+    said, homeless = [], []
     for key, one in v.items():
         if key in ("mode", "language", "td_mode"):
             continue
         if key in ("expr", "expression"):
             key, one = "value", {"expr": one}
-        field = next((f for f in block if f.lower() == f"{pname}{key}".lower()), None) or \
-            next((f for f in block if f.lower().startswith(f"{pname}{key}".lower())), None)
-        if field:
-            said.append(f'"{field}": {json.dumps(one, default=str)}')
-    return ", ".join(said) or f'"{block[0]}": ...'
+        fields = _fields_of(pname, key, block)
+        if not fields:
+            homeless.append(key)
+        elif isinstance(one, (list, tuple)) and len(fields) > 1:
+            said += [f'"{f}": {json.dumps(x, default=str)}' for f, x in zip(fields, one)]
+            homeless += [f"{key}[{i}]" for i in range(len(fields), len(one))]
+        else:
+            said.append(f'"{fields[0]}": {json.dumps(one, default=str)}')
+    return ", ".join(said) or f'"{block[0]}": ...', homeless
 
 
 def value_and_expr(owner, pname, v, block=()) -> tuple:

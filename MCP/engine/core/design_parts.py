@@ -749,6 +749,9 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
         given_lower = {str(k).lower() for k in params}
         for pname, given in [(k, v) for k, v in rest.items() if k not in own] + list(items):
             block = menu_values.block_fields(token, pname) if _values.unread_keys(given) else ()
+            twice = _values.two_expressions(node.name, pname, given)
+            if twice:
+                left_over.append(twice)
             try:
                 value, expr, _promote = _values.value_and_expr(node.name, pname, given, block)
             except ValueError as e:

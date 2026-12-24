@@ -100,14 +100,27 @@
     is no text are refused by both tools in one sentence that names them, under `params`
     and `parameters` and at any depth. `{"value": 3, "mode": "bind", "bindExpr": ...}` wrote
     `period 0 3`; the sentence says that a design cannot bind and gives the expression to
-    write. `language` and `td_mode`, which `td_convert` writes, stay read as before.
+    write. `language` and `td_mode`, which `td_convert` writes, stay read as before. A key
+    given alone (`{"bind": ...}`, `{"val": 3}`) is named too; an object of a vector's
+    components alone (`{"x": 1}`) keeps the sentence of a value that holds nothing.
+  - Two different expressions for one parameter, in one object or as the design's
+    `"expressions"` beside an object with its own, are written as before, the first, and
+    both tools now warn that the second is in no file. A warning, not a refusal: 22 review
+    designs give them and built.
+  - A harmless key beside a value (`{"value": 3, "note": "x"}`) built before and is refused
+    now. None of the 9,164 recorded designs has one: every object there with a key no build
+    reads holds no value, and was refused before.
   - A block given as an object (`"const0": {"name": "speed", "value": 0.5}`, which wrote
     `const0 0 0.5`) is refused with the block's fields as the KB lists them,
     `"const0name": "speed", "const0value": 0.5`, and no longer with the advice to write a
-    list.
+    list. A list goes over the components (`"vec0valuex": 1, "vec0valuey": 2`), and so do
+    `x` and `y`; a key no field takes is named. Each example, followed as printed, is valid
+    and builds every value.
   - A list for a parameter that takes one menu word or one text of operator names is
     refused with the form it takes, `{"chops": "a b"}` or `{"operand": "over"}`, where the
-    KB says what the parameter takes. `"operand": ["over"]` ended the build in an internal
+    KB says what the parameter takes. Several names in one text only where the KB says the
+    parameter takes several (a label "CHOPs", "Camera(s)", or TouchDesigner's Pattern
+    Matching): a Select TOP's `top` gets one name, and the sentence says the KB does not tell. `"operand": ["over"]` ended the build in an internal
     error. A list the build still writes as text gets advice that fits it.
   - `td_validate` no longer ends in a Python error on an operator whose parameters are named
     like the keys of a value object (an Examine DAT's `"params": {"expression": ...}`), and

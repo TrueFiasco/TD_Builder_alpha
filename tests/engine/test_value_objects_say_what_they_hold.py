@@ -129,6 +129,12 @@ NOT_READ = {
                                  ("no text",)),
     "an object as the expression": ({"period": {"expression": {"expr": "me.digits"}}},
                                     "period", ("no text",)),
+    "a bind alone": ({"period": {"bind": BIND}}, "period",
+                     ("'bind'", "A design can neither bind nor export")),
+    "a bind expression alone": ({"period": {"bindExpr": BIND}}, "period",
+                                ("'bindExpr'", "A design can neither bind nor export")),
+    "a value under another key": ({"period": {"val": 3}}, "period",
+                                  ("'val'", '{"value": 3}')),
 }
 
 
@@ -259,12 +265,83 @@ def test_no_builder_writes_a_block_under_its_number(tmp_path, mode):
     assert _refused_by_the_builder(tmp_path, design, mode) == _refused(design)[0]
 
 
+# The advice for a block, followed word by word: what it prints is valid, builds, and puts
+# every value of the object in a field of its own.
+FOLLOWED = {
+    "a name and a value": ("constant", "CHOP", {"const0": {"name": "speed", "value": 0.5}},
+                           ["const0name 0 speed", "const0value 0 0.5"]),
+    "a name and an expression": ("glsl", "TOP",
+                                 {"vec0": {"name": "uTime", "expr": "absTime.seconds"}},
+                                 ["vec0name 0 uTime", "vec0valuex 49 0 absTime.seconds"]),
+    "a name and a list": ("glsl", "TOP", {"vec0": {"name": "uTime", "value": [1, 2, 3]}},
+                          ["vec0name 0 uTime", "vec0valuex 0 1", "vec0valuey 0 2",
+                           "vec0valuez 0 3"]),
+    "a name and its components": ("glsl", "TOP", {"vec0": {"name": "uTime", "x": 1, "y": 2}},
+                                  ["vec0name 0 uTime", "vec0valuex 0 1", "vec0valuey 0 2"]),
+    "a name and a field": ("glsl", "TOP", {"vec0": {"name": "uTime", "valuex": 1}},
+                           ["vec0name 0 uTime", "vec0valuex 0 1"]),
+}
+_ADVICE = "give each field under its own name, "
+
+
+def _followed(kind, family, params):
+    """The design with the block's object replaced by the fields the refusal prints."""
+    (block, _obj), = params.items()
+    problem, = [p for p in design_parts.settle(PLACES["parameters"](kind, family, params)).problems
+                if p.startswith(f"'n1': parameter '{block}' ")]
+    assert problem.endswith("."), problem
+    example = problem[problem.index(_ADVICE) + len(_ADVICE):-1]
+    return PLACES["parameters"](kind, family, json.loads("{" + example + "}")), example
+
+
+def _built(folder, design, mode):
+    """-> (n1's .parm lines, the build's warnings)."""
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    if mode == "tox":
+        b = ToxBuilder(str(folder), verbose=False)
+        b._collapse_tox = lambda name: None
+        b.build_tox(copy.deepcopy(design), "p")
+        parm = folder / "p.tox.dir" / "p" / "n1.parm"
+    else:
+        b = ToeBuilderBridge(folder, verbose=False)
+        b._collapse = lambda name: None
+        b.build_from_design(copy.deepcopy(design), "p")
+        parm = folder / "p.toe.dir" / "project1" / "n1.parm"
+    return parm.read_text(encoding="utf-8").splitlines(), list(b.build_warnings)
+
+
+@kb
+@BOTH_MODES
+@pytest.mark.parametrize("label", list(FOLLOWED))
+def test_the_printed_example_followed_builds_every_value(tmp_path, label, mode):
+    kind, family, params, lines = FOLLOWED[label]
+    design, example = _followed(kind, family, params)
+    assert design_parts.settle(copy.deepcopy(design)).problems == [], example
+    _converted(design)                                     # td_validate's reading: no refusal
+    written, warned = _built(tmp_path, design, mode)
+    for line in lines:
+        assert line in written, (example, line, written)
+    assert not [w for w in warned if "written as the text" in w], (example, warned)
+
+
+def test_a_key_no_field_of_the_block_takes_is_named_beside_the_example():
+    problem = param_values.object_problem(
+        "n1", "vec0", {"name": "uTime", "note": "x"},
+        ("vec0name", "vec0valuex", "vec0valuey", "vec0valuez", "vec0valuew"))
+    assert problem.endswith('give each field under its own name, "vec0name": "uTime".'), problem
+    assert "no field of it takes 'note'" in problem, problem
+
+
 # ---------------------------------------------------------------------------
 # A list for a parameter that takes one menu word or one text of operator names
 # ---------------------------------------------------------------------------
 _SMALL_KB = {"operators": [
     {"name": "Select CHOP", "build_token": "CHOP:select", "family": "CHOP",
-     "parameters": [{"code": "chops", "type": "op"}]},
+     "parameters": [{"code": "chops", "type": "op", "display_name": "CHOPs"}]},
+    {"name": "Select TOP", "build_token": "TOP:select", "family": "TOP",
+     "parameters": [{"code": "top", "type": "op", "display_name": "TOP",
+                     "description": "The path of the TOP being referenced."}]},
     {"name": "Noise CHOP", "build_token": "CHOP:noise", "family": "CHOP",
      "parameters": [{"code": "type", "type": "menu", "menuNames": ["sparse", "random"]},
                     {"code": "period", "type": "float"}]},
@@ -287,6 +364,7 @@ LISTS = {
     "operator names": ("select", "CHOP", {"chops": ["a", "b"]}, "chops", '{"chops": "a b"}'),
     "one operator name": ("select", "CHOP", {"chops": ["a"]}, "chops", '{"chops": "a"}'),
     "a menu word": ("noise", "CHOP", {"type": ["random"]}, "type", '{"type": "random"}'),
+    "names for one operator": ("select", "TOP", {"top": ["a", "b"]}, "top", '{"top": "a"}'),
 }
 
 
@@ -306,6 +384,50 @@ def test_no_builder_writes_the_list_as_python_text(small_kb, tmp_path, label, mo
     kind, family, params, _named, _form = LISTS[label]
     design = PLACES["parameters"](kind, family, params)
     assert _refused_by_the_builder(tmp_path, design, mode) == _refused(design)[0]
+
+
+def test_only_what_the_kb_says_of_several_operators_is_said(small_kb):
+    """Several names in one text only where the KB says the parameter takes several (a
+    label "CHOPs"); for "TOP", the one name given first, and that the KB does not say."""
+    one, = _refused(PLACES["parameters"]("select", "TOP", {"top": ["a", "b"]}))
+    assert '"a b"' not in one, one
+    assert "does not say whether it takes more than one" in one, one
+    several, = _refused(PLACES["parameters"]("select", "CHOP", {"chops": ["a", "b"]}))
+    assert "does not say" not in several, several
+
+
+# Two expressions for one parameter, in one object or as the design's "expressions" beside
+# it: the build writes the first, and both tools say what is left out. A warning: 22 of the
+# review designs give it, and they built before.
+TWO = {
+    "in one object": {"operators": [_op(parameters={
+        "period": {"expr": "absTime.seconds", "expression": "me.digits"}})]},
+    "beside the expressions": {"operators": [_op(
+        expressions={"period": "absTime.seconds"}, params={"period": {"expression": "me.digits"}})]},
+}
+
+
+@kb
+@BOTH_MODES
+@pytest.mark.parametrize("label", list(TWO))
+def test_two_expressions_are_written_once_and_both_tools_say_so(tmp_path, label, mode):
+    design = TWO[label]
+    parts = design_parts.settle(copy.deepcopy(design))
+    assert parts.problems == []
+    said, = [w for w in parts.left_over if "two expressions" in w]
+    assert said.startswith("'n1': parameter 'period' is given two expressions, "), said
+    assert '"absTime.seconds"' in said and '"me.digits"' in said, said
+    assert said in _converted(design).left_over_findings
+    lines, warned = _built(tmp_path, design, mode)
+    assert "period 49 0 absTime.seconds" in lines, lines
+    assert said in warned, warned
+
+
+def test_two_equal_expressions_are_one(small_kb):
+    design = PLACES["parameters"]("noise", "TOP",
+                                  {"period": {"expression": "me.digits", "expr": "me.digits"}})
+    parts = design_parts.settle(copy.deepcopy(design))
+    assert parts.problems == [] and parts.left_over == []
 
 
 def test_a_node_no_lookup_can_read_hides_no_later_sentence(small_kb):

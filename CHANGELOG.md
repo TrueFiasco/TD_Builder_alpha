@@ -3182,8 +3182,18 @@
     TouchDesigner's own first text, as it does when the parameter is left out, in a `.toe`
     and a `.tox`, embedded and linked, at every depth, under `"parameters"` and `"params"`.
     The room the layout keeps for the operator agrees. Any other name, a path (`./name`,
-    `/project1/name`), another letter case, an expression, `{"raw": ...}`, the design's own
-    DAT of that name and an operator of that name that is no DAT are read as before.
+    `/project1/name`), another letter case, an expression, the design's own DAT of that
+    name and an operator of that name that is no DAT are read as before.
+  - A node of that name on another level of the design (one level up or down, outside the
+    container, under a `"parent"`) is the one the link means. TouchDesigner does not find
+    it from there, so the build makes no second DAT, and both tools say as before which
+    path finds it: "Write '../timer1_callbacks' for the 'timer1_callbacks' of the design."
+  - The three ways to write one value name one DAT: `"x"`, `{"raw": "x"}` and `{"value":
+    "x"}` (with `"mode": "constant"` or without). `raw` writes the line as it is given; it
+    does not ask that the operator is left without its helper. `{"value": "mine"}` beside
+    the operator's own text was refused as "an expression", which it is not: the text now
+    goes in the DAT `mine`, as with the plain name. An empty `{"value": ""}`, which
+    `td_convert` writes for a link a person emptied, stays empty.
   - The map of a DMX Out POP was written as `POP:dmxmap`, a type that does not exist. It is
     `DAT:dmxmap` and starts switched off (`active off`, `excludeunused on`), as
     TouchDesigner makes it. A helper is a DAT whatever family its operator has.
@@ -3191,6 +3201,9 @@
     It is an Info CHOP with `infotype enginestatus`, as TouchDesigner makes it; `_info2`
     stays the Info DAT. The design's own Info CHOP of that name is that helper, and the
     warning that the build "has no Info DAT" for it is gone.
+  - A helper that holds no text (that Info CHOP, the DMX Map DAT) is only an operator of its
+    own kind. A design's DAT of another kind under its name took its place without a word;
+    the build now says that the operator has no such helper, and why.
   - A GLSL Advanced POP got `outputattrs P`, a parameter it does not have, so the list of
     what its shader writes stayed empty. It gets `ptoutputattrs P`, and only when the
     design names none of `ptoutputattrs`, `primoutputattrs` and `vertoutputattrs` (a design
@@ -3202,8 +3215,8 @@
     now holds it. The build's warning that it "does not read" those three fields, while it
     writes their text, is repaired by ticket 97 (pull request 258) and is not touched here.
   Which helpers an operator gets, and what each is written as, stands in
-  `core/node_layout.py` (`docked_children`, `helper_token`, `info_fallback`); the layout,
-  `td_validate` and both builds ask there. The GLSL POP's list is
+  `core/node_layout.py` (`docked_children`, `no_link`, `link_value`, `helper_token`,
+  `own_kind_only`, `info_fallback`); the layout, `td_validate` and both builds ask there. The GLSL POP's list is
   `design_parts.output_attrs_default`, read by `writer_params` and by the builder's own
   step. `KB/docked_dats.json` says what the two special helpers are (`"family"`,
   `"params"`), edited by hand as in ticket 103; no KB build. Proof

@@ -1989,6 +1989,12 @@ def _helpers_of_the_right_kind():
         op("engine1", "engine", "COMP"), op("engine1_info1", "text", "DAT", content="x")]}
     out["helper kind/a DMX Out POP with a Text DAT of that name"] = {"operators": [
         op("dmxout1", "dmxout", "POP"), op("dmxout1_dmxmap", "text", "DAT", content="x")]}
+    out["helper kind/a Timer CHOP with a palette component of that name"] = {"operators": [
+        op("timer1", "timer", "CHOP"),
+        {"name": "timer1_callbacks", "palette": "audioAnalysis"}]}
+    out["helper kind/an Engine COMP with a palette component of that name"] = {"operators": [
+        op("engine1", "engine", "COMP"),
+        {"name": "engine1_info1", "palette": "audioAnalysis"}]}
     out["helper kind/a GLSL TOP with a Text DAT named as its Info DAT"] = {"operators": [
         op("g1", "glsl", "TOP"), op("g1_info", "text", "DAT", content="x")]}
 

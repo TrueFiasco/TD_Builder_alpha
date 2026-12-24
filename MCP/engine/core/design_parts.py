@@ -389,7 +389,7 @@ class Parts:
         (``node_layout.own_kind_only``, ticket 280): the Info CHOP of an Engine COMP, the
         DMX Map DAT of a DMX Out POP. A DAT of another kind is then no such helper."""
         token = self.token_beside(raw, name)
-        if token is None or token == only or (not only and token.startswith("DAT:")):
+        if token is None or (token == only if only else token.startswith("DAT:")):
             return None
         return token or "palette component"
 

@@ -453,7 +453,7 @@ def resolve(op_type: str, container_path: str = "", explicit_family: str = None,
         placed = grounded
     if not stated_family(op_type, explicit_family) and not is_operator(placed):
         only = families_of(op_type)
-        better = grounded_token(op_type, only[0]) if len(only) == 1 else None
+        better = _operator_of(op_type, only[0]) if len(only) == 1 else None
         if better:
             log(f"  _map_op_type: {placed} is no operator; '{op_type}' is only a {only[0]}"
                 f" -> {better}")
@@ -529,6 +529,19 @@ def _index_tables():
         tokens = frozenset(index.values()) | frozenset(untokened.values()) | named
         _FAMILIES_OF = (index, len(index), table, tokens)
     return table, tokens
+
+
+def _operator_of(word, family: str) -> Optional[str]:
+    """The token of the operator of ``family`` that ``word``, a type that names no family,
+    names: its build token, else the type check's name of it (the Button COMP, which has
+    no build token)."""
+    found = grounded_token(word, family)
+    if found:
+        return found
+    loaded, untokened, _named = _TYPE_CHECK_NAMES
+    if loaded is not load_build_token_index():
+        return None
+    return untokened.get((family, alnum(word)))
 
 
 def is_operator(token: str) -> bool:

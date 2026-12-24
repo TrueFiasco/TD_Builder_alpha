@@ -50,10 +50,12 @@ What ``settle`` says and builds (``Parts.guesses``, ticket 257): an operator bel
 level whose type names no family and is the name of operators of more than one
 (``"null"``) is built as the family the builder takes for it, and both tools say which
 family that is and which others there are, in one sentence at every depth
-(``guessed_family``). A ``containers`` entry that names no family is the component of its
-word (``design.entry_family``: ``"null"`` is the Null COMP); one whose word no component has
-(``"noise"``) is built as before, and said (``no_component``). ``REFUSE_A_GUESS`` refuses
-both instead, an operator in the top level's sentence (``no_family``).
+(``guessed_family``). A ``containers`` entry that names no family and lists something
+inside it is the component of its word (``design.entry_family``: ``"null"`` is the Null
+COMP); one with nothing inside it is built as before and said as an operator is, and one
+whose word no component has (``"noise"``) is built as before, and said (``no_component``).
+``REFUSE_A_GUESS`` refuses each instead, an operator in the top level's sentence
+(``no_family``).
 
 The fields a text is read from, and the order, are here once (``docked_text``,
 ``dat_script``, ``dat_rows``); the builder asks these and no longer reads the fields
@@ -402,12 +404,15 @@ def no_component(label: str, word: str, families, inside: str = "", token: str =
     return f"{head}. {give}{other}."
 
 
-def guessed_family(label: str, word: str, token: str, families) -> str:
+def guessed_family(label: str, word: str, token: str, families, rather: str = "") -> str:
     """The sentence for an operator below the top level whose type names no family and is
     the name of operators of more than one (ticket 257): the family the builder took, and
-    the ones there are. ``token`` is the one it writes, an operator of one of them."""
+    the ones there are. ``token`` is the one it writes, an operator of one of them;
+    ``rather`` the family the example gives when it is one of them (COMP for a
+    ``containers`` entry), else the first other."""
     taken = token.partition(":")[0]
-    other = next((f for f in families if f != taken), families[0])
+    other = rather if rather in families and rather != taken else next(
+        (f for f in families if f != taken), families[0])
     return (f"{label}: '{word}' names no family, and there is {_one_of(families)} of that "
             f"name: it is built as {token}. Give its family if that is not the one, e.g. "
             f"\"type\": \"{other}:{word}\".")
@@ -448,8 +453,10 @@ def guesses(tree) -> Dict[int, Tuple[str, str]]:
           type check's sentence (``... does not exist``), as before.
       a ``containers`` entry whose type names no family and is no component's word, of
       an operator the KB has (``"noise"``)
-          (``no_component`` with the token built, ``no_component``). An entry whose word is
-          a component's is that component (``core/design.entry_family``)."""
+          (``no_component`` with the token built, ``no_component``). An entry that lists
+          something inside it and whose word is a component's is that component
+          (``core/design.entry_family``); one with nothing inside it is built as before,
+          and said as an operator is, the component the example (``"type": "COMP:null"``)."""
     top = _at_the_top(tree)
     out: Dict[int, Tuple[str, str]] = {}
     for node, label, kind, family in _typed_nodes(tree, top):
@@ -457,11 +464,16 @@ def guesses(tree) -> Dict[int, Tuple[str, str]]:
             if _op_types.stated_family(kind, family):
                 continue
             families = _op_types.families_of(kind)
+            token = node.token or ""
             if families and "COMP" not in families:
                 inside = _names([c.raw for c in node.children()]) if node.children() else ""
                 out[id(node.raw)] = (
-                    no_component(label, kind.strip(), families, inside, node.token or "?"),
+                    no_component(label, kind.strip(), families, inside, token or "?"),
                     no_component(label, kind.strip(), families, inside))
+            elif len(families) > 1 and token.partition(":")[0] in families \
+                    and token.partition(":")[0] != "COMP" and _op_types.is_operator(token):
+                out[id(node.raw)] = (guessed_family(label, kind.strip(), token, families, "COMP"),
+                                     no_family(label))
             continue
         families = _op_types.families_to_choose(kind, family)
         token = node.token or ""

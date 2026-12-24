@@ -732,17 +732,24 @@ def token(node: dict, container_path: str = PROJECT_ROOT, as_container: bool = F
 
 def entry_family(entry: dict):
     """The family a ``containers`` entry is resolved with: the one it names, in any of the
-    three ways (``core/op_types.stated_family``), else COMP when the KB has a component of
-    its word, else none (the builder's guess, as for any operator). An entry is a component
-    by its place (ticket 257): ``"type": "null"`` there is the Null COMP, and was a Null
-    CHOP with the entry's operators below it. A word no component has (``"noise"``) is built
-    as before, and ``core/design_parts.py`` says it; both builders write an entry with this
-    family."""
+    three ways (``core/op_types.stated_family``), else COMP when it lists operators or
+    entries inside it and the KB has a component of its word, else none (the builder's
+    guess, as for any operator). Ticket 257: ``"type": "null"`` with a camera inside is the
+    Null COMP, and was a Null CHOP with the camera below it, where TouchDesigner has none.
+    An entry with nothing inside it is built as before (``"type": "select"`` with the
+    parameter ``chop`` is the Select CHOP), and ``core/design_parts.py`` says a guess; so is
+    an entry whose word no component has (``"noise"``). Both builders write an entry with
+    this family."""
     family = entry.get("family")
     kind = entry.get("type", "container")
     if not isinstance(kind, str) or _op_types.stated_family(kind, family):
         return family
-    return "COMP" if "COMP" in _op_types.families_of(kind) else family
+    try:
+        ops, _conns, nested = children(entry)
+        holds = bool(ops or nested)
+    except AttributeError:  # a "network" that is no object: the form check refuses it
+        holds = True
+    return "COMP" if holds and "COMP" in _op_types.families_of(kind) else family
 
 
 def base_type(node: dict, container_path: str = PROJECT_ROOT) -> str:

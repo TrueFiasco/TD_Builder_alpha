@@ -206,7 +206,7 @@ def test_a_word_one_family_has_is_built_in_any_component(server, tmp_path, name)
 
 
 # ---------------------------------------------------------------------------
-# A containers entry is a component
+# A containers entry that lists something inside it is a component
 # ---------------------------------------------------------------------------
 def _rig(kind):
     return {"containers": [{"name": "rig", "type": kind, "parameters": {"ry": 30},
@@ -229,6 +229,43 @@ def test_an_entry_of_a_word_several_families_have_is_that_component(server, tmp_
         answer, tokens = _build(server, tmp_path, design, mode)
         assert answer["status"] == "SUCCESS", (mode, answer)
         assert (tokens["rig"], tokens["rig/cam1"]) == (token, "COMP:cam"), (mode, tokens)
+
+
+@pytest.mark.parametrize("design, path", [
+    ({"containers": [{"name": "b", "type": "button"}]}, "b"),
+    ({"containers": [{"name": "c1", "operators": [{"name": "x1", "type": "slider"}]}]}, "c1/x1"),
+], ids=["an entry", "in a component"])
+def test_a_word_only_a_component_has_is_that_component(server, tmp_path, design, path):
+    """The KB has the Button and Slider COMPs without a build token: ``button`` was the
+    Button TOP, which does not exist, and both tools refused it. It is the Button COMP, by
+    the type check's name of it, and nothing is said: no other family has the word."""
+    word = "button" if "b" == path else "slider"
+    assert op_types.families_of(word) == ("COMP",)
+    verdict = _validate(server, design)
+    assert verdict["valid"] is True, _errors(verdict)
+    assert _warnings(verdict) == []
+    for mode in MODES:
+        answer, tokens = _build(server, tmp_path, design, mode)
+        assert answer["status"] == "SUCCESS", (mode, answer)
+        assert tokens[path] == f"COMP:{word}", (mode, tokens)
+
+
+def test_an_entry_with_nothing_inside_is_built_as_before_and_said(server, tmp_path):
+    """``"type": "select"`` with nothing inside it and the parameter ``chop`` is the Select
+    CHOP ``main`` builds, with the same warning of the name it finds no operator for; the
+    guess is said too, the Select COMP the example."""
+    design = {"containers": [{"name": "s", "type": "select", "parameters": {"chop": "x"}}]}
+    families = op_types.families_to_choose("select")
+    said = parts.guessed_family("containers[0] ('s')", "select", "CHOP:select", families, "COMP")
+    assert said.endswith('e.g. "type": "COMP:select".'), said
+    verdict = _validate(server, design)
+    assert verdict["valid"] is True, _errors(verdict)
+    messages = [w["message"] for w in verdict["warnings"]]
+    assert said in messages and any("finds no operator" in m for m in messages), messages
+    for mode in MODES:
+        answer, tokens = _build(server, tmp_path, design, mode)
+        assert answer["status"] == "SUCCESS" and said in answer.get("warnings", []), (mode, answer)
+        assert tokens["s"] == "CHOP:select", (mode, tokens)
 
 
 @pytest.mark.parametrize("inside", [True, False])

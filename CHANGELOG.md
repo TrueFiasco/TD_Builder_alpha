@@ -1944,44 +1944,53 @@
 ### Fixed
 - **An operator without a family inside a component is said, in both tools, at every depth**
   (ticket 257, from ticket 175's hunt of the offline path for silent losses: R109, R05,
-  R162). At the top level such an operator is refused; inside a component the builder took
-  a family by its own rules and nobody was told. `noise`, `null`, `out` in a row became a
-  Noise TOP, a Null CHOP and an Out TOP, refused since pull request 305 for wires between a
-  TOP and a CHOP the design never asked for; `text` became an empty Text DAT; `composite`
-  was a Composite CHOP in a component called `audio_visuals` and a TOP in one called
-  `visuals`; and a `containers` entry `"type": "null"` was a Null CHOP with the entry's
-  camera below it. The rule is in one place, `core/op_types.py` beside `in_family` and
-  `type_judged` (`stated_family`, `families_of`, `families_to_choose`), and its sentences
+  R162). At the top level such an operator is refused. Inside a component the builder
+  guessed a family (its table of words, then the component's name: `audio` in it made a
+  CHOP, else a TOP) and nobody was told: `noise`, `null`, `out` in a row became a Noise TOP,
+  a Null CHOP and an Out TOP, refused since pull request 305 for wires between a TOP and a
+  CHOP the design never asked for; `text` became an empty Text DAT; `comp` was a Composite
+  CHOP in a component called `audio_visuals`; and a `containers` entry `"type": "null"` was
+  a Null CHOP with the entry's camera below it. Nothing is refused that was not (the owner
+  decides whether a guess is refused), and an operator the type check knows is built
+  otherwise only as a `containers` entry that lists something inside it. The
+  rule is in one place, `core/op_types.py` beside `in_family` and `type_judged`
+  (`stated_family`, `families_of`, `families_to_choose`, `is_operator`), and its sentences
   in `core/design_parts.py`, which `td_validate` and both builds read:
-  - A word only one family has is that operator wherever it stands: `timer` is the Timer
-    CHOP in any component (it was a Timer TOP, which does not exist, except in a component
-    whose name held "audio"). The component's name decides nothing any more.
+  - The guess is the builder's as before. Only where it is no operator the type check
+    knows and the KB has the word in one family is it that family's operator: `timer` in a
+    Base COMP was the Timer TOP, which does not exist, and is the Timer CHOP; `speed`,
+    `abletonlink`, `interpolate` the same. Every type word the KB and the tables know, in
+    four kinds of component name (audio, particle, visual, other): 2,560 pairs, 1,472 the
+    same, 1,088 changed, each from a token the type check refuses to one it knows.
+    `families_of` and `is_operator` know the operators that have no build token (the
+    Etherdream CHOP), as the type check does.
   - A word several families have is built as before, and both tools warn (`td_validate`:
     `FAMILY_GUESSED`; the build: its `warnings`) in one sentence at every depth, in
-    `containers` and in `.toe` and `.tox`: the family taken and the others, e.g. `'null'
-    names no family, and there is a CHOP, TOP, SOP, DAT, COMP, MAT or POP of that name: it
-    is built as CHOP:null`. Whether such an operator is refused instead is the owner's
-    decision: `design_parts.REFUSE_A_GUESS` turns the warning into the top level's refusal,
-    and its test says which answer is in force.
+    `containers` and in `.toe` and `.tox`: the family built and the others, e.g. `'trail'
+    names no family, and there is a CHOP, SOP or POP of that name: it is built as
+    CHOP:trail`. An operator built as no operator has the type check's sentence instead,
+    as before.
   - A wire between two families says which family was guessed (`'fx/null1' (CHOP, a
     guess)`) and that giving it is the repair, with an example only of an operator there is.
     "... is a CHOP:null, not a component" says the same of a guessed family.
-  - A `containers` entry is a component by its place: an entry that names no family is
-    resolved as a COMP (`"null"` is the Null COMP, `"window"`, `"list"`, `"widget"`,
-    `"button"` the components of those names), and one whose word no component has
-    (`"noise"`, `"panel"`) is refused in both tools, naming what it lists inside it.
-  - The `td_build_project` description says when a family is needed.
-  - Proof: 9,321 designs (`scripts/design_corpus`: the corpus of ticket 242, 125 more of
-    ticket 175's and 32 of this ticket's) before and after; 9,157 identical. Of the 164 that
-    differ, none was recorded from a model's call: 72 get the operator their word has in
-    its one family (46 `timer`; `td_validate` refused 15 of them and calls them valid now),
-    7 entries whose word no component has are refused, 6 entries are the component of their
-    word, 2 lose the family the component's name gave (R05: valid and built now), and 77 are
-    built as before and say their guess. Tests:
-    `tests/engine/test_inner_operator_family.py` (KB-free) and
-    `test_inner_operator_family_both_tools.py` (both tools, the KB); four older tests that
-    pinned the component-name rule or a Timer TOP now pin the new rule.
-
+  - A `containers` entry that lists operators or entries inside it is the component of its
+    word when the KB has one: `"null"` is the Null COMP holding them, where it was a Null CHOP
+    with them below it. One with nothing inside it is built as before (`"type": "select"`
+    with the parameter `chop` is the Select CHOP) and its guess said as an operator's is, the
+    component the example; `"window"`, `"list"`, `"widget"`, `"button"`, which only a
+    component has, were TOPs that do not exist and are those components. One whose word no
+    component has (`"noise"`, `"panel"`) is built as before and said: `'noise' is no component
+    (it is a CHOP, TOP, SOP or POP), and a containers entry is one: it is built as
+    TOP:noise`.
+  - `design_parts.REFUSE_A_GUESS` turns both warnings into refusals, an operator in the top
+    level's sentence; `test_a_guess_is_said_until_the_owner_rules` says which answer is in
+    force.
+  - The `td_build_project` description says when a family is needed and how the builder
+    guesses.
+  - Tests: `tests/engine/test_inner_operator_family.py` (KB-free) and
+    `test_inner_operator_family_both_tools.py` (both tools, the KB). The older tests of the
+    component-name rule are kept; one line of `test_type_name_gets_the_kb_token.py` and the
+    `timer` rows of `test_build_tool_type_check.py` move where the old token was no operator.
 - **The guidance says where a name in a parameter leads, and a text that leaves a `.tox` is
   named** (ticket 234, after ticket 219's rule: a name is looked up in the network the
   operator stands in, `../` goes one network up from there and `./` is the operator itself).

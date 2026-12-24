@@ -308,7 +308,7 @@ def test_with_the_refusal_an_inside_is_not_called_a_guessed_family(kb, refused):
 
 
 # ---------------------------------------------------------------------------
-# A containers entry is a component
+# A containers entry that lists something inside it is a component
 # ---------------------------------------------------------------------------
 def _rig(kind="null", **kw):
     entry = {"name": "rig", "operators": [{"name": "cam1", "type": "camera", "family": "COMP"}]}
@@ -321,7 +321,10 @@ def _rig(kind="null", **kw):
 ENTRIES = {
     "at the top level": ({"containers": [_rig()]}, "rig"),
     "inside an entry": ({"containers": [{"name": "k", "containers": [_rig()]}]}, "k/rig"),
-    "with nothing inside": ({"containers": [{"name": "rig", "type": "null"}]}, "rig"),
+    "holding an entry": ({"containers": [{"name": "rig", "type": "null",
+                                          "containers": [{"name": "k"}]}]}, "rig"),
+    "under network": ({"containers": [{"name": "rig", "type": "null", "network": {
+        "operators": [{"name": "cam1", "type": "camera", "family": "COMP"}]}}]}, "rig"),
 }
 
 
@@ -331,6 +334,38 @@ def test_a_containers_entry_takes_the_components_word(kb, place):
     tokens = {n.rel_path: n.token for n in reader.read(copy.deepcopy(design)).walk()}
     assert tokens[path] == "COMP:null"
     assert parts.settle(copy.deepcopy(design)).problems == []
+
+
+def _empty_entry(**kw):
+    return {"containers": [{"name": "rig", "type": "null", **kw}]}
+
+
+@pytest.mark.parametrize("extra", [{}, {"parameters": {"ry": 30}}, {"operators": []}],
+                         ids=["bare", "parameters", "empty list"])
+def test_an_entry_with_nothing_inside_is_built_as_before_and_said(kb, extra):
+    """``"type": "null"`` with nothing inside it is the Null CHOP it was (a ``select``
+    there with the parameter ``chop`` is the Select CHOP the design gives it a parameter
+    of), and the guess is said, the component the example."""
+    design = _empty_entry(**extra)
+    assert {n.rel_path: n.token for n in reader.read(copy.deepcopy(design)).walk()}["rig"] \
+        == "CHOP:null"
+    settled = parts.settle(copy.deepcopy(design))
+    assert settled.problems == []
+    assert settled.guesses == [parts.guessed_family("containers[0] ('rig')", "null",
+                                                    "CHOP:null", NULL_FAMILIES, "COMP")]
+    assert settled.guesses[0].endswith('e.g. "type": "COMP:null".'), settled.guesses
+
+
+def test_with_the_refusal_an_entry_with_nothing_inside_is_refused(kb, refused):
+    assert parts.settle(_empty_entry()).problems == [parts.no_family("containers[0] ('rig')")]
+
+
+def test_an_entry_of_one_family_with_nothing_inside_is_silent(kb):
+    design = {"containers": [{"name": "rig", "type": "geometry"}]}
+    assert {n.rel_path: n.token for n in reader.read(copy.deepcopy(design)).walk()}["rig"] \
+        == "COMP:geo"
+    settled = parts.settle(design)
+    assert (settled.problems, settled.guesses) == ([], [])
 
 
 @pytest.mark.parametrize("entry, token", [
@@ -435,6 +470,18 @@ def test_both_builders_write_the_entry_as_the_null_comp(kb, tmp_path, tox):
     tokens = _build(tmp_path, {"containers": [_rig()]}, tox)
     assert [t for path, t in tokens.items() if path.endswith("/rig.n")] == ["COMP:null"]
     assert [t for path, t in tokens.items() if path.endswith("/rig/cam1.n")] == ["COMP:cam"]
+
+
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_both_builders_write_an_entry_with_nothing_inside_as_before(kb, tmp_path, tox):
+    b = _builder(tmp_path, tox)
+    design = _empty_entry(parameters={"ry": 30})
+    b.build_tox(copy.deepcopy(design), "p") if tox else b.build_from_design(
+        copy.deepcopy(design), "p")
+    assert any("'null' names no family" in w for w in b.build_warnings), b.build_warnings
+    written = [f.read_text(encoding="utf-8").split()[0]
+               for f in Path(b.project_dir).rglob("rig.n")]
+    assert written == ["CHOP:null"]
 
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])

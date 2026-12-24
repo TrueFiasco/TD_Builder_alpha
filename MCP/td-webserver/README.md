@@ -237,6 +237,12 @@ refuses every call when the token file is saved as UTF-16 or with a byte order m
 a new token over a file it cannot read for a moment at start (see `MCP/COMM_LAYER.md`). Except
 for the capture nothing in the client says so: swap the component.
 
+A component older than 1.23.0 replaces an empty token file without looking again. When two
+TouchDesigners start at the same moment on such a file, each can end with a token of its own,
+and the one whose token is not in the file refuses every call until it is restarted. A token
+that somebody saves into the empty file at that moment is lost too. Nothing in the client says
+so. Without a token file the two use one token since 1.22.0.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -902,16 +908,38 @@ on each side, and no change to this component). The answer always says what it f
 | `Error check: 1 new problem in ... since this edit:` and the list | something broke |
 | `Still there from before (as of the last cook): ...` | it was there before the edit and still is: a fix that changed nothing. An operator that has not cooked since keeps its old error |
 | `Gone since this edit: ...` | it was there before the edit and is not any more |
+| `Not known to be repaired until the callback runs again: ...` | the failure of a DAT's callback is not reported any more. TouchDesigner drops it whenever the DAT's text is written, also when the same broken text is, and reports the next failure when the callback runs. Let it run, then read the errors |
+| `Moved or deleted with its operator: ...` | the operator is not at its path any more, and it may be at a place the check did not read. If it moved, look there: the problem may have gone along. After `delete_td_node` it is called gone |
+| `Of the old problems, 2 were not looked up, 60 not compared one by one.` | they are not in the list any more and nothing is known about them: see the limits below. Where the room is short: `62 old problems are left out.` |
 | `2 GLSL COMPs were not checked (...)` | their shaders were not read, so nothing is claimed about them |
 | `The timeline is paused at frame 120, ...` or `stands still ...` | only when it is so. "Stands still" needs the same frame number four times, the last two after a wait |
 | `op('/project1/a/b') does not exist.` | a script failed on `None`; the paths written as `op('...')` on the line that failed, and on the lines that called it, were looked up, ten at most. A component before 1.20.0 names no line: then those of the whole script |
 
 Old problems and missing paths are named three at a time and the rest counted, errors
-before warnings; everything beside the list of new problems stays within 400 characters. A
-problem is called gone only when the read after the edit looked at that place and the operator
-has no new problem: the next error of the same shader is no repair. The timeline needs a
-component of 1.7.0 or newer; the rest works with every component. `TD_LIVE_ERROR_CHECK=0` in the
-live server's environment switches all of it off.
+before warnings; everything beside the list of new problems stays within 400 characters. Where
+the other sentences leave no room for those on callbacks and on moved or deleted operators,
+these problems are only counted ("5 not named").
+
+A problem is called gone only when the read after the edit looked at that place and the operator
+has no new problem: the next error of the same shader is no repair. A problem that moved with a
+renamed operator is not gone either: it is in the list of new ones, at its new path. The two are
+compared without the names that changed, wherever they stand in the text, so a failed shader and
+a failed callback are known again as well. That takes every pair of an old and a new problem
+with the same text: 20,000 pairs in all, the rarest texts first. Old problems beyond that are
+counted as "not compared one by one": they may have moved or be gone.
+
+A problem can also have moved to a place that was not read: out of the one component the check
+covers, into a top-level component a cut list leaves out, or, for a shader, to a GLSL COMP left
+unread after the edit. In these cases it is called gone only when its operator is still at its
+path. When it is not, the answer says "Moved or deleted with its operator". That takes one small
+read for each component around such operators, and only when a problem went away: ten at most,
+those with the most problems. The problems in the others are counted as "not looked up", and so are
+those for which TouchDesigner gave no answer. `get_td_nodes` on the component shows whether the
+operator is there. Not noticed: an operator that left while another one took its path. The path
+has no error any more, so its problem is called gone.
+
+The timeline needs a component of 1.7.0 or newer; the rest works with every component.
+`TD_LIVE_ERROR_CHECK=0` in the live server's environment switches all of it off.
 
 ## A script that fails
 

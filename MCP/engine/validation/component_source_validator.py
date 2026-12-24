@@ -35,6 +35,11 @@ explicit ``comp/out1`` (or a nested ``foo/mixer``) as a bare reference to a DIFF
 component that happened to be named ``out1``/``mixer``, hard-blocking a valid design. Keying
 by identity (never basename) also keeps two same-basename components distinct.
 
+NOT A SOURCE OF DATA AT ALL: the parent wire of two objects or two panels (ticket 231). The
+converter names those in ``parent_wires``, by the rule the build uses (core/wires.py
+``parent_link``), and this stage leaves them out. It warns about one that may have been
+meant for data: an In or Out op beside it stays without a wire (``no_data``).
+
 CRITICAL (fixed in W3a review): a bare-COMP source's inner ops are only visible when the
 DESIGN is present. ``FormatConverter.from_builder`` FLATTENS a container's inner ops away
 before this stage runs on the shipped ``td_validate`` path, which used to make every
@@ -355,7 +360,11 @@ class ComponentSourceValidator:
 
         unchecked: dict[str, list[str]] = {}
         into: dict[str, dict] = {}
+        parent_wires = getattr(network_json, "parent_wires", None) or ()
+        places = getattr(network_json, "wire_places", None) or ()
         for i, (src, dst) in enumerate(connections):
+            if parent_wires and i < len(places) and places[i] in parent_wires:
+                continue    # from component to component: no wire of data (core/wires.py)
             label = f"'{src}' -> '{dst}'"
             # SOURCE. `src` is the normalized identity. An EXACT match against a known
             # top-level component is a BARE component source (any path form).
@@ -409,6 +418,12 @@ class ComponentSourceValidator:
                 f"the .tox and stops with a clear error if a wire does not fit (the file must "
                 f"exist then); register it with register_component to have them checked here.",
                 head)
+
+        # A parent wire beside an In or Out op that stays without a wire, and a wire between
+        # two components nobody can see into, at any depth: the sentence the build says too
+        # (core/wires.py ``no_data`` and ``both_filled``, ticket 231).
+        for found in getattr(network_json, "parent_wire_warnings", None) or []:
+            add("warning", found["code"], found["sentence"], found["place"])
 
         status = "PASS" if not errors else "FAIL"
         return StageReport(stage="component_wiring", status=status, errors=errors, warnings=warnings)

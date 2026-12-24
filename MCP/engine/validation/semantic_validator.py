@@ -11,6 +11,7 @@ import difflib
 from typing import List, Dict, Any
 from core.component_registry import palette_name
 from core.item_lists import is_item
+from core.param_groups import block_zero
 from core.models import ValidationError, StageReport, OperatorFamily, TDNetwork
 from core.operator_registry import OperatorRegistry
 
@@ -221,6 +222,11 @@ class SemanticValidator:
                 continue  # the operator's own: the td_rules stage judges its value
             # Check if parameter exists
             if not self.registry.has_parameter(family, type_name, param_name):
+                # A name of block N of a sequence is a parameter where block 0 has that
+                # field (``vec1name`` beside ``vec0name``): the KB lists block 0 (ticket 248).
+                zero = block_zero(f"{family.value}:{type_name}", param_name)
+                if zero and self.registry.has_parameter(family, type_name, zero):
+                    continue
                 spec = self.registry.get_operator(family, type_name)
                 current = spec.current_name(param_name) if spec else None
                 if current:

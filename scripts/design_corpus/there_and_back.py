@@ -7,10 +7,11 @@ td_convert converts a design whole or refuses it (ticket 186), so a design that 
 to build the same files when it comes back (ticket 239). The files are compared, not the
 parsed form: a reading that is wrong in the same way on both sides shows only there. Both
 builds are the snapshot's (``snapshot.py``), a ``.toe`` and a ``.tox``; no TouchDesigner
-program runs.
+program runs. And what comes back converts to the same canonical file again (ticket 293).
 
 Prints the counts and one line for each design that does not come back the same: a file that
-differs, a design that builds and comes back as one that does not, or the other way round.
+differs, a design that builds and comes back as one that does not, or the other way round, and
+a canonical file that is refused or another one the second time.
 Two refusals count as the same, since the sentence names a wire as it is written. ``--out``
 writes the designs found, each with what came back. The exit code is 1 when there is one.
 """
@@ -35,20 +36,32 @@ def there_and_back(repo: Path, rows, work: Path):
     the corpus ``rows``. Call it from a process of its own, like ``snapshot.take``."""
     snapshot.take(repo, [], work)       # the import path and the pinned folders
     from core.format_converter import DesignError, FormatConverter
-    converter, given, back = FormatConverter(), [], []
+    converter, given, back, again = FormatConverter(), [], [], {}
+
+    def convert(*what):     # through JSON text, as the tool and the command line hand it over
+        return json.loads(json.dumps(converter.convert(*what)))
+
     for row in rows:
         try:
-            canonical = converter.convert(copy.deepcopy(row["design"]), "builder", "canonical")
+            canonical = convert(copy.deepcopy(row["design"]), "builder", "canonical")
         except DesignError:
             continue
-        # through JSON text both times, as the tool and the command line hand it over
-        design = converter.convert(json.loads(json.dumps(canonical)), "canonical", "builder")
+        try:
+            design = convert(copy.deepcopy(canonical), "canonical", "builder")
+        except DesignError as refused:      # a file td_convert wrote itself: nothing to build
+            design, again[row["id"]] = {}, f"the canonical file is refused: {refused}"
+        else:
+            try:
+                if convert(copy.deepcopy(design), "builder", "canonical") != canonical:
+                    again[row["id"]] = "another canonical file the second time"
+            except DesignError as refused:
+                again[row["id"]] = f"what comes back is refused: {refused}"
         given.append(row)
-        back.append(dict(row, design=json.loads(json.dumps(design))))
+        back.append(dict(row, design=design))
     was, now = (snapshot.take(repo, some, work, BUILDS) for some in (given, back))
     found = {}
-    for row, again in zip(given, back):
-        differs = {}
+    for row, returned in zip(given, back):
+        differs = {"canonical": again[row["id"]]} if row["id"] in again else {}
         for part in BUILDS:
             a, b = was[row["id"]][part], now[row["id"]][part]
             stops = [got.get("exception") or got.get("crash") for got in (a, b)]
@@ -60,7 +73,7 @@ def there_and_back(repo: Path, rows, work: Path):
                     if a["files"].get(name) != b["files"].get(name))
         if differs:
             found[row["id"]] = {"source": row["source"], "design": row["design"],
-                                "back": again["design"], "differs": differs}
+                                "back": returned["design"], "differs": differs}
     return len(given), found
 
 

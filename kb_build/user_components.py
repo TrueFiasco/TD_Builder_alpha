@@ -64,7 +64,9 @@ from core.component_manifest import (  # noqa: E402
     ComponentManifestError, manifest_from_tox)
 from core.component_manifest import offline_entry as _offline_entry  # noqa: E402
 from core.component_manifest import parm_quoted_fields as _parm_quoted_fields  # noqa: E402
-from core.custom_pars import STYLES as _STYLES  # noqa: E402
+from core.component_manifest import quoted_lines as _quoted_lines  # noqa: E402
+from core.custom_pars import STYLES as _STYLES, style_of as _style_of  # noqa: E402
+from core.unpacking import in_short as _in_short  # noqa: E402
 
 USER_COLLECTION = "td_unified"
 
@@ -334,10 +336,35 @@ def _extract_default(rec: dict, V: List[str], VQ: List[bool], typecode: int,
 def parse_cparm(text: str) -> Tuple[List[str], List[dict], List[str]]:
     """Parse a .cparm file's text → (pages, pars, warnings). Pars are sorted by
     (page order per the header, UI order field, name) for deterministic output."""
+    pages, pars, warnings = _cparm_records(text)
+    for r in pars:
+        r.pop("_typecode")
+    return pages, pars, warnings
+
+
+def custom_parameter_list(text: str) -> Tuple[List[dict], List[str]]:
+    """What expand_toe_file says of a .cparm file: ([{"name", "type", "page"}, ...] in the
+    order of the dialog, the lines that could not be read). `type` is the word a design uses
+    for it, with "size" where there are several numbers in a row. A parameter whose page
+    could not be told apart has none."""
+    _pages, pars, warnings = _cparm_records(text)
+    out = []
+    for r in pars:
+        word, size = _style_of(r["_typecode"])
+        out.append({"name": r["name"], "type": word, **({"size": size} if size > 1 else {}),
+                    **({"page": r["page"]} if "page" in r else {})})
+    return out, [w for w in warnings if w.startswith(_UNPARSEABLE)]
+
+
+_UNPARSEABLE = "unparseable .cparm line skipped"
+
+
+def _cparm_records(text: str) -> Tuple[List[str], List[dict], List[str]]:
+    """parse_cparm, each record with its `_typecode`."""
     pages: List[str] = []
     pars: List[dict] = []
     warnings: List[str] = []
-    for raw in (text or "").splitlines():
+    for raw in _quoted_lines(text or ""):
         line = raw.strip()
         if not line or line == "?":
             continue
@@ -348,10 +375,10 @@ def parse_cparm(text: str) -> Tuple[List[str], List[dict], List[str]]:
             pages = vals[2:] if len(vals) >= 3 else []
             continue
         if len(vals) < 5 or not _INT_RE.match(vals[0]):
-            warnings.append(f"unparseable .cparm line skipped: {' '.join(vals[:3])} …")
+            warnings.append(f"{_UNPARSEABLE}: {_in_short(' '.join(line.split()))}")
             continue
         typecode = int(vals[0])
-        rec: dict = {"name": vals[1], "label": vals[2]}
+        rec: dict = {"name": vals[1], "label": vals[2], "_typecode": typecode}
         # page scan is LEFT-to-right with tail validation (the page always
         # precedes the menu block; a value field that collides with a page name
         # fails tail validation and the scan continues). Quoted tokens ARE

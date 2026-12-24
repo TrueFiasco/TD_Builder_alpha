@@ -654,13 +654,16 @@ def test_the_type_the_name_step_is_asked_with_is_the_designs_own():
 # ---------------------------------------------------------------------------------------
 
 def _watch(monkeypatch):
-    """Every dictionary ``writer_params`` hands out, and every one ``_param_lines`` gets."""
+    """Every dictionary ``writer_params`` hands the builder, and every one ``_param_lines``
+    gets. The builder's calls say what it works out itself (``own``, ``linked``); one without
+    them is a check that reads the design after the writing (``left_out_findings``)."""
     handed, got = [], []
     real_params, real_lines = design_parts.writer_params, tb.ToeBuilderBridge._param_lines
 
     def writer_params(node, parts, **more):
         out = real_params(node, parts, **more)
-        handed.append((node.path, out, more))
+        if more:
+            handed.append((node.path, out, more))
         return out
 
     def param_lines(self, params, td_type, op_type, full_path, container_path, name):

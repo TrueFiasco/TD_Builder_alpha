@@ -1,6 +1,6 @@
 # What is tested, and what is not
 
-Last updated 2026-12-23, for `main` after v0.2.1 (checked on `34c32f27`).
+Last updated 2026-12-24, for `main` after v0.2.1 (checked on `34c32f27`).
 
 This page says what TD Builder has been run on and what it has never been run on, so you can
 decide how far to rely on it. Every line comes from the test suite, the CI lanes in
@@ -388,6 +388,23 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
       off, on a palette component; viewer, display and bypass on with an `externaltox`).
     - Not tried: `lock` beside an `externaltox`, and a flag the design switches off that the loaded
       file has on.
+  - What becomes of a parameter line that no parameter can take (ticket 247): 67 operators in
+    three built `.tox` files, loaded and read back. The name of a row that stands for several
+    parameters sets none of them (19 rows on 14 types); a row of one parameter takes the value
+    (7 rows on five POP types). TouchDesigner makes no block from a line for the
+    number of blocks of a sequence: `expr` of an Expression CHOP with `3` or an expression gave
+    the parameter that number and left one block, also after it had cooked (an Object Merge
+    SOP's `merge` with `0.5` the same). No other sequence was read. A switch goes on with `2`,
+    off with `-1`, `0.2`, `0.5`, `0.9` and an empty text, and stays as on a new operator with
+    `yes`, `no` or another word. A number is 0 with a text (`loud`, `on`, `1,5`, `50%`, `0x10`,
+    `about 3`, an empty one) and 60 with `60 frames`. A text with a backslash before a quote mark
+    ends there, an expression that begins with a quote mark ends at the next one
+    (`"clip"+str(7)` was `clip`), and the line after either is lost. TouchDesigner names a name
+    or a word it cannot use while it loads the file: an Error DAT made before the load holds it
+    (with `clamp` off, all of them), and the warning on the operator is gone after its first
+    cook. It says nothing of a number on a switch, a text in a number and a sequence's number.
+    The build says each of these in its warnings (`MCP/engine/core/parm_lines.py`), and its tests
+    hold what the sentences say TouchDesigner does. Not read on 2025.33070.
   - Which operator a text in a parameter finds (ticket 219): 25 texts set on a Geometry COMP's
     `material` and on a Select TOP's `top`, beside each other and one level down, each read back
     with `par.eval()`. A name is looked up in the network the operator stands in, `../` goes one
@@ -417,6 +434,19 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     The same text in expression mode, as every build wrote it before, gives no extension:
     `errors()` and `warnings()` are empty, `scriptErrors()` holds a `SyntaxError`. An expression
     that gives the text (`op('./code').text`) works. Not read on 2025.33070, nor from a `.toe`.
+  - Where a failed callback is reported, and what a write to its DAT does (tickets 289 and 297;
+    scratch components, deleted afterwards). Read on a Parameter Execute, a CHOP Execute, a DAT
+    Execute and an Execute DAT, the last with `onFrameStart` and with `onStart`: the traceback is in `scriptErrors()` of the DAT. It is gone in the same call as any write to the
+    text (the repair, another fault, the same broken text), stays when nothing is written, and is
+    back when the callback fails again; a counter in the callback showed when it ran. A syntax
+    error, tried on the last three, is reported only when the callback should run, and then also in
+    `errors()` of the DAT Execute and the Execute DAT. When a script pulsed `startpulse` of the
+    Execute DAT, `onStart` ran, its traceback was in that script's Stderr (the syntax error too)
+    and the DAT reported no failure; with the syntax error it said only
+    `Cannot find function named: onStart`. A failed `onCook` of a Script CHOP and a Script DAT is
+    in `errors()` of the operator, and a write to the text leaves it there until the next cook
+    (the write: Script CHOP only); of a Script TOP that a script cooked it was only in that
+    script's Stderr. Not read: the start of a whole project, and 2025.33070.
 
 Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
 tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);
@@ -433,11 +463,12 @@ proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", 
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with
 2025.33070; ticket 92's report `report-declared-vs-starting-2025.33550.md`; the session notes of
 2026-12-23 `sync-and-live-checks-70-71-72.md` (tickets 70 and 72) and `ticket124-live-read.md`
-(the ten calls), and of 2026-12-24 `live-wires-24-dec.md`,
+(the ten calls), and of 2026-12-24 `ticket247-to-load` (ticket 247), `live-wires-24-dec.md`,
 `live-acceptance-24-dec.md` and `live-acceptance-round-2.md` (the 37 built files),
 `live-flags-24-dec.md` and `t212-starting-flags` (ticket 212), `ticket189-197-live-results.md` and
 `swap-1-20-0.md` (MCP API 1.20.0), `live-names-in-parameters-24-dec.md` (ticket 219),
-`live-readings-223-225-227.md` (ticket 223) and `t246-live-check.md` with its answer (ticket 246).
+`live-readings-223-225-227.md` (ticket 223) and `t246-live-check.md` with its answer (ticket 246),
+`range20-live-answer.md` (ticket 289) and `t297-live-check.md` with its answer (ticket 297).
 
 For MCP API 1.22.0: `swap-1-22-0.md` with its two lists, `ticket184-live-list.md` and
 `ticket198-199-201-live-list.md`.

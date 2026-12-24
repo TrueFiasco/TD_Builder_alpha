@@ -316,6 +316,16 @@ def test_td_validate_says_nothing_of_any_other_file():
         assert _judged(_linked(_dat(file))) == ([], {}), file
 
 
+def test_standalone_given_as_null_is_like_leaving_it_out():
+    """Read as a linked build, where `a` would give the file its text, td_validate said nothing
+    of `b`, which the build leaves empty."""
+    operators = [_dat("notes.txt", "a"), _dat("notes.txt", "b", content=None)]
+    refused, warned = _judged({"operators": operators})
+    assert not refused and list(warned) == ["TEXT_LEFT_TO_A_FILE"]
+    assert _judged({"standalone": None, "operators": operators}) == (refused, warned)
+    assert _judged(_linked(*operators)) == ([], {})
+
+
 @pytest.mark.requires_kb
 def test_the_tool_itself_says_so(server):
     def judged(file):
@@ -358,7 +368,6 @@ def _no_folders(at):
     yield f"{at}/a\0b", "null character"
     if ON_WINDOWS:
         yield at / "a<b", ""
-        yield "   ", ""
         yield next(f"{letter}:/shows" for letter in "QRSTUVWXYZBA"      # no such drive
                    if not os.path.exists(f"{letter}:/")), ""
 

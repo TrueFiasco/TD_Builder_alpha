@@ -1065,7 +1065,7 @@ names first, then whole kinds left out and counted.
 |---|---|---|
 | `shaders`, `shadersNotRead` | a script | for every GLSL operator whose shader the script changed: `compiled`, `failed`, `missing`, `cooking_off`, `not_run` (its `mode` runs another DAT), `no_result` or `no_info_dat` |
 | `endedExpressions` | a script | a parameter followed an expression, a bind or an export before, and holds a plain value now. Not when the script set the mode or the expression itself, and not for an expression a new operator starts with (the `rate` of a CHOP) |
-| `noWire` | a script | a `connect()` ran without an error and made no wire, as between a CHOP and a TOP |
+| `noWire` | a script | a `connect()` ran without an error and made no wire. Not seen in 2025.33550: between a CHOP and a TOP, and with a component in place of its output, `connect()` raises |
 | `deadReferences` | a script, `create_td_node`, `update_td_node_parameters`, and whatever deletes or renames | a reference finds no operator, and TouchDesigner gives no warning for it |
 | `cookingOff` | a script | cooking is off on a component the script worked in or asked for an operator of, unless the script switched it itself |
 | `loadedFromFile` | the edit tools, and a script for the changes named below | the edit was inside a component that is loaded from a file (`externaltox`) when the project starts, so it is gone then unless the file is saved too. The client says it once for each component in a session |
@@ -1086,15 +1086,16 @@ operator is in, or those below it.
   callback or a `run(...)` does later. A script that fails gets its error alone. After 1,000
   changes the rest of the script runs unwatched, and the answer says so. Of the operators a script
   only asks for, the first 1,000 count for `cookingOff`.
-- **A wire that landed elsewhere is a wire.** A Composite and a Switch TOP close the gap below a
-  wire when a file is loaded. Whether `connect()` on input 1 of an empty one does the same is not
-  read. `noWire` counts the wires between the two operators at all inputs, before and after the call:
-  one that landed at another input is not called missing, and one that stood there before does not
-  hide that this call made none.
+- **Inputs of a Composite and a Switch TOP** (read in 2025.33550): there is one empty input after the
+  last wire and no other, so `inputConnectors[1]` of an empty one is an `IndexError`. The same
+  operator on two inputs is two wires. When a wire is taken off, the gap closes.
+- **`noWire` counts** the wires between the two operators at all inputs, before and after the call: a
+  wire that landed at another input would not be called missing, and one that stood there before does
+  not hide that this call made none.
 - **A shader** is cooked by force and read as `get_glsl_status` reads it, at most ten in one answer
   and no further one after a second. The others are named as not read. No Info DAT is made: an
-  operator without one is `no_info_dat`. A new compile failure stands with its lines in the check
-  after the edit (see above).
+  operator without one is `no_info_dat`. The check after the edit names a new compile failure of a
+  GLSL TOP too, but not the compiler's lines: `get_glsl_status` gives them, and the answer says so.
 - **The references** are the ones that say nothing although their operator is in use, read on
   2025.33550: Render TOP `geometry` and `lights`, Geometry COMP `material`, Feedback TOP `top`,
   Composite TOP `tops`, CHOP Execute DAT `chop`, DAT Execute DAT `dat`, Panel Execute DAT `panels`,

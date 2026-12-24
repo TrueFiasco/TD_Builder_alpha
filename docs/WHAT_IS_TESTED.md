@@ -75,7 +75,7 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
 | 2025.32460 | The knowledge base of v0.2.0 was indexed from it. | Not used since: the knowledge base now follows 2025.33070. |
 | 2025.32820 | Release 0.2.1 was certified against it, with a census of 647 operators. The build gate's live ground truth was captured on it, and the palette registry (277 components) was harvested from it. | It is no longer installed on the maintainer's machine (pull request 144), and no run after release 0.2.1 is recorded on it: none of the webserver components from MCP API 1.7.0 on and none of the builder's changes since. |
 | 2025.33070 (the published knowledge base, 0.2.2, follows it) | Census of 650 operators. Parameter names were measured on it, and the input counts of all 650 operators read from it. The live tools were reworked after the upgrade to it (webserver MCP API 1.7.0). Built custom parameters and POP point lists were loaded in it and read back. The webserver's listen address was measured on it: every interface by default, this machine only with the local-only lock. On 2026-12-18: four guidance facts (pull request 104), each edit as one undo step (106, MCP API 1.9.0) and where a GLSL compile failure shows (107). The numbered save was measured on it too (122). On 2026-12-23 the component parser read its palette (see "Existing files read offline"). Also on 2026-12-23, the build number a built file names (ticket 100, pull request 198): built `.toe` files, each opened in a 2025.33070 process of its own whose Execute DAT read the operators and quit. One that names 2025.33070 and one that names 2025.31760 (the number every built file names; here with ticket 100's 12 parameters written) opened with no dialog. The 33070-numbered `.toe`, renumbered 2025.33550, opened only after a "File load version conflict" dialog, which held the load until the owner pressed OK, and then read like the 33070-numbered one. A script's `loadTox()` of a `.tox` that names 2025.33550 stopped on the same dialog, and nothing after it ran. In the 31760-numbered file the seven parameters that exist in 2025.33070 read as written; the five that are new in 2025.33550 each put a "Skipping unrecognized parameter" warning on their node. | No record of a full build-gate run on this build; the gate still compares against the 2025.32820 ground truth. No record of a webserver component from MCP API 1.11.0 on running in it. |
-| 2025.33550 (the census, the builder's input limits and the next KB build follow it) | The census, the parameter measurements, most live checks since 2026-12-18 and the built files opened in it: listed by date below this table. | No acceptance probe and no agent eval scenario has run in it; the stored A/B builds were loaded by hand after their trials. MCP API 1.16.0, 1.17.0 and 1.18.0 ran only as second copies beside the installed 1.15.0 one (pull requests 165, 200 and 222); 1.19.0, 1.20.0, 1.22.0 and 1.24.0 also ran in the open project. 1.21.0 and 1.23.0 never ran by themselves; what they changed ran as part of 1.22.0 and 1.24.0. MCP API 1.25.0 and 1.26.0, the component on `main`, were rebuilt offline and have not run in TouchDesigner. The measurements of tickets 92 and 93 left out the 65 device and window operators, and the proof of ticket 101 did not load 48 network, device, audio and SDK operators (58 written values; pull request 192). The published knowledge base lacks its 5 new operators and 40 new parameters until the next KB build. The Follow Agent toggle (pull request 127) was not checked with the owner watching, as its ticket asked. |
+| 2025.33550 (the census, the builder's input limits and the next KB build follow it) | The census, the parameter measurements, most live checks since 2026-12-18 and the built files opened in it: listed by date below this table. | No acceptance probe and no agent eval scenario has run in it; the stored A/B builds were loaded by hand after their trials. MCP API 1.16.0, 1.17.0 and 1.18.0 ran only as second copies beside the installed 1.15.0 one (pull requests 165, 200 and 222); 1.19.0, 1.20.0, 1.22.0, 1.24.0 and 1.25.0 also ran in the open project. 1.21.0 and 1.23.0 never ran by themselves; what they changed ran as part of 1.22.0 and 1.24.0. MCP API 1.26.0, the component on `main`, was rebuilt offline and has not run in TouchDesigner. The measurements of tickets 92 and 93 left out the 65 device and window operators, and the proof of ticket 101 did not load 48 network, device, audio and SDK operators (58 written values; pull request 192). The published knowledge base lacks its 5 new operators and 40 new parameters until the next KB build. The Follow Agent toggle (pull request 127) was not checked with the owner watching, as its ticket asked. |
 | Any other build, and builds before 2025 | Nothing recorded. | [PREREQUISITES.md](../PREREQUISITES.md) asks for 2025 or later. |
 
 **On 2025.33550, by date.**
@@ -244,17 +244,18 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     Of an operator that was deleted since, `pickle` takes a stored reference and refuses a stored
     parameter. TouchDesigner copies a value before it saves it: for 15 of its own kinds
     `copy.deepcopy` and `pickle` agreed.
-  - MCP API 1.25.0 (ticket 227, what an edit did that TouchDesigner does not say) was rebuilt
-    offline and has not run in TouchDesigner; the tests use a stand-in for a network. What it
-    rests on was read there on 2026-12-24, in 2025.33550: a plain value over an expression makes
-    the mode constant, nine references that find nothing give no warning although their operator
-    is in use, a TOP that cannot cook gives a script a black picture, and one parameter's mode
-    takes 0.003 to 0.005 ms to read. Not read: what a watched script costs in TouchDesigner;
-    whether a `connect()` between two families is silent there from a script, as it is for the
-    wiring tool; on which input a wire stands after `connect()` on input 1 of an empty Composite
-    or Switch TOP; and that a script can repair an expression that raises (a parameter acts as
-    its value, so the watch must not ask for its truth; held by a test). It also refuses a value that can be pickled and not copied; that such a one opens
-    the dialog is not tried.
+  - MCP API 1.25.0 (ticket 227, what an edit did that TouchDesigner does not say) ran in
+    TouchDesigner 2025.33550 on 2026-12-24. Each sentence came when it was true and stayed away
+    when it was not: an ended expression, a reference that finds nothing (written, and after a
+    deletion), cooking that is off, an edit inside a component loaded from a file, and a GLSL TOP
+    that compiles, fails, or does not run the changed DAT. A script repaired an expression that
+    raises in each of four ways. Watching 100 assignments took 0.8 to 3.4 ms more, without the
+    report after them. `connect()` raises between a CHOP and a TOP, and on input 1 of an empty
+    Composite or Switch TOP, which has one input; so `noWire` had no case there and is tried with
+    a stand-in only. A value that can be pickled and not copied was refused before the save; that
+    such a one opens the dialog is not tried. Not run: GLSL MATs that the next script deletes, and
+    a GLSL TOP made and given its text in one script. Read too: an expression that raises is not
+    named by the check after the edit while nothing cooks its operator.
   - MCP API 1.26.0 (tickets 195, 196 and 200: closing a project over unsaved work, read-only mode,
     answers without the token) was rebuilt offline and has not run in TouchDesigner. Read there on
     2026-12-24, in 2025.33550: `project.modified` has 92 names in an untouched project, a numbered

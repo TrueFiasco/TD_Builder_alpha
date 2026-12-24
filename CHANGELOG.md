@@ -2559,7 +2559,7 @@
   save in one go. The look ends after 2 seconds. When it did not see everything, the answer of
   the save, or the error output of the script, says so.
 - **A live edit's answer says what TouchDesigner does not** (ticket 227; MCP API 1.25.0, rebuilt
-  `mcp_webserver_base.tox`, not run in TouchDesigner yet). A script that changed a shader gets the
+  `mcp_webserver_base.tox`; run in TouchDesigner 2025.33550 but for GLSL MATs). A script that changed a shader gets the
   compile state of every GLSL operator that uses it. A script is told when a plain value ended an
   expression, when `connect()` made no wire, and when cooking is off where it worked. A script
   and the edit tools are told when a reference finds nothing although TouchDesigner gives no warning for it (Render

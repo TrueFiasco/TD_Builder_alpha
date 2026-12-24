@@ -437,11 +437,12 @@ class Watch:
 		return [str(wire.owner.path) for wire in connector.connections]
 
 	def _before_connect(self, connector: Any, to: Any) -> Callable[[Any], None]:
-		"""For ``connector.connect(to)``: what notes afterwards that it made no wire. The wire
-		may stand at another input than the one named: a Composite and a Switch TOP close the
-		gap below a wire (measured when a file is loaded). So the wires from the one operator to
-		the other are counted at all inputs, before and after. All inputs are read only where
-		there is such a wire already, or none at the input named."""
+		"""For ``connector.connect(to)``: what notes afterwards that it made no wire. In
+		2025.33550 no such call was seen: what ``connect`` does not take, it raises about. Nor
+		was a wire seen at another input than the one named; if there is one, it is no missing
+		wire, so the wires from the one operator to the other are counted at all inputs, before
+		and after. All inputs are read only where there is such a wire already, or none at the
+		input named. Of a component, ``inputs`` holds the Out operator inside."""
 		given = to if isinstance(to, self._connector) else None
 		other = to if given is None else given.owner
 		into = connector if connector.isInput else given    # None: the input was not named
@@ -451,7 +452,7 @@ class Watch:
 
 		def count() -> int:
 			return sum(self._wired_to(one).count(name) for one in operator.inputConnectors)
-		had = count() if source in operator.inputs else 0
+		had = count() if source.isCOMP or source in operator.inputs else 0
 		before = self._wired_to(connector)
 
 		def connected(_given: Any) -> None:

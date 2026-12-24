@@ -835,9 +835,11 @@ def _noticed_parts(noticed: dict, most: int, project) -> list:
     add("endedExpressions", "⚠️ A plain value ended what drove ",
         lambda e: f"`{e['path']}` {e['parameter']} ({e['was']}"
                   + (f" `{e['text']}`)" if e.get("text") else ")"), ".")
+    failed = any(e["state"] == "failed" for e in _noticed_entries(noticed, "shaders"))
     add("shaders", "Shaders after a forced cook: ",
         lambda e: f"`{e['path']}` " + _SHADER_STATES.get(
-            e["state"], "was not checked").format(at=e["at"]), ".")
+            e["state"], "was not checked").format(at=e["at"]),
+        ". get_glsl_status gives the compiler's lines." if failed else ".")
     add("shadersNotRead", "Shaders changed and not read, call get_glsl_status: ",
         lambda path: f"`{path}`", ".")
     fresh = [e for e in _noticed_entries(noticed, "loadedFromFile")

@@ -279,6 +279,54 @@ def test_nor_does_another_component_lend_it_outputs(tmp_path, kind, source, word
     assert not list(tmp_path.rglob("*.n"))
 
 
+FULL = {"operators": [_op("n1", "noise"), _op("out1", "out", inputs=["n1"])]}
+BESIDE = pytest.mark.parametrize("other", ["plain", "filled", "clone", "empty"])
+
+
+@TWO_PLACES
+@ORDERS
+@SPELLINGS
+@BESIDE
+@pytest.mark.parametrize("source", ["c/out1", "c"])
+def test_a_component_that_lists_its_out_op_beside_another(tmp_path, source, other, here, there,
+                                                          first, form):
+    """The operator of that name listed first was asked: when it lists nothing, this one was
+    told to add the Out op it has."""
+    design = _beside_another("empty", other, here, there, first, form, source)
+    design["operators"][3 if first else 4].update(copy.deepcopy(FULL))
+    assert _problems(design, as_tox=True) == [] and _warned(design) == []
+    _, folder = _build(tmp_path, design, "tox")
+    assert _rows(folder, "d") == [["0", "c/out1"]]
+
+
+@ORDERS
+@BESIDE
+@pytest.mark.parametrize("source,out,words", [
+    ("c/out9", "out", "only through one of its Out ops. 'c' Out ops: ['out1']"),
+    ("c/n1", "out", "only through one of its Out ops. 'c' Out ops: ['out1']"),
+    ("c", "null", "'c' contains no Out operators")])
+def test_what_is_wrong_with_it_is_said_of_it(tmp_path, source, out, words, other, first):
+    design = _beside_another("empty", other, "p", "q", first, "connections", source)
+    ops = copy.deepcopy(FULL)
+    ops["operators"][1]["type"] = out
+    design["operators"][3 if first else 4].update(ops)
+    said, = _problems(design, as_tox=True)
+    assert words in said
+    with pytest.raises(ValueError, match=re.escape(words)):
+        _build(tmp_path, design, "tox")
+
+
+@ORDERS
+@BESIDE
+def test_it_is_not_wired_into_a_component_a_parameter_fills(tmp_path, other, first):
+    """Its family is known, and the In ops there are not: refused in either order."""
+    design = _beside_another("empty", other, "p", "q", first, "connections", "c/out1")
+    design["operators"][3 if first else 4].update(copy.deepcopy(FULL))
+    design["operators"][2] = {**_comp("d", parameters={"externaltox": "x.tox"}), "parent": "p"}
+    said, = _problems(design, as_tox=True)
+    assert said.startswith("Cannot connect TOP to COMP: 'c' (Out op 'out1' is TOP) feeds 'p/d'")
+
+
 @ORDERS
 @pytest.mark.parametrize("kind,other,read", [("filled", "plain", "c/out1"),
                                              ("plain", "filled", "c")])

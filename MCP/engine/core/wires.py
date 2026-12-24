@@ -1177,6 +1177,12 @@ def design_wire_problems(design: dict,
             """Whether that operator is a COMP the design writes itself."""
             return family_at(name, home) == "COMP" and not is_reference(standing(name, home))
 
+        def lists_some(node):
+            """Whether the design lists operators in this very component. ``inside`` goes by
+            the name, which another one can have in another parent."""
+            return not node.get("palette") and (
+                is_comp_with_children(node) or id(node) in nested_ids)
+
         def out_end(w):
             """(family, how to name it) of a wire's source; None when that is not known, or
             said elsewhere."""
@@ -1191,7 +1197,7 @@ def design_wire_problems(design: dict,
                 if component_inputs and is_reference(node) else None
             if head in parents and not up:
                 name, family = inner, family_at(inner, head)
-            elif head in made:
+            elif head in made or (not up and not known and lists_some(node)):
                 name, family = next(((e["name"], e["family"]) for e in _design.connectors(
                     node, listed)[1] if not inner or e["name"] == inner), ("", ""))
             elif known:
@@ -1346,6 +1352,15 @@ def design_wire_problems(design: dict,
             checked when a parameter fills it, else refused; so is ``c`` alone when it is one
             that TouchDesigner fills itself. The wire, marked when it is refused."""
             node, target = standing(s[0], w.get("home")), standing(d[0], w.get("home"))
+            if lists_some(node):        # only another of its name lists nothing
+                outs = [e["name"] for e in _design.connectors(node, listed)[1]]
+                if len(outs) == 1 if len(s) == 1 else len(s) == 2 and s[1] in outs:
+                    return w
+                own = path_of(s[0]), outs, written(w, s[0])
+                problems.append(not_an_out_op(w["label"], *own) if len(s) > 1 else
+                                which_out_op(d[0], *own) if outs else
+                                no_out_ops(d[0], own[0], own[2]))
+                return dict(w, told=True)
             by, kind = filled_by(node, listed.get(id(node))), _design.base_type(node)
             if by and len(s) > 1:
                 not_seen.setdefault((path_of(s[0]), by), []).append(w["label"])
@@ -1453,7 +1468,8 @@ def design_wire_problems(design: dict,
                     names_nothing(w, "from", s[0])
                 elif there and s[0] not in inside \
                         and (len(s) > 2 or (len(s) == 2 and not out_suffix(s[1]))) \
-                        and not filled_elsewhere(node, listed.get(id(node))):
+                        and not filled_elsewhere(node, listed.get(id(node))) \
+                        and not lists_some(node):
                     names_nothing(w, "from", "/".join(s))   # 'noise1/x': nothing is in it
             if s[0] not in inside and is_component(s[0], w.get("home")):
                 w = out_of_an_unlisted(w, s, d)

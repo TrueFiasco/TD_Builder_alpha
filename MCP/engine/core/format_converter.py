@@ -407,6 +407,9 @@ class FormatConverter:
         # Parameters whose text finds no operator of the built file (ticket 219,
         # core/op_paths.py): a warning, in the words of the build's.
         network.operator_name_findings = parts.warnings
+        # Operators of a type TouchDesigner deprecated (ticket 278): a warning, in the
+        # words of the build's (core/op_types.py).
+        network.retired_findings = parts.retired
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
         # Geometry COMPs with nothing in them to draw, flags that have no effect

@@ -251,12 +251,14 @@ def test_out_of_a_component_the_same_out_op_is_the_same_wire(tmp_path, mode):
 
 
 @BOTH
-def test_in_the_parent_form_too(tmp_path, mode):
+@pytest.mark.parametrize("given, number", [("noise1", {}), ({"src": "noise1"}, {"to_input": 0})],
+                         ids=["the list's is left out", "the operator's is left out"])
+def test_in_the_parent_form_too(tmp_path, mode, given, number):
     """The operator stands in ``p``, and its ``inputs`` are read from there and from the top."""
     ops = [_op("p", "base", "COMP"), _op("noise1", parent="p"),
-           dict(_composite("noise1"), parent="p")]
+           dict(_composite(given), parent="p")]
     design = {"meta": {"mode": mode}, "operators": ops,
-              "connections": [_wire("p/noise1", "p/comp1")]}
+              "connections": [_wire("p/noise1", "p/comp1", **number)]}
     _, _, folder = _both_say(tmp_path, design, mode)
     assert _rows(folder, "comp1") == ["0 noise1"]
     assert len(_network(design).connections) == 1

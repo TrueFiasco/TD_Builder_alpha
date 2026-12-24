@@ -2997,6 +2997,52 @@
   refusal of `script` beside `callbacks` came after an independent read: the shared reader
   answers none of those 10,300 designs differently for it, only the two new designs that
   show it (three more in `handwritten.py`).
+- **Every operator gets the helper DATs TouchDesigner gives it, of the right kind** (ticket
+  280, from ticket 175's hunt of the offline path: findings R87 to R90).
+  - A link parameter set to the name the build gives the helper (`"parameters": {"callbacks":
+    "timer1_callbacks"}` on a Timer CHOP named `timer1`), with no operator of that name in
+    the design, wrote the line and made no DAT: the operator pointed at nothing, and both
+    tools said so only as a warning that the name "finds no operator". It held for all 78
+    helpers that hang on a parameter (`callbacks`, `pixeldat`, `computedat`, `pdat`, `vdat`,
+    `rules`, `dat`, the three shaders of a GLSL Copy POP, the tables of the DMX, NDI and
+    audio operators). Such a link now counts as no link: the build makes the helper with
+    TouchDesigner's own first text, as it does when the parameter is left out, in a `.toe`
+    and a `.tox`, embedded and linked, at every depth, under `"parameters"` and `"params"`.
+    The room the layout keeps for the operator agrees. Any other name, a path (`./name`,
+    `/project1/name`), another letter case, an expression, `{"raw": ...}`, the design's own
+    DAT of that name and an operator of that name that is no DAT are read as before.
+  - The map of a DMX Out POP was written as `POP:dmxmap`, a type that does not exist. It is
+    `DAT:dmxmap` and starts switched off (`active off`, `excludeunused on`), as
+    TouchDesigner makes it. A helper is a DAT whatever family its operator has.
+  - The status helper of an Engine COMP (`<name>_info1`) was written as a second Info DAT.
+    It is an Info CHOP with `infotype enginestatus`, as TouchDesigner makes it; `_info2`
+    stays the Info DAT. The design's own Info CHOP of that name is that helper, and the
+    warning that the build "has no Info DAT" for it is gone.
+  - A GLSL Advanced POP got `outputattrs P`, a parameter it does not have, so the list of
+    what its shader writes stayed empty. It gets `ptoutputattrs P`, and only when the
+    design names none of `ptoutputattrs`, `primoutputattrs` and `vertoutputattrs` (a design
+    that named one of them got the stray line beside it). A GLSL POP keeps `outputattrs P`.
+  - A GLSL Select POP got a docked Info DAT. TouchDesigner makes it without one, and so
+    does the build. Every other GLSL operator keeps its Info DAT.
+  - `"shader"` and `"compute_shader"` on a GLSL Copy POP stay refused: the refusal names its
+    three fields (`ptCompute`, `vertCompute`, `primCompute`) since ticket 270, and a test
+    now holds it. The build's warning that it "does not read" those three fields, while it
+    writes their text, is repaired by ticket 97 (pull request 258) and is not touched here.
+  Which helpers an operator gets, and what each is written as, stands in
+  `core/node_layout.py` (`docked_children`, `helper_token`, `info_fallback`); the layout,
+  `td_validate` and both builds ask there. The GLSL POP's list is
+  `design_parts.output_attrs_default`, read by `writer_params` and by the builder's own
+  step. `KB/docked_dats.json` says what the two special helpers are (`"family"`,
+  `"params"`), edited by hand as in ticket 103; no KB build. Proof
+  (`scripts/design_corpus/`, no model run, no TouchDesigner): of 10,544 designs, 53 of
+  them new with this ticket, 65 come out differently, 31 older ones and 34 new. In 25 the
+  helper is made and the warning of both tools is gone (finding R88's own and 24 new); in
+  6 the map is a DAT; in 5 the status is an Info CHOP, and in 1 more the design's own Info
+  CHOP is taken for it without the warning; in 5 the Info DAT of a GLSL Select POP is
+  gone; in 29 a GLSL Advanced POP has `ptoutputattrs P` or loses the stray line. Two
+  designs that hold every operator type count in four of these. No design is accepted or refused that was not before, and `td_validate` answers
+  differently only where its warning went. 150 of the others, drawn at random, come out of
+  `td_validate` and both builds the same, file for file.
 - **A build no longer leaves a part of the design out and answers SUCCESS** (ticket 78).
   In the second skills A/B round (48 model trials) 11 of the 12 failed trials, in every
   arm, had one cause: the design named the right part, `td_build_project` left it out

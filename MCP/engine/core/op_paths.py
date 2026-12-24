@@ -24,9 +24,11 @@ may point at something the user adds later. Nothing is said where the design can
   - an expression, or a text the build writes as one (``param_values.is_expression``);
   - a pattern or several names (``*``, ``?``, ``[...]``, ``^``, a space);
   - a text that leaves a ``.tox`` (its parent is the user's project) or that leaves the
-    top level when the kind of file is not known; in a ``.toe`` the root holds only
-    ``project1``, the ``perform`` window the build writes and TouchDesigner's own
-    ``local``, ``sys`` and ``ui``, whose insides are not judged;
+    top level when the kind of file is not known, unless the design has an operator of
+    the name it ends in beside the one that asks: then ``leaves`` says so and gives the
+    bare name (ticket 234; ``..`` alone, the parent, names none). In a ``.toe`` the root
+    holds only ``project1``, the ``perform`` window the build writes and TouchDesigner's
+    own ``local``, ``sys`` and ``ui``, whose insides are not judged;
   - the inside of a palette component, an ``external_tox``, a clone, or a component that
     lists no children (a new Geometry COMP holds a ``torus1`` of TouchDesigner's own);
   - a parameter that takes a file or a name as well (``NOT_ONLY_AN_OPERATOR``);
@@ -130,6 +132,17 @@ def not_found(operator: str, param: str, text: str, fix: Optional[str] = None,
 # A design
 # --------------------------------------------------------------------------------------
 
+def leaves(operator: str, param: str, text: str, fix: str) -> str:
+    """The warning for a text that leaves the component a design builds (a ``.tox``, or a
+    design whose kind of file is not known) while the design has an operator of the name
+    it ends in beside ``operator``: ``fix`` finds that one (ticket 234)."""
+    name = fix.split("/")[-1]
+    return (f"'{operator}': \"{param}\" is '{text}', which leaves the component this design "
+            f"builds: TouchDesigner looks a name up in the network '{operator}' stands in, and "
+            f"'../' goes one network up from there. Write '{fix}' for the '{name}' beside "
+            f"'{operator}'; leave it only if the one meant is outside the component.")
+
+
 def kb_index():
     """The KB's parameter records (``menu_index.installed``): empty without a KB."""
     return _menu_index.installed()
@@ -202,7 +215,15 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
             if text is None:
                 continue
             target = finds(here, text)
-            if target is None or not _finds_nothing(target, top, toe, there, unknown):
+            if target is None:
+                continue
+            if not toe and target[:len(top)] != top:          # it leaves the component
+                beside = node.scope + target[-1:]
+                if target and target[-1] != node.name and beside in there:
+                    out.append(leaves(node.rel_path, str(given), text,
+                                      fix=text_for(here, top + beside)))
+                continue
+            if not _finds_nothing(target, top, toe, there, unknown):
                 continue
             name = target[-1]
             same = by_name.get(name, [])

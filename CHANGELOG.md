@@ -1853,6 +1853,27 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The guidance says where a name in a parameter leads, and a text that leaves a `.tox` is
+  named** (ticket 234, after ticket 219's rule: a name is looked up in the network the
+  operator stands in, `../` goes one network up from there and `./` is the operator itself).
+  - The designer expert's `build.md` said never to write `./`; it now says `./` is the
+    operator itself (`"./instdata"`, a Geometry COMP's own child) and a container beside is
+    `"container/op"`. `td_python.yaml` and `td_design_patterns_scripting.yaml` gave
+    `op('./child/name')` as the form for a child; they now give `op('comp1/name')` for a
+    child of a component beside and `op('./name')` for the inside of the operator itself.
+  - The `data_viz` pattern of `td_design_patterns_systems.yaml` wired a CHOP to SOP into an
+    empty Geometry COMP, which draws nothing. The SOP now stands inside `geo1` with its render
+    and display flags on and reads the CHOP by `chop: "../datToChop1"`; `channelscope`, a
+    name the CHOP to SOP does not have, is gone (`chanscope` starts at `tx ty tz`). A test
+    reads the pattern into a design and runs it through `td_validate` and `td_build_project`.
+  - The rule stands in the how-to skill, `td_parameters.yaml` and `build.md`, which
+    different readers get; a test holds the three to the same three facts.
+  - `"material": "../mat1"` beside `mat1` at the top level was named only in a `.toe`. In a
+    `.tox` (the build's default) and in `td_validate` without `meta.mode` the text leaves the
+    component; when the design has an operator of that name beside the one that asks, both
+    tools now say so and give the bare name. Over 8,775 recorded designs no text leaves the
+    design that way: the five that leave it are four bare `..` (the parent, a default of
+    several parameters, still quiet) and one `../src` with no `src` in the design.
 - **`td_validate` names a palette name nobody registered at every depth, as the build does**
   (ticket 217). `{"name": "pal", "palette": "nosuchthing"}` was refused by both tools at the
   top level, and inside a component (in `operators` or `containers`, at any depth) only by

@@ -263,8 +263,10 @@ design_patterns:
         syntax: "op('name')"
       - type: "relative parent"
         syntax: "op('../name')"
-      - type: "relative child"
-        syntax: "op('./child/name')"
+      - type: "child of a component beside"
+        syntax: "op('comp1/name')"
+      - type: "inside the operator itself (from a component)"
+        syntax: "op('./name')"
     special:
       - "me"
       - "me.parent()"

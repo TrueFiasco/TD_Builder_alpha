@@ -210,6 +210,19 @@
   such a `.tox` stops on the same dialog. That dialog is why the number must never be
   newer than the TouchDesigner that opens the file. A comment at the number lists what
   to measure before it is ever raised.
+- **The experts' texts give a menu's value as the menu's word** (ticket 223, first part;
+  expertise data, a prompt and two skill lines; no KB build input). The DAT to CHOP pattern
+  asked for whole numbers ("INTEGER REQUIRED", `output: 2`), against the first rule every
+  session gets, and neither `td_validate` nor a build objects to one yet. Now it says
+  `chanpercol`, `names`, `ignored`. Held against the KB's menu lists, more was wrong: the
+  Math CHOP's `chanop=7` was called "normalize" (there is no such entry, number 7 is
+  `max`) and its `match` had the two numbers swapped; the Composite TOP listed its words by
+  number; `perlin` and `simplex` (Noise TOP), `rms` (Analyze CHOP), `ignore` and `mono` are
+  no words of their menus. A Math CHOP has no clamp: that is the Limit CHOP. In the skill, a
+  plain assignment in a script ends an expression (`errors-and-symptoms.md`), and a POP is
+  read by its `points()`, not by a POP to CHOP (`live.md`). `td_network_building.yaml` could
+  not be read as YAML since ticket 174 (an unquoted colon); the builder fell back to its own
+  equal list. Tests: `tests/unit/test_guidance_menu_words.py`.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB

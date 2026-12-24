@@ -166,9 +166,8 @@ def draws_nothing(design) -> List[str]:
 
 
 def without_effect(design) -> Optional[str]:
-    """The sentence for flags given to a palette component or an ``external_tox``. Seen on a
-    palette component in 2025.33550: whatever flags its stand-in is written with, it has those
-    of its own file. An ``external_tox`` is loaded by the same two parameters."""
+    """The sentence for flags given to a palette component or an ``external_tox``. Seen on both
+    in 2025.33550: whatever flags its stand-in is written with, it has those of its own file."""
     names = [node.rel_path for node in design.in_design_order()
              if (node.is_palette or node.is_external) and given(node.raw.get("flags"))]
     return (f'"flags" has no effect on {_listed(names)}: a component that is loaded from a .tox '

@@ -212,6 +212,18 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     design's value too; with `N`, that SOP to CHOP still gave the channels `tx`, `ty`, `tz`, for a
     reason not yet proven. In another letter case (`Callbacks` on a List COMP, `PixelDat` on a GLSL
     TOP) the link leads to the design's DAT on both levels. No other label was loaded.
+  - The flags a new operator starts with, and a built scene's picture (ticket 212, the description
+    of pull request @@PR@@), on 2026-12-24. Twelve flags were read on one new operator of 494 of the
+    KB's types, made by script in scratch containers with cooking off; the types that reach a
+    device, a window or the network and the Notch TOP were not made. Four built `.tox` files
+    were then loaded with cooking on. A scene whose design gives its Geometry COMP no flags is
+    drawn (814 of 64 x 64 pixels; none once `render` is switched off there; before the change
+    the picture was empty). The 19 component types that start with a flag on, and three that do
+    not, have the same flags as ones made beside them. Three stand-ins of the palette's
+    `teapotExample`, written with all its flags, without `render` and with none, came out alike,
+    with those of the palette's file; so did three components loaded from one file by
+    `external_tox`, written with no flags, with `viewer`, and with `display` and `bypass`. The
+    containers were deleted and nothing was saved.
   - What a point holds that is given no value (ticket 163, the table in the description of pull
     request 259), on operators made by script in scratch containers, removed afterwards (eight
     calls shared with another ticket, cooking on, and seven on 24 December). On a Line POP a
@@ -275,7 +287,7 @@ tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-
 compile test); the descriptions of pull requests 104, 106, 107, 113, 114, 117, 119, 122, 125,
 126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175, 182, 198
 (its "Measurements" section), 218 (ticket 132's table), 221 (ticket 102; closed, not merged),
-226 ("Compiled in TouchDesigner"), 237 (ticket 156) and 259 (ticket 163), and the comment on pull request 192 that records ticket 101's live
+226 ("Compiled in TouchDesigner"), 237 (ticket 156), 259 (ticket 163) and @@PR@@ (ticket 212), and the comment on pull request 192 that records ticket 101's live
 proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", "Texture Map POP
 `outsidenearfaru/v/w` from a built file"). Kept
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with

@@ -561,6 +561,8 @@ A flag you leave out starts as on a new operator in TouchDesigner:
 - The SOP or POP to draw inside a Geometry COMP needs `"flags": {"render": true, "display": true}`:
   the last one of a chain. Without it the picture is empty; `td_validate` and the build warn.
 - The Geometry COMP itself needs no flags. `"flags": {"render": false}` on it hides it.
+- `"flags"` on a palette component or an `external_tox` has no effect: it takes the ones saved in
+  its own file.
 
 ## Expression Syntax
 

@@ -166,6 +166,11 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="TEXT_WHERE_A_DAT_IS_NAMED", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # A text on an Art-Net DAT (core/design_parts.py, ticket 296): written, and said.
+            for note in getattr(network_json, "unread_text_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="TEXT_MAY_BE_LOST", stage="td_rules", severity="warning",
+                    message=note, location="content", suggestion=None))
             # A value under a name that stands for several parameters, with no place there
             # (core/param_groups.py, ticket 248): the build leaves it out.
             for note in getattr(network_json, "several_findings", None) or []:

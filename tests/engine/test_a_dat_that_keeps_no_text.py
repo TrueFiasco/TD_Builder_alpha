@@ -1,18 +1,22 @@
-"""A text given to an OSC Out, UDP Out or Art-Net DAT is refused, with what works (ticket 296).
+"""A text given to an OSC Out or UDP Out DAT is refused, with what works (ticket 296).
 
-These three DATs keep a list of their own: the messages they get, the devices they find. A
-design that gave one a text (a script, a note, rows) was valid and built with SUCCESS, and
+These DATs keep a list of their own, the messages they get. A design that gave one a text (a script, a note, rows) was valid and built with SUCCESS, and
 the text lay in the operator's own ``.text`` or ``.table`` file. TouchDesigner 2025.33550
 throws the ``.text`` away when it loads the component (read on an OSC Out and a UDP Out DAT,
 with a script and with rows as text): the DAT is empty, its ``callbacks`` names nothing, and
 only the log has a line, "Unable to load file with unrecognised extension". Not read: a
-``.table`` file, and the Art-Net DAT, which asks the network for devices as soon as it exists.
+``.table`` file.
+
+The Art-Net DAT lists the devices it finds. It asks the network for them as soon as it exists,
+so it was not read: its text is written as before, and both tools warn that it may be lost.
 
 A script for the answers goes in a Text DAT that the parameter ``callbacks`` names.
 The rule is in ``core/design_parts.py`` (``keeps_no_text``); both tools read it there.
 """
 import copy
 import functools
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -34,11 +38,13 @@ SCRIPT = "def onReceive(dat, rowIndex, message, byteData, peer):\n    return\n"
 NOTE = "a\tb\n1\t2\n"
 ROWS = [["a", "b"], ["1", "2"]]
 SHADER = "out vec4 fragColor;\nvoid main() { fragColor = vec4(1.0); }\n"
-KINDS = ("oscout", "udpout", "artnet")
+KINDS = ("oscout", "udpout")          # read in TouchDesigner: they lose a text
+UNREAD = "artnet"
 
 BOTH = pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
 PLACES = pytest.mark.parametrize("nested", [False, True], ids=["top level", "nested"])
 EACH = pytest.mark.parametrize("kind", KINDS)
+ALL = pytest.mark.parametrize("kind", (*KINDS, UNREAD))
 
 
 def _op(kind, name="d1", family="DAT", **kw):
@@ -119,7 +125,7 @@ def test_a_field_for_another_kind_of_text_gets_the_same_sentence(kind):
 
 
 @pytest.mark.requires_kb
-@EACH
+@ALL
 def test_the_field_callbacks_keeps_the_sentence_it_had(kind):
     """Ticket 270's."""
     said, = parts.settle(_design(_op(kind, callbacks=SCRIPT))).problems
@@ -166,14 +172,26 @@ def test_without_a_knowledge_base_the_answer_is_the_same(monkeypatch, kind):
 
 
 # -- the advice, followed word by word --------------------------------------------------
+def _said_of(kind) -> str:
+    """The refusal, or the warning, about a script in "content"."""
+    got = parts.settle(_design(_op(kind, content=SCRIPT)))
+    said, = got.problems + got.unread_texts
+    return said
+
+
 @pytest.mark.requires_kb
 @BOTH
-@EACH
+@ALL
 def test_followed_the_script_is_in_the_dat_the_parameter_names(tmp_path, kind, tox):
-    design = _design(_op("text", "answers", content=SCRIPT),
-                     _op(kind, parameters={"callbacks": "answers"}))
-    valid, errors, _warnings = _td_validate(design)
-    assert valid and errors == []
+    """The keys and the value come out of the sentence itself."""
+    said = _said_of(kind)
+    dat, field = re.search(r'put it in a (\w+) DAT \("(\w+)"\)', said).groups()
+    given = json.loads("{" + re.search(r'"parameters": \{[^}]*\}', said)[0] + "}")
+    assert list(given["parameters"].values()) == ["<its name>"]
+    given = json.loads(json.dumps(given).replace("<its name>", "answers"))
+    design = _design(_op(dat.lower(), "answers", **{field: SCRIPT}), _op(kind, **given))
+    valid, errors, warned = _td_validate(design)
+    assert valid and errors == [] and not [w for w in warned if "'d1'" in w and "text" in w]
     _b, where = _build(tmp_path, design, tox)
     assert "callbacks 0 answers" in (where / "d1.parm").read_text(encoding="utf-8").split("\n")
     assert parts.read_text_file(where / "answers.text") == SCRIPT
@@ -181,17 +199,66 @@ def test_followed_the_script_is_in_the_dat_the_parameter_names(tmp_path, kind, t
 
 
 @BOTH
-@EACH
+@ALL
 def test_followed_the_rows_are_in_the_table_beside_it(tmp_path, kind, tox):
+    assert _said_of(kind).endswith(
+        "Give any other text to a Text DAT beside it, and rows to a Table DAT.")
     _b, where = _build(tmp_path, _design(_op("table", "t1", rows=ROWS), _op(kind)), tox)
     assert parts.read_table_file(where / "t1.table") == ROWS
+
+
+# -- the one that was not read: built as before, with a warning -----------------------------
+MAY_BE_LOST = "it may be lost when the file loads"
+
+
+@pytest.mark.requires_kb
+@BOTH
+@PLACES
+@pytest.mark.parametrize("given", [{"content": SCRIPT}, {"text": NOTE}, {"script": SCRIPT},
+                                   {"rows": ROWS}, {"textContent": SCRIPT}],
+                         ids=["content", "text", "script", "rows", "textContent"])
+def test_an_art_net_dat_keeps_its_file_and_both_tools_warn(tmp_path, given, nested, tox):
+    design = _design(_op(UNREAD, **given), nested=nested)
+    valid, errors, warned = _td_validate(design)
+    assert valid, errors
+    b, where = _build(tmp_path, design, tox)
+    said, = [w for w in warned if MAY_BE_LOST in w]
+    assert [w for w in b.build_warnings if MAY_BE_LOST in w] == [said]
+    for word in ("d1'", f'"{next(iter(given))}"', "DAT:artnet", "not checked in TouchDesigner",
+                 '"parameters": {"callbacks": "<its name>"}'):
+        assert word in said, (word, said)
+    where = where / "box" if nested else where
+    if "rows" in given:
+        assert parts.read_table_file(where / "d1.table") == ROWS
+    else:
+        assert parts.read_text_file(where / "d1.text") == next(iter(given.values()))
+
+
+@BOTH
+def test_an_art_net_dat_given_a_text_from_elsewhere_too(tmp_path, tox):
+    """Rows in "table_data", the shader of an operator that names it: one sentence each."""
+    design = _design(_op(UNREAD), _op("artnet", "d2"), _op(
+        "glsl", "g1", "TOP", pixel_shader=SHADER, parameters={"pixeldat": "d2"}),
+        table_data={"d1": ROWS})
+    b, where = _build(tmp_path, design, tox)
+    first, second = sorted(w for w in b.build_warnings if MAY_BE_LOST in w)
+    assert first.startswith("'d1'") and '"table_data"' in first
+    assert second.startswith("'d2'") and "\"pixel_shader\" of 'g1'" in second
+    assert parts.read_table_file(where / "d1.table") == ROWS
+    assert parts.read_text_file(where / "d2.text") == SHADER
+
+
+@ALL
+def test_only_a_text_gives_the_warning(kind):
+    got = parts.settle(_design(_op(kind), _op("text", "t1", content=NOTE)))
+    assert got.unread_texts == [] and got.problems == []
 
 
 # -- what does not change ---------------------------------------------------------------
 @BOTH
 @pytest.mark.parametrize("given", [{}, {"content": ""}, {"rows": []}],
                          ids=["nothing", "empty", "no rows"])
-@EACH
+@ALL
 def test_one_without_a_text_is_built(tmp_path, kind, given, tox):
     _b, where = _build(tmp_path, _design(_op(kind, **given)), tox)
     assert (where / "d1.n").read_text(encoding="utf-8").startswith(f"DAT:{kind}\n")

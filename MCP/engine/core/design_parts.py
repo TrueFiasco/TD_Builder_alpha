@@ -41,8 +41,9 @@ What ``settle`` refuses:
       the field that works: the field of each helper DAT the operator has, or a Text DAT
       named in ``callbacks`` for an operator that has that parameter and no helper
       (ticket 270).
-  a text of its own on an OSC Out, UDP Out or Art-Net DAT (``keeps_no_text``)
-      TouchDesigner fills these DATs itself and throws the text away (ticket 296).
+  a text of its own on an OSC Out or UDP Out DAT (``keeps_no_text``)
+      TouchDesigner fills these DATs itself and throws the text away (ticket 296). An
+      Art-Net DAT was not read: its text is written, with a warning (``Parts.unread_texts``).
   a text as the value of the parameter that names a helper DAT
       ``"parameters": {"callbacks": "def onCook(...):\n ..."}``: a value with a line
       break is no name, no path and no pattern, the build would write it as the
@@ -141,15 +142,17 @@ def script_in_callbacks(token: str, specs: Optional[dict]) -> bool:
 # which get no callbacks DAT from a build: what is in that list.
 _LISTS = {"DAT:oscout": "the messages it gets", "DAT:udpout": "the messages it gets",
           "DAT:artnet": "the devices it finds"}
+# Of these, the ones nobody has seen load with a text: the Art-Net DAT asks the network for
+# devices as soon as it exists.
+_NOT_READ = frozenset({"DAT:artnet"})
 
 
 def keeps_no_text(token: str) -> bool:
     """The operator a build writes as ``token`` is a DAT that cannot hold a text of the
-    design: an OSC Out, UDP Out or Art-Net DAT (ticket 296). TouchDesigner 2025.33550 drops
-    the ``.text`` file of the first two when it loads them, whether it holds a script or rows,
-    and only its log says so. Not read: rows in a ``.table`` file, and the Art-Net DAT, which
-    is a list of devices by its help page."""
-    return token in _LISTS
+    design: an OSC Out or UDP Out DAT (ticket 296). TouchDesigner 2025.33550 drops their
+    ``.text`` file when it loads them, whether it holds a script or rows, and only its log
+    says so. Not read: rows in a ``.table`` file."""
+    return token in _LISTS and token not in _NOT_READ
 
 
 def is_no_text(value) -> bool:
@@ -325,6 +328,8 @@ class Parts:
                    say them, and build the design
     ``link_texts`` one sentence for each parameter that names a helper DAT and holds a
                    space or a bracket (ticket 270): the same, a warning in both tools
+    ``unread_texts`` one sentence for each Art-Net DAT a text is written into, which
+                   TouchDesigner may throw away (ticket 296): a warning in both tools
     ``retired``    one sentence for each operator of a type TouchDesigner deprecated
                    (core/op_types.py, ticket 278): a warning in both tools. A renamed or
                    replaced type is refused by the semantic stage instead
@@ -342,6 +347,7 @@ class Parts:
         self.warnings: List[str] = []
         self.link_texts: List[str] = []
         self._links_judged: set = set()     # {(id(node), link parameter)} of link_texts
+        self.unread_texts: List[str] = []
         self.retired: List[str] = []
         self._beside: Dict[int, dict] = {}
         try:
@@ -921,11 +927,29 @@ _NAME_A_TEXT_DAT = ("Put it in a Text DAT (\"content\") and name that DAT in the
                     "\"parameters\": {\"callbacks\": \"<its name>\"}.")
 
 
+_A_PLACE_BESIDE = (f"If it is a script: {_NAME_A_TEXT_DAT[0].lower()}{_NAME_A_TEXT_DAT[1:]} "
+                   f"Give any other text to a Text DAT beside it, and rows to a Table DAT.")
+
+
 def _keeps_none(token: str) -> str:
     """What a sentence says of a text given to a DAT that ``keeps_no_text``."""
-    return (f"keeps no text of its own: it lists {_LISTS[token]}. If it is a script: "
-            f"{_NAME_A_TEXT_DAT[0].lower()}{_NAME_A_TEXT_DAT[1:]} Give any other text to a "
-            f"Text DAT beside it, and rows to a Table DAT.")
+    return f"keeps no text of its own: it lists {_LISTS[token]}. {_A_PLACE_BESIDE}"
+
+
+def _say_what_was_not_read(parts: "Parts") -> None:
+    """One warning for each DAT of ``_NOT_READ`` that a text of the design is written into."""
+    unread = {node.path: node for node in parts.design.walk() if written_token(node) in _NOT_READ}
+    told: Dict[str, List[str]] = {}
+    for text in parts.texts:
+        if text.dat in unread:
+            of = f" of '{text.node.name}'" if text.node and text.node.path != text.dat else ""
+            told.setdefault(text.dat, []).append(f"\"{text.field}\"{of}")
+    for path, fields in told.items():
+        node, token = unread[path], written_token(unread[path])
+        parts.unread_texts.append(
+            f"'{node.rel_path}' is a {token} and gets a text ({', '.join(fields)}). This DAT "
+            f"lists {_LISTS[token]}. Whether it keeps a text was not checked in TouchDesigner: "
+            f"it may be lost when the file loads. {_A_PLACE_BESIDE}")
 
 
 def _settle_texts(parts: Parts, specs: dict) -> None:
@@ -1185,6 +1209,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
             f": no build writes them. Name a Table DAT of the design, e.g. "
             f"{{\"name\": \"{name if not found else 'table1'}\", \"type\": \"table\", "
             f"\"family\": \"DAT\"}}.")
+    _say_what_was_not_read(parts)
 
 
 # --------------------------------------------------------------------------------------

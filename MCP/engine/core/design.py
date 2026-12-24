@@ -86,7 +86,7 @@ DESIGN_LISTS = ("operators", "containers", "connections")
 _BESIDE_THE_WRAPPER = DESIGN_LISTS + ("table_data", "expressions")
 # Every key td_validate or a build reads at the top of a design. Any other one is named
 # (``wrapper_problems``, ``unread_notes``): a misspelt "operators" was an empty design.
-TOP_KEYS = _BESIDE_THE_WRAPPER + ("resolution", "project", "standalone", "meta")
+TOP_KEYS = _BESIDE_THE_WRAPPER + ("resolution", "project", "standalone", "meta", "format_layer")
 DESIGN_FORM = ('{"operators": [{"name": "noise1", "type": "noise", "family": "TOP"}], '
                '"connections": []}')
 _WRAPPERS_READ = 8  # more wrappers around one design than this are not looked through
@@ -102,6 +102,11 @@ def network_of(design: dict) -> dict:
     return design
 
 
+def usable_name(value) -> bool:
+    """True for a name a build can write and a wire can give: text that is not blank."""
+    return isinstance(value, str) and bool(value.strip("/").strip())
+
+
 def kind_of(value) -> str:
     """What a value of a design is, in the words a sentence uses."""
     if value is None:
@@ -114,6 +119,8 @@ def kind_of(value) -> str:
         return "text"
     if isinstance(value, list):
         return "a list"
+    if isinstance(value, dict):
+        return "an object"
     return type(value).__name__
 
 
@@ -168,6 +175,17 @@ def unread_notes(design) -> List[str]:
     return notes
 
 
+def not_an_object(design) -> str:
+    """The sentence for a design that is no object at all (a list, a text, a number)."""
+    return f"The design must be an object such as {DESIGN_FORM}; it is {kind_of(design)}."
+
+
+def is_parsed_file(value) -> bool:
+    """A .toe or .tox read into JSON file by file (``core/lossless_json.py``): what
+    ``td_fixture_pipeline.py`` writes and ``expand_toe_file`` answers. It is no design."""
+    return isinstance(value, dict) and value.get("format_layer") == "lossless"
+
+
 def wrapper_problems(design) -> List[str]:
     """The sentences for a design no build would read whole because of what it is wrapped
     in (ticket 151). Both builders and ``FormatConverter.from_builder`` ask this before
@@ -176,6 +194,9 @@ def wrapper_problems(design) -> List[str]:
       - ``"network_design"`` that is no object;
       - a part of a design (``operators``, ``table_data``, ...) beside ``network_design``:
         only what is inside would be built;
+      - a parsed .toe or .tox (``is_parsed_file``). It lists operators, in a form no
+        build reads: 44 of 45 tried were refused for a fault that was not theirs, and an
+        empty project was built with two operators more (ticket 185);
       - an object that holds none of ``operators``, ``containers``, ``connections``. The
         sentence names the key the design is inside when there is one (``"network"``, the
         name of td_validate's own argument, is the likely one). Both tools called such a
@@ -205,6 +226,10 @@ def wrapper_problems(design) -> List[str]:
                     f'{"it" if len(beside) == 1 else "they"} would not be built. Put the '
                     'whole design in one place.']
         level = inner
+    if is_parsed_file(level):
+        return ['This is a parsed .toe or .tox ("format_layer": "lossless"), not a design, '
+                'and no build reads it as one. To write the file back as it was, run '
+                '"Tools/offline Builder tools/td_build.py" on it with --format lossless.']
     unread = _unread(level)
     if any(key in level for key in DESIGN_LISTS) \
             and (level.get("operators") or level.get("containers") or not unread):

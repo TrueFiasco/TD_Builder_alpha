@@ -94,6 +94,7 @@ EMPTY_AND_MEANT = {
     "beside a remark": {"operators": [], "description": "nothing yet"},
     "beside notes that are a list": {"operators": [], "notes": [{"name": "x"}]},
     "beside a private key": {"operators": [], "_source": {"operators": OPS}},
+    "beside the name of its form": {"operators": [], "format_layer": "builder"},
 }
 
 # label -> (a design that has operators, the key nothing reads, the key meant or None)
@@ -216,7 +217,9 @@ def test_the_known_keys_are_the_ones_the_code_reads():
     read = re.compile(r"\b(?:network|design|builder_json|network_design)\.get\(\s*\"(\w+)\"")
     found = {key for name in files
              for key in read.findall((_REPO_ROOT / name).read_text(encoding="utf-8"))}
-    assert found - {"network_design"} == set(reader.TOP_KEYS)
+    # "format_layer" tells a parsed file from a design (``is_parsed_file``, ticket 185)
+    assert reader.is_parsed_file({"format_layer": "lossless"})
+    assert found - {"network_design"} | {"format_layer"} == set(reader.TOP_KEYS)
 
 
 # ---------------------------------------------------------------------------

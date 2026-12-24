@@ -42,7 +42,7 @@ from utils.glsl import (
 )
 from utils.logging import log_message
 from utils.result import error_result, success_result
-from utils.td_errors import collect, finding_text, project_ops
+from utils.td_errors import collect, cooking_off_at, finding_text, project_ops
 from utils.types import LogLevel, Result
 
 _TEMP_INFO_NAME = "temp_glsl_info_capture"
@@ -77,6 +77,8 @@ class GlslStatusService:
         a GLSL POP whose Compute Shader DAT is not there has no error and no compile
         error, and its Info DAT holds no compile result. ``compile_failed`` stays
         what it was: compiler-log ERROR lines or a compile-failure warning banner.
+        With cooking off (``cooking_off`` names where) the Info DAT keeps the text of
+        the last compile, so neither ``ok`` nor ``compiled`` is given (ticket 165).
         For a non-GLSL op we skip the Info DAT entirely (nothing to compile) and
         report is_glsl=False, ok = no errors.
 
@@ -124,10 +126,12 @@ class GlslStatusService:
             is_compile_failure_message(line) for w in warnings for line in w.splitlines()
         )
         # Ticket 79: the Info DAT's own words, not the absence of a failure.
-        compiled = is_glsl and not compile_failed and says_compiled(compiler_log)
+        cooking_off = cooking_off_at(node) if is_glsl else None
+        compiled = (is_glsl and not compile_failed and cooking_off is None
+                    and says_compiled(compiler_log))
         shader_missing = any(s["dat"] is None or s.get("empty") for s in shader_sources)
         ok = not compile_failed and not errors
-        if is_glsl:
+        if is_glsl:     # with cooking off, never: ``compiled`` is False there
             ok = ok and compiled and not shader_missing
 
         return success_result(
@@ -139,6 +143,9 @@ class GlslStatusService:
                 # The Info DAT says "Compiled Successfully" and names no failure.
                 "compiled": compiled,
                 "compile_failed": compile_failed,
+                # Where cooking is switched off, the op or a component above it; None
+                # when it can cook. The compiler's lines are then of the last compile.
+                "cooking_off": cooking_off,
                 "errors": errors,
                 "warnings": warnings,
                 "compiler_log": compiler_log,
@@ -205,6 +212,7 @@ class GlslStatusService:
                 # Without this a receipt can only say "no failure" (ticket 79).
                 "compiled": data["compiled"],
                 "compile_failed": data["compile_failed"],
+                "cooking_off": data["cooking_off"],
                 "compiler_errors": data["compiler_errors"][:20],
                 "warnings": data["warnings"][:20],
                 # Which DAT holds each shader stage (and the on-disk file feeding

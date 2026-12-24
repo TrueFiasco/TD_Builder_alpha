@@ -16,8 +16,9 @@ woven into the surrounding tools so a failure is hard to miss:
   `op.warnings()` too, and PROMOTE a GLSL compile-failure warning to an **error**
   (listed first) — so "any errors?" after a shader edit no longer answers 0.
   They list a Python callback that raised too: [python.md](python.md#script-operators).
-  **Not for a GLSL COMP:** one that does not compile has no error and no warning, so these
-  three call it clean. Call `get_glsl_status` on it (seen on 2025.33550 only).
+  **A GLSL COMP** that does not compile has no error and no warning (2025.33550). Since MCP
+  API 1.19.0 these three list it all the same, or name it as **not checked**: then call
+  `get_glsl_status` on it. An older component calls it clean, so call it there every time.
 - `update_td_node_parameters` auto-appends the compile status to its receipt when the
   edit touched a GLSL op (or a shader-source DAT) — you don't have to remember to check.
 

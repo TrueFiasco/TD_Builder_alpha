@@ -519,16 +519,31 @@ def test_the_links_of_a_glsl_top_with_uniforms_are_taken_out():
     for both in ((dat, glsl), (glsl, dat)):
         parts, nodes = _settled(*both)
         assert "computedat" not in design_parts.writer_params(nodes["g1"], parts)
-    # an operator of that name that is no DAT is not linked when it is written first: the
-    # build docks no helper over it, and the empty link stays the design's own
+    # a node of that name that is no DAT is never linked, wherever it stands: the build
+    # docks no helper, and the empty link stays the design's own (ticket 167)
     for other in ({"name": "g1_compute", "type": "null", "family": "TOP"},
                   {"name": "g1_compute", "type": "base", "family": "COMP"},
-                  {"name": "g1_compute", "type": "container", "operators": []}):
-        parts, nodes = _settled(other, glsl)
-        assert "computedat" in design_parts.writer_params(nodes["g1"], parts), other
-    # without uniforms the GLSL TOP is written like any operator
+                  {"name": "g1_compute", "type": "container", "operators": []},
+                  {"name": "g1_compute", "palette": "audioAnalysis"}):
+        for both in ((other, glsl), (glsl, other)):
+            parts, nodes = _settled(*both)
+            assert "computedat" in design_parts.writer_params(nodes["g1"], parts), other
+    # without uniforms the GLSL TOP is written like any operator: the links the design sets
+    # are its own, the empty one is the build's
     plain = {k: v for k, v in glsl.items() if k != "uniforms"}
-    assert _given(plain) == glsl["parameters"]
+    assert _given(plain) == {k: v for k, v in glsl["parameters"].items() if k != "computedat"}
+
+
+def test_an_empty_link_of_any_operator_with_a_helper_is_the_builds_own():
+    script = {"name": "s1", "type": "script", "family": "CHOP",
+              "parameters": {"callbacks": "", "timeslice": True}}
+    assert _given(script) == {"timeslice": True}
+    assert _given(script, linked=()) == script["parameters"]
+    mine = dict(script, parameters={"callbacks": "mine"})
+    assert _given(mine) == {"callbacks": "mine"}
+    # an operator with no helper of that kind keeps what the design gave
+    noise = {"name": "n1", "type": "noise", "family": "TOP", "parameters": {"callbacks": ""}}
+    assert _given(noise) == {"callbacks": ""}
 
 
 def test_the_two_values_the_builder_sets_itself_are_in_it():

@@ -133,8 +133,8 @@ def test_a_raw_value_goes_out_plain_with_its_name_listed():
 
 
 def test_only_an_object_with_raw_alone_is_a_raw_value():
-    properties = {"a": {"raw": 1, "mode": "constant"}, "b": {"mode": "expression", "expr": "1"},
-                  "c": {}, "d": ["raw"]}
+    properties = {"a": {"raw": 1, "mode": "constant", "val": 2},
+                  "b": {"mode": "expression", "expr": "1"}, "d": ["raw"]}
     sent = body(update(properties))
     assert sent["properties"] == properties and "menuRaw" not in sent
 
@@ -160,7 +160,7 @@ def test_a_write_no_row_names_sends_no_hints():
 
 @pytest.mark.parametrize("value", [
     {"mode": "expression", "expr": "'aa8'"}, {"mode": "bind", "bindExpr": "op('a').par.x"},
-    {"raw": "aa16mid"}, True, None, ["aa8"], {"val": "aa8"}])
+    {"raw": "aa16mid"}, True, None, ["aa8"]])
 def test_no_hint_for_a_value_the_component_does_not_judge(value):
     assert "menuHints" not in body(update({"antialias": value}, menu_hints=HINTS))
 

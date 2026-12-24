@@ -42,7 +42,13 @@ could not start (arguments, a file that is missing or not JSON, no knowledge bas
 
 Packing needs TouchDesigner's `toecollapse` program (found in its default folder, or through
 `TD_BIN_DIR` or `TD_TOECOLLAPSE`). Without it the unpacked project is still written, the exit code is 1,
-and the command names the step to do by hand.
+and the command names the step to do by hand. It names that step only for a project this run wrote, and
+says so when the packed file beside it is from before this run.
+
+A file that holds no design is refused in one sentence, and nothing is written: a list, a text or a
+number, an empty object, a design inside a key no build reads (`{"design": {...}}`, the arguments of the
+tool), a parsed `.toe`/`.tox` without `--format lossless`. An empty project is built when the design
+asks for one: `{"operators": []}`. `td_validate.py` and `td_convert.py` refuse the same files.
 
 The older shape with `"nodes"` is refused with a message that shows the one to write.
 

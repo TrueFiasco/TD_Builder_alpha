@@ -418,6 +418,9 @@ class FormatConverter:
         network.left_over_findings = parts.left_over
         # The keys at the top of the design that nothing reads (ticket 164): a warning.
         network.unread_key_findings = unread_keys
+        # A plain text written as a text that may have been meant as an expression, and an
+        # expression written without its "=" (core/menu_values.py, ticket 259): a warning.
+        network.text_findings = _menu_values.text_findings(parts) if parts else []
         # Parameters whose text finds no operator of the built file (ticket 219,
         # core/op_paths.py): a warning, in the words of the build's.
         network.operator_name_findings = parts.warnings

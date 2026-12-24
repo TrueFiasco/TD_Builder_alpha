@@ -3034,7 +3034,8 @@
     2025.33550, no longer white; `n` is 0, 0, 0, and `pointscale` and `linewidth` are 0. Give
     the attribute or the points a value to see them. The file says so itself, so it looks the
     same in an older TouchDesigner, where a line made by hand would be white.
-  - *A colour is multiplied by its alpha*, as TouchDesigner does, unless `premultcolor` is off.
+  - *A colour is multiplied by its alpha*, as TouchDesigner does, with `premultcolor` on or
+    off: the switch decides what the geometry gets, not the point's value.
   - *The fourth component of a custom attribute* starts at 1, as `attr0value3` does; it was
     written as 0 (Line and Primitive POP).
   - *Unchanged:* the points of a Point and a Primitive POP keep their fixed values for the

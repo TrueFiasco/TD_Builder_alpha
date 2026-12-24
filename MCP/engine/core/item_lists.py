@@ -144,11 +144,11 @@ _ATTRIBUTE_STARTS = (0, 0, 0, 1)      # attrNvalue0 to 3 of a new attribute
 
 def _starting_value(low: Dict[str, str], i: int, size: int, colour=False) -> list:
     """The value a new point takes from attribute ``i``: its attrNvalue parameters, as the
-    design sets them or as they start. The ``color`` attribute is multiplied by its alpha
-    unless the operator's premultcolor is off. Read in 2025.33550 (with premultcolor on)."""
+    design sets them or as they start. The ``color`` attribute is multiplied by its alpha,
+    also with premultcolor off: that decides what the geometry gets. Read in 2025.33550."""
     value = [_number(low[code]) if low.get(code) not in (None, "", _EXPRESSION) else start
              for code, start in ((f"attr{i}value{c}", _ATTRIBUTE_STARTS[c]) for c in range(size))]
-    if colour and _TOGGLE.get(low.get("premultcolor", "").lower()) is not False:
+    if colour:
         value[:3] = [_number(round(v * value[3], 9)) for v in value[:3]]
     return value
 

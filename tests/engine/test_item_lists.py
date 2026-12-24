@@ -295,9 +295,14 @@ def test_the_other_two_pops_keep_the_defaults_of_a_built_in_attribute(pop, name,
     assert _left_out(pop, name) == (fixed, fixed)     # 2025.33550, ticket 163
 
 
-def test_a_colour_is_not_multiplied_when_the_line_does_not_multiply():
-    assert _left_out("POP:line", "color", premultcolor=False, **_SET)[0] == [0.2, 0.3, 0.4, 0.5]
-    assert _left_out("POP:line", "color", premultcolor=True, **_SET)[0] == [0.1, 0.15, 0.2, 0.5]
+@pytest.mark.parametrize("premultcolor, attribute, point", [
+    (False, [0.8, 0.4, 0.2, 0.25], [0.2, 0.1, 0.05, 0.25]),
+    (False, [1, 0.6, 0.4, 0.5], [0.5, 0.3, 0.2, 0.5]),
+    (True, [0.2, 0.3, 0.4, 0.5], [0.1, 0.15, 0.2, 0.5])])
+def test_the_colour_of_a_new_point_is_multiplied_by_its_alpha(premultcolor, attribute, point):
+    """All three read in 2025.33550: premultcolor decides what the geometry gets, not this."""
+    values = {f"attr0value{i}": v for i, v in enumerate(attribute)}
+    assert _left_out("POP:line", "color", premultcolor=premultcolor, **values) == (point, point)
 
 
 def test_the_rest_of_a_half_given_colour_is_the_attributes():

@@ -69,9 +69,11 @@ def _explain(case_id: str, was: dict, now: dict) -> str:
 @pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
 def test_live_answer_is_the_recorded_one(case):
     assert case["id"] in RECORDED, f"case {case['id']} has no recording. {HOW}"
-    was = RECORDED[case["id"]]
+    was, variables = RECORDED[case["id"]], dict(os.environ)
     now = json.loads(json.dumps(harness.run_case(live, case), ensure_ascii=False))
     assert now == was, _explain(case["id"], was, now)
+    # the harness puts back the variables it sets, not one the client itself would change
+    assert dict(os.environ) == variables
 
 
 def test_a_case_has_its_own_settings_and_leaves_the_computers(monkeypatch):

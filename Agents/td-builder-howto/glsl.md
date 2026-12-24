@@ -80,3 +80,5 @@ if node_warnings:
 `create()` in a script also makes the operator's shader DATs, docked to it (GLSL TOP: `<name>_pixel` and `<name>_compute`; GLSL POP: `<name>_compute`; GLSL MAT: `<name>_vertex` and `<name>_pixel`), and `<name>_info`. Write into those, do not make your own.
 
 **Find the shader DAT by the operator's parameter, not by its name:** `op('glsl1').par.pixeldat.eval()`; the parameter is `computedat` on a GLSL POP, `vdat` and `pdat` on a GLSL MAT. If a DAT with the name is already there, the new one gets a `1` at the end, the parameter points at the new one, and the old DAT is used by nothing, with no warning (seen on a GLSL TOP, 2025.33550 only). `create_td_node` names the DATs in its answer.
+
+**Do not cook a new GLSL MAT by force and delete it in the same script.** Read it, then delete its container as a whole in a later call. TouchDesigner 2025.33550 ended once when a script did this with six of them; why is not known.

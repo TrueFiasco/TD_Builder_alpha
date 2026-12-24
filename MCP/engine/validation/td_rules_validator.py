@@ -128,6 +128,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="INPUTS_NOT_ALL_WIRED", stage="td_rules", severity="warning",
                     message=note, location="connections", suggestion=None))
+            # Numbered wires that reach another In op of a component than its list has in that
+            # place (core/wires.py, ticket 277): the build writes them so, and says so too.
+            for found in getattr(network_json, "counted_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="INPUT_COUNTED_BY_NAME", stage="td_rules", severity="warning",
+                    message=found["sentence"], location=found["place"], suggestion=None))
             # A Geometry COMP that a Render TOP would draw nothing of (it may be filled
             # later), and flags with no effect: warnings, never errors
             # (core/operator_flags.py, ticket 212).
@@ -135,11 +141,23 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code=code, stage="td_rules", severity="warning",
                     message=note, location="flags", suggestion=None))
+            # A DAT whose text the design leaves to a file the build may not find, and a
+            # "file" that nothing reads (core/dat_files.py, ticket 237).
+            for code, note in getattr(network_json, "dat_file_findings", None) or []:
+                warnings.append(ValidationError(
+                    code=code, stage="td_rules", severity="warning",
+                    message=note, location="file", suggestion=None))
             # A parameter given in two spellings (core/menu_values.py, ticket 211): the
             # build writes the last one.
             for note in getattr(network_json, "twice_findings", None) or []:
                 warnings.append(ValidationError(
                     code="PARAMETER_GIVEN_TWICE", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
+            # A parameter that names a helper DAT holds what looks like the text itself
+            # (core/design_parts.py, ticket 270): written as given, and said.
+            for note in getattr(network_json, "link_text_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="TEXT_WHERE_A_DAT_IS_NAMED", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
             # A value under a name that stands for several parameters, with no place there
             # (core/param_groups.py, ticket 248): the build leaves it out.
@@ -159,8 +177,9 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="TABLE_WITHOUT_ROWS", stage="td_rules", severity="warning",
                     message=note, location="table_data", suggestion=None))
-            # A list with more values than its operator has fields (core/menu_values.py,
-            # ticket 242): a warning where only the KB says so; the build goes ahead.
+            # A list with more values than its operator has fields, or written under names it
+            # does not have (core/menu_values.py, ticket 242): a warning where only the KB
+            # says so; the build goes ahead.
             for note in getattr(network_json, "left_over_findings", None) or []:
                 warnings.append(ValidationError(
                     code="VALUES_LEFT_OVER", stage="td_rules", severity="warning",
@@ -176,6 +195,11 @@ class TDRulesValidator:
             for note in getattr(network_json, "size_findings", None) or []:
                 warnings.append(ValidationError(
                     code="SIZE_NO_EFFECT", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
+            # A parameter TouchDesigner has switched off (core/switched_off.py, ticket 220).
+            for note in getattr(network_json, "switched_off_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="PARAMETER_SWITCHED_OFF", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
 
         status = "PASS" if len(errors) == 0 else "FAIL"

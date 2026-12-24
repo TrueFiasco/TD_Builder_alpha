@@ -149,6 +149,11 @@ Sweet 16 includes: noise, math, null, constant, analyze, filter, select, merge (
 | Position + UVs | `"P uv"` | tx, ty, tz, u, v |
 | Custom attributes | `"P customAttr"` | tx, ty, tz, customAttr |
 
+`attribscope` counts only with `custom: on`. With `custom` off the operator gives the position
+alone, `tx ty tz`, whatever `attribscope` says: right for the first row, wrong for the others.
+With it on, set `position: off` and write the names of the last column in `renamescope`, one for
+each value (`"tx ty tz nx ny nz"` for `"P N"`); without them a normal comes as `n0 n1 n2`.
+
 **HARD RULE**: Unless user explicitly asks for normals/UVs/other attributes, ALWAYS use `attribscope: "P"`.
 
 ---
@@ -564,6 +569,7 @@ operators:
   - name: "geo1"
     type: "geoCOMP"
     parameters:
+      instancing: on        # without it TouchDesigner does not read instanceop
       instanceop: "grid1"   # the parameter that holds the reference
     operators:
       - {name: "sphere1", type: "sphereSOP", flags: {render: on, display: on}}
@@ -931,7 +937,10 @@ the CHOP output and confuse downstream processing):
   family: "CHOP"
   parameters:
     sop: "sphere1"
+    custom: on        # without it TouchDesigner does not read attribscope and renamescope
+    position: off     # its own tx, ty, tz would come as well
     attribscope: "P"  # Position only - DEFAULT
+    renamescope: "tx ty tz"
 ```
 
 ### 5. Text DAT Content (`content` field)
@@ -950,7 +959,7 @@ Text DAT content CAN be set using the `content` field in the operator specificat
 | DAT Type | Field | Example |
 |----------|-------|---------|
 | Text DAT | `content` | `"content": "Hello World"` |
-| Script DAT | `content` | `"content": "def onCook(dat):\n    pass"` |
+| Script DAT | `callbacks` | `"callbacks": "def onCook(dat):\n    pass"` |
 | Table DAT | `table_data` | See Table DAT section above |
 
 **Example - Text DAT with content:**

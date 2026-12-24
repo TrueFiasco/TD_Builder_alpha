@@ -6,6 +6,9 @@
   ``"fromrange": [0, 1, 2]`` on a Math CHOP, ``"t": [1, 2, 3]`` on a Transform TOP: more
                             than this operator has, which only the knowledge base knows.
                             Built, with a warning in both tools that names the rest.
+  ``"size": [1, 2, 3]``     on a Blur TOP was written as ``sizex``, ``sizey``, ``sizez``, which
+                            the knowledge base does not list for that operator. Built as
+                            before, with a warning in both tools that names the right place.
   ``"color": [1, 0, 0, 0.5]`` on a Constant TOP: the fourth value was written as ``colora``,
                             which that operator does not have. It is its ``alpha``.
   ``"text": 5``             left the DAT empty, and ``"pixel_shader": 5`` ended the build
@@ -101,6 +104,52 @@ FITS = {
     "a colour of four where alpha has its own name": (
         ("constant", "TOP"), {"color": [1, 0, 0, 1]}),
     "resolution": (("noise", "TOP"), {"resolution": [100, 200]}),
+    "a part whose name the operator has": (("rectangle", "SOP"), {"size": [1, 2]}),
+    # TouchDesigner takes these and the knowledge base does not list them
+    "a page the record lacks": (("constraint", "COMP"), {"t": [1, 2, 3]}),
+    "an old name": (("rectangle", "POP"), {"size": [1, 2]}),
+    # an operator whose record says nothing of its fields
+    "a record without fields": (("svg", "TOP"), {"t": [1, 2]}),
+}
+# A list the build splits into names the knowledge base does not list for the operator: the
+# operator, the parameter, the list, the names written, and what the warning says to do. Only
+# the table splits so since ticket 254: for a name the KB has no record of on the operator,
+# and for the Transform TOP's rotate (ticket 291).
+OWN_NAME = "Give each value under its own name: "
+NOT_LISTED = {
+    "one field, two of three": ("TOP:transform", "rotate", [0, 45], "rx, ry",
+                                "Its one field is rotate: give it one value, not a list."),
+    "a name it knows nothing of": ("TOP:null", "t", [1, 2, 3], "tx, ty, tz",
+                                   "get_operator_info names the parameters it has."),
+}
+# Rows of ticket 242 whose name the KB has a record of: since ticket 254 the list goes to
+# the operator's own fields (the operator, the parameter, the list, the lines written, and the
+# end of the warning about the list, or None for no warning).
+BLOCKS_ADVICE = ("Give a list of blocks, one object for each, as in [{\"name\": ..., \"value\": "
+                 "...}], or give the field meant its own value: block 0 has const0name and "
+                 "const0value; block 1 is const1name and so on.")
+OWN_FIELDS_NOW = {
+    "one field": ("TOP:blur", "size", [1, 2, 3], ["size 0 1"],
+                  "parameter 'size' has 1 field, size, and the list gives 3 values. Left over: "
+                  "2, 3. Give it one value: {\"size\": 1}."),
+    "fields of other names": ("POP:plane", "size", [1, 2], ["sizeu 0 1", "sizev 0 2"], None),
+    "one value too many as well": ("POP:plane", "size", [1, 2, 3], ["sizeu 0 1", "sizev 0 2"],
+                                   "parameter 'size' has 2 fields, sizeu, sizev, and the list "
+                                   "gives 3 values. Left over: 3. Give one value for each "
+                                   "field: {\"size\": [1, 2]}."),
+    "a number behind the name": ("TOP:edge", "offset", [1, 2], ["offset1 0 1", "offset2 0 2"],
+                                 None),
+    "a label": ("SOP:sphere", "center", [0, 1, 0], ["tx 0 0", "ty 0 1", "tz 0 0"], None),
+    "a label of two": ("COMP:geo", "pivot", [0, 1, 0], ["px 0 0", "py 0 1", "pz 0 0"], None),
+    "the number of blocks": ("CHOP:constant", "const", [0.5, 2], [],
+                             "\"const\" is the number of blocks of a sequence (Constant), and "
+                             "[0.5, 2] is no whole number, so it was left out. " + BLOCKS_ADVICE),
+    "a long numbered list": ("CHOP:constant", "const", list(range(9)), [],
+                             "\"const\" is the number of blocks of a sequence (Constant), and "
+                             "[0, 1, 2, 3, 4, 5, 6, 7, 8] is no whole number, so it was left "
+                             "out. " + BLOCKS_ADVICE),
+    "an expression in it": ("POP:plane", "size", [1, {"expr": "me.digits"}],
+                            ["sizeu 0 1", "sizev 49 0 me.digits"], None),
 }
 # ``"const": [1, 2, 3, 4, 5]`` on a Constant CHOP was here, as a list whose names the KB does
 # not have: it wrote const1 to const5. The KB lists ``const`` as a sequence: ticket 254's
@@ -272,7 +321,7 @@ def _through_the_tools(server, monkeypatch, folder, design, mode):
 
 
 def _about_lists(sentences):
-    return [s for s in sentences if "and the list gives" in s]
+    return [s for s in sentences if "and the list gives" in s or "the knowledge base lists" in s]
 
 
 @pytest.mark.requires_kb
@@ -295,6 +344,112 @@ def test_both_tools_warn_of_what_this_operator_has_no_field_for(
     parm = next(v for k, v in files.items() if k.endswith("n1.parm")).decode().splitlines()
     for line in lines:
         assert line in parm
+
+
+def _not_listed(label, place="parameters"):
+    token, named, values, written, advice = NOT_LISTED[label]
+    where = "c/n1" if place == "inside a component" else "n1"
+    return (f"'{where}': parameter '{named}' is written as {written}, and the knowledge base "
+            f"lists no such parameter for {token}. {advice}")
+
+
+# Under "params" td_validate refuses a name that is no parameter, a label among them.
+_NO_PARAMETER = ("a label", "a label of two", "a name it knows nothing of")
+
+
+@pytest.mark.requires_kb
+@BOTH_MODES
+@pytest.mark.parametrize("label,place", [(label, place) for label in NOT_LISTED for place in PLACES
+                                         if place != "params" or label not in _NO_PARAMETER])
+def test_both_tools_warn_of_a_list_written_under_names_the_operator_lacks(
+        server, tmp_path, monkeypatch, label, place, mode):
+    token, named, values, written, _advice = NOT_LISTED[label]
+    design = PLACES[place]((token, token.partition(":")[0]), {named: values})
+    verdict, answer, files = _through_the_tools(server, monkeypatch, tmp_path / "out", design, mode)
+    assert verdict["valid"] is True, verdict
+    found, = [w for w in verdict["warnings"] if "the knowledge base lists" in w["message"]]
+    assert found["message"] == _not_listed(label, place) and found["location"] == "parameters"
+    assert answer["status"] == "SUCCESS", answer
+    assert _about_lists(answer["warnings"]) == [_not_listed(label, place)]
+    # written as before: the knowledge base may be behind TouchDesigner
+    parm = next(v for k, v in files.items() if k.endswith("n1.parm")).decode()
+    assert f"\n{written.split(',')[0]} " in "\n" + parm
+
+
+def _about_this_list(sentences):
+    return [s for s in sentences if "and the list gives" in s or "the knowledge base lists" in s
+            or "number of blocks" in s]
+
+
+@pytest.mark.requires_kb
+@BOTH_MODES
+@pytest.mark.parametrize("label,place", [(label, place) for label in OWN_FIELDS_NOW
+                                         for place in PLACES
+                                         if place != "params" or label not in _NO_PARAMETER])
+def test_a_list_once_written_under_names_the_operator_lacks_goes_to_its_own_fields(
+        server, tmp_path, monkeypatch, label, place, mode):
+    """Ticket 242 warned of these and wrote the table's names; the operator's record in the
+    KB names its fields, and they are written (ticket 254)."""
+    token, named, values, lines, said = OWN_FIELDS_NOW[label]
+    design = PLACES[place]((token, token.partition(":")[0]), {named: values})
+    verdict, answer, files = _through_the_tools(server, monkeypatch, tmp_path / "out", design, mode)
+    where = "c/n1" if place == "inside a component" else "n1"
+    want = [] if said is None else [f"'{where}': {said}"]
+    assert verdict["valid"] is True, verdict
+    assert _about_this_list(w["message"] for w in verdict["warnings"]) == want
+    assert answer["status"] == "SUCCESS", answer
+    assert _about_this_list(answer.get("warnings") or []) == want
+    parm = next(v for k, v in files.items() if k.endswith("n1.parm")).decode().splitlines()
+    assert [ln for ln in parm if ln.split(" ", 1)[0] in {x.split(" ", 1)[0] for x in lines}
+            or ln.startswith(named + " ")] == lines
+
+
+@pytest.mark.requires_kb
+def test_a_name_it_is_told_to_write_is_in_the_knowledge_base():
+    """Every operator of the knowledge base with every name of a list, with as many values as
+    the build takes. Nothing is said of one whose record lists a name that is written."""
+    from core import param_names
+    tokens, said_of = param_names._by_token()[0], {}
+    names = {**{n: len(f) for n, f in menu_values.VECTOR_PARAMS.items()}, "resolution": 2,
+             **dict.fromkeys(menu_values.INDEXED_PARAMS, 2)}
+    for token, codes in tokens.items():
+        for name, count in names.items():
+            values = list(range(count))
+            more = menu_values.left_over(name, values, token)
+            written = menu_values.component_names(name, values, token)
+            if more is None or " is the number " not in more[0] and OWN_NAME not in more[0]:
+                continue
+            assert more[1] is False and not set(written) & set(codes), (token, name)
+            if OWN_NAME in more[0]:
+                shown = json.loads(more[0].split(OWN_NAME)[1].split("}.")[0] + "}")
+                assert set(shown) <= set(codes) and shown, (token, name, more[0])
+                assert list(shown.values()) == values[:len(shown)]
+                said_of.setdefault(name, []).append(token)
+    # Since ticket 254 a name the operator's record has goes to its own fields (pivot to px,
+    # center to tx on 25 and 10 operators and more): none of them is advised so here.
+    assert said_of == {}, said_of
+    assert menu_values.split_list("pivot", [0, 1, 0], "COMP:geo").names == ("px", "py", "pz")
+    assert menu_values.split_list("center", [0, 1, 0], "SOP:sphere").names == ("tx", "ty", "tz")
+
+
+@pytest.mark.requires_kb
+def test_the_names_beyond_the_knowledge_base_are_names_of_a_list():
+    """Each entry is an operator the knowledge base has, and names a list is split into: any
+    other would never be asked for."""
+    from core import param_names
+    split = {name for fields in menu_values.VECTOR_PARAMS.values() for name in fields}
+    for token, names in param_names.TAKEN_BUT_NOT_LISTED.items():
+        assert param_names.codes_of(token), token
+        assert set(names) <= split, token
+
+
+def test_without_a_knowledge_base_nothing_is_said_of_the_names(monkeypatch):
+    from core import param_names
+
+    def gone(*_a, **_k):
+        raise FileNotFoundError("operators.json")
+    monkeypatch.setattr(param_names, "load_kb", gone)
+    assert menu_values.left_over("size", [1, 2, 3], "TOP:blur") is None
 
 
 ALPHAS = [("TOP:constant", "color", "alpha"), ("TOP:constant", "rgba", "alpha"),

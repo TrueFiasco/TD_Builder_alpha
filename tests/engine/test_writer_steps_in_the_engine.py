@@ -310,7 +310,7 @@ def test_the_list_forms_leave_before_the_menu_step(fake_kb):
         (menu_values.RESOLUTION, "resolution", [1280, 720], ("resolutionw", "resolutionh")),
         (menu_values.VECTOR, "t", [1, {"expr": "me.digits"}, 3], ("tx", "ty", "tz")),
         (menu_values.INDEXED, "fromrange", [0, 1], ("fromrange",)),
-        (menu_values.STEP, "period", 1, ()),       # one field: its first value (ticket 254)
+        (menu_values.STEP, "period", [1, 2], ()),      # no list form: written as text
         (menu_values.VECTOR, "Translate", [4, 5], ("tx", "ty", "tz")),
         (menu_values.NO_LABEL, "t ", [1, 2], ()),      # the name is compared as given
         (menu_values.STEP, "size", [9], ()),           # one value is no vector

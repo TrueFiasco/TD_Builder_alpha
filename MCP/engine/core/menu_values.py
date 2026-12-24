@@ -213,13 +213,17 @@ def left_over(param_name, value, token: str) -> Optional[tuple]:
     on any operator: no build writes the rest, so the design is refused, as with too few
     (``list_needs``). More than the operator ``token`` has, which only the KB says: a warning,
     since the KB's lists of parameters do not refuse a design yet (ruling of 23 December
-    2026, ticket 83); the build writes the fields there are. The sentence names the fields
-    this operator has, or says how the build splits the list where the KB does not know
-    them. A list under the name of a sequence has no fields to count (``split_list``)."""
+    2026, ticket 83); the build writes the fields there are. So is a list the table splits
+    that fits but is written under names the KB does not list for the operator
+    (``_not_listed``). The sentence names the fields this operator has, or says how the build
+    splits the list where the KB does not know them. A list under the name of a sequence has
+    no fields to count (``split_list``)."""
     split = split_list(param_name, value, token)
     if split is None or split.kind in (BLOCKS, _groups.NO_PLACE):
         return None
     names = component_names(param_name, value, token)
+    if names is None:
+        return None
     if split.code:          # the KB's fields
         limit = _limit(param_name)
         fields, refuses = names, limit is not None and len(value) > limit
@@ -229,7 +233,8 @@ def left_over(param_name, value, token: str) -> Optional[tuple]:
         here, fields = _fields_here(param_name, names, token)
         refuses = len(value) > len(names)
         if not refuses and not (here and len(value) > len(here)):
-            return None
+            said = _not_listed(param_name, value, names[:len(value)], token)
+            return said and (said, False)
     has = "has" if fields else "is split into"
     fields = fields or names
     said = f"{has} {len(fields)} field{'s' if len(fields) > 1 else ''}, {', '.join(fields)}, and "
@@ -275,6 +280,43 @@ def _what_to_write(param_name, value, fields, token: str) -> str:
     if isinstance(one, (list, tuple)):
         return " Give it one value in place of the list."
     return f" Give it one value: {{\"{param_name}\": {shown(one)}}}."
+
+
+def _not_listed(param_name, value, names: tuple, token: str) -> Optional[str]:
+    """The end of a sentence for a list written under ``names`` of which the KB lists none for
+    the operator ``token``, with the place its record has for the values; else None. None too
+    where the KB is known to be behind (``param_names.TAKEN_BUT_NOT_LISTED``) and where its
+    record says nothing of any field (SVG TOP): the names may be right there."""
+    try:
+        listed, its_own = _names.codes_of(token), _names.fields_of(token)
+        labels = _names.labels_of(token)
+    except (OSError, ValueError):
+        return None
+    taken = _names.TAKEN_BUT_NOT_LISTED.get(token, ())
+    if not its_own or any(name in listed or name in taken for name in names):
+        return None
+    code = str(param_name).lower()
+    blocks = _groups.blocks_of_counter(token, code)
+    fields = [its_own[code]] if code in its_own else [
+        f for f in (its_own.get(c.lower(), ()) for c in labels.get(code, ())) if len(f) > 1]
+    if blocks:
+        advice = (f"'{code}' is the number of blocks of a sequence there. Give the field meant "
+                  f"its own value: {blocks}")
+    elif len(fields) == 1 and len(fields[0]) > 1:
+        each = ", ".join(f'"{name}": {_short(one)}' for name, one in zip(fields[0], value))
+        advice = f"Give each value under its own name: {{{each}}}."
+        rest = value[len(fields[0]):]
+        advice += f" Left over: {', '.join(map(_short, rest))}." if rest else ""
+    elif len(fields) == 1:
+        advice = f"Its one field is {fields[0][0]}: give it one value, not a list."
+    elif fields:
+        advice = (f"Its fields for it are {' or '.join(', '.join(f) for f in fields)}: give each "
+                  f"value under its own name.")
+    else:
+        advice = "get_operator_info names the parameters it has."
+    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+    return (f"is written as {', '.join(names[:5])}{more}, and the knowledge base lists no such "
+            f"parameter for {token}. {advice}")
 
 
 # The alpha of a colour, where the operator has it under a name of its own.
@@ -568,7 +610,7 @@ def given_twice(design, *, resolve=None) -> List[str]:
                 together.setdefault(tuple(names), []).append(name)
         for names, codes in together.items():
             shown = ", ".join(f'"{n}": {_short(given[n])}' for n in names)
-            said.append(f"'{node.name}': the parameter{'s' if len(codes) > 1 else ''} "
+            said.append(f"'{node.rel_path}': the parameter{'s' if len(codes) > 1 else ''} "
                         f"{', '.join(codes)} {'are' if len(codes) > 1 else 'is'} given more "
                         f"than once: {shown}. Only the last, \"{names[-1]}\", counts.")
     return said

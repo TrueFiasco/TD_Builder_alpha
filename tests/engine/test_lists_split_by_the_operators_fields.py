@@ -127,6 +127,8 @@ _FAKE_KB = {"operators": [
             _group("resolution", "Resolution", "resolutionw", "resolutionh"),
             _parts("Resolution", "resolutionw", "resolutionh")),
     _record("Base COMP", "COMP:base", _p("opacity", "Opacity", type="float")),
+    # a record that says nothing of any field, as the SVG TOP's in KB 0.2.2
+    _record("SVG TOP", "TOP:svg", _p("t", "Translate"), _p("period", "Period")),
 ]}
 
 
@@ -308,6 +310,16 @@ def test_a_name_with_no_record_keeps_the_table(fake_kb):
     assert menu_values.split_list("rgba", [1, 0, 0, 1], "TOP:constant")[1] == (
         "colorr", "colorg", "colorb", "alpha")
     assert menu_values.split_list("translate", [1, 2, 3], "TOP:noise")[1] == ("tx", "ty", "tz")
+
+
+def test_a_record_that_says_no_fields_keeps_the_table(fake_kb):
+    """The KB lists ``t`` and ``period`` of the SVG TOP without a type or parts: it does not
+    say how many fields they have, so the table splits as before, and nothing is said of a
+    name it does not have."""
+    assert menu_values.split_list("t", [1, 2], "TOP:svg") == menu_values.Split(
+        menu_values.VECTOR, ("tx", "ty", "tz"))
+    assert menu_values.split_list("period", [1, 2], "TOP:svg") is None
+    assert menu_values.left_over("t", [1, 2], "TOP:svg") is None
 
 
 def test_without_a_knowledge_base_the_table_splits(monkeypatch):

@@ -156,13 +156,20 @@ def block_zero(td_type: str, name) -> Optional[str]:
     return _zeros[(td_type, name)]
 
 
+def _says_one(records, code: str) -> bool:
+    """The KB says ``code`` is a parameter of one field: its record has a type. 185 records
+    of KB 0.2.2 have none (the SVG TOP's, the Scan CHOP's): there it does not say, and
+    the table splits as before (ticket 242 keeps quiet there too)."""
+    return any(c == code and not r.get("tuple_group") and r.get("type") for c, r in records)
+
+
 def _of_code(found: tuple, code: str) -> Optional[Fields]:
     records, real, groups, counters = found
     if code in counters:
         return Fields(COUNTER, code, tuple(_blocks.sequences(records)[code]))
     if code in groups:
         return Fields(GROUP, code, groups[code][1])
-    return Fields(ONE, code, (code,)) if code in real else None
+    return Fields(ONE, code, (code,)) if code in real and _says_one(records, code) else None
 
 
 def fields(td_type: str, name) -> Optional[Fields]:
@@ -189,7 +196,7 @@ def fields(td_type: str, name) -> Optional[Fields]:
         block = _blocks.block_of(records, name)
         if zero in groups:
             return Fields(GROUP, name, tuple(block.rename(part) for part in groups[zero][1]))
-        return Fields(ONE, name, (name,))
+        return Fields(ONE, name, (name,)) if _says_one(records, zero) else None
     among = [code for code in labelled if code in groups and len(groups[code][1]) > 1]
     if among:
         return _of_code(found, among[0])
@@ -250,6 +257,20 @@ def _listed(names, most: int = 8) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
+def _blocks_said(name, fields) -> str:
+    """What the blocks of a sequence are called: block 0 has const0name and const0value;
+    block 1 is const1name and so on."""
+    later = fields[0].replace(f"{name}0", f"{name}1", 1) if fields else ""
+    return f"block 0 has {_listed(fields)}" + (f"; block 1 is {later} and so on." if later else ".")
+
+
+def blocks_of_counter(td_type: str, name) -> Optional[str]:
+    """What the blocks of a sequence are called, as the end of a sentence, when ``name`` is
+    the counter of one on the operator ``td_type``; else None."""
+    where = place(td_type, name, "")
+    return None if where is None or where.group else _blocks_said(name, where.names)
+
+
 def _shown(value, expression) -> str:
     """The value as a sentence names it."""
     if expression:
@@ -269,12 +290,10 @@ def sentence(owner, given, written, value, expression, where: Place) -> str:
                 f"value has no one meaning for all of them, so {shown} was left out. Give "
                 f"each of them its own value.")
     sequence = f" ({where.label})" if where.label else ""
-    later = where.names[0].replace(f"{written}0", f"{written}1", 1) if where.names else ""
     each = ", ".join(f'"{n[len(written) + 1:]}": ...' for n in where.names[:3]
                      if n.startswith(f"{written}0"))
     blocks = (f"Give a list of blocks, one object for each, as in [{{{each}}}], or give "
               if isinstance(value, (list, tuple)) and each else "Give ")
     return (f"'{owner}': {named} is the number of blocks of a sequence{sequence}, and "
             f"{shown} is no whole number, so it was left out. {blocks}the field meant its "
-            f"own value: block 0 has {_listed(where.names)}"
-            + (f"; block 1 is {later} and so on." if later else "."))
+            f"own value: {_blocks_said(written, where.names)}")

@@ -180,7 +180,8 @@ def test_the_flat_parent_form_is_found_by_name_or_path(tmp_path, path):
     b = ToxBuilder(str(tmp_path), verbose=False)
     b.build_tox({"operators": [{"name": "g1", "type": "geometry", "family": "COMP"},
                                {"name": "s1", "type": "sphere", "family": "SOP", "parent": "g1",
-                                "flags": {"render": True}}],
+                                "flags": {"render": True},
+                                "parameters": {"type": "poly"}}],    # where "freq" counts
                  "expressions": [{"operator": path, "param": "freq", "expression": "me.digits"}]}, "p")
     assert "freq 49 0 me.digits" in (
         tmp_path / "p.tox.dir/p/g1/s1.parm").read_text(encoding="utf-8")

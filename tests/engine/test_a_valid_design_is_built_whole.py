@@ -21,7 +21,8 @@ import pytest
 
 from design_tools import (BOTH, built, files_in, inputs, joined, parm, prefixed, refusal,
                           refused, run, said_by, shown, tree_of, validate, with_kb)
-from core.format_converter import FormatConverter  # design_tools has set the paths up
+from core import dat_files, design_parts  # design_tools has set the paths up
+from core.format_converter import FormatConverter
 
 SHADER = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"
 OTHER = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(0.5); }\n"
@@ -340,7 +341,7 @@ REFUSED = {
         ["'f1': file path '../x.txt' refused (it contains '..')",
          "'f2': file path 'C:\\x.txt' refused (it names a drive)",
          "'f3': file path '/x.tsv' refused (it is absolute)",
-         "'f5': file path '.' refused (it lands outside the output folder)"]),
+         "'f5': file path '.' refused (it names a folder)"]),
     "two lists of wires": (
         {"operators": [_op("k9", "COMP:base", operators=[_op("a", "TOP:noise"),
                                                          _op("b", "TOP:null")],
@@ -489,6 +490,16 @@ def test_two_texts_for_one_file_name_both_dats(tmp_path, tox):
 @pytest.mark.requires_kb
 def test_both_tools_refuse_two_texts_for_one_file(server, tmp_path):
     assert "both name the file" in refused(server, tmp_path, TWO_TEXTS)
+
+
+def test_the_script_a_dat_gives_in_content_is_not_asked_for_again():
+    """A Script DAT keeps its script in the DAT beside it, also one given in "content" (ticket
+    270). Where the design names a "file" too, which no build reads there (ticket 237), the
+    sentence told it to give the script it has given."""
+    op = _op("s1", "DAT:script", content="def onCook(dat):\n\treturn\n", file="scripts/s.py")
+    (_code, said), = dat_files.findings(design_parts.settle({"operators": [op]}))
+    assert said == ("'s1' (DAT:script) has no parameter \"file\", so \"file\" beside \"name\" "
+                    "has no effect here. Its text is the one in \"content\".")
 
 
 @pytest.mark.requires_kb

@@ -135,6 +135,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code=code, stage="td_rules", severity="warning",
                     message=note, location="flags", suggestion=None))
+            # A DAT whose text the design leaves to a file the build may not find, and a
+            # "file" that nothing reads (core/dat_files.py, ticket 237).
+            for code, note in getattr(network_json, "dat_file_findings", None) or []:
+                warnings.append(ValidationError(
+                    code=code, stage="td_rules", severity="warning",
+                    message=note, location="file", suggestion=None))
             # A parameter given in two spellings (core/menu_values.py, ticket 211): the
             # build writes the last one.
             for note in getattr(network_json, "twice_findings", None) or []:

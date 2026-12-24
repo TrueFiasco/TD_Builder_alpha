@@ -29,6 +29,8 @@ from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("no_packing")
+
 
 def _op(name, typ="TOP:constant", **extra):
     return {"name": name, "type": typ, **extra}

@@ -28,7 +28,8 @@ names went unjudged, and two names for a Select TOP's one were joined; the advic
 ``"from_output"`` named a path below an Out op, or below a Noise TOP; two missing Line POP
 attributes were both given attr0name; ``geo1/sphere1`` beside children of the ``"parent"``
 form was told to use the other form; ``a/b/n`` kept the underscore; the other select
-operators kept "Remove the wire"; a palette component was told to get more In ops.
+operators kept "Remove the wire"; a palette component was told to get more In ops;
+the near names of a type offered types TouchDesigner retired (``forcee``: ``force``).
 
 Each row holds the design, words of the sentence, and the design made by following that
 sentence word by word: it is valid, and built with the thing it was for in the file.
@@ -484,3 +485,57 @@ def test_a_slash_name_beside_children_of_the_parent_form_takes_that_form(server,
     builder.build_tox(copy.deepcopy(followed), "t")
     below = tmp_path / "t.tox.dir" / "t"
     assert (below / "geo1" / "sphere1.n").read_text(encoding="utf-8").startswith("SOP:sphere")
+
+
+# The types TouchDesigner retired, as the KB marks them (pull request 341, ticket 278):
+# seven that td_validate refuses, twelve it warns of.
+RETIRED_REFUSED = [("CHOP", "freed"), ("CHOP", "stype"), ("POP", "force"), ("POP", "glslcreate"),
+                   ("TOP", "cuda"), ("TOP", "layer"), ("TOP", "simplerender")]
+RETIRED_WARNED = [("CHOP", "bandeq"), ("CHOP", "etherdream"), ("CHOP", "heliosdac"),
+                  ("CHOP", "parametriceq"), ("CHOP", "realsense"), ("CHOP", "scan"),
+                  ("DAT", "indices"), ("DAT", "udtin"), ("DAT", "udtout"), ("DAT", "web"),
+                  ("SOP", "font"), ("TOP", "svg")]
+
+
+def test_the_retired_types_are_those_of_the_kb(server):
+    from core import op_types
+    table = op_types.retired_table()
+    assert sorted(k for k, r in table.items() if r.refused) == sorted(RETIRED_REFUSED)
+    assert sorted(k for k, r in table.items() if not r.refused) == sorted(RETIRED_WARNED)
+
+
+@pytest.mark.parametrize("family, kind", RETIRED_REFUSED + RETIRED_WARNED)
+def test_a_near_name_is_never_a_retired_type(server, family, kind):
+    """A type one letter too long (``forcee``) is near the retired one: the sentence offers
+    only types that are not retired, and the first of them, followed, is a type td_validate
+    neither refuses nor warns of as retired."""
+    from core import op_types
+    said = _said(_validate(server, {"operators": [_op("x", kind + kind[-1], family)]}))
+    sentence = next(s for s in said if "does not exist" in s)
+    offered = re.search(r"Did you mean one of: ([^?]*)\?", sentence)
+    names = offered.group(1).split(", ") if offered else []
+    assert not [n for n in names if op_types.retired(f"{family}:{n}")], sentence
+    if names:
+        verdict = _validate(server, {"operators": [_op("x", names[0], family)]})
+        codes = {e.get("code") for e in verdict.get("errors", [])}
+        assert not codes & {"UNKNOWN_OPERATOR_TYPE", "RETIRED_OPERATOR_TYPE"}, verdict
+        assert not any("deprecated" in s or "renamed" in s for s in _said(verdict)), verdict
+
+
+def test_a_near_name_of_a_retired_type_is_what_replaced_it(server):
+    """Where the KB names a successor in the same family, it stands where the retired type
+    would: ``forcee`` is offered ``forceradial``, in the word the retired type's own
+    sentence gives (``glsladv``, not ``glsladvanced``)."""
+    from core import op_types
+    offered = {}
+    for family, kind in RETIRED_REFUSED + RETIRED_WARNED:
+        gone = op_types.retired(f"{family}:{kind}")
+        if not gone.successor_type or gone.successor_family != family:
+            continue
+        said = _said(_validate(server, {"operators": [_op("x", kind + kind[-1], family)]}))
+        sentence = next(s for s in said if "does not exist" in s)
+        offered[kind] = (gone.successor_type, sentence)
+    assert len(offered) >= 10, sorted(offered)
+    missing = {k: s for k, (after, s) in offered.items()
+               if f"Did you mean one of: {after}" not in s}
+    assert not missing, missing

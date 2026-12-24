@@ -14,6 +14,16 @@ from core.models import ValidationError, StageReport, OperatorFamily, TDNetwork
 from core.operator_registry import OperatorRegistry
 
 
+def _below_root(path: str, name) -> str:
+    """The operator's path below the root, as the design reader's warnings give it
+    (``rig/f1``): a nested operator's path starts with the root (``/project1/rig/f1``), a
+    top-level one's is its name (``/f1``)."""
+    parts = str(path or "").strip("/").split("/") if str(path or "").startswith("/") else []
+    if not parts or not parts[-1]:
+        return str(name or path)
+    return "/".join(parts[1:] if len(parts) > 1 else parts)
+
+
 class SemanticValidator:
     """
     Stage 2: Semantic Validation.
@@ -193,7 +203,7 @@ class SemanticValidator:
                 code="RETIRED_OPERATOR_TYPE",
                 stage="semantic",
                 severity="error",
-                message=op_types.retired_sentence(operator.get("name") or path,
+                message=op_types.retired_sentence(_below_root(path, operator.get("name")),
                                                   f"{family_str}:{type_name}"),
                 location=f"{where}.type",
                 path=path,

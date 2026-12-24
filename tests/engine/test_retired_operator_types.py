@@ -11,9 +11,10 @@ What that costs (measured in TouchDesigner 2025.33550, ticket 175):
                           loaded by script, made TouchDesigner open a window "POPs
                           Renamed:" (force1 -> forceradial1) and answer nothing for four
                           hours until somebody clicked OK. Both tools REFUSE them.
-  deprecated        (12)  the class is still there; an old file holds one (a palette
-                          component that ships with TouchDesigner holds two Web DATs).
-                          Both tools WARN, and the build goes ahead.
+  deprecated        (12)  the Python class is still there (loading one was not tried);
+                          an old file may hold one (a palette component that ships with
+                          TouchDesigner holds two Web DATs). Both tools WARN, and the build
+                          goes ahead.
 
 The rule is ``core/op_types.retired``, beside ``in_family`` and ``type_judged``: it reads the
 ``lifecycle`` field, never the missing build token (Annotate, Button and Slider COMP have
@@ -151,10 +152,39 @@ def test_a_deprecated_type_is_built_with_one_warning_from_both_tools(
         assert successor in said[0] and f'"type": "{next_word}"' in said[0], said
     else:
         assert "names no operator that replaces it" in said[0], said
+    # what is known: the class is there; that a file with one loads was not tried
+    assert "still has its Python class, but loading one was not tried" in said[0], said
+    assert ("palette component webSvg" in said[0]) == (name == "SVG TOP"), said
     for mode in ("toe", "tox"):
         built = _build(server, tmp_path, design, mode)
         assert built["status"] == "SUCCESS", built
         assert _said(built.get("warnings", []), name) == said, built.get("warnings")
+
+
+@kb
+@pytest.mark.parametrize("form", ["nested", "containers", "parent"])
+def test_the_error_and_the_warning_name_the_operator_alike(server, form):
+    """One form in both: the path below the root (``rig/f1``)."""
+    inside = [{"name": "f1", "type": "force", "family": "POP"},
+              {"name": "w1", "type": "web", "family": "DAT"}]
+    design = {
+        "nested": {"operators": [{"name": "rig", "type": "base", "family": "COMP",
+                                  "operators": inside}]},
+        "containers": {"containers": [{"name": "rig", "operators": inside}]},
+        "parent": {"operators": [{"name": "rig", "type": "base", "family": "COMP"}]
+                   + [dict(op, parent="rig") for op in inside]},
+    }[form]
+    verdict = _validate(server, design)
+    refused = _said([e["message"] for e in verdict["errors"]], "Force POP")
+    warned = _said([w["message"] for w in verdict["warnings"]], "Web DAT")
+    assert len(refused) == 1 and len(warned) == 1, (verdict["errors"], verdict["warnings"])
+    if form == "parent":
+        # the semantic stage reads the "parent" form as the top level until the design
+        # reader folds it for td_validate (PR 258): the operator's own name, as its path
+        assert refused[0].startswith("'f1': ") or refused[0].startswith("'rig/f1': "), refused
+    else:
+        assert refused[0].startswith("'rig/f1': "), refused
+    assert warned[0].startswith("'rig/w1': "), warned
 
 
 @kb
@@ -198,8 +228,8 @@ def test_the_lookup_tools_say_the_same_words(server):
 
 # ---- without the KB: the rule itself ----------------------------------------------------
 
-def _entry(name, family, lifecycle=None, successor=None, token=None):
-    return kb_operators.KbOperator("operator", name, family, "", token, None, (),
+def _entry(name, family, lifecycle=None, successor=None, token=None, summary=""):
+    return kb_operators.KbOperator("operator", name, family, summary, token, None, (),
                                    lifecycle, successor)
 
 
@@ -209,7 +239,8 @@ def _small_kb():
         _entry("Force Radial POP", "POP", token="POP:forceradial"),
         _entry("Web DAT", "DAT", "deprecated", "Web Client DAT"),
         _entry("Web Client DAT", "DAT", token="DAT:webclient"),
-        _entry("SVG TOP", "TOP", "deprecated"),
+        _entry("SVG TOP", "TOP", "deprecated",
+               summary="The SVG TOP has been deprecated. Try palette:webSvg as an alternative."),
         _entry("Button COMP", "COMP"),
     )
 
@@ -243,8 +274,13 @@ def test_the_sentences(small_kb):
     assert "2025.33550" in refused
     warned = op_types.retired_sentence("w1", "DAT:web")
     assert "Web Client DAT" in warned and '"type": "webclient", "family": "DAT"' in warned
-    assert "builds it" in warned
-    assert "names no operator that replaces it" in op_types.retired_sentence("s", "TOP:svg")
+    assert "builds it" in warned and "loading one was not tried" in warned
+    assert "still has the operator" not in warned
+    svg = op_types.retired_sentence("s", "TOP:svg")
+    assert ("names no operator that replaces it; its page suggests the palette component "
+            "webSvg.") in svg
+    assert op_types.retired("TOP:svg").palette == "webSvg"
+    assert op_types.retired("DAT:web").palette is None
 
 
 def test_without_a_kb_nothing_is_retired(monkeypatch):
@@ -284,15 +320,17 @@ def test_the_type_check_refuses_a_renamed_type_only(small_kb):
     which td_build_project's type check refuses too. A deprecated type is no error there."""
     from validation.semantic_validator import SemanticValidator
     check = SemanticValidator(registry=_Registry())
-    ops = [{"name": "f1", "family": "POP", "type": "force", "path": "/project1/f1"},
-           {"name": "w1", "family": "DAT", "type": "web", "path": "/project1/w1"},
-           {"name": "b1", "family": "COMP", "type": "button", "path": "/project1/b1"}]
+    ops = [{"name": "f1", "family": "POP", "type": "force", "path": "/f1"},
+           {"name": "w1", "family": "DAT", "type": "web", "path": "/w1"},
+           {"name": "b1", "family": "COMP", "type": "button", "path": "/b1"},
+           {"name": "f2", "family": "POP", "type": "force", "path": "/project1/rig/f2"}]
     refused = check.type_errors(ops)
-    assert [(e.code, e.severity) for e in refused] == [("RETIRED_OPERATOR_TYPE", "error")]
+    assert [(e.code, e.severity) for e in refused] == [("RETIRED_OPERATOR_TYPE", "error")] * 2
     assert refused[0].message == op_types.retired_sentence("f1", "POP:force")
+    assert refused[1].message == op_types.retired_sentence("rig/f2", "POP:force")
     assert refused[0].suggestion == 'Use "type": "forceradial" with "family": "POP"'
     found = [e for i, op in enumerate(ops) for e in check._validate_operator(op, i)]
-    assert [e.message for e in found] == [refused[0].message]
+    assert [e.message for e in found] == [refused[0].message, refused[1].message]
 
 
 def test_the_design_reader_warns_of_a_deprecated_type(small_kb):

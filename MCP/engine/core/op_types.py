@@ -459,9 +459,10 @@ def type_judged(word: str, family: str) -> str:
 #                       script, opened a window "POPs Renamed:" (force1 -> forceradial1) and
 #                       TouchDesigner answered nothing until somebody clicked OK. REFUSED
 #                       (the semantic stage: td_validate and td_build_project's type check).
-#   deprecated          the class is still there and an old file loads one (a palette
-#                       component that ships with TouchDesigner holds Web DATs). WARNED
-#                       (``core/design_parts.py``: td_validate and the build say it alike).
+#   deprecated          the Python class is still there (loading one was not tried); an
+#                       old project may need one (a palette component that ships with
+#                       TouchDesigner holds Web DATs). WARNED (``core/design_parts.py``:
+#                       td_validate and the build say it alike).
 # The lifecycle decides, never a missing build token: Annotate, Button and Slider COMP have
 # none and are sound. Without the KB nothing is retired.
 REFUSED_LIFECYCLES = ("renamed", "replaced")
@@ -475,10 +476,15 @@ class Retired(NamedTuple):
     successor: Optional[str]        # "Force Radial POP", or None when the KB names none
     successor_type: Optional[str]   # "forceradial": the word a design gives for it
     successor_family: Optional[str]
+    palette: Optional[str] = None   # "webSvg": the palette component its KB page suggests
 
     @property
     def refused(self) -> bool:
         return self.lifecycle in REFUSED_LIFECYCLES
+
+
+# A KB page that names a palette component instead ("Try palette:webSvg as an alternative").
+_PALETTE_SUGGESTED = re.compile(r"\bpalette:(\w+)")
 
 
 @functools.lru_cache(maxsize=1)
@@ -497,9 +503,11 @@ def retired_table() -> Dict[Tuple[str, str], Retired]:
             continue
         after = by_name.get(o.successor) if o.successor else None
         token = (after.build_token or "") if after else ""
+        suggested = _PALETTE_SUGGESTED.search(o.summary or "")
         table[(o.family.upper(), alnum(o.name[:-len(o.family)]))] = Retired(
             o.name, o.family, o.lifecycle, o.successor,
-            token.partition(":")[2] or None, token.partition(":")[0] or None)
+            token.partition(":")[2] or None, token.partition(":")[0] or None,
+            suggested.group(1) if suggested else None)
     return table
 
 
@@ -534,16 +542,18 @@ def retired_sentence(where: str, token: str) -> Optional[str]:
         said = (said[:-1] + f' ("type": "{gone.successor_type}", '
                 f'"family": "{gone.successor_family}").')
     elif not gone.successor:
-        said += " The knowledge base names no operator that replaces it."
+        said += " The knowledge base names no operator that replaces it" + (
+            f"; its page suggests the palette component {gone.palette}." if gone.palette
+            else ".")
     if gone.refused:
         said += (" TouchDesigner 2025.33550 has no such operator any more, and a file that holds"
                  " a retired type can stop the script that loads it: for a Force POP"
                  " TouchDesigner opened a window and answered nothing until somebody clicked OK.")
     else:
         said += (" td_build_project builds it all the same, for an old project that needs it:"
-                 " TouchDesigner 2025.33550 still has the operator. Do not load the file by"
-                 " script: a retired type can open a window in TouchDesigner that stops every"
-                 " answer until somebody clicks OK.")
+                 " TouchDesigner 2025.33550 still has its Python class, but loading one was not"
+                 " tried. Do not load the file by script: a retired type can open a window in"
+                 " TouchDesigner that stops every answer until somebody clicks OK.")
     return f"'{where}': {said}"
 
 

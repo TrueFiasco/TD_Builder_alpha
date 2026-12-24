@@ -1944,19 +1944,25 @@
   TouchDesigner 2025.33550, such a `.tox` opened a "POPs Renamed:" window and the live
   connection answered nothing for four hours, until somebody clicked OK.
   - **Refused** by `td_validate` and `td_build_project`, the seven renamed or replaced
-    types, which have no class left in 2025.33550: Force POP (use Force Radial POP, the
-    name TouchDesigner's own window gave), GLSL Create POP (GLSL Advanced POP), FreeD CHOP
-    (FreeD In CHOP), Stype CHOP (Stype In CHOP), CUDA TOP (CPlusPlus TOP), Layer TOP
-    (Layer Mix TOP), Simple Render TOP (Render Simple TOP).
-  - **Built with a warning** in both tools, the twelve deprecated types, whose class is
-    still there (an old project may need one; a palette component holds Web DATs): Band EQ
-    CHOP (Audio Band EQ CHOP), Parametric EQ CHOP (Audio Para EQ CHOP), EtherDream CHOP and
-    Helios DAC CHOP (Laser Device CHOP), Scan CHOP (Laser CHOP), Font SOP (Text SOP), Web
-    DAT (Web Client DAT); RealSense CHOP, SVG TOP, Indices DAT, UDT In DAT and UDT Out DAT,
-    for which the warning says the KB names no replacement.
-  - One sentence for both: the lookup tools' own (`Force POP was renamed to Force Radial
-    POP; TouchDesigner cannot create it. Use Force Radial POP`), the word to write instead
-    (`"type": "forceradial", "family": "POP"`) and what a load can do. The rule is
+    types, which have no Python class left in 2025.33550: Force POP (use Force Radial POP,
+    the name TouchDesigner's own window gave), GLSL Create POP (GLSL Advanced POP), FreeD
+    CHOP (FreeD In CHOP), Stype CHOP (Stype In CHOP), CUDA TOP (CPlusPlus TOP), Layer TOP
+    (Layer Mix TOP), Simple Render TOP (Render Simple TOP). Only the Force POP was seen in
+    TouchDesigner; the other six rest on the missing class. That is more than the ticket's
+    "a refusal only for types seen not to load": a file with a renamed type stopped a live
+    session behind TouchDesigner's own window, the refusal names the new type in one
+    sentence, and no recorded design holds one.
+  - **Built with a warning** in both tools, the twelve deprecated types, whose Python class
+    is still there (loading one was not tried; an old project may need one, and a palette
+    component holds Web DATs): Band EQ CHOP (Audio Band EQ CHOP), Parametric EQ CHOP (Audio
+    Para EQ CHOP), EtherDream CHOP and Helios DAC CHOP (Laser Device CHOP), Scan CHOP (Laser
+    CHOP), Font SOP (Text SOP), Web DAT (Web Client DAT); RealSense CHOP, SVG TOP, Indices
+    DAT, UDT In DAT and UDT Out DAT, for which the warning says the KB names no replacement
+    (for the SVG TOP it names the palette component `webSvg` that the KB's page suggests).
+  - One sentence for both: the operator by its path below the root (`'rig/f1'`), the
+    lookup tools' own words (`Force POP was renamed to Force Radial POP; TouchDesigner
+    cannot create it. Use Force Radial POP`), the word to write instead (`"type":
+    "forceradial", "family": "POP"`) and what a load can do. The rule is
     `core/op_types.retired`, beside `in_family` and `type_judged`; the semantic stage
     refuses with it (so the build's type check does too, ticket 84) and the design reader
     (`core/design_parts.py`) gives the warning to `td_validate` and both builds. It reads

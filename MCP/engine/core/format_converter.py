@@ -23,6 +23,7 @@ from . import design as _design
 from . import design_parts as _design_parts
 from . import input_limits as _input_limits
 from . import menu_values as _menu_values
+from . import switched_off as _switched_off
 from . import wires as _wires
 from . import node_layout as _node_layout
 from . import operator_flags as _operator_flags
@@ -378,6 +379,9 @@ class FormatConverter:
         # A size that counts for nothing, in the words the build warns in (ticket 214).
         network.size_findings = _menu_values.size_findings(
             _design.read(builder_json, as_tox=as_tox), reached)
+        # Values of parameters a switch beside them leaves off (core/switched_off.py, ticket 220).
+        network.switched_off_findings = _switched_off.findings(
+            parts.design, reached) if parts else []
 
         return network
 

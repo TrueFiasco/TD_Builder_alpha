@@ -20,7 +20,7 @@ from mcp.controllers.tier_policy import (
 from utils import auth, net_policy, request_limit
 from utils.error_handling import ErrorCategory
 from utils.logging import log_message
-from utils.serialization import safe_serialize
+from utils.serialization import exception_words, safe_serialize
 from utils.types import LogLevel, Result
 
 # Routes reachable WITHOUT a token. Exactly one: the server-identity/health probe
@@ -34,9 +34,10 @@ PUBLIC_ROUTES = {("GET", "/api/td/server/td")}
 # fails on one left out). Since MCP API 1.13.1 also a refused or not-made wire's
 # families, inputs read back and undo report, update_node's ``failed`` list and a
 # refused node filter. Since 1.17.0 the number of the rule that judged menu values,
-# when update_node wrote nothing.
+# when update_node wrote nothing. Since 1.20.0 the legal form of a name that a node
+# cannot have.
 _ERROR_DETAIL_KEYS = (
-	"existing", "protected",
+	"existing", "protected", "legalName",
 	"sourceFamily", "targetFamily", "inputs", "undo",
 	"failed", "filter", "menuRule",
 )
@@ -501,7 +502,7 @@ class APIControllerOpenAPI(IController):
 			response["data"] = json.dumps(
 				{
 					"success": False,
-					"error": f"Internal server error: {str(e)}",
+					"error": f"Internal server error: {exception_words(e)}",
 					"errorCategory": str(ErrorCategory.INTERNAL),
 				}
 			)

@@ -31,8 +31,6 @@ from .component_registry import (
 )
 
 _FAMILIES = tuple(f.value for f in OperatorFamily)
-_OPERATOR_FORM = '{"name": "noise1", "type": "TOP:noise"}'
-_COMPONENT_FORM = '{"name": "fx", "palette": "<component name>"}'
 # The flags read from a design's operator.
 _FLAGS_READ = ("display", "render", "bypass", "lock")
 # What of a design the canonical form carries (``FormatConverter.not_carried``): the keys of
@@ -430,8 +428,7 @@ class FormatConverter:
         """What is wrong with a builder node apart from its type: it is no object, it has
         no name, or it names its component with something that is not text."""
         if not isinstance(node, dict):
-            return (f"{where} is not an object. Write each operator as {_OPERATOR_FORM}, or "
-                    f"{_COMPONENT_FORM} for a palette component.")
+            return _design_parts.not_an_object(where)
         name = node.get("path") or node.get("name")
         if not isinstance(name, str) or not name.strip("/").strip():
             return _design_parts.no_name(where)
@@ -440,7 +437,7 @@ class FormatConverter:
             for key in ("palette", "external_tox", "externaltox"):
                 if node.get(key) and not isinstance(node.get(key), str):
                     return (f"{label}: \"{key}\" must be a string: a registered component name "
-                            f"for \"palette\" (e.g. {_COMPONENT_FORM}), a .tox file path for "
+                            f"for \"palette\" (e.g. {_design_parts.COMPONENT_FORM}), a .tox file path for "
                             f"\"external_tox\".")
         return None
 

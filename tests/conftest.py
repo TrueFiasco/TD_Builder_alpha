@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(__file__))  # make `measure` importable
 
 from measure._server import load_server  # noqa: E402
 from measure.probe import Probe  # noqa: E402
+from time_limit import pytest_timeout_set_timer  # noqa: E402,F401  one thread for all tests
 
 # Python's garbage collector goes through every object alive, again and again, and a run of
 # all tests keeps hundreds of thousands: the test files, the tests, the knowledge base. Asked

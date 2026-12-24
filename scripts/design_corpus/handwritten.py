@@ -1055,9 +1055,20 @@ def designs() -> dict:
     out["writer/the list forms"] = {"operators": [
         op("n1", "noise", "TOP", parameters={
             "resolution": [1280, 720], "t": [1, {"expr": "me.digits"}, "op('a')[0]"],
-            "Translate": {"value": [4, 5]}, "period": [1, 2], "size": [9]}),
+            "Translate": {"value": [4, 5]}, "period": [1, 2]}),
         op("m1", "math", "CHOP", parameters={"fromrange": [0, 1],
                                              "torange": [{"value": 2}, "me.digits"]})]}
+    # ticket 213: too few values, no expression, an entry that is no object, an empty cell
+    out["writer/a vector with one value"] = {"operators": [
+        op("n1", "noise", "TOP", parameters={"size": [9]})]}
+    out["writer/an expression that is null"] = {"operators": [
+        op("n1", "noise", "TOP", expressions={"period": None})]}
+    out["writer/an expression that is null beside a value"] = {"operators": [
+        op("n1", "noise", "TOP", parameters={"period": 3}, expressions={"period": None})]}
+    out["writer/an operator inside a component that is null"] = {"operators": [
+        op("b1", "base", "COMP", operators=[op("n1", "noise", "TOP"), None])]}
+    out["writer/table cells and a row that are null"] = {"operators": [
+        op("t1", "table", "DAT", rows=[["a", None, "c"], None, [None, 1]])]}
     out["writer/names that are no parameter names"] = {"operators": [
         op("n1", "noise", "TOP", parameters={"No Such Label": 3, "t ": [1, 2], "mono": True}),
         op("g1", "group", "POP", parameters={"Group Name": "a"})]}

@@ -30,3 +30,4 @@ py -3.11 -m pytest tests\acceptance tests\measure -q     # 54 checks
 | `measure/_server.py`, `measure/probe.py` | In-process loaders for the two servers + the probe used by `conftest.py`. |
 | `engine/` | Unit tests for the TD-file engine (builder, expand, quoting, validators, …). Not part of the quick gate above — run with `py -3.11 -m pytest tests\engine -q`. |
 | `conftest.py` | `probe` (offline) + `live_probe` (live) fixtures; warms the KB before KB tests. |
+| `time_limit.py` | Ends a run in which a test hangs, with one thread for all tests (Windows). |

@@ -128,6 +128,39 @@ def list_needs(param_name, value) -> Optional[str]:
     return None
 
 
+def _fields_here(names, token: str) -> tuple:
+    """Those of ``names`` the operator ``token`` has, as the KB lists them: ``tx`` and ``ty``
+    on a Transform TOP. ``names`` itself when the KB cannot be read, has none of them, or
+    has only a later one (``v`` of the Point SOP): then it says nothing of their number."""
+    try:
+        listed = _names.codes_of(token)
+    except (OSError, ValueError):
+        return tuple(names)
+    here = tuple(name for name in names if name in listed)
+    return here if here and here == tuple(names)[:len(here)] else tuple(names)
+
+
+def left_over(param_name, value, token: str) -> Optional[tuple]:
+    """(the end of a sentence, whether it refuses the design) for a list with more values
+    than the parameter has fields, or None (ticket 242). More than it has on any operator:
+    no build writes the rest, so the design is refused, as with too few (``list_needs``).
+    More than the operator ``token`` has, which only the KB says: a warning, since the KB's
+    lists of parameters do not refuse a design yet (ruling of 23 December 2026, ticket 83)."""
+    split = split_list(param_name, value)
+    if split is None:
+        return None
+    names = component_names(param_name, value)
+    fields = _fields_here(names, token)
+    if len(value) <= len(fields):
+        return None
+    rest = value[len(fields):]
+    said = (f"has {len(fields)} field{'s' if len(fields) > 1 else ''}, {', '.join(fields)}, "
+            f"and the list gives {len(value)} values. Left over: "
+            f"{', '.join(_short(one) for one in rest[:5])}"
+            + (f" and {len(rest) - 5} more." if len(rest) > 5 else "."))
+    return said, len(value) > len(names)
+
+
 def split_list(param_name, value) -> Optional[tuple]:
     """How the build splits a list given for a parameter: (``RESOLUTION``, ``VECTOR`` or
     ``INDEXED``, the names it goes by as ``Entry.names`` has them). None for a value that is
@@ -146,7 +179,8 @@ def split_list(param_name, value) -> Optional[tuple]:
 
 def component_names(param_name, value) -> Optional[tuple]:
     """The name each component of a list is written under, or None (``split_list``). A
-    vector has as many as TouchDesigner gives it: a component beyond them is not written."""
+    vector has as many as TouchDesigner gives it: a list with more is refused
+    (``left_over``)."""
     split = split_list(param_name, value)
     if split is None:
         return None

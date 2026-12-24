@@ -2100,9 +2100,10 @@ _VALIDATE_NOT_LISTED = (
 
 
 def _shortened(finding: dict, longest: int) -> dict:
-    """The finding, its message at most ``longest`` bytes as JSON: the start, how long it
-    was, and the end. The end is kept because the reason can stand there: the schema
-    stage writes the value it refuses and then what is wrong with it."""
+    """The finding, its message and its place (``location``) each at most ``longest`` bytes
+    as JSON: the start, how long it was, and the end. The end is kept because the reason
+    can stand there: the schema stage writes the value it refuses and then what is wrong
+    with it. The place holds the design's own names, so it can be as long as they are."""
     def cut(text: str, room: int, end: bool) -> str:
         text = text[-room:] if end else text[:room]
         while (size := len(json.dumps(text)) - 2) > room:    # a letter can take 12 bytes
@@ -2110,13 +2111,15 @@ def _shortened(finding: dict, longest: int) -> dict:
             text = text[-keep:] if end else text[:keep]
         return text
 
-    message = finding["message"]
-    if len(json.dumps(message)) <= longest:
-        return finding
-    mark = f" ... [shortened: the message has {len(message)} characters] ... "
-    room = longest - len(mark) - 2
-    return {**finding, "message": (cut(message, room * 3 // 4, end=False) + mark
-                                   + cut(message, room // 4, end=True))}
+    for part, name in (("message", "message"), ("location", "place")):
+        text = finding.get(part)
+        if not text or len(json.dumps(text)) <= longest:
+            continue
+        mark = f" ... [shortened: the {name} has {len(text)} characters] ... "
+        room = longest - len(mark) - 2
+        finding = {**finding, part: (cut(text, room * 3 // 4, end=False) + mark
+                                     + cut(text, room // 4, end=True))}
+    return finding
 
 
 def _validate_lists_that_fit(answer: dict) -> dict:
@@ -2131,10 +2134,11 @@ def _validate_lists_that_fit(answer: dict) -> dict:
     cuts the rest in the middle. One finding is shaped by ``api.validate.validate_finding``
     (``_validate_finding`` here), which the command line uses too.
 
-    In such an answer no message takes more than a sixteenth of the budget (1,536 bytes; 400
-    at the least): a longer one is ``_shortened`` (ticket 206). A Table DAT with 900 rows
-    under ``params`` has one error of 30 KB. It was left out, and every error after it with
-    it: ``valid`` false and not one reason. A finding that does not fit does not stop the
+    In such an answer no message and no place takes more than a sixteenth of the budget
+    (1,536 bytes; 400 at the least): a longer one is ``_shortened`` (tickets 206 and 243). A
+    Table DAT with 900 rows under ``params`` has one error of 30 KB, and a shader written as
+    a key a place as long. It was left out, and every error after it with it: ``valid``
+    false and not one reason. A finding that does not fit does not stop the
     ones after it. When all of them fit once the long ones are shortened, there is no
     ``not_listed``.
 

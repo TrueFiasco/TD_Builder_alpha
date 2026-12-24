@@ -147,6 +147,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="TABLE_WITHOUT_ROWS", stage="td_rules", severity="warning",
                     message=note, location="table_data", suggestion=None))
+            # A list with more values than its operator has fields (core/menu_values.py,
+            # ticket 242): the build writes them all, and the KB lists no field for the rest.
+            for note in getattr(network_json, "left_over_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="VALUES_LEFT_OVER", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # Nodes that would sit on top of each other once built, docked helper DATs
             # counted (core/node_layout.py, ticket 17): advice, never an error; none at
             # all when nothing overlaps.

@@ -2399,6 +2399,15 @@
   moment was lost. Now one at a time may fill it, and looks again right before it writes. The
   same holds on a drive that can neither move nor link a file. On one that knows no file locks,
   the last look alone has to do.
+- **A stored value that cannot be saved is found before the save** (ticket 230; MCP API 1.24.0,
+  rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner yet). An operator's storage is
+  saved in the file, and a value in it that cannot be (a lock, a thread, an open file) opens a
+  dialog that stops every later request until someone clicks it. `save_td_project` with
+  `mode="increment"` and every `project.save` in a script now look first. When there is such a
+  value nothing is saved, and the answer names the operator, the key and what the value is. In
+  a script the look comes at the moment of the save, so a script can take the value out and
+  save in one go. The look ends after 2 seconds. When it did not see everything, the answer of
+  the save, or the error output of the script, says so.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
   (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where

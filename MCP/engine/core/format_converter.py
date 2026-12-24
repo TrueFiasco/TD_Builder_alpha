@@ -99,12 +99,6 @@ def _above(node: Dict[str, Any]) -> List[str]:
     return _parts(node.get("path"))[:-1]
 
 
-def _in_a_component(above: List[str], root_comp: str) -> bool:
-    """Whether the names above an operator say it is in another component than the root. A
-    build puts every one of a design's own operators in the root."""
-    return len(above) > 1 or bool(above) and above[0] not in (_design.PROJECT_ROOT, root_comp)
-
-
 def _phrases(lost: Dict[str, List[str]], advice: Dict[str, str]) -> str:
     """What is not carried, each part with the nodes that have it and what to do."""
     phrases = []
@@ -436,6 +430,9 @@ class FormatConverter:
         # Parameters whose text finds no operator of the built file (ticket 219,
         # core/op_paths.py): a warning, in the words of the build's.
         network.operator_name_findings = list(parts.warnings) if parts else []
+        # Operators of a type TouchDesigner deprecated (ticket 278): a warning, in the
+        # words of the build's (core/op_types.py).
+        network.retired_findings = list(parts.retired) if parts else []
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
         # Geometry COMPs with nothing in them to draw, flags that have no effect
@@ -1456,7 +1453,7 @@ class FormatConverter:
                     name, text = next(iter(value.items()))
                     instead = '"params": ' + json.dumps({name: {"expr": text}})
                 lose(f'"{key}"', node.name, instead)
-            if _in_a_component(_above(raw), root_comp):
+            if not _wires.in_the_root(_above(raw), root_comp):
                 lose(_INTO.format("path"), f"{node.name} at {raw['path']}")
             family, kind = self._top_level_type(raw)
             if not _is_component_node(raw) and node.token != _design.token(
@@ -1499,9 +1496,9 @@ class FormatConverter:
             for above in (_parts(op.path)[:-1], _parts(op.parent))}
         for op in network.operators:
             path, parent = _parts(op.path), _parts(op.parent)
-            if _in_a_component(path[:-1], root_comp):
+            if not _wires.in_the_root(path[:-1], root_comp):
                 lost.setdefault(_INTO.format("path"), []).append(f"{op.name} at {op.path}")
-            elif _in_a_component(parent, root_comp):
+            elif not _wires.in_the_root(parent, root_comp):
                 lost.setdefault(_INTO.format("parent"), []).append(f"{op.name} in {op.parent}")
             elif op.path and not path or tuple(path) in roots:
                 lost.setdefault(_THE_ROOT, []).append(f"{op.name} at {op.path}")

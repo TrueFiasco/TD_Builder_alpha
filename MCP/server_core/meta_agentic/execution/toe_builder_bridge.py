@@ -2843,6 +2843,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # warning too); the build goes ahead.
         for w in parts.warnings:
             self._warn(w)
+        # Ticket 278: an operator of a type TouchDesigner deprecated (td_validate's warning
+        # too); the build goes ahead.
+        for w in parts.retired:
+            self._warn(w)
         return parts.design.network
 
     def _given(self, op: dict):

@@ -26,6 +26,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 from core import parm_text  # noqa: E402
+from core.component_manifest import parameter_line  # noqa: E402
 
 M = "\ufeff"
 
@@ -109,15 +110,27 @@ def test_an_older_built_file_is_read_as_touchdesigner_reads_it():
     assert parm_text.read("'Hello\\nWorld'") == "'Hello\\nWorld'"
 
 
+def test_a_single_quote_opens_nothing():
+    """The reader went on from one single quote to the next: these two lines came back as one,
+    and b was no parameter any more."""
+    lines = parm_text.lines("a 0 'open\nb 0 x' \nc 0 40\n")
+    assert [parameter_line(line)[:3] for line in lines] == \
+        [("a", 0, "'open"), ("b", 0, "x'"), ("c", 0, "40")]
+
+
 def test_any_text_comes_back_and_ends_where_it_ends():
-    """2,000 lines of three fields each, from the letters that ever went wrong."""
+    """2,000 lines of three fields each, from the letters that ever went wrong; then all of
+    them as one file."""
     rng = random.Random(260)
     letters = ['"', "\\", "'", " ", "\t", "\n", "a", "n", "é", "日", "\u00a0", "#", "{", M]
+    file = []
     for _ in range(2000):
         texts = ["".join(rng.choice(letters) for _ in range(rng.randrange(8)))
                  for _ in range(3)]
         line = " ".join(parm_text.written(t) for t in texts)
         assert [f[0] for f in parm_text.fields(line)] == texts, line
+        file.append(line)
+    assert parm_text.lines("\n".join(file) + "\n") == file
 
 
 # ---------------------------------------------------------------------------
@@ -184,6 +197,9 @@ def test_the_lossless_builder_writes_the_same_lines_again(saved):
 # ---------------------------------------------------------------------------
 # the built file
 # ---------------------------------------------------------------------------
+DAT_TEXT = 'Größe "x"\nC:\\a\\\n'
+
+
 def _design():
     ops = [{"name": n, "type": "text", "family": "TOP", "parameters": {"text": t}}
            for n, t in TEXTS.items()]
@@ -199,6 +215,8 @@ def _design():
             {"name": "Mode", "type": "menu", "label": "Mode", "page": "Übersicht",
              "menuNames": ["a", "b"], "menuLabels": ["Größe eins", "zwei"]}],
          "parameters": {"Title": "10 °C"}},
+        {"name": "words", "type": "text", "family": "DAT", "text": DAT_TEXT},
+        {"name": "cells", "type": "table", "family": "DAT", "rows": [["10 °C", "Größe"]]},
     ]
     return {"operators": ops}
 
@@ -232,6 +250,14 @@ def test_an_expression_that_begins_with_a_double_quote_is_written_whole(built):
     lines = built("clip.parm").splitlines()
     assert r'text 49 0 "\"clip\"+str(7)"' in lines
     assert "fontsizex 0 20" in lines
+
+
+@pytest.mark.requires_kb
+def test_a_dats_own_text_stands_as_it_is(built):
+    """It has a file of its own. The one of TouchDesigner's palette with letters outside ASCII
+    is plain UTF-8: no mark, no quotes, no letter escaped."""
+    assert built("words.text").endswith(DAT_TEXT) and M not in built("words.text")
+    assert "10 °C" in built("cells.table") and M not in built("cells.table")
 
 
 def test_a_warning_shows_the_texts_and_not_the_form_of_the_file():

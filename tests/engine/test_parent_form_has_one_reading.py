@@ -312,6 +312,40 @@ PAIRS = {
         {"operators": [{**BASE, "operators": [A, B]},
                        {**_op("h", "COMP:base"), "operators": [A]}],
          "connections": A_TO_B_IN_G}),
+    # (range 21 of the review: refused as a wire over the edge. The end with its path settles the
+    # other one, as in the rule of ticket 235; the one at the top level is out of its reach)
+    "a source by its path, and the target's name at the top level too": (
+        {"operators": [BASE, *_in("g", A, B), B], "connections": [{"from": "g/a", "to": "b"}]},
+        {"operators": [{**BASE, "operators": [A, B]}, {**B}], "connections": A_TO_B_IN_G}),
+    "a target by its path, and the source's name at the top level too": (
+        {"operators": [BASE, *_in("g", A, B), A], "connections": [{"from": "a", "to": "g/b"}]},
+        {"operators": [{**BASE, "operators": [A, B]}, {**A}], "connections": A_TO_B_IN_G}),
+    "the same further in, and for a component of that name": (
+        {"operators": [_op("x", "COMP:base"), *_in("x", BASE), {**M, "operators": IN_OUT},
+                       *_in("x/g", A, {**M, "operators": IN_OUT}, B), B],
+         "connections": [{"from": "x/g/a", "to": "m/in1"}, {"from": "m/out1", "to": "x/g/b"}]},
+        {"operators": [{**_op("x", "COMP:base"), "operators": [
+            {**BASE, "operators": [A, {**M, "operators": IN_OUT}, B]}]},
+                       copy.deepcopy({**M, "operators": IN_OUT}), {**B}],
+         "connections": [{"from": "x/g/a", "to": "x/g/m/in1"},
+                         {"from": "x/g/m/out1", "to": "x/g/b"}]}),
+    # (ticket 235's rule wrote these two inside "g")
+    "through its Out op, to a name that is inside it too": (
+        {"operators": [BASE, *_in("g", A, _op("out1", "TOP:out", inputs=["a"]), B), B],
+         "connections": [{"from": "g/out1", "to": "b"}]},
+        {"operators": [{**BASE, "operators": [A, _op("out1", "TOP:out", inputs=["a"]), B]}, {**B}],
+         "connections": [{"from": "g/out1", "to": "b"}]}),
+    "through its In op, from a name that is inside it too": (
+        {"operators": [BASE, *_in("g", _op("in1", "TOP:in"), A, B), A],
+         "connections": [{"from": "a", "to": "g/in1"}]},
+        {"operators": [{**BASE, "operators": [_op("in1", "TOP:in"), A, B]}, {**A}],
+         "connections": [{"from": "a", "to": "g/in1"}]}),
+    # (refused: "the source 'project1' names no operator inside 'g'")
+    "an input written from the root": (
+        {"operators": [BASE, *_in("g", A, {**B, "inputs": ["/project1/a"]},
+                                  _op("b2", "TOP:null", inputs=[{"src": "project1/a"}]))]},
+        {"operators": [{**BASE, "operators": [A, {**B, "inputs": ["a"]},
+                                              _op("b2", "TOP:null", inputs=[{"src": "a"}])]}]}),
     "an input by its path beside a component of its name": (
         {"operators": [BASE, *_in("g", A, {**B, "inputs": ["g/a"]}, BASE), *_in("g/g", A)]},
         {"operators": [{**BASE, "operators": [A, {**B, "inputs": ["a"]},
@@ -379,8 +413,8 @@ EACH_PAIR = pytest.mark.parametrize("pair", with_kb(
     "a palette component and its wires", "a source above two conversion operators of one name",
     "a source above, and two components of the name the target is given in"))
 # how a "parent" is read is said: one nobody describes, one that is the node itself, one that is
-# all an entry says of itself
-READ_AS = ("the design describes no component", "its own name", 'and no "name"')
+# all an entry says of itself. So is a wire with an end that could be another node
+READ_AS = ("the design describes no component", "its own name", 'and no "name"', "is read as the wire")
 # what is built of each, below the top level (without the helper DATs)
 TREES = {
     "a name": {"geo1": "COMP:geo", "geo1/in1": "SOP:in", "geo1/sphere1": "SOP:sphere", "c": "TOP:noise"},
@@ -490,9 +524,7 @@ def _of_few_names(rnd):
         """Every way to write the wire that means these two."""
         one, two, up = "/".join(source), "/".join(target), len(target) - 1
         found = [(one, two)] + [("../" * up + one, two)] * bool(up)
-        for name, end in ((one, target), (two, source)):    # one by path, the other by name
-            if up == 0 or end[-1:] not in kinds:
-                found.append((one, end[-1]) if end is target else (end[-1], two))
+        found += [(one, target[-1]), (source[-1], two)]     # one by its path, which settles both
         if sum(at + source[-1:] in kinds and at + target[-1:] in kinds
                for at in {path[:-1] for path in kinds}) == 1:
             found.append((source[-1], target[-1]))
@@ -523,7 +555,8 @@ def test_random_designs_of_few_names_say_what_they_say_nested(seed):
     for _ in range(80):
         design, said = _of_few_names(rnd)
         tree = reader.read(design)
-        assert not (tree.described_twice or tree.misplaced or tree.remarks), design
+        assert not (tree.described_twice or tree.misplaced), design
+        assert all("is read as the wire" in said for said in tree.remarks), design
         assert _said(tree.network) == (said, {}), design
 
 
@@ -594,6 +627,16 @@ REFUSED = {
     "a wire to above the component": (
         {**OUT_OF_IT, "connections": [{"from": "a", "to": "../b"}]},
         ["'g/a' -> 'g/../b'", "ends above component 'g'"]),
+    # (the review's finding 99: written from the root, an end is the top level's)
+    "a wire from the root, with its name inside too": (
+        {"operators": [BASE, *_in("g", A, B), A], "connections": [{"from": "/project1/a", "to": "g/b"}]},
+        ["'/project1/a' -> 'g/b'", "'g'", "In op"]),
+    "a wire to the root, with its name inside too": (
+        {"operators": [BASE, *_in("g", A, B), B], "connections": [{"from": "g/a", "to": "project1/b"}]},
+        ["'g/a' -> 'project1/b'", "'g'", "Out op"]),
+    "a wire from the root in an operator's own inputs, with its name inside too": (
+        {"operators": [BASE, A, *_in("g", A, {**B, "inputs": ["/project1/a"]})]},
+        ["-> 'b'", "starts above component 'g'"]),
     "a wire from the component to a node inside it": (
         {"operators": [BASE, *_in("g", B)], "connections": [{"from": "g", "to": "b"}]},
         ["'g' -> 'g/b'", "'g' into itself"]),
@@ -709,6 +752,11 @@ SEVERAL = {
         {"operators": [BASE, *_in("g", A, M, _op("k", "COMP:base")), *_in("m", IN_OUT[0]),
                        *_in("k", IN_OUT[0])], "connections": [C_TO_D, {"from": "g/a", "to": "in1"}]},
         "parents ['g/k', 'g/m']: each holds 'in1'", ("g/a", "g/k/in1"), None),
+    "an Out op by its path, the other end beside it and beside its component": (
+        {"operators": [B, BASE, *_in("g", _op("k", "COMP:base"), B),
+                       *_in("g/k", _op("out1", "TOP:out"), B)],
+         "connections": [C_TO_D, {"from": "g/k/out1", "to": "b"}]},
+        "parents ['g', 'g/k']: each holds 'b'", ("g/k/out1", "g/b"), None),
     "a source above": (
         {"operators": [EXTRA, *TWO, *_in("g", TO_CHOP), *_in("h", TO_CHOP)],
          "connections": [C_TO_D, {"from": "../extra", "to": "s"}]},
@@ -742,6 +790,31 @@ def test_the_wire_the_refusal_proposes_is_built(tmp_path, case, tox):
     assert b.wires_written == 2 + 2 * ("m/in1" in target)      # (with the m's own two)
     if file:
         assert inputs(top / file) == {0: "a"}
+
+
+# An end with its path settles the other one, which could be another node: it is said
+SETTLED = {"operators": [BASE, *_in("g", A, B), A, B]}
+SETTLES = pytest.mark.parametrize("source, target, words", [
+    ("g/a", "b", ["'g/a' -> 'b' is read as the wire inside 'g', to 'g/b'", "The 'b' at the top level",
+                  "through an Out op of 'g'", "(connections[0].to)"]),
+    ("a", "g/b", ["'a' -> 'g/b' is read as the wire inside 'g', from 'g/a'", "The 'a' at the top level",
+                  "through an In op of 'g'", "(connections[0].from)"])], ids=["the target", "the source"])
+
+
+@BOTH
+@SETTLES
+def test_a_wire_settled_by_the_end_with_its_path_is_said(tmp_path, source, target, words, tox):
+    design = {**SETTLED, "connections": [{"from": source, "to": target}]}
+    top, b = run(tmp_path, design, tox)
+    assert inputs(top / "g" / "b.n") == {0: "a"} and b.wires_written == 1
+    said = [w for w in b.build_warnings if "is read as the wire" in w]
+    assert len(said) == 1 and all(word in said[0] for word in words), b.build_warnings
+
+
+def test_a_wire_that_names_both_ends_is_not_remarked_on(tmp_path):
+    for i, (source, target) in enumerate([("g/a", "g/b"), ("a", "b")]):
+        design = {**SETTLED, "connections": [{"from": source, "to": target}]}
+        assert run(tmp_path / str(i), design, True)[1].build_warnings == []
 
 
 # ---------------------------------------------------------------------------
@@ -831,11 +904,11 @@ def test_the_tools_call_it_valid_and_build_it_whole_in_both_modes(server, tmp_pa
 
 
 @pytest.mark.requires_kb
-@pytest.mark.parametrize("what", ["the parent", "above", "out of", "into"])
+@pytest.mark.parametrize("what", ["the parent", "above", "the root", "out of", "into"])
 def test_both_tools_refuse_it_in_the_same_sentences(server, tmp_path, what):
     def about(case):        # a build names three wires at a time, and none beside a parent
         return ("the parent" if not case.startswith("a wire") else
-                next((words for words in ("above", "out of") if words in case), "into"))
+                next((words for words in ("above", "the root", "out of") if words in case), "into"))
     cases = [case for case in REFUSED if about(case) == what]
     said = refused(server, tmp_path, joined(
         {f"k{i}_": REFUSED[case][0] for i, case in enumerate(cases)}))
@@ -866,6 +939,20 @@ def test_both_tools_say_that_a_parent_is_not_followed(server, tmp_path):
         answer = build(server, tmp_path / mode, design, mode)
         assert answer["status"] == "SUCCESS", answer
         assert [w for w in answer["warnings"] if "parent" in w] == found
+
+
+@pytest.mark.requires_kb
+@SETTLES
+def test_both_tools_say_how_a_settled_wire_is_read(server, tmp_path, source, target, words):
+    design = {**SETTLED, "connections": [{"from": source, "to": target}]}
+    verdict = validate(server, design)
+    assert verdict.get("valid") is True, said_by(verdict)
+    found = [w["message"] for w in verdict["warnings"] if "is read as the wire" in w["message"]]
+    assert len(found) == 1 and all(word in found[0] for word in words), verdict["warnings"]
+    for mode in ("toe", "tox"):
+        answer = build(server, tmp_path / mode, design, mode)
+        assert answer["status"] == "SUCCESS", answer
+        assert [w for w in answer["warnings"] if "is read as the wire" in w] == found
 
 
 @pytest.mark.requires_kb

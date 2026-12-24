@@ -41,12 +41,18 @@ a value that is not text.
 The wires follow. A wire of the design's list is read from the top level first, as in any
 design; where that has not both its ends, from the component that has. Several can: then the
 wire is refused with their names, unless one of its ends says which (its path, or a name that
-only one of them has; ticket 235). An operator's ``inputs`` are read in its own component
-first. Two ends side by side in a component are written with their paths (``geo1/sphere1``)
-at the wire's own place in the list. A wire that crosses the edge of a component is judged by
-the wire rules (core/wires.py), as in a design that lists the nodes inside: it enters through
-an In op, leaves through an Out op, or is refused. An end written ``../x`` is read from inside
-the component the other end stands in, as in that component's own list (ticket 204).
+only one of them has; ticket 235). An end with its path says which also where the top level has
+both, and no wire from there can join them: ``geo1/sphere1`` to ``null1`` is the wire inside
+``geo1``, with a second ``null1`` at the top level or without, and both tools say how it was
+read. ``geo1/out1`` to ``null1`` leaves ``geo1`` through its Out op, and an end written from
+the root, ``/project1/null1``, is the node at the top level. An operator's ``inputs`` are read
+in its own component first.
+
+Two ends side by side in a component are written with their paths (``geo1/sphere1``) at the
+wire's own place in the list. A wire that crosses the edge of a component is judged by the wire
+rules (core/wires.py), as in a design that lists the nodes inside: it enters through an In op,
+leaves through an Out op, or is refused. An end written ``../x`` is read from inside the
+component the other end stands in, as in that component's own list (ticket 204).
 """
 from __future__ import annotations
 
@@ -65,7 +71,8 @@ class Folded:
     ``problems``  one sentence for each ``"parent"`` no build can follow, and for each wire
                   that more than one component can hold
     ``remarks``   one sentence for each ``"parent"`` that is not where the node is built,
-                  and for each component made up for one
+                  for each component made up for one, and for each wire with an end that
+                  could be another node
     ``made``      {id(node object): node object}: the components made up for a name the
                   design does not describe
     """
@@ -572,7 +579,8 @@ class _Fold:
     def _ends(self, value) -> List[Tuple[tuple, tuple]]:
         """(the component it is read from, the path) of what an end of a wire can name, the
         places that are there before all others; nothing for a name the top level never
-        had."""
+        had. An end with the root in front (``/project1/a``) is the one at the top level,
+        where that has one."""
         parts = self._wire_parts(value)
         if not parts or parts[0] == "..":
             return []
@@ -582,11 +590,16 @@ class _Fold:
             homes = [h[:-1] + (parts[0],) for h in self.homes[max(hosts, key=len)]] \
                 if hosts else []
         ends = [(home[:-1], home + tuple(parts[1:])) for home in homes]
-        return [end for end in ends if self._is_there(end[1])] or ends
+        ends = [end for end in ends if self._is_there(end[1])] or ends
+        return self._from_root(value) and [end for end in ends if end[0] == ()] or ends
 
     def _wire_parts(self, value) -> list:
         return _wires.below_root(_wires.own_level([p for p in value.split("/") if p], None),
                                  self.homes) if isinstance(value, str) else []
+
+    def _from_root(self, value: str) -> bool:
+        """An end of a wire has the root in front."""
+        return self._wire_parts(value) != [p for p in value.split("/") if p]
 
     def _beside(self, value, others) -> List[Tuple[tuple, tuple]]:
         """``_ends`` of an end no node of the top level has: it is looked for in each
@@ -616,15 +629,19 @@ class _Fold:
         pairs = [(s, d) for s in sources for d in targets]
         both = [p for p in pairs if p[0][0] == p[1][0]]          # read from one component
         drawn = [p for p in pairs if self._drawable(p[0][1], p[1][1])]
-        readings = ([p for p in both if p[0][0] == ()],          # the top level has both
+        top = [p for p in both if p[0][0] == ()]                 # the top level has both
+        beside = [p for p in drawn if () in (p[0][0], p[1][0])]  # it has one, beside the other
+        settled = beside if top and not any(p in drawn for p in top) else []
+        readings = (settled, top,
                     [p for p in both if p in drawn],             # a component that has both
-                    [p for p in drawn if () in (p[0][0], p[1][0])],    # one end from the top
-                    drawn, both, pairs if len(pairs) == 1 else [])     # the wire rules name it
+                    beside, drawn, both, pairs if len(pairs) == 1 else [])   # the wire rules name it
         meant = next(filter(None, readings), [])
         if len(meant) > 1 and all(".." in path or self._is_there(path)
                                   for ends in meant for _from, path in ends):
             self.out.problems.append(self._several(given, meant, at))
             return []
+        if settled:
+            self.out.remarks.append(self._settled(given, meant[0], top[0], at))
         out = []
         for ends in meant:      # (more than one only of ends that are nowhere: no wire is built)
             changed = {}
@@ -638,6 +655,17 @@ class _Fold:
                 self.copies[id(one)] = (one, wire)
             out.append(one)
         return out or [wire]
+
+    def _settled(self, given: list, meant: tuple, top: tuple, at: str) -> str:
+        """What both tools say of a wire read beside the end that has its path (``meant``),
+        and not from the top level, which has both its ends (``top``) and cannot draw it."""
+        end = 0 if meant[0] != top[0] else 1
+        way, through = (("from", "an In op"), ("to", "an Out op"))[end]
+        home, path = ("/".join(p) for p in meant[end])
+        return _wires.with_place(
+            f"Connection {_wires.label(*given)} is read as the wire inside '{home}', {way} "
+            f"'{path}'. The '{given[end]}' at the top level is another node: a wire {way} that "
+            f"one goes through {through} of '{home}'.", at, way)
 
     def _several(self, given: list, meant: list, at: str) -> str:
         """The refusal of a wire each pair of places in ``meant`` could be."""
@@ -665,11 +693,14 @@ class _Fold:
         def named(value):
             ends = sorted(self._ends(value), key=lambda e: (e[0] != here, e[0] != ()))
             path = next((p for _at, p in ends if self._drawable(p, me)),
-                        ends[0][1] if len(ends) == 1 else here)
-            if path[:len(here)] != here or len(path) == len(here):
-                return value                       # outside: the wire rules name it
+                        ends[0][1] if len(ends) == 1 else None)
+            if path is None:
+                return value                       # the wire rules name it
+            rooted = bool(here) and self._from_root(value)      # no name inside a component
+            if path[:len(here)] != here or path == here:        # outside: they name it too
+                return "/".join([".."] * len(here) + list(path)) if rooted else value
             told = list(path[len(here):])
-            return value if told == self._wire_parts(value) else "/".join(told)
+            return "/".join(told) if rooted or told != self._wire_parts(value) else value
 
         inputs = []
         for item in node["inputs"]:

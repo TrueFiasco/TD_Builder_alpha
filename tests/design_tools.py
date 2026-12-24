@@ -123,7 +123,7 @@ def shown(top, dat, folder=None):
 # Many designs in one: a call of a tool reads the KB anew, so the tests put what they can
 # into one design
 # ---------------------------------------------------------------------------
-_NAMED = ("name", "parent", "from", "to", "operator")
+_NAMED = ("name", "parent", "from", "to", "src", "operator")
 _NAMES_A_DAT = ("callbacks", "pixel_shader", "pixeldat")     # when it is one name, not a text
 
 

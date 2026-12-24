@@ -2828,8 +2828,11 @@
     the wires of `p/n` to `p/m` and `q/n` to `q/m` apart in a `.tox`. Its rule is part of the
     one reader now and holds in both builds and at every depth: a bare name that several
     components could mean is refused with their names, for one end of a wire too (`../n` to
-    `m`). Two components `p/m` and `q/m` shared the wires into their In ops; each gets its own
-    (ticket 284). An operator of the top level that takes its input from one only `p` has is
+    `m`). An end with its path says where the other one stands: `p/n` to `m` is the wire in
+    `p`, and with a second `m` at the top level both tools say how it was read. Two things
+    are new: `p/out1` to `m` then leaves `p` through its Out op, and `/project1/m` is the one
+    at the top level (review finding 99); both were written inside `p`. Two components `p/m`
+    and `q/m` shared the wires into their In ops; each gets its own (ticket 284). An operator of the top level that takes its input from one only `p` has is
     refused; the wire was written into the operator of its name in `p` (ticket 285).
     `"parent": "p/q"` made a second `q` at the top level beside the one in `p`, and an
     operator with a Noise TOP as its `"parent"` was written inside that TOP. An operator and
@@ -2876,12 +2879,14 @@
     parameter (`"type": [1]`) ended the build in a Python error; it is written as text,
     with the builder's warning, as for any other parameter.
 
-  Measured on 1,817 designs through both tools, before and after: every tenth of the design
-  corpus and every one near this change. 98 that were refused or stopped are built. 55 that
-  were built with a part missing or in the wrong place are refused; in 33 of them the
-  component that operators name as their `"parent"` loads its inside from a file. 147 are
-  built with other files, 132 of them the `"parent"` form in a `.toe`. No stop blames the
-  builder (27 did) and no build ends in a Python error (27 did).
+  Measured on all 8,496 recorded designs through both tools, before and after. 182 that were
+  refused or stopped are built. 132 that were built with a part missing or in the wrong place
+  are refused: in 33 of them the component that operators name as their `"parent"` loads its
+  inside from a file, and 33 give rows to a DAT that is no Table DAT. 180 are built with other
+  files, 136 of them the `"parent"` form in a `.toe`. No stop blames the builder (65 did), no
+  build ends in a Python error (74 did), and no SUCCESS leaves a part out (40 did). The 669
+  operator test designs, and the 68 recorded from trials, evaluations and the builds of two
+  tickets, keep every answer and every file.
 - **`td_validate` and the build give one answer for a component's wires, a conversion
   operator's first wire, the operator count and `table_data`** (ticket 88). Five places
   where the two tools still answered differently:

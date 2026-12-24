@@ -17,8 +17,9 @@ knowledge base for it.
       that was read is not a design: its flags are taken as they stand in it.
   ``tokens(token, flags)``
       the same as the words of the ``.n`` file's flags line.
-  ``draws_nothing(design)``
-      one sentence for every Geometry COMP that has nothing to draw. Both tools say it.
+  ``findings(design)``
+      what both tools warn about, as (code, sentence): every Geometry COMP that has nothing
+      to draw, and the flags given to a component that is loaded from a ``.tox``.
 
 A SOP or POP starts with its render flag off, also inside a Geometry COMP. It is not
 switched on here: which one of a chain is to be drawn is the design's to say.
@@ -28,7 +29,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from . import design as _design
 from . import param_values as _values
@@ -164,6 +165,23 @@ def draws_nothing(design) -> List[str]:
                           f"same reasons: {_listed(names[MOST:])}."]
 
 
-def design_flag_findings(builder_json, as_tox: bool = False) -> List[str]:
-    """td_validate's half: the sentences for a builder-shape design."""
-    return draws_nothing(_design.read(builder_json, as_tox=as_tox))
+def without_effect(design) -> Optional[str]:
+    """The sentence for flags given to a palette component or an ``external_tox``. Seen on a
+    palette component in 2025.33550: whatever flags its stand-in is written with, it has those
+    of its own file. An ``external_tox`` is loaded by the same two parameters."""
+    names = [node.rel_path for node in design.in_design_order()
+             if (node.is_palette or node.is_external) and given(node.raw.get("flags"))]
+    return (f'"flags" has no effect on {_listed(names)}: a component that is loaded from a .tox '
+            "takes the flags saved in that file.") if names else None
+
+
+def findings(design) -> List[Tuple[str, str]]:
+    """What both tools warn about: [(td_validate's code, the sentence)]."""
+    lost = without_effect(design)
+    return ([("GEOMETRY_DRAWS_NOTHING", said) for said in draws_nothing(design)]
+            + ([("FLAGS_NO_EFFECT", lost)] if lost else []))
+
+
+def design_flag_findings(builder_json, as_tox: bool = False) -> List[Tuple[str, str]]:
+    """td_validate's half: ``findings`` of a builder-shape design."""
+    return findings(_design.read(builder_json, as_tox=as_tox))

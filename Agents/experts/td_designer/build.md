@@ -392,11 +392,10 @@ Example: If plan matched `audio_reactive_visuals`, create:
    - Expressions: `{param: "op('name')['channel']", mode: expression}`
    - Menu values: use string value from menu
 
-4. **Set flags**
-   - `display`: on/off - show in network editor
-   - `render`: on/off - include in render
-   - `bypass`: on/off - skip processing
-   - `viewer`: on/off - show viewer active
+4. **Set flags** (see *Flag Reference*)
+   - `render` and `display` on the SOP or POP to draw inside a Geometry COMP: it starts with
+     both off, and then nothing is drawn
+   - Others only where you want something else than a new operator has
 
 5. **Generate spec**
    - Output YAML format compatible with the builder (td_build_project)
@@ -546,18 +545,22 @@ operators:
 
 ## Flag Reference
 
-| Flag | Meaning | Default |
-|------|---------|---------|
-| `display` | Show in network editor | on |
-| `render` | Include in 3D render | off |
-| `bypass` | Skip processing | off |
-| `viewer` | Show viewer active | off |
-| `current` | Currently selected | off |
-| `expose` | Expose as parameter | off |
+A flag you leave out starts as on a new operator in TouchDesigner:
 
-**Critical for instancing:**
-- Internal SOP in geoCOMP needs `render: on`
-- geoCOMP itself needs `display: on`
+| Flag | Meaning | When left out |
+|------|---------|---------------|
+| `render` | Drawn by a Render TOP | on for a Geometry COMP, off for a SOP or POP |
+| `display` | Seen in the geometry viewer | on for Geometry, Camera, Light and Null COMP, off for a SOP or POP |
+| `pickable` | Can be picked in a render or the geometry viewer | on for the same components |
+| `bypass` | Skip processing | off |
+| `viewer` | Viewer shown on the node | on for a Button or Slider COMP, else off |
+| `current` | Selected in its network | off |
+| `expose` | Shown in its network | on |
+
+**Critical for every render, instancing included:**
+- The SOP or POP to draw inside a Geometry COMP needs `"flags": {"render": true, "display": true}`:
+  the last one of a chain. Without it the picture is empty; `td_validate` and the build warn.
+- The Geometry COMP itself needs no flags. `"flags": {"render": false}` on it hides it.
 
 ## Expression Syntax
 

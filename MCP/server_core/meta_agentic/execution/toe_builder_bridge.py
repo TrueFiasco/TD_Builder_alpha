@@ -1002,7 +1002,7 @@ class ToeBuilderBridge:
         self._raise_on_lost_parts()
         self._raise_on_unwritten_wires()
         self._say_what_is_unchecked()
-        self._say_what_draws_nothing()
+        self._say_what_the_flags_do()
         comps = getattr(self, "external_components", None)
         if not comps:
             return
@@ -1164,7 +1164,7 @@ class ToeBuilderBridge:
             if _CUSTOM_PARS.has_custom_pars(container):
                 self._warn(_CUSTOM_PARS.no_effect_message(name, f"palette '{palette_name}'"))
             self.log(f"  Palette component '{palette_name}' as '{name}'")
-            self._embed_palette_v2(palette_name, name, parent_path, position, container)
+            self._embed_palette_v2(palette_name, name, parent_path, position)
             return
 
         # BUG 2: honour the container's type/family (e.g. type:"geometry",family:"COMP")
@@ -1404,7 +1404,7 @@ end
                 self._warn(_GLSL_UNIFORMS.no_effect_message(name, f"palette '{palette_component}'"))
             if _CUSTOM_PARS.has_custom_pars(op):
                 self._warn(_CUSTOM_PARS.no_effect_message(name, f"palette '{palette_component}'"))
-            self._embed_palette_v2(palette_component, name, container_path, position, op)
+            self._embed_palette_v2(palette_component, name, container_path, position)
             return
 
         # =================================================================
@@ -2673,11 +2673,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if said:
             self._warn(said)
 
-    def _say_what_draws_nothing(self):
-        """A warning for every Geometry COMP with nothing in it to draw, in td_validate's
-        words (core/operator_flags.py, ticket 212)."""
+    def _say_what_the_flags_do(self):
+        """A warning for every Geometry COMP with nothing in it to draw, and one for flags
+        that have no effect, in td_validate's words (core/operator_flags.py, ticket 212)."""
         parts = getattr(self, "_parts", None)
-        for sentence in _FLAGS.draws_nothing(parts.design) if parts is not None else []:
+        for _code, sentence in _FLAGS.findings(parts.design) if parts is not None else []:
             self._warn(sentence)
 
     def _raise_on_lost_parts(self):
@@ -2821,8 +2821,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             logger.warning("%s; building the placeholder unwired.", entry["unavailable_message"])
         return entry
 
-    def _embed_palette_v2(self, component_name: str, target_name: str, container_path: str,
-                          position: list, node: Optional[dict] = None) -> bool:
+    def _embed_palette_v2(self, component_name: str, target_name: str, container_path: str, position: list) -> bool:
         """Write a placeholder COMP that loads a registered pre-built component.
 
         The placeholder carries enableexternaltox + externaltox + subcompname, so the
@@ -2867,7 +2866,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # Placeholder .n: inner-type token, NO inputs block (see docstring).
         self._write_file(f"{full_path}.n",
                          f"{inner_type}\ntile {position[0]} {position[1]} {TILE_W} {TILE_H}\n"
-                         f"flags =  {self._flags_tokens(node or {}, inner_type)}parlanguage 0\nend\n")
+                         f"flags =  parlanguage 0\nend\n")
 
         # Placeholder .parm: raw = bypasses _param_lines auto-detection; serialization
         # via _parm_line (quoting-aware).

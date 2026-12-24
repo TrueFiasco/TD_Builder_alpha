@@ -304,13 +304,31 @@ def test_many_of_them_are_counted_not_listed(tmp_path):
 
 # ---- components that load their contents ------------------------------------------------
 
+NO_EFFECT = ("\"flags\" has no effect on {}: a component that is loaded from a .tox takes the "
+             "flags saved in that file.")
+
+
 @pytest.mark.requires_kb
-def test_the_stand_in_of_a_palette_geometry_comp(tmp_path):
-    _, root = _build(tmp_path, {"operators": [
+@pytest.mark.parametrize("kind", ["toe", "tox"])
+def test_a_palette_component_takes_the_flags_of_its_file(tmp_path, kind):
+    """Three stand-ins of a Geometry COMP of the palette, with all flags, without render and
+    with none, came out the same in TouchDesigner 2025.33550: as the palette's file has them."""
+    design = {"operators": [
         {"name": "t", "palette": "teapotExample"},
         {"name": "off", "palette": "teapotExample", "flags": {"render": False}},
-        {"name": "b", "palette": "bloom"}]})
+        _base(operators=[{"name": "b", "palette": "bloom", "flags": ON}]),
+        {"name": "none", "palette": "bloom", "flags": {}}]}
+    builder, root = _build(tmp_path, design, kind)
     assert (root / "t.n").read_text(encoding="utf-8").startswith("COMP:geo\n")
-    assert _flags(root, "t") == GEO
-    assert _flags(root, "off") == "display on pickable on"
-    assert _flags(root, "b") == ""
+    assert _flags(root, "t") == _flags(root, "off") == _flags(root, "outer/b") == ""
+    report = TDRulesValidator().validate(FormatConverter().from_builder(design))
+    said = [NO_EFFECT.format("'off', 'outer/b'")]
+    assert [w.message for w in report.warnings if w.code == "FLAGS_NO_EFFECT"] == said
+    assert [w for w in builder.build_warnings if '"flags"' in w] == said
+
+
+def test_a_component_with_an_external_tox_too():
+    design = {"operators": [{"name": "x", "type": "base", "family": "COMP",
+                             "external_tox": "x.tox", "flags": {"viewer": True}}]}
+    assert operator_flags.design_flag_findings(design) == \
+        [("FLAGS_NO_EFFECT", NO_EFFECT.format("'x'"))]

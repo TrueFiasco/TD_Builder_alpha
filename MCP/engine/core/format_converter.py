@@ -319,7 +319,8 @@ class FormatConverter:
         network.item_list_findings = design_item_list_findings(builder_json, as_tox=as_tox)
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
-        # Geometry COMPs with nothing in them to draw (core/operator_flags.py, ticket 212).
+        # Geometry COMPs with nothing in them to draw, flags that have no effect
+        # (core/operator_flags.py, ticket 212).
         network.flag_findings = _operator_flags.design_flag_findings(builder_json, as_tox)
         # Nodes the builder would put on top of each other, docked helper DATs included,
         # placed by the builder's own numbers and read by its own rules (core/node_layout.py:

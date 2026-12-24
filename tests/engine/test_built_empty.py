@@ -199,9 +199,10 @@ SILENT = {
     "a clone, of a type not read": {"operators": [
         _comp(kind, kind, parameters={"clone": "/sys/local/time"})
         for kind in ("field", "table", "animation", "time")]},
+    # not an Annotate or a Bone COMP: they are built empty as well, and it is not said yet
     "types that need nothing inside, or are to be filled": {"operators": [
         _comp(kind, kind) for kind in ("text", "container", "base", "list", "geo", "cam",
-                                       "light", "bone", "annotate", "null", "widget")]},
+                                       "light", "null", "widget")]},
     "operators of another family": {"operators": [
         {"name": "t", "type": "table", "family": "DAT"},
         {"name": "p", "type": "panel", "family": "CHOP"}]},

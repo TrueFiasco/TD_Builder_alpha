@@ -1509,8 +1509,8 @@
   the keys, the Out op. A build writes the component and what the design lists inside it, so a
   panel of sliders was valid, built with SUCCESS, and opened as bare rectangles. Of 98 designs
   of the kind models send, 18 hold 88 such Button and Slider COMPs, most with a label that is
-  never shown. TouchDesigner's own `clone` line does not help: read in 2025.33550, the component
-  stays empty when the file opens.
+  never shown. TouchDesigner's own `clone` line does not help these two: read in 2025.33550, the
+  component stays empty when the file opens.
   - *Both tools warn*, in the same words (`COMPONENT_BUILT_EMPTY` in `td_validate`): one sentence
     per type, at every depth and in `containers`. It names what works: the palette's widget
     (`{"name": "speed", "palette": "sliderVert"}`, and which others there are, from the palette
@@ -1523,7 +1523,7 @@
     parent wire, and stays.
   - *Nothing is said* of one that lists something inside, that loads a `.tox`, or that clones a
     component of the design, which was not read. A Geometry, Camera or Light COMP is there to be
-    filled, and an Annotate COMP fills itself.
+    filled. An Annotate and a Bone COMP are built empty too, which neither tool says yet.
   - *The `control_panel` pattern* of the guidance showed such a slider and button. It shows the
     palette's widgets now, and a test asks the rule about every pattern.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the

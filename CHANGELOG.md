@@ -1375,7 +1375,10 @@
     - A module, a class, a function and an exception are given by their text (before, a DAT
       module with one function gave 77,331 characters, and an exception an empty object). A
       Python object that has a `name` is shown by its attributes like any other.
-    - Numbers, texts, lists and dicts come out as before.
+    - Numbers, texts, lists and dicts come out as before, and so does an enum member, by its
+      name: a script that ends with a parameter's `mode` gives `ParMode.EXPRESSION`. A test holds
+      42 kinds of results beside what 1.19.0 answered for them; five come out otherwise, each
+      with more than before.
   - **An expression edit in the wrong form no longer deletes the expression** (ticket 190).
     `{"mode": "expression", "expression": "me.time.frame"}` deleted the parameter's
     expression and made it a constant, and the answer counted it as updated: a text under

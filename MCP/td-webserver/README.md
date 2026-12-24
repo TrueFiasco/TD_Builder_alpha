@@ -371,10 +371,11 @@ is changed, whatever it matches, and the answer names up to ten nodes it matches
 component changed the first match and answered for the pattern; after a delete it said that
 the delete had failed when the pattern still found another node.
 
-Every other spelling of a path works as before (`/project1/noise1/`,
-`/project1/level1/../noise1`, a path without the first slash). The answer, the edit record
-and the undo step hold the node's own path, after a rename the new one. The reading tools
-take patterns as before.
+Every spelling TouchDesigner finds works as before: `/project1//noise1`,
+`/project1/./noise1` and `/project1/level1/../noise1` are `/project1/noise1`. A path that
+ends in a slash, or has none at the start, finds nothing (read on 2025.33550). The answer,
+the edit record and the undo step hold the node's own path, after a rename the new one. The
+reading tools take patterns as before.
 
 ## Menu values
 

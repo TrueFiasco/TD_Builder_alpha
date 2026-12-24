@@ -1088,7 +1088,9 @@ operator is in, or those below it.
   only asks for, the first 1,000 count for `cookingOff`.
 - **A wire that landed elsewhere is a wire.** A Composite and a Switch TOP close the gap below a
   wire when a file is loaded. Whether `connect()` on input 1 of an empty one does the same is not
-  read; `noWire` looks at all inputs of the operator, so it is right either way.
+  read. `noWire` counts the wires between the two operators at all inputs, before and after the call:
+  one that landed at another input is not called missing, and one that stood there before does not
+  hide that this call made none.
 - **A shader** is cooked by force and read as `get_glsl_status` reads it, at most ten in one answer
   and no further one after a second. The others are named as not read. No Info DAT is made: an
   operator without one is `no_info_dat`. A new compile failure stands with its lines in the check

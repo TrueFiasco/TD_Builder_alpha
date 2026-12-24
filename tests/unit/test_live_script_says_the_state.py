@@ -154,6 +154,64 @@ def test_a_wire_that_landed_on_another_input_is_a_wire(td, noticed, op_type, lin
         "noWire": [{"from": "/project1/c1", "to": "/project1/noise2"}]}
 
 
+ON_INPUT_ONE = ["c.inputConnectors[1].connect(n)",
+                "c.inputConnectors[1].connect(n.outputConnectors[0])",
+                "n.outputConnectors[0].connect(c.inputConnectors[1])"]
+AT_INPUT_ZERO = P + "c = p.create('{}', 'c1')\nn = p.create('noiseTOP', 'noise2')\nc.inputConnectors[0].connect(n)\n"
+
+
+@pytest.mark.parametrize("line", ON_INPUT_ONE)
+def test_a_wire_the_target_had_before_does_not_hide_a_missing_one(td, noticed, monkeypatch, line):
+    """The operator is at input 0 already, and the connect to input 1 makes nothing."""
+    assert noticed(AT_INPUT_ZERO.format("levelTOP")) is None
+    c = td.op("/project1/c1")
+
+    def connect(*_):        # by its name the watch knows it
+        pass
+    monkeypatch.setattr(type(c.inputConnectors[0]), "connect", connect)
+    said = noticed(P + "c, n = p.op('c1'), p.op('noise2')\n" + line)
+    ends = ["/project1/c1", "/project1/noise2"]
+    if line.startswith("n."):
+        ends.reverse()
+    assert said == {"noWire": [{"from": ends[0], "to": ends[1]}]}
+
+
+@pytest.mark.parametrize("line", ON_INPUT_ONE + [
+    "c.inputConnectors[2].connect(n)",                       # a Composite puts it at input 1
+    "n.outputConnectors[0].connect(c.inputConnectors[2])",
+    "c.inputConnectors[0].connect(n)", "n.outputConnectors[0].connect(c)",     # there already
+])
+def test_a_second_wire_from_the_same_operator_is_a_wire(td, noticed, line):
+    assert noticed(AT_INPUT_ZERO.format("compositeTOP") + line) is None
+
+
+def test_many_inputs_are_not_read_at_every_connect(td, noticed, monkeypatch):
+    """Only an operator that has a wire there already costs a look at all inputs."""
+    c = td.op("/project1").create("compositeTOP", "c1")
+    kind, reads = type(c.inputConnectors[0]), []
+    c.inputConnectors[:] = [kind(c, True, n) for n in range(100)]
+
+    class Counted(kind):
+        @property
+        def connections(self):
+            reads.append(self.index)
+            return self.__dict__["connections"]
+
+        @connections.setter
+        def connections(self, value):
+            self.__dict__["connections"] = value
+    monkeypatch.setattr(type(c), "inputs", property(lambda self: ()))      # one read in TouchDesigner
+    for connector in c.inputConnectors:
+        connector.__class__ = Counted
+
+    def connect(self, other):
+        self.connections.append(other.outputConnectors[0])
+    monkeypatch.setattr(kind, "connect", connect)
+    assert noticed(P + "for n in range(100):\n    p.op('c1').inputConnectors[n].connect("
+                       "p.create('noiseTOP', f'x{n}'))") is None
+    assert len(reads) <= 400
+
+
 def test_a_connect_that_makes_no_wire_is_named(td, noticed):
     p = td.op("/project1")
     p.create("noiseTOP", "noise1"), p.create("noiseCHOP", "noise2"), p.create("levelTOP", "level1")

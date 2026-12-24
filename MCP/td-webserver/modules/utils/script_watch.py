@@ -408,9 +408,8 @@ class Watch:
 		if name == "connect":
 			if not isinstance(of, self._connector):   # a method of an operator, not of an input
 				return None
-			before = self._wired_to(of)
 			self._changed(of.owner)
-			return lambda _given: self._connected(of, args, before)
+			return self._before_connect(of, args[0]) if args else None
 		if name in ("write", "clear") or name == "copy" and op_type_of(of).endswith("DAT"):
 			if not op_type_of(of).endswith("DAT"):
 				return None
@@ -437,21 +436,32 @@ class Watch:
 	def _wired_to(connector: Any) -> List[str]:
 		return [str(wire.owner.path) for wire in connector.connections]
 
-	def _connected(self, connector: Any, args: tuple, before: List[str]) -> None:
-		"""Note a ``connect(target)`` after which the connector has no wire to the target, and
-		none that it did not have before. Nor may another input of the operator have it: a
-		Composite and a Switch TOP close the gap below a wire (measured when a file is
-		loaded), so one for input 1 can stand at input 0."""
-		if not args:
-			return
-		to = args[0].owner if self._connector and isinstance(args[0], self._connector) else args[0]
-		wires, target = self._wired_to(connector), str(to.path)
-		if target in wires or (wires and wires != before):
-			return
-		if connector.isInput and any(target in self._wired_to(other)
-									 for other in connector.owner.inputConnectors):
-			return
-		self._no_wire.append({"from": str(connector.owner.path), "to": target})
+	def _before_connect(self, connector: Any, to: Any) -> Callable[[Any], None]:
+		"""For ``connector.connect(to)``: what notes afterwards that it made no wire. The wire
+		may stand at another input than the one named: a Composite and a Switch TOP close the
+		gap below a wire (measured when a file is loaded). So the wires from the one operator to
+		the other are counted at all inputs, before and after. All inputs are read only where
+		there is such a wire already, or none at the input named."""
+		given = to if isinstance(to, self._connector) else None
+		other = to if given is None else given.owner
+		into = connector if connector.isInput else given    # None: the input was not named
+		source, operator = ((other, connector.owner) if connector.isInput
+							else (connector.owner, other))
+		name = str(source.path)
+
+		def count() -> int:
+			return sum(self._wired_to(one).count(name) for one in operator.inputConnectors)
+		had = count() if source in operator.inputs else 0
+		before = self._wired_to(connector)
+
+		def connected(_given: Any) -> None:
+			wires = self._wired_to(connector)
+			if (name in self._wired_to(into) if into is not None else str(other.path) in wires):
+				return
+			if wires and wires != before or count() > had:
+				return
+			self._no_wire.append({"from": str(connector.owner.path), "to": str(other.path)})
+		return connected
 
 	@staticmethod
 	def _quietly(look: Callable, *args) -> Any:

@@ -205,7 +205,8 @@ class OP:
         self.isCOMP = self.family == "COMP"
         self.allowCooking, self.text, self.storage, self.dock = True, "", {}, None
         self.nodeX = self.nodeY = 0
-        self.inputConnectors = [Connector(self, True), Connector(self, True, 1)]
+        self.inputConnectors = [Connector(self, True, n)
+                                for n in range(3 if op_type in CLOSES_GAPS else 2)]
         self.outputConnectors = [Connector(self, False)]
         self.cooked = 0
 
@@ -257,6 +258,10 @@ class OP:
 
     def clear(self):
         self.text = ""
+
+    @property
+    def inputs(self):
+        return [wire.owner for c in self.inputConnectors for wire in c.connections]
 
     def findChildren(self, type=None, depth=None, maxDepth=None, **_):  # noqa: A002, N802, N803
         found = []

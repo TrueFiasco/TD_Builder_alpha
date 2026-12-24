@@ -70,7 +70,7 @@ Set these in the MCP client config's `"env"` block for `td-builder-live` (see `M
 The **live server reads only the process environment** — it does not load the root `.env` (that
 file feeds the offline server's search stack).
 
-Three settings belong to **TouchDesigner's own environment**, not to the MCP client config, because
+Five settings belong to **TouchDesigner's own environment**, not to the MCP client config, because
 the webserver component inside TouchDesigner reads them:
 - `TD_BUILDER_LIVE_LOCAL_ONLY` (default: unset) — unset, the component's port answers every
   machine on the network that presents the token. Set to `1`, the port is bound to `127.0.0.1`
@@ -86,6 +86,13 @@ the webserver component inside TouchDesigner reads them:
   reads the same variable from its own environment and does not send a larger body. Read on every
   request; a value that is not a whole number above 0 is ignored. Since MCP API 1.11.0. See
   `MCP/td-webserver/README.md`, "Request size limit".
+- `TD_BUILDER_LIVE_READONLY` (default: unset) — set to `1` (or `true`/`yes`/`on`), the component
+  answers only what changes nothing: no edit, no script, no save (HTTP 403). Read on every request.
+  It works in the component on its own since MCP API 1.26.0; an older one refuses the reads too
+  unless a TD Builder folder is beside it. See `MCP/td-webserver/README.md`, "Read-only mode".
+- `TD_LIVE_TOOL_RISK_FILE` (default: unset) — the path of a list to use in that mode instead of the
+  component's own (`MCP/live_tool_risk.json`: which operation is `READ_ONLY`). Read once, at the
+  start of TouchDesigner.
 
 One switch is a **parameter on the webserver component** itself, not an environment variable:
 - **Follow Agent** (`Followagent`, a toggle; default: off) — off, the live tools never touch the

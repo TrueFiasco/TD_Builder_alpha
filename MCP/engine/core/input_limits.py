@@ -150,7 +150,17 @@ CONVERSION_DEFAULTS = {
     "SOP:chopto": {"required": "chop", "description": "CHOP operator path to convert"},
     "DAT:chopto": {"required": "chop", "description": "CHOP operator path to convert"},
     "DAT:sopto": {"required": "sop", "description": "SOP operator path to convert"},
+    "POP:chopto": {"required": "chop", "description": "CHOP operator path to convert"},
+    "POP:sopto": {"required": "sop", "description": "SOP operator path to convert"},
+    "POP:topto": {"required": "input0top", "description": "First TOP operator path to convert"},
+    "POP:datto": {"required": "pointsdat", "description": "DAT operator path with the points"},
+    "SOP:datto": {"required": "pointsdat", "description": "DAT operator path with the points"},
+    "CHOP:popto": {"required": "pop", "description": "POP operator path to convert"},
+    "SOP:popto": {"required": "pop", "description": "POP operator path to convert"},
+    "TOP:popto": {"required": "pop", "description": "POP operator path to convert"},
+    "DAT:popto": {"required": "pop", "description": "POP operator path to convert"},
 }
+_MADE_FOR_TWO = re.compile(r"(?:[A-Z]+:)?(chop|sop|top|dat|pop)to(?:[A-Z]+)?")
 
 _conversions: Optional[Dict[str, dict]] = None
 _refs: Optional[Dict[str, str]] = None
@@ -200,6 +210,14 @@ def reference_param(optype) -> Optional[str]:
                 refs[got[0]] = str(info["required"])
         _refs = refs
     return _refs.get(optype) if isinstance(optype, str) else None
+
+
+def source_family(optype) -> str:
+    """The family a conversion operator reads, by its OPType or its builder token
+    (``toptoPOP``, ``POP:topto`` -> ``"TOP"``); "" for any other operator. Its source
+    parameter does not say it: a TOP to POP has ``input0top``, a DAT to SOP ``pointsdat``."""
+    made = _MADE_FOR_TWO.fullmatch(str(optype or ""))
+    return made[1].upper() if made else ""
 
 
 def limits_for_node(node: dict, scope_name=None):

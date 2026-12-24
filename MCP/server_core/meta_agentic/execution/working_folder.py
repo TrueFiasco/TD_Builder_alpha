@@ -156,26 +156,33 @@ def fresh(output_dir: Path, artifact: str) -> Path:
 
 def digest(path: Path) -> Optional[str]:
     """What is in a file, or in all files of a folder by their paths, as one text. "" for a
-    folder without a file, None for what cannot be read whole."""
+    folder without a file, None for what cannot be read whole. The files of a folder are read
+    eight at a time, for the reason `open_ahead` gives."""
     def stop(e):
         raise e
+    files = []
     try:
         if not path.is_dir():
-            return hashlib.sha256(path.read_bytes()).hexdigest()
-        files = {}
+            return _file_digest(path)
         for at, folders, names in os.walk(path, onerror=stop):
             if any(os.path.islink(os.path.join(at, f)) for f in folders):
                 return None         # os.walk leaves out what is behind it
-            for name in names:
-                if name.lower() not in _BY_ITSELF:
-                    file = Path(at, name)
-                    files[file.relative_to(path).as_posix()] = digest(file)
+            files += [Path(at, name) for name in names if name.lower() not in _BY_ITSELF]
     except OSError:
         return None
-    if None in files.values():
+    held = {file.relative_to(path).as_posix(): of
+            for file, of in zip(files, _openers.map(_file_digest, files))}
+    if None in held.values():
         return None
-    whole = "".join(f"{rel}\0{files[rel]}\n" for rel in sorted(files))
-    return hashlib.sha256(whole.encode("utf-8", "surrogatepass")).hexdigest() if files else ""
+    whole = "".join(f"{rel}\0{held[rel]}\n" for rel in sorted(held))
+    return hashlib.sha256(whole.encode("utf-8", "surrogatepass")).hexdigest() if held else ""
+
+
+def _file_digest(file: Path) -> Optional[str]:
+    try:
+        return hashlib.sha256(file.read_bytes()).hexdigest()
+    except OSError:
+        return None
 
 
 def move(source: Path, target: Path):

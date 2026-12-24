@@ -1545,6 +1545,33 @@ def _component_wire_shapes():
             out[label] = level
             out[f"{label}, one level down"] = {
                 "operators": [dict(comp("x", ops), connections=level["connections"])]}
+    # numbers into a component whose In ops are listed in another order than TouchDesigner
+    # counts them in, by connectorder and then by name (ticket 277)
+    def ordered(**order):
+        return [op(n, kind="in", parameters={"connectorder": i}) for n, i in order.items()]
+
+    for label, found in (
+            ("in1 and in2", ins("in1", "in2")), ("in2 before in1", ins("in2", "in1")),
+            ("listed by name", ins("a", "b")), ("another order", ins("program_in", "preview_in")),
+            ("numbered names and another", ins("deck1", "deck2", "camera")),
+            ("the middle one alike", ins("z", "m", "a")),
+            ("connectorder as listed", ordered(program_in=0, preview_in=1)),
+            ("connectorder against the list", ordered(program_in=1, preview_in=0)),
+            ("one connectorder for both", ordered(program_in=2, preview_in=2))):
+        sources = [op(f"s{i}", kind="noise") for i in range(len(found))]
+        numbers = [{"from": s["name"], "to": "m", "to_input": i} for i, s in enumerate(sources)]
+        m, listed = comp("m", found), [s["name"] for s in sources]
+        out[f"numbers into a component/{label}"] = {
+            "operators": [*sources, m], "connections": numbers}
+        out[f"numbers into a component/{label}, an inputs list"] = {
+            "operators": [*sources, dict(m, inputs=listed)]}
+        out[f"numbers into a component/{label}, a containers entry"] = {
+            "operators": sources, "containers": [m], "connections": numbers}
+        out[f"numbers into a component/{label}, one level down"] = {
+            "operators": [dict(comp("x", [*sources, m]), connections=numbers)]}
+        out[f"numbers into a component/{label}, by name"] = {
+            "operators": [*sources, m], "connections": [
+                {"from": s, "to": f"m/{i['name']}"} for s, i in zip(listed, found)]}
     # one name on two levels, or the project's own ("p" where a row names no project): each
     # wire belongs to its own level (ticket 173)
     def fed(name, source):

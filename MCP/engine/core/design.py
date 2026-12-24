@@ -835,12 +835,14 @@ def connector_key(op: dict, listed: Optional[dict] = None, name=None) -> tuple:
     return (n or 0, natural_key(op.get("name", "") if name is None else name))
 
 
-def connectors(component: dict, listed: Optional[Dict[int, dict]] = None):
+def connectors(component: dict, listed: Optional[Dict[int, dict]] = None,
+               as_listed: bool = False):
     """The In ops and the Out ops directly inside a component the design defines, each in
     connector order: ([{"name", "family", "node"}, ...], [...]). An In / Out op is an
     ordinary operator whose token is ``<FAMILY>:in`` / ``<FAMILY>:out``, however the
     design spells its type; a component, a palette or an external .tox inside it is not
-    one. ``listed`` is the whole map ``listed_expressions`` gives."""
+    one. ``listed`` is the whole map ``listed_expressions`` gives. ``as_listed``: those with
+    the same ``connectorder`` in the order of the list, where TouchDesigner goes by name."""
     name = str(component.get("name", "container"))
     ops = children(component)[0]
     ins, outs = [], []
@@ -858,8 +860,9 @@ def connectors(component: dict, listed: Optional[Dict[int, dict]] = None):
                 {"name": o.get("name", f"op{idx}"), "family": family, "node": o})
 
     def key(entry):
-        return connector_key(entry["node"], (listed or {}).get(id(entry["node"])),
-                             entry["name"])
+        at = connector_key(entry["node"], (listed or {}).get(id(entry["node"])),
+                           entry["name"])
+        return at[:1] if as_listed else at
     return sorted(ins, key=key), sorted(outs, key=key)
 
 

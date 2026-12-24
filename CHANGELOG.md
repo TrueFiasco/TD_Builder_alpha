@@ -2697,7 +2697,12 @@
     parameter (`"type": [1]`) ended the build in a Python error; it is written as text,
     with the builder's warning, as for any other parameter.
 
-  @@MEASURED@@
+  Measured on 1,817 designs through both tools, before and after: every tenth of the design
+  corpus and every one near this change. 98 that were refused or stopped are built. 55 that
+  were built with a part missing or in the wrong place are refused; in 33 of them the
+  component that operators name as their `"parent"` loads its inside from a file. 147 are
+  built with other files, 132 of them the `"parent"` form in a `.toe`. No stop blames the
+  builder (27 did) and no build ends in a Python error (27 did).
 - **`td_validate` and the build give one answer for a component's wires, a conversion
   operator's first wire, the operator count and `table_data`** (ticket 88). Five places
   where the two tools still answered differently:

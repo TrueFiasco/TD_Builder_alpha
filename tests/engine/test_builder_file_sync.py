@@ -37,7 +37,9 @@ from paths import resolve_td_tool  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 
-pytestmark = pytest.mark.requires_kb
+# Linked files are there once the build is packed (ticket 208): by the stand-in, in this
+# process, so no program is started (ticket 178).
+pytestmark = [pytest.mark.requires_kb, pytest.mark.usefixtures("can_pack")]
 
 SHADER = "// FILE_SYNC_MARKER\nvoid main() {}\n"
 # Tabs, non-ASCII and Windows line endings must survive the embedded route unchanged.
@@ -48,15 +50,12 @@ AWKWARD = ("// \u00e9t\u00e9 \u2014 \u65e5\u672c \u00b5\r\n"
 
 def _tox(tmp_path, operators, name="fs", **design_extra):
     b = ToxBuilder(str(tmp_path), verbose=False)
-    b._collapse_tox = lambda name: None     # only the unpacked folder is read
     b.build_tox({"operators": copy.deepcopy(operators), **design_extra}, name)
     return b
 
 
-def _toe(tmp_path, operators, name="fp", pack=False, **design_extra):
+def _toe(tmp_path, operators, name="fp", **design_extra):
     b = ToeBuilderBridge(Path(tmp_path), verbose=False)
-    if not pack:
-        b._collapse = lambda name: None     # only the unpacked folder is read
     b.build_from_design({"operators": copy.deepcopy(operators), **design_extra}, name)
     return b
 
@@ -296,6 +295,7 @@ def _expand(tmp_path, tox):
     return dirs[0]
 
 
+@pytest.mark.requires_toecollapse      # the real programs, no stand-ins (can_pack)
 @pytest.mark.skipif(not _HAS_TD_TOOLS, reason="TouchDesigner tools not installed")
 @pytest.mark.parametrize("standalone", [True, False])
 def test_roundtrip_glsl_top_both_ways(tmp_path, standalone):
@@ -440,10 +440,9 @@ def test_a_component_loaded_by_path_is_listed(tmp_path):
 
 
 def test_rebuild_over_a_linked_toe_says_the_folder_is_no_longer_used(tmp_path):
-    # Packed where TouchDesigner is installed: a rebuild that replaces fp.toe keeps no backup.
-    _toe(tmp_path, [GLSL_TOP], standalone=False, pack=True)
+    _toe(tmp_path, [GLSL_TOP], standalone=False)
     (tmp_path / "shaders" / "st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
-    b = _toe(tmp_path, [GLSL_TOP], pack=True)
+    b = _toe(tmp_path, [GLSL_TOP])
     ws = [w for w in b.build_warnings if "no longer used" in w]
     assert len(ws) == 1, b.build_warnings
     assert ws[0].startswith("'shaders/' in the output folder is no longer used: fp.toe embeds"), ws
@@ -482,6 +481,7 @@ def test_a_stray_folder_for_other_operators_is_left_alone_and_unmentioned(tmp_pa
     assert (tmp_path / "shaders" / "other_pixel.glsl").is_file()
 
 
+@pytest.mark.requires_toecollapse      # the real programs, no stand-ins (can_pack)
 @pytest.mark.skipif(not _HAS_TD_TOOLS, reason="TouchDesigner tools not installed")
 def test_roundtrip_default_toe_is_one_self_contained_file(tmp_path):
     # The offline proof: the collapsed .toe, expanded again by TouchDesigner's own

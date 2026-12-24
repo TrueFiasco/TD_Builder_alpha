@@ -1298,6 +1298,26 @@ def _component_wire_shapes():
         out[f"same name/a component named {name}"] = {
             "operators": [dict(box, name=name), op("z")],
             "connections": [{"from": name, "to": "z"}]}
+    # one name in two parents of the "parent" form: two operators in a .tox, one name
+    # twice at the top level in a .toe (ticket 217)
+    two = [{"name": "p", "type": "base", "family": "COMP"},
+           {"name": "q", "type": "base", "family": "COMP"}]
+    for mode in ("tox", "toe"):
+        meta = {"meta": {"mode": mode}} if mode == "toe" else {}
+        out[f"parent form/one name in two parents ({mode})"] = {**meta, "operators": two + [
+            _null("a", parent="p"), _null("a", parent="q")]}
+        out[f"parent form/one name in two made-up parents ({mode})"] = {**meta, "operators": [
+            _null("a", parent="p"), _null("a", parent="q")]}
+        out[f"parent form/one name at the top level and in a parent ({mode})"] = {
+            **meta, "operators": two[:1] + [_null("a"), _null("a", parent="p")]}
+        out[f"parent form/custom parameters of one name in two parents ({mode})"] = {
+            **meta, "operators": two + [
+                {"name": "a", "type": "base", "family": "COMP", "parent": "p",
+                 "customPars": [{"name": "Speed"}], "params": {"Speed": 2}},
+                {"name": "a", "type": "base", "family": "COMP", "parent": "q",
+                 "customPars": [{"name": "Size"}], "params": {"Size": 3}}]}
+    out["parent form/one name twice in one parent"] = {"operators": two + [
+        _null("a", parent="p"), _null("a", parent="p")]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

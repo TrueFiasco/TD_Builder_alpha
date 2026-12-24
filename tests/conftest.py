@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(__file__))  # make `measure` importable
 
 from measure._server import load_server  # noqa: E402
 from measure.probe import Probe  # noqa: E402
+from time_limit import pytest_timeout_set_timer  # noqa: E402,F401  one thread for all tests
 
 # Python's garbage collector goes through every object alive, again and again, and a run of
 # all tests keeps hundreds of thousands: the test files, the tests, the knowledge base. Asked
@@ -78,6 +79,33 @@ def _user_dir_pin(tmp_path_factory):
     holds the line structurally rather than by convention)."""
     os.environ["TD_BUILDER_USER_DIR"] = str(tmp_path_factory.mktemp("td_user_pin"))
     os.environ["TD_USER_PALETTE_DIR"] = str(tmp_path_factory.mktemp("td_palette_pin"))
+
+
+def _stand_in_tools():
+    """tests/engine/stand_in_tools.py: toecollapse and toeexpand, stood in for."""
+    folder = str(Path(__file__).resolve().parent / "engine")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import stand_in_tools
+    return stand_in_tools
+
+
+@pytest.fixture
+def stand_in(tmp_path):
+    """The path of a program that takes toecollapse's place, with one beside it that takes
+    toeexpand's: the build reads every packed file back (ticket 209)."""
+    folder = tmp_path / "stand in"
+    folder.mkdir()
+    return _stand_in_tools().write_programs(folder)
+
+
+@pytest.fixture
+def can_pack(request, monkeypatch):
+    """A build in this process reaches its end on a computer without TouchDesigner too. A
+    linked build writes the files it links only then (ticket 208). A test that asks for the
+    real programs (``requires_toecollapse``) keeps them."""
+    if request.node.get_closest_marker("requires_toecollapse") is None:
+        _stand_in_tools().install(monkeypatch)
 
 
 _folder_numbers = itertools.count()

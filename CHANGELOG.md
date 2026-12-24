@@ -1401,6 +1401,74 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
+- **Live bridge, MCP API 1.20.0** (tickets 189 to 193, 197 and 218, the component's side; rebuilt
+  `mcp_webserver_base.tox`, swap or reload the component as the README says). An older
+  component does none of this, and nothing in the client says so.
+  - **Reading a script's result always ends** (ticket 189). A script whose last line was an
+    extension with two helper objects that each hold a reference to it hung TouchDesigner for
+    good, and with one such helper the answer was "Internal server error" though the script
+    had run. The same went for a method's return value and for a custom parameter that holds
+    such an object. An object is now shown once, and where it comes again the answer names the
+    place that shows it. A value is read up to 100,000 values, 1,000,000 characters of text and
+    50 levels, and the answer says how much is missing; before, a generator without an end was
+    read for ever.
+    - An operator inside a list, a dict or an object comes as `path`, `name` and `opType`. Before,
+      a list of 300 operators with 60 parameters each evaluated 18,000 of them. One operator
+      alone still comes with its parameters.
+    - A module, a class, a function and an exception are given by their text (before, a DAT
+      module with one function gave 77,331 characters, and an exception an empty object). A
+      Python object that has a `name` is shown by its attributes like any other.
+    - Numbers, texts, lists and dicts come out as before, and so does an enum member, by its
+      name: a script that ends with a parameter's `mode` gives `ParMode.EXPRESSION`. A test holds
+      42 kinds of results beside what 1.19.0 answered for them; five come out otherwise, each
+      with more than before.
+  - **An expression edit in the wrong form no longer deletes the expression** (ticket 190).
+    `{"mode": "expression", "expression": "me.time.frame"}` deleted the parameter's
+    expression and made it a constant, and the answer counted it as updated: a text under
+    another key than `expr` counted as an empty one. An object that is not understood is now
+    refused before the parameter is touched, and the reason shows the right form. The same goes
+    for a bind and a constant, a mode without its text and a text without its mode. When
+    TouchDesigner itself refuses a write, the parameter gets back the mode and the text it had.
+    What `get_td_node_parameters` gives under `_expressions` can be sent back as it is. The
+    live client's half of this ticket, an entry of its own, stops the wrong form before it is
+    sent, with an older component too.
+  - **A path in an edit names one node** (ticket 191). `create_td_node`,
+    `update_td_node_parameters`, `delete_td_node`, `wire_td_node` and `exec_node_method` took a
+    pattern and changed the first node that matched. `delete_td_node("/project1/noise*")`
+    deleted one node, answered that the delete had failed because the pattern still found
+    another, and deleted the next one when it was sent again. A path with a character of a
+    pattern or a space in it is now refused, with up to ten nodes it matches. The answer and the
+    edit record hold the node's own path, after a rename the new one. `exec_node_method` answers
+    with the `path` too. The reading tools take patterns as before.
+  - **A capture leaves no viewer in the project** (ticket 192). `capture_op_viewer` makes a
+    temporary Op Viewer TOP beside the operator and removes it with its second request. When
+    that request never came, the viewer stayed and was saved with the project. It is now removed
+    by the next `capture_op_viewer`, of whatever operator, once it is a minute old, and before
+    `save_td_project(mode="increment")` writes. The second request works only on a viewer that
+    the first one made, and a viewer that cannot be removed is written to the log.
+  - **An error in a script names its kind and its line** (ticket 193): `Script execution failed:
+    'speed' (KeyError at line 12: `x = d['speed']`)`. Before, the answer was "Script execution
+    failed: 'speed'" for that, had nothing after the colon for a bare `assert`, and never a
+    line. For a function of the script the line that called it is named too, for a module of
+    the project its DAT or file and line.
+    - A method called with `exec_node_method` that raises is answered with its name and the
+      kind of the error. "Handler argument mismatch" is said only when the arguments of a
+      request do not fit; before, every `TypeError` read like that. Every other error of a
+      request names its kind.
+    - A refused name's legal form reaches the client as a field of its own (`legalName`), not
+      only in the text.
+  - **A question about a live object does not show its values** (ticket 197).
+    `get_td_class_details("ui")` put the text of the clipboard into the conversation, and `app`,
+    `project` and `licenses` were read the same way. A live object is now listed by names, types
+    and descriptions and is not read; classes, enums and modules of constants show their values
+    as before. `get_td_module_help` about a member that is a text does not repeat the text.
+    `get_td_node_parameters` lists a password field as `<a password, not shown>`.
+  - **A reload leaves Port, Active and Follow Agent as they were set** (ticket 218). Re-Init
+    Network, the way a new version gets into an open project, put them back to the file's values:
+    TouchDesigner's option Reload Custom Parameters is on unless the `.tox` says otherwise. Ours
+    now says off. A component that is in a project already keeps its own setting of the option,
+    so switch it off there once, before the reload (README of the component, "Reloading the
+    component in an open project").
 - **Live bridge, MCP API 1.19.0: a GLSL COMP that does not compile is an error in the error
   tools, and a compiler error keeps the lines that name what is wrong** (ticket 165; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says).
@@ -1437,6 +1505,40 @@
   compiled, and which Mode runs it. A file that one operator runs and another does not is reported
   for each. For a component older than 1.18.0 the client reads the stage from the Info DAT text
   where the answer carries one; a receipt after an edit does not, and is as before.
+- **Live bridge, MCP API 1.21.0: the save guard reads nested blocks in order** (ticket 184:
+  findings 65 and 66 of the code review of range 13; rebuilt `mcp_webserver_base.tox`, swap or
+  reload the component as the README says). `execute_python_script` refuses a script whose
+  `project.save` can land on a file that is there. What the guard reads differently now:
+  - **A function, a branch or a loop is walked block by block**, as the top level is. Before, the
+    deeper saves in one were judged last: `def snap():` with a save to another folder under an `if`,
+    and then a relative `project.save('b.toe')` on the function's own level, went through with a
+    `b.toe` in that other folder. Two saves of one block onto the same new file are now refused as
+    well; before, no two saves inside one branch, loop or function were compared.
+  - **Each arm starts where the project was before the statement**: the arms of an `if`, a
+    conditional expression or a `match`, and the handlers of a `try`. Before, an `else` arm was read
+    as if the other arm had run, and a safe save there was refused.
+  - **A function's relative save** is read in every folder a save of the script moves the project to:
+    it runs when it is called, not where it is written.
+  - **A `with` body** counts as run to its end only under a manager that is known to let errors
+    through: one made by `open`, `zipfile.ZipFile`, a lock, semaphore or condition of `threading`, a
+    temporary file or folder of `tempfile`, or `nullcontext`, `closing`, `redirect_stdout` or
+    `redirect_stderr` of `contextlib`. Under any other, `contextlib.suppress` for one, the body may
+    have stopped early: a save in it may not have run, and a change of the Increment Filename
+    preference in it is not known to be made. (1.15.0 refused the review's script; 1.16.0 to 1.20.0
+    let it through.)
+    **`with lock:` still counts when the script makes the lock itself** (`lock = threading.Lock()`);
+    a `lock` that comes from somewhere else does not, so a relative save after it is also read in the
+    folder the project was in before.
+  - **Run against a model of what a script's saves land on.** The review's 99,220 cases: no case
+    1.19.0 refused goes through, and none that can raise the dialog; 376 more are refused without
+    need (a function's relative save, and a later save to another folder). 36,000 cases of random
+    nested scripts: no case 1.19.0 refused goes through that can raise the dialog. Of those that can,
+    1.19.0 let 2,128 through and 1.21.0 lets 49, all of them a function that is called after a save
+    that stands below it. 588 more are refused without need, 201 fewer. A loop runs at most once in
+    these numbers.
+  - A component older than 1.21.0 judges as before, and the client cannot tell from a reply: swap the
+    component. What the guard still does not see is listed in the README, and a test holds the list
+    to the code.
 - **Live bridge, MCP API 1.18.0: the folder a script's relative save is read in, and the
   GLSL stage in use** (ticket 135: findings 46 and 47 of the code review of range 8, both
   of which came in with 1.16.0; rebuilt `mcp_webserver_base.tox`, swap or reload the
@@ -1677,6 +1779,14 @@
   set while you used the live tools, make a new token: delete `~/.td_builder/api_token`
   (and clear `TD_API_TOKEN` if you set it), then restart TouchDesigner and the client.
   A TouchDesigner that was reached only through a proxy needs an SSH tunnel now.
+- **The live client reads a token file in the encodings people save it in, and names one it
+  cannot use** (ticket 198, the client's half; no component change). Saved by hand with `>` in
+  Windows PowerShell 5.1 (UTF-16) or in Notepad as "UTF-8 with BOM", the file with the right
+  token gave "UnicodeDecodeError" or "'ascii' codec can't encode character", without a word
+  about the file. The client now reads UTF-8 with and without a byte order mark and UTF-16.
+  Anything else is not sent as a token; the answer names the file (or `TD_API_TOKEN`), says
+  what is wrong and what to do, and never shows what is in it. The same for a file that is
+  empty or cannot be read. `get_td_info`, which needs no token, says it in a row of its own.
 - **The skill lint sees every file of a skill folder, and installs nothing it did not see**
   (ticket 147, code review of 23 December 2026, finding 52; lint, installer and tests, no
   guidance text). The folder rules of ticket 114 read `.md` files only, so a `.txt`,
@@ -2517,6 +2627,16 @@
   text), which both tools refused. So is what a COMP gets from its `externaltox` or `clone`
   parameter, which nobody can see in the design (`td_validate` refused that at the top
   level).
+- **The wires of the `"parent"` form of a `.tox` get one answer** (ticket 204). An
+  operator of the design's own list may name the component it goes into, `"parent": "p"`.
+  The build wrote a wire from such an operator to one outside `p`, and one into `p`, and
+  TouchDesigner drops both. `p/pal` for a palette component in `p` was written without its
+  Out op, `p/a` to `p/b` was valid and stopped the build, and `p/x` with no `x` in `p` was
+  written. Now two operators of one parent are joined whether the wire says `a` or `p/a`,
+  a wire leaves `p` as `p/out1`, and both tools refuse any other wire across its border in
+  one sentence, before a file is written. No wire can enter `p` in this form; the sentence
+  says to list the operators inside `p` instead. A `.toe` build does not read `"parent"`,
+  so there `p/a` names nothing and is refused.
 - **The root in front of a name makes no second wire** (ticket 205). `project1/c/out1` in
   the list and `c/out1` in an operator's `inputs` were two sources to `td_validate`, which
   refused the palette component they go into; the build wrote one wire. `project1/pal/out9`
@@ -2974,6 +3094,16 @@
   the previous `.toe` / `.tox` and its `.toc` are as they were. The old `.toc` is now
   removed with the old folder at the start of a build, rather than written over at the
   end.
+- **A build opens its new files side by side** (ticket 178; no built file changes). On
+  Windows the first program to open a new file waits until the virus scanner has looked at
+  it. The build's own check read the files back one after another, then TouchDesigner's
+  toecollapse did the same, and each waited 20 ms and more for every file on a computer in
+  full use. Now the build opens all of them once, eight at a time, before anybody reads them.
+  - 31 operators (74 files): the check takes 0.2 s instead of 1.4 s, the packing 0.9 s
+    instead of 2.1 s. 80 operators (171 files): the packing 0.8 s instead of 4.4 s, the
+    opening included.
+  - Where the first three files open at once, as on Linux or in a folder no scanner looks
+    at, the rest is left alone: the threads would cost more than they win.
 - **A build asks the disk half as often** (ticket 178; no built file changes). Before each
   file it wrote, a build asked for the file's folder, which a component makes with itself:
   52 of the 111 disk calls of a seven-operator project. The folder is now made only when a
@@ -3369,6 +3499,28 @@
   list of supported types. Custom parameters now work on any COMP and in a `.tox`
   parent container; on other operators they are a warning.
   `eval/build_gate/confirm_custom_pars.py` checks a built file in TouchDesigner.
+- **A linked build no longer takes another project's shader file, and a failed build
+  changes none** (ticket 208). Both concern `"standalone": false` only; a default build
+  links no file. Two projects in one folder, each with a GLSL TOP `glsl1`, both wrote
+  `shaders/glsl1_pixel.glsl`: the second build replaced the first one's shader with no
+  warning and no copy. Now a name the builder makes itself never lands on a file that
+  another project in the folder links with other text: the second project gets
+  `shaders/<project>/glsl1_pixel.glsl` (`shaders/My_Show/` for `My Show.toe`), a rebuild
+  finds it there again, and `warnings` says so once. The same text in both stays one file, so an edit of that file on disk
+  shows in both until one of the two is built with other text. `<name>.toe` and
+  `<name>.tox` are one project, and a project counts while its file (or a numbered save
+  such as `show.3.toe`) is in the folder. A path the design names itself
+  (`"file": "shaders/x.glsl"`) is still written as asked, but another project's text is
+  first kept under `Backup/` and the warning names that project. **The linked files, and
+  the record of them, are written together once the `.toe` or `.tox` is packed**: a build
+  that ends in an ERROR leaves every one as it was, and if one of them cannot be written
+  the others and the previous `.toe`/`.tox` are put back. So a linked build with no
+  working `toecollapse`, or one whose packed file came out incomplete (ticket 209),
+  writes no linked file any more: its answer lists them under `files_not_written`, and
+  the command line no longer advises packing such a project by hand. A first build that
+  fails while it is packed leaves no broken `.toe` or `.tox` behind. A default build no longer says of another project's linked files that they "are
+  not read". `.td_builder_written.json` has a new field, `links` (what each built file
+  links now); a record without it is still read.
 - **A rebuild no longer silently replaces work, and bad GLSL `uniforms` are refused.**
   When a rebuild replaces a file the builder did not last write there (a hand-edited
   shader or a DAT's `file`, a `.toe`/`.tox` opened and saved in TouchDesigner), the

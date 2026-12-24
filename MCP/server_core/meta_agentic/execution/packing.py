@@ -23,6 +23,8 @@ from typing import List, Optional, Tuple
 
 from paths import resolve_td_tool
 
+from . import working_folder
+
 # Hang-guard for the two programs. Generous (both are normally fast); this only catches a
 # genuinely stuck process so the build can't block forever. NOTE: the MCP *client* may impose
 # a much shorter tool-call timeout (~45s) that the server cannot override -- on a client
@@ -44,6 +46,8 @@ def pack(toecollapse, toc: Path, log, warn) -> Optional[Path]:
     when the file could not be read back, so nobody takes it for checked."""
     toc = Path(toc)
     packed = toc.with_suffix("")
+    if toc.is_file():
+        working_folder.open_ahead(toc.with_suffix(".dir"), _entries(toc))
     try:
         # Bytes, not text: the programs answer in UTF-8, which the console's code page
         # cannot always decode.

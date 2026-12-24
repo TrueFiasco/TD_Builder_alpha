@@ -4,7 +4,8 @@ No TouchDesigner required. Covers the pure/isolatable pieces:
   - utils/auth.py: token_matches (constant-time, fail-closed) + token_from_request
   - api_service.exec_python_script: AST rewrite runs the script EXACTLY once
     (the old re-eval() double-executed a side-effectful last line)
-  - td_live_client._resolve_token: never raises; returns None on any file error
+  - td_live_client._resolve_token: never raises; returns None on any file error, and
+    the answer names the file and what to do
   - the OpenAPI schema file loads with stdlib json (no PyYAML dependency)
 
 The TD-side modules import `td`/`tdu`; we inject MagicMock stubs so they load
@@ -14,6 +15,7 @@ don't collide with the installed `mcp` SDK.
 from __future__ import annotations
 
 import ast
+import asyncio
 import importlib.util
 import json
 import os
@@ -657,16 +659,17 @@ def test_exec_node_method_failure_marks_dirty_no_seq_bump(
     api_service_mod, tmp_path, restore_dir
 ):
     """R1 (same contract, effectful-method path): exec_node_method's method call
-    raises -> exception propagates unchanged, seq unchanged, dirty True."""
+    raises -> an error answer that names it, seq unchanged, dirty True."""
     td = sys.modules["td"]
     _saved_project(td, tmp_path, "proj.toe", b"bytes")
     node = mock.MagicMock(name="node")
-    node.valid = True
+    node.valid, node.path = True, "/x"
     node.cook = mock.Mock(side_effect=RuntimeError("cook exploded"))
     with mock.patch.object(td, "op", return_value=node):
         svc = api_service_mod.TouchDesignerApiService()
-        with pytest.raises(RuntimeError, match="cook exploded"):
-            svc.exec_node_method("/x", "cook", [], {})
+        res = svc.exec_node_method("/x", "cook", [], {})
+    assert res["success"] is False
+    assert res["error"] == "/x.cook() raised RuntimeError: cook exploded"
     assert svc._mutation_seq == 0
     assert svc._dirty_since_snapshot is True
     lm = svc._last_mutation
@@ -766,6 +769,147 @@ def test_resolve_token_unreadable_returns_none(client_mod, monkeypatch, tmp_path
     monkeypatch.delenv("TD_API_TOKEN", raising=False)
     monkeypatch.setenv("TD_API_TOKEN_FILE", str(tmp_path))
     assert client_mod._resolve_token() is None
+
+
+# --------------------------------------------------------------------------
+# the token file as people write it (ticket 198). Made-up tokens, a temporary folder.
+# --------------------------------------------------------------------------
+
+MADE_UP = "made-up-token-for-this-test-0123456789"
+ENCODINGS = {
+    "utf-8": MADE_UP.encode("utf-8") + b"\r\n",
+    "utf-8 with a byte order mark (Notepad)": b"\xef\xbb\xbf" + MADE_UP.encode("utf-8") + b"\r\n",
+    "utf-16 (PowerShell 5.1 >)": b"\xff\xfe" + (MADE_UP + "\r\n").encode("utf-16-le"),
+    "utf-16 big endian": b"\xfe\xff" + (MADE_UP + "\r\n").encode("utf-16-be"),
+}
+NO_TOKENS = {
+    "broken utf-8": b"\x80\x81secret-part",
+    "half a utf-16 character": b"\xff\xfes\x00e",
+    "utf-16 without a byte order mark": "secret-part".encode("utf-16-le"),
+    "utf-32": "secret-part".encode("utf-32"),
+    "letters no header can carry": "secret-pärt".encode("utf-8"),
+    "two lines": b"secret-part\nsecret-part",
+}
+
+
+@pytest.fixture()
+def token_file(monkeypatch, tmp_path):
+    monkeypatch.delenv("TD_API_TOKEN", raising=False)
+    path = tmp_path / "kept here" / "api_token"
+    path.parent.mkdir()
+    monkeypatch.setenv("TD_API_TOKEN_FILE", str(path))
+    # Not below the home folder, whose name an answer does not show (tested on its own).
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+    return path
+
+
+@pytest.fixture()
+def call_tool(client_mod, monkeypatch):
+    """``call_tool(name, arguments)``: the tool's text, from a stand-in TouchDesigner that
+    knows MADE_UP. ``call_tool.sent``: the Authorization header of each request."""
+    httpx, real, sent = client_mod.httpx, client_mod.httpx.AsyncClient, []
+
+    def answer(request):
+        sent.append(request.headers.get("Authorization"))
+        known = sent[-1] == f"Bearer {MADE_UP}"
+        if request.url.path == "/api/td/server/td":
+            project = {"name": "a.toe"} if known else {"withheld": "send the token to see the open project"}
+            return httpx.Response(200, json={"success": True, "data": {
+                "server": "TouchDesigner", "version": "099.2025.1", "mcpApiVersion": "1.19.0",
+                "project": project}})
+        if not known:
+            return httpx.Response(401, json={"success": False, "error": "Unauthorized"})
+        return httpx.Response(200, json={"success": True, "data": {
+            "nodes": [], "totalCount": 0, "returnedCount": 0, "truncated": False}})
+
+    monkeypatch.setattr(httpx, "AsyncClient",
+                        lambda **kw: real(**dict(kw, trust_env=False,
+                                                 transport=httpx.MockTransport(answer))))
+
+    def call(name="get_td_nodes", arguments={"parent_path": "/"}):
+        content = asyncio.run(client_mod.call_live_tool(name, dict(arguments)))
+        return "\n".join(block.text for block in content)
+    call.sent = sent
+    return call
+
+
+@pytest.mark.parametrize("raw", ENCODINGS.values(), ids=ENCODINGS)
+def test_the_client_reads_the_token_in_every_encoding_people_save_it_in(token_file, call_tool, raw):
+    token_file.write_bytes(raw)
+    assert "0 of 0 node(s)" in call_tool()
+    assert call_tool.sent == [f"Bearer {MADE_UP}"]
+
+
+@pytest.mark.parametrize("raw", NO_TOKENS.values(), ids=NO_TOKENS)
+def test_bytes_that_are_no_token_are_answered_with_the_file_and_what_to_do(token_file, call_tool, raw):
+    token_file.write_bytes(raw)
+    text = call_tool()
+    assert call_tool.sent == [None], "nothing is sent as a token that is none"
+    assert text.startswith("TD Error (401): ")
+    assert (f"The token file {token_file} holds no token: it must be one line of plain ASCII text, "
+            "saved as UTF-8 or UTF-16.") in text
+    assert "delete it and restart TouchDesigner, which writes a new one" in text
+    assert "secret" not in text and "cooking" not in text
+
+
+def test_an_empty_file_is_said_too(token_file, call_tool):
+    token_file.write_bytes(b"\xef\xbb\xbf\r\n")
+    assert f"The token file {token_file} is empty." in call_tool()
+
+
+def test_a_file_that_cannot_be_read_is_named_with_the_reason(token_file, call_tool, monkeypatch):
+    token_file.write_bytes(ENCODINGS["utf-8"])
+    real = {name: getattr(Path, name) for name in ("read_bytes", "read_text")}
+
+    def held(name):
+        def read(self, *args, **kwargs):
+            if self == token_file:
+                raise PermissionError(13, "Permission denied", str(self))
+            return real[name](self, *args, **kwargs)
+        return read
+    for name in real:
+        monkeypatch.setattr(Path, name, held(name))
+    text = call_tool()
+    assert text.startswith("TD Error (401): ")
+    assert f"The token file {token_file} could not be read (Permission denied)." in text
+    for name in real:
+        monkeypatch.setattr(Path, name, real[name])
+    assert "0 of 0 node(s)" in call_tool(), "the next call reads it again"
+
+
+def test_a_variable_that_holds_no_token_is_named_and_not_shown(token_file, call_tool, monkeypatch):
+    token_file.write_bytes(ENCODINGS["utf-8"])
+    monkeypatch.setenv("TD_API_TOKEN", "sécret-part")
+    text = call_tool()
+    assert call_tool.sent == [None], "the file does not stand in for it: TouchDesigner's rule too"
+    assert "TD_API_TOKEN holds no token" in text and "cret-part" not in text
+
+
+def test_the_health_call_says_it_too(token_file, call_tool):
+    """get_td_info needs no token and answers 200: without a word it just withholds the project."""
+    token_file.write_bytes(NO_TOKENS["broken utf-8"])
+    assert f"The token file {token_file} holds no token" in call_tool("get_td_info", {})
+    token_file.write_bytes(ENCODINGS["utf-8"])
+    assert "token file" not in call_tool("get_td_info", {})
+
+
+@pytest.mark.parametrize("raw", [None, b"another-token-0123456789"], ids=["no file", "another token"])
+def test_a_401_without_a_fault_in_the_file_keeps_its_sentence(token_file, call_tool, raw):
+    if raw:
+        token_file.write_bytes(raw)
+    text = call_tool()
+    assert "Either the token is wrong" in text and "cooking is switched off" in text
+
+
+def test_the_default_file_is_named_without_the_home_folder(client_mod, monkeypatch, tmp_path):
+    monkeypatch.delenv("TD_API_TOKEN", raising=False)
+    monkeypatch.delenv("TD_API_TOKEN_FILE", raising=False)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    (tmp_path / ".td_builder").mkdir()
+    (tmp_path / ".td_builder" / "api_token").write_bytes(b"\x80")
+    message = client_mod._status_message(client_mod.httpx.Response(401))
+    assert "The token file ~/.td_builder/api_token holds no token" in message
+    assert str(tmp_path) not in message
 
 
 # --------------------------------------------------------------------------

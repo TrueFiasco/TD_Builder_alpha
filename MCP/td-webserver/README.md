@@ -336,11 +336,11 @@ form, and its mode, text and value stay as they were. That goes for a text under
 (`"expression"`, `"value"`, `"bind"`), a mode without its text, a text without its mode, and
 a constant that is missing, null or itself an object. An older component took a missing text
 for an empty one. TouchDesigner deletes the expression when it is given an empty text
-(measured on 2025.33550: the text is gone and the mode is constant), and the answer still
-said that the value had been read back as asked. An empty text under its own key
-(`"expr": ""`) is written as before, and the answer says what the parameter holds then.
-The live client refuses the same objects before it sends anything, whatever the version
-of the component, and then the whole call is not run.
+(measured on 2025.33550: the text is gone and the mode is constant), and the answer
+counted the parameter as updated; only the read-back in it showed the constant. An empty
+text under its own key (`"expr": ""`) is written as before, and the answer says what the
+parameter holds then. The live client refuses the same objects before it sends anything,
+whatever the version of the component, and then the whole call is not run.
 
 When TouchDesigner refuses a write, the parameter gets back the mode and the text it had;
 an older component left it in the new mode. What `_expressions` gives (see "Reading

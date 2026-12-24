@@ -2,9 +2,9 @@
 (ticket 190, the component's half).
 
 ``{"mode": "expression", "expression": "me.time.frame"}`` deleted the parameter's
-expression: a text under another key than ``expr`` counted as an empty one, both when it
-was written and when it was read back, so the answer said "read back as asked". A constant
-without a value changed the mode before it failed.
+expression: a text under another key than ``expr`` counted as an empty one, which makes the
+parameter a constant, and the answer counted it as updated. A constant without a value
+changed the mode before it failed.
 
 Since MCP API 1.20.0 an object that is not understood is refused with the right form in the
 reason and nothing is changed, and a write TouchDesigner refuses leaves the mode and the text

@@ -1311,7 +1311,7 @@
     - Numbers, texts, lists and dicts come out as before.
   - **An expression edit in the wrong form no longer deletes the expression** (ticket 190).
     `{"mode": "expression", "expression": "me.time.frame"}` deleted the parameter's
-    expression, and the answer said that the value had been read back as asked: a text under
+    expression and made it a constant, and the answer counted it as updated: a text under
     another key than `expr` counted as an empty one. An object that is not understood is now
     refused before the parameter is touched, and the reason shows the right form. The same goes
     for a bind and a constant, a mode without its text and a text without its mode. When

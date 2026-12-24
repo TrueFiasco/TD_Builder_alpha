@@ -3175,8 +3175,8 @@ class TouchDesignerApiService(IApiService):
 			except BaseException as e:  # noqa: BLE001 - SystemExit too: it would leave no answer
 				raised = e
 		if raised is not None:
-			# R1: the method may have mutated the graph before raising — flag the
-			# session dirty (NO seq bump) so recovery state stays honest.
+			# The method may have changed the graph before it raised: flag the session
+			# dirty (NO seq bump) so recovery state stays honest.
 			self._record_failed_mutation("exec_node_method", _path_now(node, path))
 			return error_result(
 				f"{path}.{method_name}() raised {exception_words(raised)}"

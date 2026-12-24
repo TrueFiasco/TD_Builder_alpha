@@ -764,10 +764,10 @@ _ROWS = (
     Capability(
         key="mode_writes_read_first", since="1.20.0", kind="cannot_tell",
         tools=("update_td_node_parameters", "create_td_node"),
-        shows='nothing: an older component takes {"mode": "expression", "expression": ...} for '
-              'an empty expression, deletes the one that is there and says that the value was '
-              'read back as asked. The client refuses such an object before it sends anything, '
-              'whatever the component',
+        shows='nothing that says why: an older component takes {"mode": "expression", '
+              '"expression": ...} for an empty expression, deletes the one that is there and '
+              'counts the parameter as updated; its read-back shows a constant. The client '
+              'refuses such an object before it sends anything, whatever the component',
         readme="deletes a parameter's expression when the new text comes under another key"),
     Capability(
         key="edit_names_one_node", since="1.20.0", kind="cannot_tell",

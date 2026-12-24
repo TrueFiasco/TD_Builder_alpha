@@ -52,6 +52,13 @@
     under the same name and in the same order. The 38 values a check of the design alone
     does not see are the sources a build gives a conversion operator from its first wire,
     each an expression.
+- **A Button or Slider COMP keeps its own `clone` and `externaltox`** (ticket 319). A new one
+  starts with `enablecloning` and `enableexternaltox` off. With a knowledge base that records
+  what a new operator starts with, the build wrote both also beside a `clone` or an
+  `externaltox` the design gives, and the component would have opened empty. No published
+  knowledge base has those values yet; the next one does. The switch is now left out there, so
+  it is on. A component without either starts as a new one does, and a switch the design sets
+  is kept as given.
 - **The engine reads the KB's operator list once** (ticket 178; no table and no answer
   changes). Four modules take a table of their own out of `KB/operators.json` (36 MB): the
   operator registry, the grounding check of `td_validate`, the index of build tokens and

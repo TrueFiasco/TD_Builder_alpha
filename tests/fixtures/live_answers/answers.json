@@ -3480,6 +3480,42 @@
    }
   ]
  },
+ "info.two_touchdesigners": {
+  "input": "2bc2ad96b57a761f",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## TouchDesigner Info\n\n| Property | Value |\n|----------|-------|\n| Server | TouchDesigner |\n| Version | 2025.33550 |\n| OS | Windows 11 |\n| MCP API | 1.15.0 |\n| Project file | D:/work/show/show.12.toe |\n| Save number | 12 |\n| Last saved | by TouchDesigner 2025.33550, 2026-12-01 10:00 |\n| Unsaved changes | yes |\n| Edits through these tools since save_td_project | yes |\n| Timeline | frame 1234, 60 fps, playing |\n| Cook rate | 60 |\n| Follow agent | off (the editor is never touched; to switch on: the Follow Agent toggle on the webserver component's parameters; no restart needed) |\n| Restore point | ok (D:/work/show/Backup/show.12.toe) |\n\n⚠️ **2 TouchDesigners listen on port 9981, and only one gets the calls: the one with `D:/work/show/show.12.toe` open.** Every tool here works in that project, whichever window is in front; when it closes, the calls go to another one. If the user means another project, edit nothing yet: that project's component needs another Port, and a second live server entry with its TD_API_URL (docs/SETUP, \"Two projects at once\"). Or the user closes the project that is not meant.\n"
+   }
+  ]
+ },
+ "info.another_program_on_the_port": {
+  "input": "717834e89a62b7da",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## TouchDesigner Info\n\n| Property | Value |\n|----------|-------|\n| Server | TouchDesigner |\n| Version | 2025.33550 |\n| OS | Windows 11 |\n| MCP API | 1.15.0 |\n| Project file | D:/work/show/show.12.toe |\n| Save number | 12 |\n| Last saved | by TouchDesigner 2025.33550, 2026-12-01 10:00 |\n| Unsaved changes | yes |\n| Edits through these tools since save_td_project | yes |\n| Timeline | frame 1234, 60 fps, playing |\n| Cook rate | 60 |\n| Follow agent | off (the editor is never touched; to switch on: the Follow Agent toggle on the webserver component's parameters; no restart needed) |\n| Restore point | ok (D:/work/show/Backup/show.12.toe) |\n\n⚠️ `python.exe` listens on port 9981 too. TouchDesigner gave this answer; if a later call is not answered as expected, give the component another Port and set TD_API_URL to it.\n"
+   }
+  ]
+ },
  "info.older_no_project": {
   "input": "b012d417e23a275c",
   "events": [

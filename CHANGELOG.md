@@ -2598,6 +2598,13 @@
   than 1.26.0, which would close at once, unless the call has the argument. A plain `project.quit()` is run as `quit(force=True)`, so no dialog can open.
   `time.sleep` is also refused as `t.sleep` after `import time as t`, and under the name that
   `from time import sleep as x` gives it.
+- **With two TouchDesigners open, `get_td_info` says which project answers** (ticket 318; the live
+  client only, no new component). Two projects with the component both start on port 9981 without an
+  error, and the first gets every call, whichever window is in front; the client said so only with the
+  answer to an edit that was made already. `get_td_info` now says when a second TouchDesigner, or
+  another program, listens on the port, names the project that answers, and tells the way out. It asks
+  Windows; on another system, or for a TouchDesigner on another computer, nothing is said. The set-up
+  pages say how to work in two projects: another **Port** and a second live server entry.
 - **"Unsaved changes" of a live project is no longer always "yes"** (ticket 195). TouchDesigner's list
   of changed components has 92 names in an untouched project, and a save does not empty it. It is now
   compared with the list right after the last save. `get_td_info` says yes, no or not known, and a

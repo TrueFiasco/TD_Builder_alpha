@@ -2153,8 +2153,10 @@ def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
 """
     project = info.get("project")
     text += _project_rows(project)
+    file = None
     if isinstance(project, dict) and project.get("folder") and project.get("name"):
-        _remember_project(f"{project['folder']}/{project['name']}")
+        file = f"{project['folder']}/{project['name']}"
+        _remember_project(file)
     if bridge_contract.has("timeline", info):
         text += _timeline_rows(info["timeline"])
     text += _follow_row(info)
@@ -2177,6 +2179,10 @@ def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
                 "point (ask the artist to save once (Ctrl+S), then call "
                 "save_td_project to create a checkpoint).\n"
             )
+    # Ticket 318: which project it is, before an edit goes into the wrong one.
+    shared = td_stall_probe.shared_port(TD_API_URL, file)
+    if shared:
+        text += f"\n{shared}\n"
     return [TextContent(type="text", text=text)]
 
 
@@ -3684,7 +3690,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
         name="get_td_info",
         risk="READ_ONLY",
         operation="get_td_info", method="GET", route="/api/td/server/td",
-        description="The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open, its save number, whether it has unsaved changes, and the timeline (frame, rate, playing or paused) with the cook rate. After a timeout, call it once: it says why TouchDesigner does not answer.",
+        description="The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open (also when a second TouchDesigner listens on the same port), its save number, whether it has unsaved changes, and the timeline (frame, rate, playing or paused) with the cook rate. After a timeout, call it once: it says why TouchDesigner does not answer.",
         answer=_answer_get_td_info,
         read_timeout=5.0,
     ),

@@ -11,11 +11,14 @@ Stages (which failure is explained): ``timeout`` (accepted, no answer in time),
 ``lost`` (the connection dropped during the call), ``connect`` (no connection
 within the connect limit) and ``refused``.
 
-Three parts:
+Four parts:
   * ``_WinApi``: the Windows calls, behind one small seam (``_system()``).
   * ``classify(signals)``: pure; turns the signals into a verdict and a sentence.
   * ``diagnose(url, stage=...)``: joins the two. It never raises, and off Windows
     or for a remote ``TD_API_URL`` it answers ``cannot_look``.
+  * ``shared_port(url, project)``: TouchDesigner did answer; is it the only program
+    on the port (ticket 318)? It never raises either, and says nothing where it
+    cannot look.
 
 It only looks: it never restores a window or sends TouchDesigner anything but a
 no-op window message. It never reports the main window's title, process ids or
@@ -497,6 +500,51 @@ def diagnose(url: str, stage: str = "timeout", system=None,
     except Exception as exc:  # the check must never make a failure worse
         return classify({"stage": stage, "looked": False,
                          "why_not": f"the check failed ({type(exc).__name__})"})
+
+
+# --------------------------------------------------------------------------- #
+# Two programs on one port (ticket 318)
+# --------------------------------------------------------------------------- #
+def listeners(url: str, system=None) -> List[str]:
+    """The names of the programs that listen on the port of ``url``, TouchDesigner first.
+    Empty when that cannot be seen from here: another computer, not Windows, a failed look."""
+    try:
+        host, port = _target(url)
+        system = system or _system()
+        if host not in LOCAL_HOSTS or system is None:
+            return []
+        names = [system.exe_name(pid) or "another program"
+                 for pid in sorted(system.listening_pids(port) or ())]
+        return sorted(names, key=lambda name: not is_touchdesigner(name))
+    except Exception:  # noqa: BLE001 - only a remark on an answer that is there
+        return []
+
+
+def shared_port(url: str, project: Optional[str]) -> str:
+    """What to say when TouchDesigner answers and is not alone on its port; "" when it is.
+    ``project``: the file of the project that answered, where it is known.
+
+    Two projects with the component start on one port without an error. The first one gets
+    every call, and the second one when the first closes (read in TouchDesigner 2025.33550,
+    Windows)."""
+    names = listeners(url)
+    projects = sum(map(is_touchdesigner, names))
+    if len(names) < 2 or not projects:
+        return ""
+    port = _target(url)[1]
+    which = f"the one with `{project}` open" if project else "the one that gave this answer"
+    if projects == 1:
+        others = " and ".join(f"`{name}`" for name in names[1:])
+        listen = "listens" if len(names) == 2 else "listen"
+        return (f"⚠️ {others} {listen} on port {port} too. TouchDesigner gave this answer; if a "
+                "later call is not answered as expected, give the component another Port and set "
+                "TD_API_URL to it.")
+    return (f"⚠️ **{projects} TouchDesigners listen on port {port}, and only one gets the calls: "
+            f"{which}.** Every tool here works in that project, whichever window is in front; when "
+            "it closes, the calls go to another one. If the user means another project, edit "
+            "nothing yet: that project's component needs another Port, and a second live server "
+            "entry with its TD_API_URL (docs/SETUP, \"Two projects at once\"). Or the user closes "
+            "the project that is not meant.")
 
 
 def main(argv=None) -> int:

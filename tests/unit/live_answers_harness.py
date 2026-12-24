@@ -198,6 +198,10 @@ def _pinned(live, script: _Script, settings: dict):
         stack.enter_context(mock.patch.object(
             live.httpx, "AsyncClient", functools.partial(_REAL_ASYNC_CLIENT, transport=transport)))
         stack.enter_context(mock.patch.object(live.td_stall_probe, "diagnose", diagnose))
+        # Which programs listen on the port (ticket 318): TouchDesigner alone, or the case's own.
+        stack.enter_context(mock.patch.object(
+            live.td_stall_probe, "listeners",
+            lambda url: list(settings.get("listeners", ["TouchDesigner.exe"])), create=True))
         stack.enter_context(mock.patch.object(live.secrets, "token_hex", lambda n=4: "5c1d0a7e"))
         stack.enter_context(mock.patch.object(live.asyncio, "sleep", sleep))
         # What the installed KB knows about menus (ticket 108): none, or the case's own

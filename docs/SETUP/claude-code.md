@@ -49,6 +49,17 @@ claude mcp add td-builder-live --scope user -e PYTHONIOENCODING=utf-8 -e "TD_API
 Claude Code then keeps the token in plain text in its configuration file (`.claude.json`), and
 `claude mcp get td-builder-live` prints it: do not share that output.
 
+**Two projects at once.** Two open projects with the component both use port 9981, and TouchDesigner
+does not say so: the one whose component started first gets every call, whichever window is in front,
+and the other one gets them when the first closes. `get_td_info` names the project that answers, and
+on Windows it says when a second TouchDesigner listens on the port. To work in both, give the second
+project a port of its own: set **Port** on its `mcp_webserver_base` component to 9982, save the
+project and open it again. Then add a second live server entry for it (the token is the same one):
+```powershell
+claude mcp add td-builder-live-2 --scope user -e PYTHONIOENCODING=utf-8 -e TD_API_URL=http://127.0.0.1:9982 -- "$ROOT\.venv\Scripts\python.exe" "$ROOT\MCP\live_server.py"
+```
+Claude then has every live tool twice, once for each project: say which project you mean.
+
 **Who can reach TouchDesigner.** By default the component's port, 9981, is open on every network
 interface, guarded by the token. To let only the machine TouchDesigner runs on reach it, set
 `TD_BUILDER_LIVE_LOCAL_ONLY=1` in the environment **TouchDesigner** starts with (not in the
@@ -152,7 +163,11 @@ from a hand copy of the folder). A copy written by the script differs from the r
 comment after the frontmatter. On 2026-12-23 Claude Code on the maintainer's machine listed both
 skills from copies the script had written.
 
+The `claude mcp add` line for a second project was run as written on 2026-12-24 with Claude Code
+2.1.354, in an empty throwaway configuration folder: both live servers stood in it, one for each port.
+
 Not run for this page: a session with a real model; `get_td_info` against a running TouchDesigner;
+two projects in two TouchDesigners with a live server entry each;
 setting the lock; macOS or Linux (there, use `$ROOT/.venv/bin/python`, `python3` in place of
 `py -3.11`, and `/` in the paths); loading the second skill, `Agents/td-network-analysis`, in a
 session.

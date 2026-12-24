@@ -74,6 +74,12 @@ class MenuIndex:
             return Found(entry.name, param, _DISAGREE, False)
         return self._found(entry, current)
 
+    def codes(self, token: str) -> tuple:
+        """The current parameter names of the operator written as ``token``, in the order
+        of the file; empty when the KB does not know it."""
+        entry = self._entries.get(token)
+        return tuple(entry.menus) if entry else ()
+
     def records(self) -> Iterator[Found]:
         """Every parameter once, under its current name, in the order of the file."""
         for key in self._order:

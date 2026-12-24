@@ -49,3 +49,20 @@ def problem(name, where: str = "", better: str = None) -> "str | None":
     return (f"Operator name '{name}' cannot contain {said}{f' ({where})' if where else ''}. "
             f"TouchDesigner takes the letters A to Z, digits and underscores. Name it "
             f"'{better or legal_name(name)}', also in the wires and expressions that name it.")
+
+
+def path_parts(name):
+    """(component, operator) of a name that is a path one level down, ``'geo1/sphere1'``:
+    two legal names with one ``/`` between. None for any other name."""
+    head, slash, rest = str(name).partition("/")
+    return (head, rest) if slash and is_legal(head) and is_legal(rest) else None
+
+
+def path_problem(name, where: str = "") -> str:
+    """The sentence for a name that reads as a path into a component of the design: the
+    operator goes into that component's list (ticket 251). An underscore would put it
+    beside the component, which then stays empty."""
+    comp, op = path_parts(name)
+    return (f"Operator name '{name}' cannot contain '/'{f' ({where})' if where else ''}: it "
+            f"reads as the path of '{op}' inside component '{comp}' of the design. List it "
+            f"as '{op}' under \"operators\" of '{comp}'; a wire may still name it '{name}'.")

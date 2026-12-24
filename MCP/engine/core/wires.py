@@ -339,9 +339,18 @@ def _some(names: List[str]) -> str:
     return f"{names[:_MOST_NAMED]} and {more} more" if more > 0 else f"{names}"
 
 
-def _bad_number(where: str, key: str, value) -> str:
-    return (f"{where}: \"{key}\" must be a whole number 0 or more (0 = the first input), "
-            f"got {value!r}. Fix the number or leave it out to take the next free input.")
+def _bad_number(where: str, key: str, value, source=None) -> str:
+    """A wire number that is no whole number. ``source``: the wire's "from", for a number
+    of an output (``OUTPUT_KEYS``): a component's other output is its Out op (ticket 251)."""
+    if key not in OUTPUT_KEYS:
+        return (f"{where}: \"{key}\" must be a whole number 0 or more (0 = the first input), "
+                f"got {value!r}. Fix the number or leave it out to take the next free input.")
+    src = str(source).rstrip("/") if isinstance(source, str) and source.strip() else "comp1"
+    named = value.strip() if isinstance(value, str) else ""
+    out = named if re.fullmatch(r"[A-Za-z_]\w*", named) else "out2"
+    return (f"{where}: \"{key}\" must be a whole number 0 or more (0 = the first output), "
+            f"got {value!r}. To take another output of a component, name its Out op in "
+            f"\"from\" and leave \"{key}\" out, e.g. \"from\": \"{src}/{out}\".")
 
 
 def output_problem(where: str, key: str, n: int) -> str:
@@ -379,7 +388,7 @@ def _read_numbers(d: dict, where: str, input_keys) -> Tuple[Optional[int], Optio
         okey, ovalue = got
         n, ok = _number(ovalue)
         if not ok:
-            return None, _bad_number(where, okey, ovalue)
+            return None, _bad_number(where, okey, ovalue, d.get("from", d.get("source")))
         if n:
             return None, output_problem(where, okey, n)
     return number, None
@@ -392,10 +401,12 @@ def read_wire(conn, where: str) -> Tuple[Optional[dict], Optional[str]]:
         return None, f"{where} is not an object. Write each connection as {FORM}."
     kind = conn.get("type")
     if kind is not None and str(kind).strip().lower() != "wire":
-        return None, (f"{where} has \"type\": {kind!r}: only wires are connections here. "
-                      f"A reference or an export is a parameter of the target operator: set "
-                      f"it in that operator's \"parameters\" (e.g. \"instanceop\": "
-                      f"\"grid1\", or an expression) and remove this entry.")
+        return None, (f"{where} has \"type\": {kind!r}: only wires are connections here, "
+                      f"and a wire needs no \"type\". To keep the wire, leave \"type\" out "
+                      f"(or write \"wire\"). A reference or an export is no wire: it is a "
+                      f"parameter of the target operator, set in that operator's "
+                      f"\"parameters\" (e.g. \"instanceop\": \"grid1\", or an expression) "
+                      f"in place of this entry.")
     unknown = sorted(str(k) for k in conn if k not in _WIRE_KEYS)
     if unknown:
         return None, (f"{where}: {_keys(unknown)} not part of a connection, so the wire "
@@ -513,11 +524,22 @@ def place(target: str, wires: List[dict]) -> Tuple[List[Tuple[int, dict]], Optio
     return sorted(taken.items(), key=lambda kv: kv[0]), None
 
 
+# More wires than a component has In ops: what to do instead (ticket 251). An In op is
+# one input, so a number on the wire does not help.
+_COMBINE = ("combine the wires into one before it (a Composite TOP, or a Merge CHOP, SOP "
+            "or POP), or give each wire an In op of its own")
+
+
 def two_wires(target: str, which: str, wires: List[dict]) -> str:
+    """Two wires into one input of ``target``. ``which`` is that input: "input 1", or
+    "In op 'in1'" of a component."""
     shown = ", ".join(w["label"] for w in wires[:3])
-    return (f"{which[:1].upper()}{which[1:]} of '{target}' is wired {len(wires)} times "
-            f"({shown}); an input takes one wire. Give each wire its own \"to_input\" "
-            f"(0 = the first input), or remove one.")
+    head = (f"{which[:1].upper()}{which[1:]} of '{target}' is wired {len(wires)} times "
+            f"({shown}); ")
+    if which.startswith("In op "):
+        return head + f"an In op takes one wire, so {_COMBINE}."
+    return head + ("an input takes one wire. Give each wire its own \"to_input\" "
+                   "(0 = the first input), or remove one.")
 
 
 def component_input(comp: str, tox: str, in_names: List[str], index_authority: bool,
@@ -534,9 +556,10 @@ def component_input(comp: str, tox: str, in_names: List[str], index_authority: b
                       f"the wire.")
     if n >= len(in_names):
         return None, (f"Connection {lbl} asks for input {n} of component {what}, which has "
-                      f"{len(in_names)} input(s): {_some(in_names)}, numbered from 0 in that order. "
-                      f"Use a smaller number or name the In op, e.g. \"to\": "
-                      f"\"{written}/{in_names[0]}\".")
+                      f"{len(in_names)} input(s): {_some(in_names)}, numbered from 0 in that order, "
+                      f"one wire each. Use a number below {len(in_names)} or name the In op, "
+                      f"e.g. \"to\": \"{written}/{in_names[0]}\"; for more wires than it has "
+                      f"In ops, {_COMBINE}.")
     if not index_authority and len(in_names) > 1:
         return None, (f"Connection {lbl} asks for input {n} of component {what}, but the "
                       f"order of its In ops {_some(in_names)} is not known before TouchDesigner "
@@ -678,9 +701,14 @@ def out_suffix(segment) -> bool:
 # right for the list the wire stands in.
 
 def which_in_op(comp: str, in_names: List[str], lbl: str,
-                written: Optional[str] = None) -> str:
+                written: Optional[str] = None, wires: int = 1) -> str:
     """A wire that names no In op, into a component where it does not have the only In op
-    to itself."""
+    to itself. ``wires``: how many come into the component."""
+    if len(in_names) == 1 and wires > 1:
+        return (f"Cannot wire {lbl} into component '{comp}': '{comp}' has one In op, "
+                f"'{in_names[0]}', so it takes one wire, and {wires} come. Wire one of them "
+                f"to it, e.g. \"to\": \"{written or comp}/{in_names[0]}\"; for the others, "
+                f"{_COMBINE}.")
     return (f"Cannot wire {lbl} into component '{comp}': '{comp}' has {len(in_names)} In "
             f"ops: {_some(in_names)}. Name the target explicitly, e.g. \"to\": "
             f"\"{written or comp}/{in_names[0]}\".")
@@ -732,6 +760,11 @@ _READS_BY = {"choptoPOP": "chop", "soptoPOP": "sop", "toptoPOP": "input0top",
              "poptoSOP": "pop", "poptoTOP": "pop", "poptoDAT": "pop"}
 
 
+# Operators with no input of their own that name the operators they read in a parameter
+# (KB parameter type ``op``): the advice for a wire into one names it (ticket 251).
+_NAMES_ITS_SOURCE = {"selectTOP": "top", "selectSOP": "sops", "objectmergeSOP": "merge0sop"}
+
+
 def two_families(source: Tuple[str, str], target: Tuple[str, str], optype: str = "") -> str:
     """A wire between two families. Each end is (its family, how the sentence names it).
     TouchDesigner 2025.33550 keeps a wire between operators of one family only, and through
@@ -773,7 +806,7 @@ def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
            else f"is wire {slot + 1} into it (wires without a number take the free inputs "
                 f"in order), so it would take input {slot}")
     others = f" ({more} more wire(s) past the last input)" if more else ""
-    reads = _READS_BY.get(optype) if max_inputs == 0 else None
+    reads = (_READS_BY.get(optype) or _NAMES_ITS_SOURCE.get(optype)) if max_inputs == 0 else None
     way = (f"wire, and name its source in the \"{reads}\" parameter." if reads else
            "wire, or wire it into an operator that takes more inputs.")
     return (f"Connection {w['label']} {how} of '{target}' ({optype}), which {from_core}; "
@@ -881,11 +914,19 @@ def parameter_names(node: dict, listed: Optional[dict] = None) -> set:
             for t in _NAME_TOKEN.findall(x)}
 
 
+# A Feedback operator's parameter names the end of its loop; the start comes by a wire.
+_LOOP_END = {"feedbackTOP": "top", "feedbackPOP": "targetpop"}
+
+
 def input_note(target: str, optype: str, min_inputs: int, wired: int) -> str:
-    """An ordinary operator with fewer wires than it needs: work in progress, a hint."""
-    return (f"'{target}' ({optype}) has {wired} of the {min_inputs} input wire(s) it needs; "
-            f"TouchDesigner shows it with an error until it is wired. Fine while the "
-            f"network is being built.")
+    """An ordinary operator with fewer wires than it needs: work in progress, a hint. A
+    Feedback operator is told that its parameter is not that wire (ticket 251)."""
+    head = (f"'{target}' ({optype}) has {wired} of the {min_inputs} input wire(s) it needs; "
+            f"TouchDesigner shows it with an error until it is wired.")
+    if optype in _LOOP_END:
+        return (f"{head} Its \"{_LOOP_END[optype]}\" parameter names the end of the loop "
+                f"only: wire what the loop starts from into input 0 as well.")
+    return f"{head} Fine while the network is being built."
 
 
 def source_note(target: str, optype: str, reference: str, ws: List[dict]) -> str:
@@ -1512,8 +1553,9 @@ def design_wire_problems(design: dict,
             # A wire that names no In op takes the only one, when no other wire has it.
             ins = in_out(comp)[0]
             if len(ins) != 1 or len(ws) != 1 or claims.get((comp, ins[0])):
-                problems.append(which_in_op(path_of(comp), ins, ws[0]["label"],
-                                            written(ws[0], comp)))
+                problems.append(which_in_op(
+                    path_of(comp), ins, ws[0]["label"], written(ws[0], comp),
+                    len(ws) + (len(claims.get((comp, ins[0]), ())) if len(ins) == 1 else 0)))
             else:
                 judge_families(dict(ws[0], source=ws[0]["path"]), in_end(comp, ins[0]))
         for comp, ws in into.items():

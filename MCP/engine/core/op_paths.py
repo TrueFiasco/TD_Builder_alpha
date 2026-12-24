@@ -157,6 +157,19 @@ def takes_an_operator(index, token: str, code: str) -> bool:
     return bool(found) and found.menu.get("type") == "op"
 
 
+def names_as_text(token: str, code: str, value, index=None) -> Optional[str]:
+    """A list of operator names for a parameter that takes operators, as TouchDesigner
+    writes several in one: the names with a space between (``["a", "b"]`` -> ``"a b"``).
+    None for anything else, which stays as it is given (ticket 251). ``index``: the KB's
+    parameter records (``kb_index()`` when left out)."""
+    if not isinstance(value, (list, tuple)) or not value or not all(
+            isinstance(v, str) and v.strip() and not _PATTERN.search(v.strip())
+            for v in value):
+        return None
+    index = kb_index() if index is None else index
+    return " ".join(v.strip() for v in value) if takes_an_operator(index, token, code) else None
+
+
 def _judged_text(owner: str, code: str, value) -> Optional[str]:
     """The text a parameter's value is written as, or None for one nothing can judge: an
     expression, a text the build writes as one, a number, nothing, a pattern."""

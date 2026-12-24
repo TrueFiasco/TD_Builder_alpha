@@ -154,6 +154,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="NODES_OVERLAP", stage="td_rules", severity="warning",
                     message=note, location="position", suggestion=None))
+            # A position that is not [x, y] (core/node_layout.py, ticket 251): the build
+            # places the node itself and warns in these words.
+            for note in getattr(network_json, "position_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="POSITION_NOT_READ", stage="td_rules", severity="warning",
+                    message=note, location="position", suggestion=None))
             # A TOP's size that TouchDesigner does not use (core/menu_values.py, ticket 214).
             for note in getattr(network_json, "size_findings", None) or []:
                 warnings.append(ValidationError(

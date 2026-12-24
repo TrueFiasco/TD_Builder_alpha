@@ -111,6 +111,10 @@ def classify_residual(rec: dict) -> dict:
     or PRINCIPLED (unexpected regression). PASS records classify as {"kind": "pass"}."""
     if rec.get("verdict") == "PASS":
         return {"kind": "pass"}
+    if rec.get("verdict") == "RETIRED":
+        return {"kind": "expected", "cls": "retired_type", "codes": [],
+                "reason": "TouchDesigner renamed or replaced it: td_validate and "
+                          "td_build_project refuse it, and Track A builds nothing (ticket 278)."}
     op = rec.get("op")
     spec = EXPECTED_RESIDUALS.get(op)
     codes = [c for c in _failing_codes(rec) if c]

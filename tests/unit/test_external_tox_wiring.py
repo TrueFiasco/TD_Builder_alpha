@@ -125,12 +125,25 @@ TEST_REGISTRY = {
 }
 
 
+def _registry_in_place(monkeypatch, registry):
+    """`registry` in place of the one read from the files. With no key beside it, it counts
+    whatever user folder the builds before this one had."""
+    monkeypatch.setattr(bridge, "_PALETTE_COMPONENTS_CACHE", registry)
+    monkeypatch.setattr(bridge, "_PALETTE_COMPONENTS_CACHE_KEY", None)
+
+
 @pytest.fixture()
-def registry():
-    saved = bridge._PALETTE_COMPONENTS_CACHE
-    bridge._PALETTE_COMPONENTS_CACHE = TEST_REGISTRY
-    yield TEST_REGISTRY
-    bridge._PALETTE_COMPONENTS_CACHE = saved
+def registry(monkeypatch):
+    _registry_in_place(monkeypatch, TEST_REGISTRY)
+    return TEST_REGISTRY
+
+
+def test_the_registry_of_these_tests_counts_whatever_ran_before(monkeypatch, request):
+    """A build for another user folder leaves its key beside the cache. The registry put in
+    place here was then passed over, and the test that ran first failed (ticket 178)."""
+    monkeypatch.setattr(bridge, "_PALETTE_COMPONENTS_CACHE_KEY", ("a build", "for another folder"))
+    request.getfixturevalue("registry")
+    assert bridge._load_palette_components() is TEST_REGISTRY
 
 
 def _design(tox_ref, ops=None, conns=None):
@@ -451,18 +464,14 @@ def test_g6_py_str_literal_round_trips():
         assert ast.literal_eval(bridge._py_str_literal(s)) == s
 
 
-def test_g6_apostrophe_path_escaped(tmp_path):
+def test_g6_apostrophe_path_escaped(tmp_path, monkeypatch):
     reg = {"components": {"q": {"source": "user", "tox_path": "my's/comp.tox",
                                "wrapper": False, "inner_type": "COMP:base",
                                "inputs": [], "outputs": []}}}
-    saved = bridge._PALETTE_COMPONENTS_CACHE
-    bridge._PALETTE_COMPONENTS_CACHE = reg
-    try:
-        d = _build(tmp_path, {"operators": [{"name": "n", "palette": "q",
-                                             "position": [0, 0]}]})
-        parm = (d / "n.parm").read_text(encoding="utf-8")
-    finally:
-        bridge._PALETTE_COMPONENTS_CACHE = saved
+    _registry_in_place(monkeypatch, reg)
+    d = _build(tmp_path, {"operators": [{"name": "n", "palette": "q",
+                                         "position": [0, 0]}]})
+    parm = (d / "n.parm").read_text(encoding="utf-8")
     # the apostrophe is escaped for the Python-expression layer -> balanced literal
     assert "app.userPaletteFolder + '/my\\'s/comp.tox'" in parm, parm
 

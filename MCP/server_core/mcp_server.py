@@ -4223,10 +4223,14 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             import tempfile as _tempfile
             import glob as _glob
 
+            incomplete = None     # what toeexpand left out (ticket 228)
+
             def _expand_err(msg, hint=None):
                 err = {"message": msg}
                 if hint:
                     err["hint"] = hint
+                if incomplete:
+                    err["incomplete"] = incomplete
                 return [TextContent(type="text", text=json.dumps({
                     "ok": False, "data": None, "error": err,
                     "meta": {"tool": "expand_toe_file", "server": SERVER_NAME},
@@ -4244,7 +4248,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 return _expand_err(f"Path not found: {src}",
                                    "Pass an absolute path to a .toe/.tox file or an expanded .toe.dir/.tox.dir.")
 
-            cleanup_dir = None
+            cleanup_dir = exe = None
+            expander_said = b""
             if src.is_dir() and src.name.endswith(".dir"):
                 toe_dir = src
             elif src.is_file() and src.suffix.lower() in (".toe", ".tox"):
@@ -4259,16 +4264,18 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 cleanup_dir = work
                 work_proj = work / src.name
                 _shutil.copy2(src, work_proj)
-                # toeexpand returns rc 1 even on success on some builds.
+                # toeexpand returns rc 1 even on success on some builds. Bytes, not text: it
+                # answers in UTF-8, which the console's code page cannot always decode.
                 try:
                     proc = _subprocess.run([str(exe), str(work_proj)], cwd=str(work),
-                                           capture_output=True, text=True, timeout=EXPAND_TIMEOUT_S)
+                                           capture_output=True, timeout=EXPAND_TIMEOUT_S)
                 except _subprocess.TimeoutExpired:
                     _shutil.rmtree(work, ignore_errors=True)
                     return _expand_err(
                         f"toeexpand exceeded {EXPAND_TIMEOUT_S}s and was aborted.",
                         "The .toe/.tox may be very large; note the MCP client's own ~45s "
                         "tool-call timeout may also fire first.")
+                expander_said = proc.stderr or b""
                 toe_dir = work / f"{src.name}.dir"
                 if not toe_dir.exists():
                     alts = list(work.glob("*.dir"))
@@ -4278,7 +4285,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         _shutil.rmtree(work, ignore_errors=True)
                         return _expand_err(
                             f"toeexpand produced no .dir output (rc={proc.returncode}).",
-                            (proc.stderr or proc.stdout or "").strip()[:500] or None)
+                            (expander_said or proc.stdout or b"").decode(
+                                "utf-8", errors="replace").strip()[:500] or None)
             else:
                 return _expand_err(f"Unsupported input: {src}",
                                    "Expected a .toe/.tox file or an expanded .toe.dir/.tox.dir.")
@@ -4286,6 +4294,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             expand_truncated = False
             part_meta = None
             try:
+                from meta_agentic.execution.packing import half_expanded
+                incomplete = half_expanded(toe_dir, expander_said, exe)
                 from parsers.lossless_parser import parse_toe_lossless
                 network = parse_toe_lossless(toe_dir, registry=None, verbose=False)
                 if out_mode == "full":
@@ -4330,6 +4340,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             if expand_truncated:
                 _meta["truncated"] = True
             envelope = {"ok": True}
+            if incomplete:
+                envelope["incomplete"] = incomplete
             if part_meta is not None:
                 envelope["_part"] = part_meta
             envelope.update({"data": data, "meta": _meta})

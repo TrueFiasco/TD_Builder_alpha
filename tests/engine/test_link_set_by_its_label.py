@@ -94,6 +94,14 @@ def test_the_table_has_labels_to_try():
     assert len(LABELLED) > 60
 
 
+@pytest.mark.parametrize("token, spec, label", LABELLED)
+def test_the_label_of_a_helper_link_means_one_parameter(token, spec, label):
+    """No other parameter of the operator has the label, and none is called so: nothing is
+    guessed for a link. A KB that changes this has to be looked at."""
+    assert param_names.labels_of(token)[label] == (spec["host_param"],)
+    assert label not in param_names.codes_of(token)
+
+
 @pytest.mark.parametrize("kind", ["tox", "toe"])
 @pytest.mark.parametrize("token, spec, label", LABELLED)
 def test_the_designs_link_is_the_only_one(tmp_path, token, spec, label, kind):
@@ -182,11 +190,13 @@ def test_an_expression_by_the_label_is_the_designs_link(tmp_path):
 # The lookup: the operator is found by its token
 # ---------------------------------------------------------------------------------------
 
+_PARAMETERS = [
+    {"code": "one", "display_name": "First Thing"},
+    {"code": "sx", "display_name": "Size"}, {"code": "sy", "display_name": "Size"},
+    {"code": "two", "display_name": "Three"}, {"code": "three", "display_name": "Four"}]
 _KB = {"operators": [
-    {"name": "Two Words CHOP", "build_token": "CHOP:twowords", "parameters": [
-        {"code": "one", "display_name": "First Thing"},
-        {"code": "sx", "display_name": "Size"}, {"code": "sy", "display_name": "Size"},
-        {"code": "two", "display_name": "Three"}, {"code": "three", "display_name": "Four"}]}]}
+    {"name": "Two Words CHOP", "build_token": "CHOP:twowords", "parameters": _PARAMETERS},
+    {"name": "Single CHOP", "build_token": "CHOP:single", "parameters": _PARAMETERS}]}
 
 
 @pytest.fixture
@@ -205,6 +215,14 @@ def two_words(monkeypatch):
 def test_a_label_is_found_by_the_operators_token(two_words, given, written):
     assert param_names.written_name("twowords", "CHOP:twowords", given,
                                     {given.lower()}) == written
+
+
+@pytest.mark.parametrize("given, written", [
+    ("firstthing", "one"), ("three", "three"), ("four", "three"),
+    ("size", "sx")])        # the first of the two the KB lists, and `adjusted` names it
+def test_an_operator_of_one_word_is_read_as_before(two_words, given, written):
+    """Its labels were found before ticket 172, by the name made from its type word."""
+    assert param_names.written_name("single", "CHOP:single", given, {given.lower()}) == written
 
 
 def test_without_a_kb_only_the_letter_case_is_read(monkeypatch):

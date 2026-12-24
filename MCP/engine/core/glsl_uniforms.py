@@ -367,7 +367,12 @@ def _fields_given(params, token, op_type, op_name) -> Dict[str, tuple]:
     uniform fields in ``params``, as the build writes them."""
     from . import menu_values as menus
     out: Dict[str, tuple] = {}
-    for entry in menus.entries(params, token, op_type, op_name, strict=False):
+    try:
+        walked = list(menus.entries(params, token, op_type, op_name, strict=False))
+    except OSError:                             # no KB to ask: each name is what it says
+        walked = list(menus.entries(params, token, op_type, op_name, strict=False,
+                                    resolve=lambda _type, _family, name: name))
+    for entry in walked:
         names = menus.component_names(entry.given, entry.value, token)
         if entry.kind in (menus.STEP, menus.RAW):
             each = [(entry.written, entry.value, entry.expression)]

@@ -1934,6 +1934,27 @@
     tools now say so and give the bare name. Over 8,775 recorded designs no text leaves the
     design that way: the five that leave it are four bare `..` (the parent, a default of
     several parameters, still quiet) and one `../src` with no `src` in the design.
+- **A `"parent"` the `.tox` build cannot follow is refused** (ticket 241). The build kept
+  only the last part of what `"parent"` names and never asked what it is, so three kinds of
+  design were valid and SUCCESS and gave a wrong file: `"parent": "p/q"`, with `p` holding a
+  component `q`, wrote a second `q` at the top level with the operator in it; `"parent":
+  "a/b"` wrote a `b` at the top level and no `a`; and `"parent": "x"`, with `x` a Noise TOP,
+  a Wave CHOP or a Text DAT, wrote an operator inside an operator. Both tools now refuse a
+  path of two parts or more, with the way to list the operator inside that component, and a
+  parent that is an operator but no component, in the words they give when such an
+  operator lists its own `"operators"` ("'x' is a TOP:noise, not a component, so what it
+  lists inside it would not be built"). `geo1`, `/project1/geo1`, `project1/geo1`, `/p/geo1`
+  (a path from `/` begins with the top level, whatever its name) and `geo1/` all still mean
+  `geo1`, and a parent the design does not have is still a Base COMP the build makes for it.
+  A `.toe` build does not read `"parent"`; its answers do not change. The rule is
+  `parent_path` in `core/design.py`, and the check `core/design_parts.py`, read by both tools.
+  Proof: 836 designs of the form through `td_validate` and both builds, before and after.
+  The `.toe` build differs for none. 113 differ, every one by the new sentences, except one
+  that now builds right: `"parent": "geo1/"` had written an operator named "" at the top
+  level, and now writes the operator inside `geo1`. Of the rest, 17 move from valid or
+  invalid to refused by both tools, 3 that only the build took are now refused by it too,
+  and 92 were refused already. Over all 9,056 designs `td_validate` answers differently
+  for one more, a design of the form inside `"network_design"`, refused before and after.
 - **`td_validate` names a palette name nobody registered at every depth, as the build does**
   (ticket 217). `{"name": "pal", "palette": "nosuchthing"}` was refused by both tools at the
   top level, and inside a component (in `operators` or `containers`, at any depth) only by

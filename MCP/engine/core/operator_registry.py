@@ -135,9 +135,6 @@ class OperatorRegistry:
                     self.operators[build_token] = operator_spec
                     self._family_index[family].append(build_token)
 
-        # Post-process known gaps (e.g., Constant CHOP multi-channel params)
-        self._extend_constant_params()
-
     def _extract_type_from_name(self, name: str, family: str) -> Optional[str]:
         """
         Extract specific type from operator name.
@@ -341,38 +338,6 @@ class OperatorRegistry:
     def __contains__(self, op_type: str) -> bool:
         """Check if operator type exists."""
         return op_type in self.operators
-
-    def _extend_constant_params(self):
-        """Extend Constant CHOP to allow multiple channel name/value pairs (const1-const9)."""
-        op_type = "CHOP:constant"
-        op = self.operators.get(op_type)
-        if not op:
-            return
-
-        existing = {p.code for p in op.parameters}
-        for i in range(1, 10):
-            name_code = f"const{i}name"
-            value_code = f"const{i}value"
-            if name_code not in existing:
-                op.parameters.append(
-                    ParamSpec(
-                        code=name_code,
-                        display_name=f"Name{i}",
-                        description=f"Channel {i} name",
-                        section="Parameters - Constant Page",
-                        param_type="string",
-                    )
-                )
-            if value_code not in existing:
-                op.parameters.append(
-                    ParamSpec(
-                        code=value_code,
-                        display_name=f"Value{i}",
-                        description=f"Channel {i} value",
-                        section="Parameters - Constant Page",
-                        param_type="float",
-                    )
-                )
 
     def __repr__(self) -> str:
         """String representation."""

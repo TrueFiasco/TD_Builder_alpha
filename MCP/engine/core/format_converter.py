@@ -175,8 +175,7 @@ class FormatConverter:
             TDNetwork in Extended format
         """
         if not isinstance(builder_json, dict):
-            raise DesignError(["The design must be an object such as "
-                               f'{{"operators": [{_OPERATOR_FORM}], "connections": []}}.'])
+            raise DesignError([_design.not_an_object(builder_json)])
         # Ticket 151: the design itself, out of its "network_design" wrapper, as both
         # builders take it; a wrapper no build would read whole is a refusal.
         wrapper = _design.wrapper_problems(builder_json)
@@ -224,15 +223,20 @@ class FormatConverter:
             registry_cache["listed"] = _design.listed_expressions(builder_json)[0]
         except Exception:  # noqa: BLE001 -- lists that cannot be walked set nothing
             registry_cache["listed"] = {}
+        # A design whose operators name a "parent" is read the way the .tox builder groups
+        # them, unless it says it is a .toe (meta.mode), which does not read "parent".
+        as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
+                  and _design.uses_parent_form(builder_json))
         input_notes: List[str] = []
         missing_ends: List[dict] = []
         problems.extend(part_problems)
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, missing=missing_ends,
-            docked_specs=_node_layout.load_docked_specs()))
-        if problems:
-            raise DesignError(problems)
+            docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
+            docked=_node_layout.docked_paths(builder_json, as_tox=as_tox)))
+        if problems:    # the parts check says some of the top level's sentences too
+            raise DesignError(list(dict.fromkeys(problems)))
 
         # Convert operators list to Operator objects
         operators = []
@@ -274,28 +278,17 @@ class FormatConverter:
         # Where the caller wrote each of ``connections``: the stages name a wire by it
         # (core/wires.py connection_place), never by its place in this list.
         network.wire_places = wire_places
-        # The wires inside a component are not in ``connections``: the ends of them that
-        # name no operator, for the reference stage (path, end, place).
-        network.nested_missing_ends = [
-            {"end": m["end"], "path": f"/{metadata.root_comp}/{m['path']}",
-             "place": _wires.place_of(f"/{metadata.root_comp}/{m['entry']}", m["end"])}
+        # The ends of every wire, at any depth, that name no operator, for the reference
+        # stage: judged and said by the rules the build stops on (core/wires.py).
+        network.missing_ends = [
+            {"end": m["end"], "sentence": m["sentence"], "place": _wires.place_of(
+                f"/{metadata.root_comp}/{m['entry']}" if m["nested"] else m["entry"], m["end"])}
             for m in missing_ends]
-        # A design whose operators name a "parent" is read the way the .tox builder groups
-        # them, unless it says it is a .toe (meta.mode), which does not read "parent".
-        as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
-                  and _design.uses_parent_form(builder_json))
         # Only the top-level operators become Operators above. Every other node the builder
         # writes (core/design.py reads them: containers and what is inside them, at any
         # depth) is kept for the reference stage (its path) and the semantic stage (its
         # operator type; not its parameters, see _nested_operators).
         network.declared_paths = declared_paths(builder_json, metadata.root_comp, as_tox)
-        # The helper DATs the build docks to them (``g_pixel`` beside a GLSL TOP ``g``) and
-        # knows by name (core/wires.py): a wire may come from one, and none goes into one.
-        network.docked_paths = {
-            f"/{metadata.root_comp}/{path}"
-            for path, host in _node_layout.docked_paths(builder_json, as_tox=as_tox).items()
-            if _wires.names_an_operator(path.split("/")[-1], (host,),
-                                        _node_layout.load_docked_specs())}
         # The custom parameters each top-level operator declares, by its path: its own
         # parameters, which the semantic stage must not take for unknown ones.
         network.custom_par_names = {
@@ -415,8 +408,7 @@ class FormatConverter:
                     f"{_COMPONENT_FORM} for a palette component.")
         name = node.get("path") or node.get("name")
         if not isinstance(name, str) or not name.strip("/").strip():
-            return (f"{where} has no \"name\". Give every operator a unique name, e.g. "
-                    f"{_OPERATOR_FORM}.")
+            return _design_parts.no_name(where)
         label = f"{where} ('{name}')"
         if _is_component_node(node):
             for key in ("palette", "external_tox", "externaltox"):

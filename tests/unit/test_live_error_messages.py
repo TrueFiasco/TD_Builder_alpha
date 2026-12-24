@@ -368,3 +368,78 @@ def test_connect_timeout_with_a_verdict_is_not_during_the_call():
     msg = live._exception_message(httpx.ConnectTimeout(""), diagnosis=d)
     assert "could not open a connection" in msg and "during the call" not in msg
     assert msg.endswith("Nothing listens. Do not retry in a loop.")
+
+
+# ---- ticket 194: an edit without an answer may still be carried out ---------
+
+_EDIT_CALLS = {
+    "create_td_node": {"parent_path": "/project1", "node_type": "noiseTOP"},
+    "update_td_node_parameters": {"node_path": "/project1/n", "properties": {"seed": 2}},
+    "delete_td_node": {"node_path": "/project1/n"},
+    "wire_td_node": {"node_path": "/project1/n", "source_path": "m"},
+    "save_td_project": {},
+}
+_SCRIPT_CALLS = {
+    "execute_python_script": {"script": "result = 1"},
+    "exec_node_method": {"node_path": "/project1/n", "method": "cook"},
+}
+
+
+def _without_an_answer(monkeypatch, tool, arguments, exc, diagnosis=None):
+    async def fails(self, *args, **kwargs):
+        raise exc
+    for method in ("get", "post", "patch", "delete"):
+        monkeypatch.setattr(live.TDClient, method, fails)
+    monkeypatch.setattr(live.td_stall_probe, "diagnose", lambda *a, **k: diagnosis)
+    return _run(live.TD_LIVE_HANDLERS[tool](arguments))[0].text
+
+
+@pytest.mark.parametrize("tool", sorted(_EDIT_CALLS))
+def test_a_time_out_of_an_edit_says_it_may_still_be_carried_out(monkeypatch, tool):
+    text = _without_an_answer(monkeypatch, tool, _EDIT_CALLS[tool], httpx.ReadTimeout(""))
+    assert "may still be carried out" in text
+    assert "`get_mutation_status` tells whether it was" in text
+    assert "script" not in text
+    # what get_mutation_status has on a save stands under another name than an edit
+    field = "last_snapshot" if tool == "save_td_project" else "last_mutation"
+    assert f"`{field}`" in text
+
+
+def test_every_tool_that_writes_has_one_of_the_two_sentences(monkeypatch):
+    writes = {row.name for row in live.LIVE_TOOLS if row.risk != "READ_ONLY"}
+    assert writes == set(_EDIT_CALLS) | set(_SCRIPT_CALLS)
+
+
+@pytest.mark.parametrize("tool", sorted(_SCRIPT_CALLS))
+def test_the_sentence_for_scripts_is_the_one_it_was(monkeypatch, tool):
+    monkeypatch.setattr(live.secrets, "token_hex", lambda n=4: "5c1d0a7e")
+    text = _without_an_answer(monkeypatch, tool, _SCRIPT_CALLS[tool], httpx.ReadTimeout(""))
+    assert text.endswith({
+        "execute_python_script":
+            " The script may still be running or may have finished. Do not run it again: once "
+            "TouchDesigner answers, `get_mutation_status(script_id=\"5c1d0a7e\")` returns its "
+            "result and printed output.",
+        "exec_node_method":
+            " The script may still be running or may have finished. Call `get_mutation_status` "
+            "before running it again."}[tool])
+    assert "carried out" not in text
+
+
+def test_a_read_that_timed_out_says_nothing_about_an_edit(monkeypatch):
+    text = _without_an_answer(monkeypatch, "get_td_nodes", {"parent_path": "/project1"},
+                              httpx.ReadTimeout(""))
+    assert "carried out" not in text and "get_mutation_status" not in text
+
+
+@pytest.mark.parametrize("exc", [httpx.ConnectTimeout(""), httpx.ConnectError("refused")])
+def test_an_edit_that_never_went_out_is_not_said_to_be_on_its_way(monkeypatch, exc):
+    text = _without_an_answer(monkeypatch, "create_td_node", _EDIT_CALLS["create_td_node"], exc)
+    assert "carried out" not in text
+
+
+@pytest.mark.parametrize("verdict,said", [("busy", True), ("closed", False), ("gone", False)])
+def test_nothing_is_carried_out_by_a_touchdesigner_that_is_gone(monkeypatch, verdict, said):
+    for exc in (httpx.ReadTimeout(""), httpx.RemoteProtocolError("dropped")):
+        text = _without_an_answer(monkeypatch, "delete_td_node", _EDIT_CALLS["delete_td_node"],
+                                  exc, diagnosis=_diag(verdict, "Said."))
+        assert ("may still be carried out" in text) is said, type(exc).__name__

@@ -197,10 +197,10 @@ def test_names_a_node_does_not_give():
     assert _read(design) == {"": ["container", "op0", "b", "op2"], "container": ["op0"]}
 
 
-def test_a_component_operator_without_a_name_is_named_as_the_container_writer_names_it(tmp_path):
-    design = {"operators": [_null("a"), {"type": "base", "family": "COMP",
-                                         "operators": [_null("inside")]}]}
-    assert _same_nodes(tmp_path, design) == {"": ["a", "container"], "container": ["inside"]}
+def test_a_containers_entry_without_a_name_is_named_as_the_container_writer_names_it(tmp_path):
+    design = {"operators": [_null("a")], "containers": [{"type": "base", "family": "COMP",
+                                                         "operators": [_null("inside")]}]}
+    assert _same_nodes(tmp_path, design) == {"": ["container", "a"], "container": ["inside"]}
 
 
 # ---------------------------------------------------------------------------

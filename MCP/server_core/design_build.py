@@ -167,7 +167,7 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
         else:
             return {
                 "status": "ERROR",
-                "message": "ToxBuilder did not produce output file",
+                "message": _NO_TOX,
                 **_not_written(builder),
             }
 
@@ -248,6 +248,18 @@ def type_refusal(design: Dict, converter, validator) -> Optional[dict]:
     }
 
 
+# The answers of a build that wrote its project and could not pack it.
+_NO_TOX = "ToxBuilder did not produce output file"
+_NO_FILE = "Build completed but file was not created"
+
+
+def not_packed(answer: dict) -> bool:
+    """The build wrote the project's folder and its .toc, and packing failed. The builders
+    return no path then and only then: a design they refuse is an exception, also after the
+    .toc is written (a wire that is not in the files)."""
+    return answer.get("status") == "ERROR" and answer.get("message") in (_NO_TOX, _NO_FILE)
+
+
 def operator_count(design, as_tox: bool) -> int:
     """How many operators the design lists, at any depth: the ``operators`` of a build's
     answer. Ticket 88: the count read two levels, and only the ``operators`` spelling of a
@@ -272,11 +284,13 @@ def the_design_itself(design_like):
     ``"design"``) was built as an empty project with SUCCESS. The sentences are
     ``core/design.wrapper_problems``, the ones td_validate gives. A design-level
     ``palette`` key keeps its own sentence (``reject_design_level_palette``), and so does
-    an empty object (``no_design_given``)."""
-    if not isinstance(design_like, dict) or not design_like or "palette" in design_like:
+    what is empty (``no_design_given``). A list, a text or a number is refused as well
+    (ticket 185: the command line hands on whatever its file holds)."""
+    if not design_like or (isinstance(design_like, dict) and "palette" in design_like):
         return design_like, None
     from core import design as design_reader
-    problems = design_reader.wrapper_problems(design_like)
+    problems = (design_reader.wrapper_problems(design_like) if isinstance(design_like, dict)
+                else [design_reader.not_an_object(design_like)])
     if problems:
         return None, {
             "status": "ERROR",
@@ -323,9 +337,14 @@ def with_table_data(design_like, table_data):
     ``network_design``, and a design may carry a ``table_data`` of its own. Ticket 78:
     beside ``network_design`` the argument never reached the builder and the Table DAT
     was built empty; beside ``design`` it replaced the design's own entries. Now both are
-    kept, on either route. The design passed in is not written to."""
+    kept, on either route. The design passed in is not written to. Ticket 153: rows that
+    are no ``{table name: rows}``, in either place, are refused and not left out."""
+    from core.design_parts import table_data_problem
     if not table_data or not isinstance(design_like, dict):
         return design_like, None
+    wrong = table_data_problem(table_data) or table_data_problem(design_like.get("table_data"))
+    if wrong:
+        return None, {"status": "ERROR", "message": wrong}
     own = design_like.get("table_data")
     if isinstance(own, dict) and own and isinstance(table_data, dict):
         def rows(value):
@@ -353,7 +372,7 @@ async def run_build(network_design, design, table_data, project_name, output_dir
     # honors mode. The simple td_build_project() fallback below is tox-only and silently drops
     # `mode` -> a .toe request produced a .tox. Promote it to the advanced path (build_from_design
     # accepts a flat design).
-    if not network_design and mode == "toe" and design:
+    if not network_design and mode == "toe" and design and isinstance(design, dict):
         network_design = dict(design)
     # Ticket 151: the design itself from here on, so the table rows, the palette guard,
     # the builder and the counts of the answer all read one object.
@@ -449,7 +468,7 @@ async def run_build(network_design, design, table_data, project_name, output_dir
             return {
                 "status": "ERROR",
                 "builder": "ToeBuilderBridge",
-                "message": "Build completed but file was not created",
+                "message": _NO_FILE,
                 "attempted_path": str(result_path) if result_path else None,
                 **_not_written(bridge),
             }

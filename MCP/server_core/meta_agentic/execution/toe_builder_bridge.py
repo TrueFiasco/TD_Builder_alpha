@@ -818,7 +818,7 @@ class ToeBuilderBridge:
     def _warn_unread_keys(self, nodes):
         """Name every key of an operator or container the builder does not read. The field
         that carries the text of a helper DAT ("keys" of a Ramp TOP) is read on an operator
-        that has this helper; a number in a text field is read on none."""
+        that has this helper; a "network" that is no object is read on none."""
         parts = getattr(self, "_parts", None)
         for node in nodes or []:
             if not isinstance(node, dict):
@@ -826,7 +826,8 @@ class ToeBuilderBridge:
             of = parts.design.node_of(node) if parts is not None else None
             known = _NODE_KEYS | _PARTS.helper_fields(of, _load_docked_dats())
             unread = [k for k in node if isinstance(k, str) and not k.startswith("_") and
-                      (k not in known or _PARTS.no_build_reads(k, node[k]))]
+                      (k not in known or
+                       k == "network" and node[k] and not isinstance(node[k], dict))]
             if unread:
                 shown = []
                 for k in unread[:8]:

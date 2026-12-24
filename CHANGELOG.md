@@ -2842,27 +2842,25 @@
     else of itself, not even a name, is the inside of that component; it was a Container COMP
     called `container` beside it, and the component stayed empty. Both tools say how such a
     design was read.
-  - *A number as the text of a DAT* is that text (review finding 90). `"content": 5` left
-    the DAT empty behind SUCCESS; a number as a shader ended the build in a Python error and
-    is refused, `0` too, which gave the default shader without a word. `true` is no text: the
-    DAT is built empty and both tools say so. A blank text does not hide the real one beside
-    it: `"shader": "  "` with a `"pixel_shader"` was refused because "a TOP:glsl has no DAT
-    for it".
+  - *A number, `true` or an object is no text* (review finding 90, ticket 242's rule):
+    refused in every field a text or rows are read from, on every operator. `"content": 5`
+    left a DAT empty behind SUCCESS, `"shader": 0` gave the default shader without a word,
+    and `"pixel_shader": 5` and `"callbacks": true` ended the build in a Python error.
+    `false` says that there is none. Neither such a value nor a blank text hides the text
+    beside it: `"shader": "  "` with a `"pixel_shader"` was refused because "a TOP:glsl has
+    no DAT for it".
   - *Names in the place of operators* (`"children": ["n1", "n2"]`) are refused with the way
     to write it. The build ended in a Python error.
   - *Given where no build reads it* is refused with the place it belongs in; it was left out
-    behind SUCCESS: an object as the text of a DAT or a number as its rows, operators inside
-    a `containers` entry that is no component (`"type": "noise"`; for `"type": "null"`, which
-    without a family is read as CHOP:null, the sentence asks for the family), and wires listed in an
-    operator that is no component, in a component with nothing inside, or in a second list
-    under `"network"`. The build names a number or an object in a text field of an operator
-    that has no DAT for it in a warning.
+    behind SUCCESS: operators inside a `containers` entry that is no component (`"type":
+    "noise"`; for `"type": "null"`, which without a family is read as CHOP:null, the sentence
+    asks for the family), and wires listed in an operator that is no component, in a
+    component with nothing inside, or in a second list under `"network"`.
   - *Something else than what is read there* is refused by both tools at every depth:
     `"operators"`, `"containers"` or `"connections"` that is no list, `"params"` that is no
     object of names, a `"palette"` or `"external_tox"` that is no text. Inside a component
     `td_validate` called nearly all of these valid (a list as `"params"` ended it in a
     Python error) and the build ended in a Python error or left the part out.
-    `"callbacks": true` builds: it asks for the DAT the build makes anyway.
   - *An external component under `containers`* is built from its file. It became an empty
     Container COMP without a word. `td_validate` no longer says that the custom parameters
     of an external component have no effect; the build writes them.

@@ -93,12 +93,6 @@ WHOLE = {
             _op("t1", "DAT:text", content="one", file="scripts/a.txt"),
             _op("t2", "DAT:text", content="one", file="scripts/a.txt")]},
         {"t1": "DAT:text", "t2": "DAT:text"}, {"t1": "one", "t2": "one"}, {}),
-    # a number is its text, as it is in a cell of a table (finding 90: the DAT came out empty)
-    "a number as the text of a DAT": (
-        {"operators": [_op("t1", "DAT:text", text=5), _op("t2", "DAT:text", content=0),
-                       _op("c1", "COMP:base", operators=[_op("t3", "DAT:text", script=1.5)])]},
-        {"t1": "DAT:text", "t2": "DAT:text", "c1": "COMP:base", "c1/t3": "DAT:text"},
-        {"t1": "5", "t2": "0", "c1/t3": "1.5"}, {}),
     # both tools said that a TOP:glsl has no DAT for its "pixel_shader"
     "a blank text beside the real one": (
         {"operators": [_op("g", "TOP:glsl", shader="  ", pixel_shader=SHADER),
@@ -175,51 +169,26 @@ def test_an_entry_that_leaves_its_name_out_takes_its_inputs(tmp_path, tox):
 
 
 @BOTH
-def test_a_value_no_build_reads_is_named_in_a_warning(tmp_path, tox):
-    """An operator with no DAT for a text: a text there is refused, and a number or an
-    object was left out without a word."""
+def test_a_text_as_network_is_named_in_a_warning(tmp_path, tox):
+    """And a field that says there is no text in it is not."""
     top, b = run(tmp_path, {"operators": [
-        _op("t1", "TOP:text", content=5), _op("c1", "CHOP:constant", data={"value0": 1}),
-        _op("n1", "TOP:noise", content="", data=None, rows=[]),
+        _op("n1", "TOP:noise", content="", data=None, rows=[], text=False),
         _op("n2", "TOP:null", network="main")]}, tox)
-    assert tree_of(top) == {"t1": "TOP:text", "c1": "CHOP:constant", "n1": "TOP:noise",
-                            "n2": "TOP:null"}
+    assert tree_of(top) == {"n1": "TOP:noise", "n2": "TOP:null"}
     said = " ".join(b.build_warnings)
-    for name, key in (("t1", "content"), ("c1", "data"), ("n2", "network")):
-        assert f"'{name}': the builder does not read '{key}'" in said, said
-    assert "'n1'" not in said, said
+    assert "'n2': the builder does not read 'network'" in said and "'n1'" not in said, said
 
 
 @BOTH
-def test_true_asks_for_the_dat_the_build_makes_anyway(tmp_path, tox):
-    """``"callbacks": true`` ended the build in a Python error, on a design td_validate
-    called valid."""
+def test_false_says_that_there_is_no_text(tmp_path, tox):
     kinds = {"CHOP:timer": "callbacks", "TOP:glsl": "shader", "DAT:text": "content",
              "DAT:table": "rows"}
     folders = []
-    for asked in (True, False):
-        design = {"operators": [_op(f"o{i}", kind, **({field: True} if asked else {}))
+    for given in (True, False):
+        design = {"operators": [_op(f"o{i}", kind, **({field: False} if given else {}))
                                 for i, (kind, field) in enumerate(kinds.items())]}
-        folders.append(files_in(run(tmp_path / str(asked), design, tox)[1].project_dir))
+        folders.append(files_in(run(tmp_path / str(given), design, tox)[1].project_dir))
     assert folders[0] == folders[1]
-
-
-@BOTH
-def test_true_as_the_text_of_a_dat_is_named_in_a_warning(tmp_path, tox):
-    """It is no text and no rows, and the DAT came out empty without a word (finding 90)."""
-    design = {"operators": [
-        _op("t1", "DAT:text", text=True), _op("t2", "DAT:table", rows=True, data=True),
-        _op("t3", "DAT:text", text=True, content="x"), _op("t4", "DAT:text", text=False),
-        _op("timer1", "CHOP:timer", callbacks=True)]}
-    top, b = run(tmp_path, design, tox)
-    said = [w for w in b.build_warnings if "true" in w]
-    assert [w.split(",")[0] for w in said] == ["'t1' gives \"text\" as true",
-                                               "'t2' gives \"rows\" as true"], said
-    assert all("built empty" in w for w in said)
-    assert "one string" in said[0] and "a list of rows" in said[1]
-    assert shown(top, "t3", tmp_path) == "x"
-    checked = FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
-    assert checked.table_findings == said
 
 
 @BOTH
@@ -442,8 +411,8 @@ A_NUMBER = ("'g' gives the text of its pixel DAT in \"shader\" as a number: no b
 BESIDE = {      # the value beside a text, and all that is said of the two
     "an object beside the text of a DAT": (
         _op("t", "DAT:text", text={"a": 1}, content="abc"),
-        "'t' gives \"text\" as an object, and no build writes it there: the text of a DAT goes "
-        "in \"content\" as one string, the rows of a table in \"rows\" as a list of rows."),
+        "'t' gives one text twice, in \"content\" and in \"text\", with two contents: only "
+        "\"content\" would be built. Give it once."),
     "a list beside the text of a DAT": (
         _op("t", "DAT:text", text=["a"], content="abc"),
         "'t' gives one text twice, in \"content\" and in \"text\", with two contents: only "
@@ -454,6 +423,26 @@ BESIDE = {      # the value beside a text, and all that is said of the two
         "only \"pixel_shader\" would be built. Give it once."),
     "a number alone": (_op("g", "TOP:glsl", shader=5), A_NUMBER),
     "nought alone": (_op("g", "TOP:glsl", shader=0), A_NUMBER),
+    "a blank text beside a number": (_op("g", "TOP:glsl", pixel=" ", shader=5), A_NUMBER),
+    # ticket 242's rule: a DAT came out empty behind SUCCESS, or the build ended in a Python
+    # error, on a design td_validate called valid (finding 90)
+    "a number as the text of a DAT": (
+        _op("t", "DAT:text", content=0),
+        "'t' gives \"content\" as a number, and no build writes it there: the text of a DAT goes "
+        "in \"content\" as one string, the rows of a table in \"rows\" as a list of rows."),
+    "true as the rows of a table": (
+        _op("t", "DAT:table", rows=True),
+        "'t' gives \"rows\" as true or false, and no build writes it there: the text of a DAT "
+        "goes in \"content\" as one string, the rows of a table in \"rows\" as a list of rows."),
+    "true as the callbacks": (
+        _op("t", "CHOP:timer", callbacks=True),
+        "'t' gives the text of its callbacks DAT in \"callbacks\" as true or false: no build "
+        "writes it. Give it as one string."),
+    "an object where no DAT is": (
+        _op("t", "CHOP:constant", data={"value0": 1}),
+        "'t' carries an object in \"data\", and a CHOP:constant has no DAT for it: no build "
+        "writes it. Put it in a Text DAT (\"content\"); if it is the value of a parameter, give "
+        "it under \"parameters\"."),
 }
 
 

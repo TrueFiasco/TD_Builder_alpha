@@ -38,10 +38,11 @@ What ``settle`` refuses:
   an operator with no name
       The build wrote it as ``op0``, a name no wire of the design can know. A
       ``containers`` entry that leaves the name out is named ``container``.
+  a number, true or an object where a text belongs (ticket 242)
   a text with no DAT to hold it
       a text field on a node that has no DAT for it, one text or one table given in two
       places with two contents, rows in ``table_data`` for a name no Table DAT has, rows
-      given as objects, a list of lines for a DAT that is no Table DAT.
+      given as objects, rows or a list of lines for a DAT that is no Table DAT.
   two texts for one file
       two operators whose links name one DAT, two DATs of a linked build that name one
       ``file``; a cell a linked table's file cannot hold.
@@ -129,35 +130,20 @@ def is_text(value) -> bool:
         (isinstance(value, list) and bool(value))
 
 
-def _is_number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+def is_no_text(value) -> bool:
+    """``value`` is given and can be neither text nor rows: a number (also 0), true, an
+    object. No build writes it as a text, so ``settle`` refuses it (ticket 242). ``false``
+    says that there is none, as ``null`` and an empty text do."""
+    return isinstance(value, (int, float)) and value is not False \
+        or isinstance(value, dict) and bool(value)
 
 
-def no_text(value) -> bool:
-    """``value`` stands where a text or rows belong and is neither: a number, an object. No
-    build writes one."""
-    return isinstance(value, dict) and bool(value) or _is_number(value)
-
-
-def _says(value) -> bool:
-    """A text field holds something. ``true`` only asks for the DAT, and the build makes
-    that anyway."""
-    return bool(value) and value is not True
-
-
-def no_build_reads(key, value) -> bool:
-    """``key`` is one a node may have, and no build reads ``value`` there: a number as a
-    text, a text as ``"network"``. The build says so in a warning; where a part of the
-    design would be lost with it, ``settle`` refuses the design before that."""
-    return key in TEXT_FIELDS and no_text(value) or \
-        key == "network" and bool(value) and not isinstance(value, dict)
-
-
-def _first(op: dict, fields) -> Tuple[Optional[str], Any]:
-    """(field, value) of the first of ``fields`` that holds a text; where none does, rows,
-    then what is neither (``no_text``), then anything (``_says``); or (None, None). So no
-    value hides the text beside it."""
-    for holds in (lambda v: isinstance(v, str) and is_text(v), is_text, no_text, _says):
+def _first_text(op: dict, fields) -> Tuple[Optional[str], Any]:
+    """(field, value) of the first of ``fields`` that holds a text; where none does, of the
+    first that holds a list or a blank text; or (None, None). Neither of these, nor what
+    ``is_no_text``, hides the text beside it."""
+    for holds in (lambda v: isinstance(v, str) and is_text(v),
+                  lambda v: bool(v) and not is_no_text(v)):
         for field in fields:
             if holds(op.get(field)):
                 return field, op[field]
@@ -173,19 +159,19 @@ def role_fields(role: str, allow_generic: bool = False) -> List[str]:
 
 def docked_text(op: dict, role: str, allow_generic: bool = False) -> Tuple[Optional[str], Any]:
     """(field, value) of the text ``op`` carries for the docked DAT of ``role``, in the
-    first of the role's fields that holds one (``_first``), or (None, None).
+    first of the role's fields that holds one (``_first_text``), or (None, None).
 
     ``allow_generic``: the compute role also reads ``shader`` / ``content`` / ``text``.
     That is the GLSL POP, a compute-only operator whose shader a design writes under
     ``shader``; it is off for an operator that also has a pixel DAT (a GLSL TOP), whose
     ``shader`` is the pixel shader and must not land in the compute DAT as well."""
-    return _first(op, role_fields(role, allow_generic))
+    return _first_text(op, role_fields(role, allow_generic))
 
 
 def dat_script(op: dict) -> Tuple[Optional[str], Any]:
     """(field, value) of a DAT's own text: the first of ``script``, ``text``,
-    ``textContent``, ``content`` that holds one (``_first``)."""
-    return _first(op, SCRIPT_FIELDS)
+    ``textContent``, ``content`` that holds one (``_first_text``)."""
+    return _first_text(op, SCRIPT_FIELDS)
 
 
 def table_places(op: dict, table_data, name) -> List[Tuple[str, Any]]:
@@ -868,10 +854,7 @@ def _adapted(tree, specs: dict) -> list:
 
       ``table_data`` under the name of a table the build docks to the operator is the
       operator's own field for it: ``{"ramp1_keys": rows}`` is ``"keys": rows`` on
-      ``ramp1``;
-
-      a number as the text of a DAT is that text, as in a cell of a table: ``"content": 5``
-      is ``"content": "5"``. (As a shader or as callbacks it says nothing and is refused.)
+      ``ramp1``.
 
     Quiet: what cannot be read is left as it is, and named by the checks."""
     out = []
@@ -881,11 +864,6 @@ def _adapted(tree, specs: dict) -> list:
             if node.params_or_none() is None:
                 continue
             one, generic = node.raw, _generic(node, specs)
-            numbers = {field: cell_text(one[field]) for field in SCRIPT_FIELDS
-                       if is_dat(node) and _is_number(one.get(field))
-                       and field not in helper_fields(node, specs)}
-            if numbers:
-                one = {**one, **numbers}
             for spec, given in _helpers(node, specs):
                 role, link_par = spec.get("role", ""), spec.get("host_param")
                 field, text = docked_text(one, role, generic)
@@ -1067,25 +1045,31 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
         generic = _generic(node, specs)
         for spec, given in _helpers(node, specs):
             role, link_par = spec.get("role", ""), spec.get("host_param")
+            fields = role_fields(role, allow_generic=generic)
             field, text = docked_text(node.raw, role, allow_generic=generic)
+            kind = "table" if spec.get("dat") == "table" else "text"
+            wrong = (field if kind == "text" and isinstance(text, list) else
+                     None if is_text(text) else
+                     next((f for f in fields if is_no_text(node.raw.get(f))), None))
+            if wrong:
+                field = wrong
+                chose(node, fields, field)
+                parts.problems.append(
+                    f"'{node.name}' gives the text of its {role or 'helper'} DAT in "
+                    f"\"{field}\" as {_design.kind_of(node.raw[field])}: no build writes it. "
+                    f"Give it as {'one string' if kind == 'text' else 'a list of rows'}.")
+                continue
             link = _values.plain(given)
             usual = f"{node.name}{spec.get('suffix', '')}"
             beside = scopes.get(node.scope, {})
-            if not is_text(text) and not no_text(text):
+            if not is_text(text):
                 own = beside.get(usual)
                 if own is not None and _takes_default_text(node, own, spec, given, table_data):
                     without_text.append((own, node, spec["stub"]))
                 elif own is None and not link and not _values.is_raw(given):
                     made.setdefault((node.scope, usual), []).append((node, spec, None, None))
                 continue
-            chose(node, role_fields(role, allow_generic=generic), field)
-            kind = "table" if spec.get("dat") == "table" else "text"
-            if no_text(text) or (kind == "text" and not isinstance(text, str)):
-                parts.problems.append(
-                    f"'{node.name}' gives the text of its {role or 'helper'} DAT in "
-                    f"\"{field}\" as {_design.kind_of(text)}: no build writes it. Give it as "
-                    f"{'one string' if kind == 'text' else 'a list of rows'}.")
-                continue
+            chose(node, fields, field)
             if kind == "table" and id(text) not in from_data and \
                     rows_are_wrong(text, f"'{node.name}'", f'"{field}"'):
                 continue
@@ -1188,21 +1172,12 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
     # 3. a text field with nothing to hold it
     for node in tree.in_design_order():
         mine, instead = used.get(id(node), set()), rivals.get(id(node), {})
-        if is_dat(node) and not mine:
-            own = [f for f in (TABLE_FIELDS if is_table(node) else SCRIPT_FIELDS)
-                   if node.raw.get(f) is True and f not in helper_fields(node, specs)]
-            if own:
-                parts.notes.append(
-                    f"'{node.name}' gives \"{own[0]}\" as true, which is no "
-                    + ("rows, so the table is built empty. Give them as a list of rows."
-                       if is_table(node) else
-                       "text, so the DAT is built empty. Give the text as one string."))
         for field in TEXT_FIELDS:
             value = node.raw.get(field)
-            if not (is_text(value) or no_text(value) and (is_dat(node) or field in instead)) \
-                    or field in mine or any(same_text(value, node.raw.get(u)) for u in mine):
-                continue          # (a number on another operator: the build warns of it)
-            if field in instead and (is_text(value) or not is_dat(node)):
+            if not (is_text(value) or is_no_text(value)) or field in mine or \
+                    any(same_text(value, node.raw.get(u)) for u in mine):
+                continue
+            if field in instead:
                 parts.problems.append(
                     f"'{node.name}' gives one text twice, in \"{instead[field]}\" and in "
                     f"\"{field}\", with two contents: only \"{instead[field]}\" would be "
@@ -1222,7 +1197,9 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                         if node.is_container and not node.is_palette
                         else f"a {written_token(node) or 'palette component'}")
                 parts.problems.append(
-                    f"'{node.name}' carries text in \"{field}\", and {what} has no DAT "
+                    f"'{node.name}' carries "
+                    f"{_design.kind_of(value) if is_no_text(value) else 'text'} in "
+                    f"\"{field}\", and {what} has no DAT "
                     f"for it: no build writes it. Put it in a Text DAT (\"content\"); if "
                     f"it is the value of a parameter, give it under \"parameters\".")
 

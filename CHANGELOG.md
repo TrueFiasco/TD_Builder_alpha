@@ -3227,8 +3227,9 @@
   and Out ops inside it, no longer to name a `.tox` in a field it cannot use.
   *One name in two parents* of the `"parent"` form of a `.tox`: a Noise TOP `q/c` beside a
   filled component `p/c` stays an operator without outputs of its own, and the other way
-  round. A component `q/c` that lists its Out op is judged by that one, whichever of the two
-  the design lists first; `q/c` alone was refused when `p/c` came first.
+  round. A component `q/c` that lists its Out op, beside a `p/c` that lists nothing, is judged
+  by that Out op, whichever of the two the design lists first; `q/c` alone was refused when
+  `p/c` came first. Two that both list operators are ticket 284's.
   *A Slider, Button, Field, Table, Animation or Time COMP* is filled by TouchDesigner when it
   makes one, and empty in a built file. Named as a source it was refused with "Add an Out op
   inside", which was then valid, SUCCESS, and carried nothing. The sentence says so and gives

@@ -3022,6 +3022,8 @@ def _answer_save_td_project(data: dict, arguments: dict, sent: dict):
     text += f"- **Snapshot**: `{d.get('path')}`\n"
     text += f"- **Source**: `{d.get('source_path')}`\n"
     text += f"- **Captures last-saved state as of**: {d.get('source_mtime')}\n"
+    if d.get("not_in_copy"):
+        text += f"- **Not in it**: {d['not_in_copy']}\n"
     text += f"- **mutation_seq** (receipt): {d.get('mutation_seq')}\n"
     if d.get("warning"):
         text += f"\n⚠️ {d['warning']}\n"
@@ -3811,7 +3813,8 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             "to the project's Backup/ folder (falls back to ~/.td_builder/restore_points/). "
             "Never rebinds the project; safe to call unattended before a risky edit batch. "
             "CAPTURES LAST-MANUAL-SAVE STATE ONLY, not unsaved in-memory edits; the "
-            "returned `source_mtime` tells you how stale the snapshot is.\n"
+            "returned `source_mtime` tells you how stale the snapshot is, and the answer how "
+            "many edits made with these tools since then are not in it.\n"
             "\n"
             "mode=\"increment\": saves the project WITH unsaved work to the next free "
             "numbered file beside it (<name>.<N>.toe, N above every number on disk), and "

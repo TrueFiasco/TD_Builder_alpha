@@ -831,6 +831,15 @@ def _file_state(path: str):
 		return False, None, None
 
 
+def _saved_file() -> Optional[tuple]:
+	"""The open project's file as it was last saved: its path and ``_file_state``."""
+	try:
+		path = os.path.join(td.project.folder, td.project.name)
+		return (path, *_file_state(path))
+	except Exception:  # noqa: BLE001 - a project without a name
+		return None
+
+
 def _storage_bytes(storage) -> int:
 	"""Approximate saved size of an operator's storage (pickled, as TD saves it)."""
 	try:
@@ -1641,6 +1650,8 @@ class TouchDesignerApiService(IApiService):
 		self._dirty_since_snapshot = False  # >=1 API mutation since last EXPLICIT snapshot
 		self._last_snapshot = None         # {path, source_mtime, at_seq} — save_td_project
 		self._restore_point_meta = None    # {source_mtime, at_seq} — implicit restore point
+		# (the project file as saved when they were made, how many edits since then)
+		self._edits_since_save = (None, 0)
 
 		# Kept script results: the last SCRIPT_RESULTS_KEPT scripts that ran, oldest
 		# first, by id (the client's, or one made here). Per-process, like the above.
@@ -1909,6 +1920,14 @@ class TouchDesignerApiService(IApiService):
 		if self._restore_point_status.startswith("ok"):
 			self._restore_point_meta = {"source_mtime": src_mtime, "at_seq": 0}
 
+	def _count_edit(self) -> None:
+		"""Count an edit since the last save of the project file, by whoever saved it. The
+		file as it was at the edit is compared, not the time: a network drive has a clock
+		of its own. A script that saves at its end counts as one."""
+		saved = _saved_file()
+		since, edits = self._edits_since_save
+		self._edits_since_save = (saved, edits + 1 if saved == since else 1)
+
 	def _record_mutation(self, tool: str, target: str, outcome: str = "ok") -> None:
 		"""Single commit-point increment: bump the seq receipt, record the last
 		mutation, mark the session dirty since the last EXPLICIT snapshot. The one
@@ -1923,6 +1942,7 @@ class TouchDesignerApiService(IApiService):
 			"outcome": outcome,
 		}
 		self._dirty_since_snapshot = True
+		self._count_edit()
 
 	def _record_failed_mutation(self, tool: str, target: str) -> None:
 		"""R1 (review rider): an effectful call raised IN-BAND (script/method
@@ -1935,6 +1955,7 @@ class TouchDesignerApiService(IApiService):
 		recovery reader sees WHAT failed rather than a stale prior mutation.
 		"""
 		self._dirty_since_snapshot = True
+		self._count_edit()
 		self._last_mutation = {
 			"seq": self._mutation_seq,  # unchanged: receipt of the last COMMIT, not this failure
 			"tool": tool,
@@ -2016,7 +2037,8 @@ class TouchDesignerApiService(IApiService):
 		identity (no TD API call at all).
 
 		Captures LAST-MANUAL-SAVE state only — there is no dialog-safe way to flush
-		in-memory edits — so source_mtime discloses exactly how stale the copy is.
+		in-memory edits — so source_mtime discloses exactly how stale the copy is, and
+		``edits_not_in_copy`` how many edits made here since that save it misses.
 		"""
 		mode = (mode or "checkpoint").strip().lower()
 		if mode == "increment":
@@ -2042,6 +2064,8 @@ class TouchDesignerApiService(IApiService):
 		except OSError as e:
 			return error_result(f"Cannot stat the project file: {e}")
 		source_mtime = self._iso_mtime(pre_mtime)
+		saved, edits = self._edits_since_save
+		missing = edits if saved == _saved_file() else 0
 
 		last_err = None
 		dst_used = None
@@ -2077,6 +2101,7 @@ class TouchDesignerApiService(IApiService):
 			"path": dst_used,
 			"source_mtime": source_mtime,
 			"at_seq": self._mutation_seq,
+			"edits_not_in_copy": missing,
 		}
 		if warning:
 			# R2: persist the torn-copy caveat PAST the one-shot response — in the
@@ -2086,9 +2111,19 @@ class TouchDesignerApiService(IApiService):
 			self._last_snapshot["warning"] = warning
 		# KEEP clearing even on a torn copy: this flag tracks post-snapshot API
 		# mutations, NOT snapshot quality — the quality caveat lives in
-		# last_snapshot["warning"] above.
+		# last_snapshot["warning"] above, and what the copy misses in
+		# last_snapshot["edits_not_in_copy"].
 		self._dirty_since_snapshot = False
 
+		not_in_copy = ""
+		if missing:
+			not_in_copy = (f"{_count(missing, 'edit')} made with these tools since that save "
+						   f"{'is' if missing == 1 else 'are'} not in it.")
+		elif _modified_flag(td.project):
+			not_in_copy = "The open project has unsaved work that is not in it."
+		if not_in_copy:
+			not_in_copy += (" save_td_project with mode=\"increment\" saves the project as it "
+							"is now.")
 		data = {
 			"saved": True,
 			"captured": "last_saved",          # the only value — no in-memory flush
@@ -2099,9 +2134,12 @@ class TouchDesignerApiService(IApiService):
 			"mutation_seq": self._mutation_seq,  # receipt only, never a gate
 			"message": (
 				f"Checkpoint written to {dst_used} (captures the last-saved state as "
-				f"of {source_mtime})."
+				f"of {source_mtime}). {not_in_copy}".rstrip()
 			),
+			"edits_not_in_copy": missing,
 		}
+		if not_in_copy:
+			data["not_in_copy"] = not_in_copy
 		if warning:
 			data["warning"] = warning
 		return success_result(data)

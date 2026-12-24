@@ -4049,7 +4049,8 @@ ERROR_CHECK_TIMEOUT = 5.0                   # seconds for each read of the check
 ERROR_CHECK_SHOWN = 10                      # new problems listed; the rest are counted
 _ADDED_CHARS = 400                          # all that is said beside the new problems
 _NAMED = 3                                  # old problems and missing paths named; the rest counted
-_LOOKED_UP = 10                             # paths of a failed script that are looked up
+_LOOKED_UP = 10                             # operators asked for: is there one at this path?
+_PAIRED = 2_500                             # old times new problems with one text, compared
 _TIMELINE_WAITS = (0.1, 0.23)               # seconds before the third and the fourth look
 _ERROR_CHECK_MESSAGE_CHARS = 300
 _INTERFACE_COMPS = ("ui", "sys")
@@ -4106,9 +4107,12 @@ def _check_reason(exc: BaseException) -> str:
     return f"{type(exc).__name__} in the check"
 
 
+def _text_of(entry: dict) -> str:
+    return " ".join(str(entry.get("message") or "").split())
+
+
 def _problem_key(entry: dict, severity: str):
-    message = " ".join(str(entry.get("message") or "").split())
-    return (severity, str(entry.get("nodePath") or ""), message)
+    return (severity, str(entry.get("nodePath") or ""), _text_of(entry))
 
 
 class _Scan(NamedTuple):
@@ -4180,6 +4184,58 @@ def _not_looked_at(entry: dict, scan: _Scan) -> bool:
     if entry.get("isGlslCompileFailure") and path in scan.unread:
         return True
     return scan.listed is not None and "/" + path.lstrip("/").split("/")[0] not in scan.read
+
+
+_A_PATH = re.compile(r"(?<!\w)/\w[\w/]*")
+
+
+def _names_changed(old: str, new: str) -> Tuple[List[str], int]:
+    """The names in which two paths differ, and how many had to change to get from one to
+    the other: /a/b/c and /a/x/c give ``(["b", "x"], 1)``."""
+    was, now = old.split("/"), new.split("/")
+    while was and now and was[0] == now[0]:
+        del was[0], now[0]
+    while was and now and was[-1] == now[-1]:
+        del was[-1], now[-1]
+    return was + now, max(len(was), len(now))
+
+
+def _same_but_for(names: list, one: dict, other: dict) -> bool:
+    """Whether two texts are the same once ``names`` are taken out of every path in them. A
+    docked DAT is called after its operator: glsl1_pixel goes with glsl1."""
+    named = re.compile(r"/(?:%s)(?![^\W_])" % "|".join(sorted(map(re.escape, names), key=len)[::-1]))
+    one, other = (_A_PATH.sub(lambda path: named.sub("", path[0]), _text_of(entry))
+                  for entry in (one, other))
+    return one == other
+
+
+def _moved_along(old: list, new: list) -> set:
+    """The ``id`` of each problem of ``old`` that one of ``new`` may be at another place: a
+    renamed operator takes its problems along (ticket 289). They are the same when their
+    texts are, but for the names in which the two operators' paths differ: a shader's text
+    names the DATs beside it and a traceback its file, by the new path or still by the old
+    one. A new one stands for the nearest old one, or for all that are as near."""
+    alike: Dict[tuple, tuple] = {}
+    for n, entries in enumerate((old, new)):
+        for entry in entries:           # without any path; only these need a closer look
+            words = entry["severity"], _A_PATH.sub("/", _text_of(entry))
+            alike.setdefault(words, ([], []))[n].append(entry)
+    moved = set()
+    for were, are in alike.values():
+        if len(were) * len(are) > _PAIRED:      # too many to tell apart: each may have moved
+            moved.update(map(id, were))
+            continue
+        for entry in are:
+            near: Dict[int, list] = {}
+            for one in were:
+                names, distance = _names_changed(str(one.get("nodePath")), str(entry.get("nodePath")))
+                near.setdefault(distance, []).append((one, names))
+            for distance in sorted(near):
+                same = {id(one) for one, names in near[distance] if _same_but_for(names, one, entry)}
+                if same:
+                    moved |= same
+                    break
+    return moved
 
 
 def _cut(text: str, room: int) -> str:
@@ -4391,6 +4447,25 @@ def _paths_in(script: str, said: str) -> List[Tuple[str, bool]]:
     return list(paths.items())
 
 
+async def _are_there(paths: list) -> list:
+    """For each path whether it names an operator; None where TouchDesigner did not say."""
+    async with TDClient(read_timeout=ERROR_CHECK_TIMEOUT) as client:
+        answers = await asyncio.gather(*(
+            client.get("/api/nodes", params={"parentPath": path, "limit": 1}) for path in paths
+        ), return_exceptions=True)
+    said = []
+    for answer in answers:
+        try:
+            body = answer.json()
+            why = str(body.get("error")).lower()
+            # An operator that is no component has no children to list; it is there.
+            said.append(True if body.get("success") or "findchildren" in why
+                        else False if "not found at path" in why else None)
+        except Exception:  # noqa: BLE001 - no answer, no word
+            said.append(None)
+    return said
+
+
 async def _paths_not_there(script, content) -> list:
     """The paths written in a script that failed on None that name no operator; only those
     where the script expects None when there are no others."""
@@ -4400,18 +4475,8 @@ async def _paths_not_there(script, content) -> list:
     paths = _paths_in(script, said)[:_LOOKED_UP]
     if not paths:
         return []
-    async with TDClient(read_timeout=ERROR_CHECK_TIMEOUT) as client:
-        answers = await asyncio.gather(*(
-            client.get("/api/nodes", params={"parentPath": path, "limit": 1}) for path, _ in paths
-        ), return_exceptions=True)
-    gone = []
-    for (path, expected), answer in zip(paths, answers):
-        try:
-            body = answer.json()
-            if not body.get("success") and "not found at path" in str(body.get("error")).lower():
-                gone.append((path, expected))
-        except Exception:  # noqa: BLE001 - no answer, no word
-            pass
+    there = await _are_there([path for path, _ in paths])
+    gone = [item for item, is_there in zip(paths, there) if is_there is False]
     if not all(expected for _, expected in gone):
         gone = [(path, expected) for path, expected in gone if not expected]
     named = [path for path, _ in gone]
@@ -4426,7 +4491,10 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
     found, or one line when it could not run.
 
     An old problem is called gone only when the read after the edit looked where it was
-    and the operator has no new one: the next error of a shader is no repair.
+    and the operator has no new one: the next error of a shader is no repair. Nor is one
+    gone that moved with a renamed operator. Where the read after the edit left a GLSL COMP
+    unchecked, that can be the renamed one: then a shader problem is gone only when its
+    operator is still at its place, which is asked for ten operators at most.
     A GLSL COMP that is not checked is no problem (ticket 165). Those the read after the
     edit left out because its limit was reached are named in a line of their own: the
     edit may have broken them. A project with more operators at the top level than the
@@ -4459,13 +4527,19 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
                  key=_worst_first)
     still = sorted((entry for key, entry in after.found.items() if key in before.found),
                    key=_worst_first)
-    # A renamed operator takes its problem along: the same message, now at another path.
-    changed = {entry.get("nodePath") for entry in new} | {
-        (entry["severity"], _message(entry)) for entry in new}
-    gone = sorted((entry for key, entry in before.found.items()
-                   if key not in after.found and not _not_looked_at(entry, after)
-                   and entry.get("nodePath") not in changed
-                   and (entry["severity"], _message(entry)) not in changed), key=_worst_first)
+    over = [entry for key, entry in before.found.items() if key not in after.found]
+    moved = _moved_along(over, new)
+    changed = {entry.get("nodePath") for entry in new}
+    gone = sorted((entry for entry in over
+                   if entry.get("nodePath") not in changed and not _not_looked_at(entry, after)
+                   and id(entry) not in moved), key=_worst_first)
+    if after.unread:
+        asked = list(dict.fromkeys(str(entry.get("nodePath")) for entry in gone
+                                   if entry.get("isGlslCompileFailure")))[:_LOOKED_UP]
+        there = await _are_there(asked) if asked else []
+        at_its_place = {path for path, is_there in zip(asked, there) if is_there}
+        gone = [entry for entry in gone if not entry.get("isGlslCompileFailure")
+                or entry.get("nodePath") in at_its_place]
     lines, head = [], ""
     if new:
         where = ("the project (TouchDesigner's own /ui and /sys left out)"

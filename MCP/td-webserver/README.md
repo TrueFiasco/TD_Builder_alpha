@@ -909,9 +909,15 @@ on each side, and no change to this component). The answer always says what it f
 Old problems and missing paths are named three at a time and the rest counted, errors
 before warnings; everything beside the list of new problems stays within 400 characters. A
 problem is called gone only when the read after the edit looked at that place and the operator
-has no new problem: the next error of the same shader is no repair. The timeline needs a
-component of 1.7.0 or newer; the rest works with every component. `TD_LIVE_ERROR_CHECK=0` in the
-live server's environment switches all of it off.
+has no new problem: the next error of the same shader is no repair. A problem that moved with a
+renamed operator is not gone either: it is in the list of new ones, at its new path. The two are
+compared without the names that changed, wherever the path stands in the text, so a failed
+shader and a failed callback are known again as well. While a GLSL COMP is left unread after the
+edit, a failed shader is called gone only when its operator is still at its old path; that takes
+one small read per operator, ten at most.
+
+The timeline needs a component of 1.7.0 or newer; the rest works with every component.
+`TD_LIVE_ERROR_CHECK=0` in the live server's environment switches all of it off.
 
 ## A script that fails
 

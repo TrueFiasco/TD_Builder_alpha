@@ -761,6 +761,203 @@ def test_an_error_that_moved_with_its_operator_is_not_called_gone(td):
     assert "- error in /project1/comp/math9: no input" in text and "Gone" not in text
 
 
+# ---- ticket 289: a problem that moved with its operator is never called gone -----
+#
+# The path stands further in as well: in the Info DAT a failed shader names, in the file of
+# a traceback. A traceback was written before the rename, so it may keep the old path.
+
+_TRACEBACK = ("Python callback failed:\nTraceback (most recent call last):\n"
+              "  File \"{}\", line 2, in onFrameStart\nNameError: name 'foo' is not defined")
+_COMP2 = ("/project1/comp", "/project1/comp2")      # the component around it is renamed
+_ITSELF = (_GLSL, "/project1/comp/shader")          # the operator itself
+
+
+def _renames(td, *move, unread=False, says=lambda message: message, repaired=()):
+    """The edit gives an operator another path, all below it included. ``says`` makes the
+    text a problem has afterwards; with ``unread`` no shader is read any more."""
+    was, now = move
+
+    def moved(path):
+        return now + path[len(was):] if (path + "/").startswith(was + "/") else path
+
+    def edit(_request):
+        td.paths = {moved(path) for path in td.paths}
+        left = [p for p in td.problems if p["nodePath"] not in repaired]
+        td.problems = [dict(p, nodePath=moved(p["nodePath"]), message=says(p["message"]))
+                       for p in left if not (unread and p.get("isGlslCompileFailure"))]
+        if unread:
+            td.not_checked = [moved(p["nodePath"]) for p in left if p.get("isGlslCompileFailure")]
+    td.edit = edit
+
+
+def _shader(path=_GLSL):
+    return dict(_problem(path, _GLSL_FAILED.replace(_GLSL, path)), isGlslCompileFailure=True)
+
+
+def _whole_project(script="op('/project1/comp').name = 'comp2'"):
+    return _call("execute_python_script", {"script": script})[1].text
+
+
+@pytest.mark.parametrize("move", [_COMP2, _ITSELF], ids=["component", "itself"])
+@pytest.mark.parametrize("keeps", ["the new path", "the old path"])
+@pytest.mark.parametrize("message", [
+    "Not enough sources specified.",
+    _GLSL + ": no input",
+    _GLSL_FAILED,
+    _TRACEBACK.format(_GLSL),
+    f"Error: Invalid path in {_GLSL} par gain",
+    "x" * 280 + f" {_GLSL} " + "y" * 200,
+], ids=["no path", "in front", "shader", "callback", "in the middle", "long"])
+def test_a_problem_that_moved_is_not_called_gone(td, move, keeps, message):
+    was, now = move
+    td.paths.add(_GLSL)
+    td.problems.append(_problem(_GLSL, message))
+    _renames(td, *move, says=(lambda text: text.replace(was, now)) if keeps == "the new path"
+             else (lambda text: text))
+    text = _whole_project()
+    assert "1 new problem in the project" in text and f"- error in {now}" in text
+    assert "Gone" not in text
+
+
+def test_the_helper_dats_may_keep_their_names(td):
+    """The operator is renamed; the Info DAT beside it is not, but the component around is."""
+    td.paths.add(_GLSL)
+    td.problems.append(_shader())
+    _renames(td, _GLSL, "/project1/comp2/shader",
+             says=lambda text: text.replace("/project1/comp/", "/project1/comp2/"))
+    text = _whole_project()
+    assert "- error in /project1/comp2/shader" in text and "Gone" not in text
+
+
+def test_a_problem_that_went_a_level_down_is_not_called_gone(td):
+    td.paths.add(_GLSL)
+    td.problems.append(_problem(_GLSL, f"{_GLSL} cannot read /project1/other"))
+    _renames(td, _GLSL, "/project1/comp/base1/glsl1",
+             says=lambda text: text.replace(_GLSL, "/project1/comp/base1/glsl1"))
+    text = _whole_project()
+    assert "1 new problem" in text and "Gone" not in text
+
+
+@pytest.mark.parametrize("why,said", [
+    ("cooking is switched off", "1 GLSL COMP was not checked (cooking is switched off)."),
+    ("left for the next call", "not checked after this edit"),
+])
+@pytest.mark.parametrize("move", [_COMP2, _ITSELF], ids=["component", "itself"])
+@pytest.mark.parametrize("tool", ["script", "name"])
+def test_a_shader_that_moved_and_was_not_read_is_not_called_gone(td, move, why, said, tool):
+    td.paths.add(_GLSL)
+    td.problems.append(_shader())
+    td.why = why
+    _renames(td, *move, unread=True)
+    text = _whole_project() if tool == "script" else _call(
+        "update_td_node_parameters",
+        {"node_path": move[0], "properties": {"name": move[1].rsplit("/", 1)[-1]}})[1].text
+    assert "nothing new in the project" in text and said in text
+    assert "Gone" not in text
+    assert td.looked_up() == [_GLSL]                # is it still where it was? once, by a read
+
+
+def test_a_shader_that_was_removed_is_called_gone_only_when_all_were_read(td):
+    def removes(_request):
+        td.paths.discard(_GLSL)
+        td.problems[:] = [p for p in td.problems if p["nodePath"] != _GLSL]
+
+    for unread, gone in (([], True), (["/project1/other/glsl9"], False)):
+        td.paths.add(_GLSL)
+        td.problems.append(_shader())
+        td.not_checked, td.edit = unread, removes
+        text = _call("delete_td_node", {"node_path": _GLSL})[1].text
+        assert ("Gone since this edit" in text) == gone, unread
+
+
+def test_a_repaired_shader_is_gone_though_another_one_was_not_read(td):
+    """It is still at its place and was read: only the other one is not known."""
+    td.paths.add(_GLSL)
+    td.problems.append(_shader())
+    td.not_checked = ["/project1/other/glsl9"]
+    _repairs(td)
+    text = _whole_project("result = 1")
+    assert "Gone since this edit: error in /project1/comp/glsl1" in text
+    assert "1 GLSL COMP was not checked" in text
+
+
+@pytest.mark.parametrize("fault", [
+    lambda: httpx.ReadTimeout("slow"), lambda: httpx.ConnectError("gone"),
+    lambda: httpx.Response(500, text="broken"),
+    lambda: httpx.Response(200, json={"success": False, "data": None, "error": "busy"})])
+def test_it_is_not_called_gone_when_that_question_gets_no_answer(td, fault):
+    td.paths.add(_GLSL)
+    td.problems.append(_shader())
+    td.not_checked = ["/project1/other/glsl9"]
+    _repairs(td)
+    td.fail = lambda method, path, n: fault() if (
+        method, path) == ("GET", "/api/nodes") and td.requests[-1][2] == _GLSL else None
+    text = _whole_project("result = 1")
+    assert "nothing new" in text and "Gone" not in text and "not run" not in text
+
+
+def test_not_more_than_ten_shaders_are_looked_up_again(td):
+    shaders = [f"/project1/comp/glsl{n}1" for n in range(12)]
+    td.paths |= set(shaders)
+    td.problems += [_shader(path) for path in shaders]
+    td.not_checked = ["/project1/other/glsl9"]
+    _repairs(td)
+    text = _whole_project("result = 1")
+    gone = text.partition("Gone since this edit: ")[2]
+    assert len(td.looked_up()) == 10
+    assert gone.count("error in ") + int(gone.partition(" more")[0].rsplit(" ", 1)[1]) == 10
+
+
+@pytest.mark.parametrize("message", ["Not enough sources specified.", None], ids=["same text", "own path"])
+def test_what_really_went_beside_one_that_moved_is_still_called_gone(td, message):
+    a, b = "/project1/comp/a", "/project1/comp/b"
+    td.problems += [_problem(path, message or f"Invalid path in {path}") for path in (a, b)]
+    _renames(td, *_COMP2, repaired=[a], says=lambda text: text.replace(*_COMP2))
+    text = _whole_project()
+    assert "1 new problem" in text and "- error in /project1/comp2/b: " in text
+    assert "Gone since this edit: error in /project1/comp/a: " in text
+    assert "error in /project1/comp/b" not in text
+
+
+def test_very_many_with_one_text_are_not_compared_one_by_one(td, monkeypatch):
+    """60 moved, one of them was repaired as well: comparing each with each takes too long,
+    so none of them is called gone. The one with another text is."""
+    paths = [f"/project1/comp/n{n}" for n in range(60)]
+    td.problems += [_problem(path, "no input") for path in paths]
+    td.problems.append(_problem("/project1/comp/z", "another text"))
+    _renames(td, *_COMP2, repaired=[paths[0], "/project1/comp/z"])
+    compared = []
+    real = live._names_changed
+    monkeypatch.setattr(live, "_names_changed", lambda *two: compared.append(two) or real(*two))
+    text = _whole_project()
+    assert "59 new problems" in text and len(compared) == 0
+    assert text.count("Gone since this edit") == 1
+    assert "Gone since this edit: error in /project1/comp/z: another text." in text
+
+
+def test_when_either_may_have_moved_neither_is_called_gone(td):
+    """a became c or b did, and the other one is repaired: nobody can tell which."""
+    td.problems += [_problem(f"/project1/comp/{name}", "no input") for name in "ab"]
+
+    def edit(_request):
+        td.problems[:] = [_problem("/project1/comp/c", "no input")]
+    td.edit = edit
+    text = _whole_project()
+    assert "1 new problem" in text and "Gone" not in text
+
+
+@pytest.mark.parametrize("other", ["Invalid path in /project1/comp2/glsl12 par gain",
+                                   "Invalid path in /project1/zz par gain", "Another error"])
+def test_another_problem_at_the_new_place_does_not_hide_it(td, other):
+    """Only the operator's own path may differ between the two texts."""
+    td.problems.append(_problem(_GLSL, f"Invalid path in {_GLSL} par gain"))
+
+    def edit(_request):
+        td.problems[:] = [_problem("/project1/comp2/glsl1", other)]
+    td.edit = edit
+    assert "Gone since this edit: error in /project1/comp/glsl1" in _whole_project()
+
+
 # ---- ticket 222: the timeline --------------------------------------------------
 
 @pytest.fixture()

@@ -174,15 +174,6 @@ def read_position(op: dict, default) -> Tuple[list, bool]:
 Tile = Tuple[float, float, float, float, Optional[str]]
 
 
-def _specs_for(op_type: str, docked_specs: dict):
-    """The docked_dats entry of the token ``FAMILY:type``, by the exact token: the builder
-    looks up the token it writes (``builder_type``), so a second, looser match here would
-    count helpers the build does not write."""
-    if not op_type or not docked_specs:
-        return None
-    return docked_specs.get(op_type) or None
-
-
 def helper_token(spec: dict) -> str:
     """What the helper of the docked_dats entry ``spec`` is written as, the first line of
     its ``.n`` file: ``DAT:text``, ``DAT:table``, ``DAT:info``, ``DAT:dmxmap``. A helper is
@@ -198,6 +189,15 @@ def info_fallback(op_type: str) -> bool:
     table. Not a GLSL Select POP, which has no shader of its own: TouchDesigner makes it
     without a helper (ticket 280)."""
     return "glsl" in str(op_type or "").lower() and op_type not in NO_INFO_DAT
+
+
+def _specs_for(op_type: str, docked_specs: dict):
+    """The docked_dats entry of the token ``FAMILY:type``, by the exact token: the builder
+    looks up the token it writes (``builder_type``), so a second, looser match here would
+    count helpers the build does not write."""
+    if not op_type or not docked_specs:
+        return None
+    return docked_specs.get(op_type) or None
 
 
 def _listed(design: dict, root: str) -> dict:

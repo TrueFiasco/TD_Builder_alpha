@@ -133,6 +133,15 @@
     Math CHOP, `"t": [1, 2, 3]` on a Transform TOP) is built as before, and both tools name
     the values left over in a warning. Only the knowledge base knows this number, and its
     lists of parameters do not refuse a design yet.
+  - A list is split into the same names on every operator: `size` into `sizex`, `sizey`,
+    `sizez`, also on a Blur TOP, whose one field is `size`, and on a Plane POP, which has
+    `sizeu` and `sizev`. Where the knowledge base lists none of the names for the operator,
+    both tools now say so in one warning, with the place it has for the values
+    (`{"sizeu": 1, "sizev": 2}`). The files are the same as before. Nothing is said where the
+    knowledge base is known to be behind TouchDesigner: eight operators whose record lacks a
+    page (Constraint, Handle, Select, Ambient and Environment Light, Shared Mem In and Out
+    COMP, Point File In POP), the old names `sizex` and `sizey` of a Rectangle POP, and the
+    operators whose record says nothing of any field (SVG TOP).
   - The fourth value of a colour was written as `colora` or `bgcolora` on operators that do
     not have it, so it set nothing (`"color": [1, 0, 0, 0.5]` on a Constant TOP). It goes into
     the operator's own `alpha` (Constant TOP; Constant, Point Sprite and Wireframe MAT) or
@@ -2871,6 +2880,59 @@
   component's declared `Speed`.
   Widening the check stays with ticket 59, stage 3: after the rebuilt KB is in use and
   the Track A designs are measured again. `docs/KNOWN_ISSUES.md` has the row.
+- **A script reaches the callbacks DAT whichever text field it is written in, or the answer
+  names the field that works** (ticket 270, from ticket 175's hunt of the offline path:
+  findings R21, R26, R27, R167 and part of R29).
+  - 28 kinds of DAT are run by TouchDesigner from the callbacks DAT beside them (Script, Web
+    Server, Web Client, WebSocket, MQTT Client, OSC In, MIDI In, Serial, TCP/IP, UDP In,
+    Folder and 17 more: `KB/docked_dats.json`). `"content"`, `"text"` and `"textContent"` on
+    one of them were written into the operator's own text, which nothing runs, while the
+    callbacks DAT kept the default script; both tools said valid and SUCCESS. One string
+    there is now the text of the callbacks DAT, in a `.toe` and a `.tox`, embedded and
+    linked, at every depth. Beside `callbacks` or `script` with another text it is refused
+    as given twice (both were written without a word: one ran, one did not). A list there
+    is never read as the script. `callbacks`, `callback` and `script` are read as before
+    (`script` is still written into both DATs), and Text, Table and Clip DAT and the seven
+    Execute DATs keep their text. `"script"` beside `"callbacks"` with another text was
+    built without a word as well, one script in the callbacks DAT and the other in the
+    operator's own text; it is refused as given twice, as on a Script CHOP. With the same
+    text in both it is built as before.
+  - A text field on an operator that is no DAT was refused with "has no DAT for it ... Put
+    it in a Text DAT", also for the 45 kinds of operator that have a helper DAT for a text.
+    The refusal now names the field of each helper, as a field beside `"name"`: "a
+    CHOP:script keeps its script in "callbacks"", the three fields of a GLSL Copy POP, the
+    `keys` of a Ramp TOP. Where the text stands behind an empty field that is read first
+    for the same DAT (`"shader": "  "` beside a real `"pixel_shader"`), the sentence says
+    that.
+  - An operator that has the parameter `callbacks` and no helper DAT of the build's (UDP
+    Out, OSC Out and Art-Net DAT, Clip CHOP, Movie File In and Point File In TOP) was told
+    "the text of a DAT goes in "content"", which puts the script where nothing runs it. It
+    is now told to put the script in a Text DAT and to name that DAT: `"parameters":
+    {"callbacks": "<its name>"}`. Without a KB nothing knows the parameter, and the old
+    words stand.
+  - `"parameters": {"callbacks": "def onCook(scriptOp):\n ..."}`, and the same in
+    `pixeldat`, `computedat`, `pdat`, `vdat`, `rules`, `dat` and every other parameter that
+    names a helper DAT, wrote the whole script as the parameter's value and docked no DAT:
+    valid, SUCCESS, and the script in no DAT. A value with a line break is now refused by
+    both tools, with the field to use. With a space or a bracket and no line break it is a
+    warning (`TEXT_WHERE_A_DAT_IS_NAMED`; a pattern and several names hold them too), and
+    the check of names (ticket 219) says nothing more about that value. A name, a path, a
+    pattern without brackets, an expression and `{"raw": ...}` are as before.
+  - The designer expert's `build.md` gave `content` as the field of a Script DAT; it gives
+    `callbacks`.
+  The rule is `script_in_callbacks` in `core/design_parts.py`, which `td_validate`, both
+  builds and the layout read through the same three readers. Proof
+  (`scripts/design_corpus/`, no model run): of 9,493 designs recorded before this ticket the
+  shared reader answers 109 differently and both tools 104. In 11 of them the script moves
+  into the callbacks DAT (ten designs of a review and finding R21's own); 1 is refused that
+  was built (finding R26's own, a script as the parameter `callbacks`); 91 were refused and
+  are refused in the new words; 1 built design gets the new warning, and 5 more would get
+  it if both tools did not refuse them for another reason. 150 of the other 9,384, drawn at
+  random, come out of `td_validate` and both builds the same, file for file. 386 new
+  designs of this ticket's shapes, 78 of them in `handwritten.py`, were sent with them. The
+  refusal of `script` beside `callbacks` came after an independent read: the shared reader
+  answers none of those 10,300 designs differently for it, only the two new designs that
+  show it (three more in `handwritten.py`).
 - **A build no longer leaves a part of the design out and answers SUCCESS** (ticket 78).
   In the second skills A/B round (48 model trials) 11 of the 12 failed trials, in every
   arm, had one cause: the design named the right part, `td_build_project` left it out

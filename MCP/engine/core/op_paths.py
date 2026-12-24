@@ -35,7 +35,10 @@ may point at something the user adds later. Nothing is said where the design can
   - a name a Replicator COMP may give a copy, in the network it puts them in (``_copies``);
   - a parameter that takes a file or a name as well (``NOT_ONLY_AN_OPERATOR``);
   - a parameter the KB does not give the type ``op``, and every parameter when there is no
-    KB (``menu_index.installed`` is empty then).
+    KB (``menu_index.installed`` is empty then);
+  - a parameter that names a helper DAT and holds a space or a bracket: ``design_parts``
+    has a sentence of its own for it (``Parts.link_texts``, ticket 270), and one value gets
+    one sentence.
 
 A parameter given in two spellings is judged by the one a build writes, the last
 (``design.value_of``, ticket 211).
@@ -171,7 +174,7 @@ def _judged_text(owner: str, code: str, value) -> Optional[str]:
 
 
 def findings(tree, *, toe: Optional[bool] = None, index=None,
-             docked: Optional[Iterable[str]] = None) -> List[str]:
+             docked: Optional[Iterable[str]] = None, judged=()) -> List[str]:
     """One warning for each parameter of the design read as ``tree`` (``design.read``)
     whose text finds no operator of the built file (``not_found``).
 
@@ -179,7 +182,8 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
     ``meta.mode``): a text that leaves the top level is judged in a .toe only. ``index``:
     the KB's parameter records (``kb_index()`` when left out). ``docked``: the
     helper DATs the build docks, as paths below the top level (``node_layout.docked_paths``
-    of the design when left out). Advice only: a design this cannot read gives none."""
+    of the design when left out). ``judged``: {(id(a node of the design), parameter)} that
+    another check speaks of already. Advice only: a design this cannot read gives none."""
     index = kb_index() if index is None else index
     nodes = list(tree.walk())
     if docked is None:
@@ -205,7 +209,8 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
         for given in params:
             last[codes.get(given, str(given).lower())] = given
         for code, given in last.items():
-            if not takes_an_operator(index, node.token, code):
+            if not takes_an_operator(index, node.token, code) \
+                    or (id(node.raw), code) in judged:
                 continue
             value = _design.value_of(params, code, codes)
             text = _judged_text(node.rel_path, code, value)

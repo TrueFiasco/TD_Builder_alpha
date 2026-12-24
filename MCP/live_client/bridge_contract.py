@@ -985,6 +985,11 @@ _ROWS = (
         key="no_names_without_the_token", since="1.26.0", kind="cannot_tell", tools=ALL_TOOLS,
         shows="nothing: the client sends the token",
         readme="A caller without the token gets the names of"),
+    # ---- 1.27.0 --------------------------------------------------------------
+    Capability(
+        key="local_address_parameter", since="1.27.0", kind="cannot_tell", tools=ALL_TOOLS,
+        shows="nothing: no answer says which address the server listens on",
+        readme="has no **Local Address** parameter of its own"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

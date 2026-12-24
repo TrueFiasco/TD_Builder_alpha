@@ -256,6 +256,12 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     such a one opens the dialog is not tried. Not run: GLSL MATs that the next script deletes, and
     a GLSL TOP made and given its text in one script. Read too: an expression that raises is not
     named by the check after the edit while nothing cooks its operator.
+  - MCP API 1.27.0 (tickets 218 and 321: the address the bridge listens on) was rebuilt offline and
+    has not run in TouchDesigner. Not read: that the expression on the Web Server DAT's Local
+    Address counts before its server starts, that an address typed into the component's Local
+    Address moves the server at once, and what the mode of a parameter with an expression is called
+    there. The client's look at who is on the port ran against the test's own port in Windows 11,
+    under one account; a program under another account was a stand-in.
   - MCP API 1.26.0 (tickets 195, 196 and 200: closing a project over unsaved work, read-only mode,
     answers without the token) was rebuilt offline and has not run in TouchDesigner. Read there on
     2026-12-24, in 2025.33550: `project.modified` has 92 names in an untouched project, a numbered

@@ -270,12 +270,20 @@ def test_an_operator_made_for_both_families_takes_the_wire(token, parameter):
         assert said + got == [], given
 
 
+@pytest.fixture(scope="module")
+def kb_types():
+    """{token: [(code, type)]} of these operators. ``kb_operators.entries()`` has no types, so
+    the file is read here: once, and only this much of its 36 MB is kept."""
+    operators = json.loads((_REPO_ROOT / "KB" / "operators.json").read_bytes())["operators"]
+    return {token: [[(p["code"], p.get("type")) for p in o["parameters"]] for o in operators
+                    if o.get("build_token") == token] for token in input_limits.CONVERSION_DEFAULTS}
+
+
 @pytest.mark.requires_kb
 @MADE_FOR_TWO
-def test_that_parameter_is_one_the_operator_has(token, parameter):
-    operators = json.loads((_REPO_ROOT / "KB" / "operators.json").read_text(encoding="utf-8"))
-    params, = [o["parameters"] for o in operators["operators"] if o.get("build_token") == token]
-    assert [p["type"] for p in params if p["code"] == parameter] == ["op"]
+def test_that_parameter_is_one_the_operator_has(kb_types, token, parameter):
+    params, = kb_types[token]
+    assert [kind for code, kind in params if code == parameter] == ["op"]
 
 
 @BOTH

@@ -104,6 +104,16 @@ def test_touchdesigners_own_form_is_read():
     assert all(line.ends for line in got)
 
 
+def _without_an_end(name, mode, text) -> str:
+    """The line as the builder writes such a text on 24 December 2026: a backslash before a
+    quote mark and none before a backslash, and one that begins with a quote mark taken for
+    one in quotes. Written here, so that the tests hold when the writer has learned better
+    (ticket 260)."""
+    if text[0] != '"':
+        text = '"' + text.replace('"', '\\"') + '"'
+    return f"{name} {mode} {text}" if mode == 0 else f'{name} {mode} "" {text}'
+
+
 @pytest.mark.parametrize("value, why", [
     ("C:\\My Videos\\", SLASH), ("two\nlines of \"text\"\\", SLASH), ("\\ \\", SLASH),
     ('Open "C:\\media\\" first', SLASH_INSIDE), ('In "C:\\media\\"\nare the clips', SLASH_INSIDE),
@@ -112,12 +122,9 @@ def test_touchdesigners_own_form_is_read():
 @pytest.mark.parametrize("behind", [["b 0 two", 'c 49 0 "me.x + 1"'], ['b 0 " two"', 'c 0 ""'],
                                     ['b 0 "\ntwo"', "c 0 1"]])
 def test_a_value_that_does_not_end(value, why, mode, behind):
-    """As the builder writes them: it puts a backslash before a quote mark and none before a
-    backslash, and takes a text that begins with a quote mark for one in quotes, so to
-    TouchDesigner the text ends somewhere else. The lines after it are read, also when their
-    quotes would fit."""
-    line = _parm_line("text", 0, value) if mode == 0 else _parm_line("text", 49, "", value)
-    first, broken, *after = read(_file("a 0 1", line, *behind))
+    """To TouchDesigner the text ends somewhere else than where the builder ended it. The
+    lines after it are read, also when their quotes would fit."""
+    first, broken, *after = read(_file("a 0 1", _without_an_end("text", mode, value), *behind))
     assert first == Line("a", 0, "1")
     assert (broken.name, broken.mode, broken.ends) == ("text", mode, False)
     assert parm_lines._why_it_does_not_end(broken.value) == why
@@ -132,7 +139,7 @@ def test_a_name_that_is_none_hides_no_other_line():
 def test_a_line_of_a_broken_text_is_no_parameter():
     """"Hall 2 opens" has the form of one: a name, a number and a value."""
     value = "Program\nHall 2 opens\nC:\\My Videos\\"
-    broken, size = read(_file(_parm_line("text", 0, value), "size 0 20"),
+    broken, size = read(_file(_without_an_end("text", 0, value), "size 0 20"),
                         known={"text", "size"}.__contains__)
     assert broken == Line("text", 0, f'"{value}"', None, False) and size == Line("size", 0, "20")
 

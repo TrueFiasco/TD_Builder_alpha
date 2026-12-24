@@ -714,7 +714,9 @@ _ROWS = (
         shows="nothing: an older component calls a GLSL COMP whose shader does not compile "
               "clean, as TouchDesigner does; get_glsl_status reads it. A current one reads "
               "the Info DATs until the reads have taken 50 ms, which is looked at before each "
-              "read, so one long compile goes over it, and names the GLSL COMPs it left out",
+              "read, so one long compile goes over it, and names the GLSL COMPs it left out. "
+              "It begins with those it has read before; new ones and those that cook at every "
+              "read take turns",
         readme="calls a GLSL COMP whose shader does not compile clean"),
     Capability(
         key="glsl_cooking_off", since="1.19.0", kind="cannot_tell",

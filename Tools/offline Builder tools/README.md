@@ -14,6 +14,23 @@ Each script bootstraps the engine import path and calls into `MCP/engine/cli/`. 
 with `python` as shown above — the install is deps-only (`pyproject.toml` has `packages = []`), so
 **no console commands are installed**.
 
+**What `td_validate.py` answers.** Without `--json` a report to read; with `--json` the answer of
+the `td_validate` tool: `valid`, `total_errors`, `total_warnings`, `errors` and `warnings`, every
+finding listed. The exit codes:
+
+| Code | Means | With `--json` the output holds |
+|---|---|---|
+| 0 | The design is valid (it may have warnings) | The answer, `valid` true |
+| 1 | The design has errors | The answer, `valid` false |
+| 2 | The command could not check it: a file that is missing or not JSON, no knowledge base, wrong arguments | Nothing; the reason is on the error channel |
+
+A design that is refused before its checks (an operator without a type, a value no build reads, a
+wrapper no build reads) has errors like any other with `--json`: code 1. Without `--json` it is one
+sentence on the error channel and code 2.
+
+`td_convert.py` ends with 0 when it converted, and with 2 when it did not; the reason is on the
+error channel.
+
 **What `td_build.py` reads and answers.** It takes the design `td_build_project` and
 `td_validate.py` take (`{"operators": [...], "connections": [...], "containers": [...]}`), so check
 it with `td_validate.py` first. It writes the packed `.toe` or `.tox`, with the unpacked folder
@@ -25,7 +42,13 @@ could not start (arguments, a file that is missing or not JSON, no knowledge bas
 
 Packing needs TouchDesigner's `toecollapse` program (found in its default folder, or through
 `TD_BIN_DIR` or `TD_TOECOLLAPSE`). Without it the unpacked project is still written, the exit code is 1,
-and the command names the step to do by hand.
+and the command names the step to do by hand. It names that step only for a project this run wrote, and
+says so when the packed file beside it is from before this run.
+
+A file that holds no design is refused in one sentence, and nothing is written: a list, a text or a
+number, an empty object, a design inside a key no build reads (`{"design": {...}}`, the arguments of the
+tool), a parsed `.toe`/`.tox` without `--format lossless`. An empty project is built when the design
+asks for one: `{"operators": []}`. `td_validate.py` and `td_convert.py` refuse the same files.
 
 The older shape with `"nodes"` is refused with a message that shows the one to write.
 

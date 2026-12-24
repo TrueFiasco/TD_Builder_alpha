@@ -4793,6 +4793,17 @@
    }
   ]
  },
+ "create.wrong_object_not_sent": {
+  "input": "c0482988566c8227",
+  "events": [],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "create_td_node was not run: a value given as an object does not say what to write.\n  - opacity: the form for mode expression is {\"mode\": \"expression\", \"expr\": \"<text>\"}; got {\"mode\": \"expression\", \"expression\": \"me.time.frame\"}\nNothing was sent to TouchDesigner."
+   }
+  ]
+ },
  "update.read_back_as_asked": {
   "input": "6523385b27e36497",
   "events": [
@@ -5243,6 +5254,24 @@
    }
   ]
  },
+ "update.glsl_cooking_off_failed": {
+  "input": "36b2a5cb6d455049",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/glsl1_pixel\",\"properties\":{\"text\":\"void main(){}\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ Cooking is switched off on `/project1`, so `/project1/glsl1` was not compiled after this edit. This is not a pass. Switch cooking on and read it with get_glsl_status.\nThe last compile, perhaps of an older shader, reported:\n  - ERROR: 0:3: 'x' : undeclared identifier\n    vertex stage: \" vec2 v\""
+   }
+  ]
+ },
  "update.glsl_stage_in_use": {
   "input": "47b9655d3939d462",
   "events": [
@@ -5503,6 +5532,35 @@
    {
     "type": "text",
     "text": "update_td_node_parameters was not run: unknown argument `parameters` (the argument is `properties` (a JSON object of name: value)); missing `properties`. It takes: node_path, properties. Nothing was sent to TouchDesigner; call it again with the right names."
+   }
+  ]
+ },
+ "update.wrong_objects_not_sent": {
+  "input": "aea6c24f25f7ea3c",
+  "events": [],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "update_td_node_parameters was not run: a value given as an object does not say what to write.\n  - opacity: the form for mode expression is {\"mode\": \"expression\", \"expr\": \"<text>\"}; got {\"mode\": \"expression\", \"expression\": \"me.time.frame\"}\n  - tx: the form for mode bind is {\"mode\": \"bind\", \"bindExpr\": \"<text>\"}; got {\"mode\": \"bind\"}\n  - ty: the form for mode constant is {\"mode\": \"constant\", \"val\": <value>}; got {\"mode\": \"constant\"}\n  - tz: an object is {\"mode\": \"expression\", \"expr\": \"<text>\"}, {\"mode\": \"bind\", \"bindExpr\": \"<text>\"}, {\"mode\": \"constant\", \"val\": <value>} or {\"raw\": <value>}; got {\"expr\": \"1\"}\nNothing was sent to TouchDesigner."
+   }
+  ]
+ },
+ "update.expressions_as_read_go_out_as_they_are": {
+  "input": "beedfae79c210896",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/level1\",\"properties\":{\"tx\":{\"mode\":\"expression\",\"expr\":\"op('gone')[0]\",\"eval_error\":\"None\"},\"ty\":{\"mode\":\"bind\",\"expr\":\"unused\",\"bindExpr\":\"op('ctl').par.Y\"},\"tz\":{\"mode\":\"export\",\"exportOP\":\"/project1/lfo1\",\"exportSource\":{\"type\":\"Channel\",\"name\":\"chan1\"}}}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 3 parameters, read back as asked."
    }
   ]
  },
@@ -6800,7 +6858,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (RequestTooLarge): This request is 445 bytes, over the 200-byte limit, so it was not sent to TouchDesigner and nothing ran. Send less (a script that reads a file from disk instead of carrying the data), or raise the limit with TD_BUILDER_LIVE_MAX_REQUEST_BYTES (set it for this server and in TouchDesigner's environment)."
+    "text": "Error (RequestTooLarge): This request is 442 bytes, over the 200-byte limit, so it was not sent to TouchDesigner and nothing ran. Send less (a script that reads a file from disk instead of carrying the data), or raise the limit with TD_BUILDER_LIVE_MAX_REQUEST_BYTES (set it for this server and in TouchDesigner's environment)."
    }
   ]
  },
@@ -7009,7 +7067,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (RequestTooLarge): This request is 478 bytes, over the 200-byte limit, so it was not sent to TouchDesigner and nothing ran. Send less (a script that reads a file from disk instead of carrying the data), or raise the limit with TD_BUILDER_LIVE_MAX_REQUEST_BYTES (set it for this server and in TouchDesigner's environment)."
+    "text": "Error (RequestTooLarge): This request is 471 bytes, over the 200-byte limit, so it was not sent to TouchDesigner and nothing ran. Send less (a script that reads a file from disk instead of carrying the data), or raise the limit with TD_BUILDER_LIVE_MAX_REQUEST_BYTES (set it for this server and in TouchDesigner's environment)."
    }
   ]
  },
@@ -11547,7 +11605,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (ReadTimeout): TouchDesigner accepted the connection but did not answer in 60 s. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop."
+    "text": "Error (ReadTimeout): TouchDesigner accepted the connection but did not answer in 60 s. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop. The edit may still be carried out, or may have been already. Do not send it again before you know: once TouchDesigner answers, `get_mutation_status` tells whether it was (`last_mutation`)."
    }
   ]
  },
@@ -11568,7 +11626,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (RemoteProtocolError): the connection to TouchDesigner was lost during the call (Server disconnected without sending a response.). The stall check says: its main thread is busy (test stand-in). Do not retry in a loop."
+    "text": "Error (RemoteProtocolError): the connection to TouchDesigner was lost during the call (Server disconnected without sending a response.). The stall check says: its main thread is busy (test stand-in). Do not retry in a loop. The edit may still be carried out, or may have been already. Do not send it again before you know: once TouchDesigner answers, `get_mutation_status` tells whether it was (`last_mutation`)."
    }
   ]
  },
@@ -11814,7 +11872,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (ReadTimeout): TouchDesigner accepted the connection but did not answer in 20 s. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop."
+    "text": "Error (ReadTimeout): TouchDesigner accepted the connection but did not answer in 20 s. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop. The edit may still be carried out, or may have been already. Do not send it again before you know: once TouchDesigner answers, `get_mutation_status` tells whether it was (`last_mutation`)."
    }
   ]
  },
@@ -11835,7 +11893,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (RemoteProtocolError): the connection to TouchDesigner was lost during the call (Server disconnected without sending a response.). The stall check says: its main thread is busy (test stand-in). Do not retry in a loop."
+    "text": "Error (RemoteProtocolError): the connection to TouchDesigner was lost during the call (Server disconnected without sending a response.). The stall check says: its main thread is busy (test stand-in). Do not retry in a loop. The edit may still be carried out, or may have been already. Do not send it again before you know: once TouchDesigner answers, `get_mutation_status` tells whether it was (`last_mutation`)."
    }
   ]
  },
@@ -12081,7 +12139,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (ReadTimeout): TouchDesigner accepted the connection but did not answer in 20 s. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop."
+    "text": "Error (ReadTimeout): TouchDesigner accepted the connection but did not answer in 20 s. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop. The edit may still be carried out, or may have been already. Do not send it again before you know: once TouchDesigner answers, `get_mutation_status` tells whether it was (`last_mutation`)."
    }
   ]
  },
@@ -12102,7 +12160,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (RemoteProtocolError): the connection to TouchDesigner was lost during the call (Server disconnected without sending a response.). The stall check says: its main thread is busy (test stand-in). Do not retry in a loop."
+    "text": "Error (RemoteProtocolError): the connection to TouchDesigner was lost during the call (Server disconnected without sending a response.). The stall check says: its main thread is busy (test stand-in). Do not retry in a loop. The edit may still be carried out, or may have been already. Do not send it again before you know: once TouchDesigner answers, `get_mutation_status` tells whether it was (`last_mutation`)."
    }
   ]
  },
@@ -12348,7 +12406,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (ReadTimeout): TouchDesigner accepted the connection but did not answer in 20 s. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop."
+    "text": "Error (ReadTimeout): TouchDesigner accepted the connection but did not answer in 20 s. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop. The edit may still be carried out, or may have been already. Do not send it again before you know: once TouchDesigner answers, `get_mutation_status` tells whether it was (`last_mutation`)."
    }
   ]
  },
@@ -12369,7 +12427,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (RemoteProtocolError): the connection to TouchDesigner was lost during the call (Server disconnected without sending a response.). The stall check says: its main thread is busy (test stand-in). Do not retry in a loop."
+    "text": "Error (RemoteProtocolError): the connection to TouchDesigner was lost during the call (Server disconnected without sending a response.). The stall check says: its main thread is busy (test stand-in). Do not retry in a loop. The edit may still be carried out, or may have been already. Do not send it again before you know: once TouchDesigner answers, `get_mutation_status` tells whether it was (`last_mutation`)."
    }
   ]
  },
@@ -14267,7 +14325,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (ReadTimeout): TouchDesigner accepted the connection but did not answer in 60 s. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop."
+    "text": "Error (ReadTimeout): TouchDesigner accepted the connection but did not answer in 60 s. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop. The save may still be carried out, or may have been already. Do not send it again before you know: once TouchDesigner answers, `get_mutation_status` tells whether it was (`last_snapshot`)."
    }
   ]
  },
@@ -14288,7 +14346,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (RemoteProtocolError): the connection to TouchDesigner was lost during the call (Server disconnected without sending a response.). The stall check says: its main thread is busy (test stand-in). Do not retry in a loop."
+    "text": "Error (RemoteProtocolError): the connection to TouchDesigner was lost during the call (Server disconnected without sending a response.). The stall check says: its main thread is busy (test stand-in). Do not retry in a loop. The save may still be carried out, or may have been already. Do not send it again before you know: once TouchDesigner answers, `get_mutation_status` tells whether it was (`last_snapshot`)."
    }
   ]
  },
@@ -15064,7 +15122,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Error (ReadError): the connection to TouchDesigner was lost during the call. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop."
+    "text": "Error (ReadError): the connection to TouchDesigner was lost during the call. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop. The edit may still be carried out, or may have been already. Do not send it again before you know: once TouchDesigner answers, `get_mutation_status` tells whether it was (`last_mutation`)."
    }
   ]
  },
@@ -15728,7 +15786,7 @@
   ]
  },
  "check.before_timeout": {
-  "input": "ec42113a1b3b343a",
+  "input": "98fdca88457eb057",
   "events": [
    {
     "method": "GET",
@@ -15737,21 +15795,14 @@
     "read_timeout": 5.0
    },
    {
-    "method": "POST",
-    "url": "/api/nodes",
-    "body": "{\"parentPath\":\"/project1/comp\",\"nodeType\":\"mathCHOP\",\"nodeName\":\"math1\"}",
-    "read_timeout": 60.0
+    "stall_check": "timeout"
    }
   ],
-  "failure": false,
+  "failure": true,
   "content": [
    {
     "type": "text",
-    "text": "Created node: noise1 (noiseTOP) at /project1/noise1\n⚠️ Asked for the name `math1`; TouchDesigner named it `noise1` (it has characters a node name cannot hold). Use `noise1` from now on.\nPlaced at (200, -100); docked helpers moved with it."
-   },
-   {
-    "type": "text",
-    "text": "Error check not run: TouchDesigner did not answer within 5 s before the edit."
+    "text": "create_td_node was not sent, so nothing was changed: TouchDesigner did not answer the read of the errors before the edit in time.\n\nError (ReadTimeout): TouchDesigner accepted the connection but did not answer in 5 s. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop.\n\nSend it again once TouchDesigner answers (`get_td_info`). Where every answer takes longer than 5 s, TD_LIVE_ERROR_CHECK=0 in this server's environment sends edits without that read."
    }
   ]
  },
@@ -15888,6 +15939,17 @@
    {
     "type": "text",
     "text": "Error check: 1 new problem in /project1/comp since this edit:\n- error in /project1/comp/math1: Error: TypeError | second line"
+   }
+  ]
+ },
+ "check.update_wrong_object_reads_nothing": {
+  "input": "518e0177456f98e1",
+  "events": [],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "update_td_node_parameters was not run: a value given as an object does not say what to write.\n  - gain: the form for mode expression is {\"mode\": \"expression\", \"expr\": \"<text>\"}; got {\"mode\": \"expression\"}\nNothing was sent to TouchDesigner."
    }
   ]
  },

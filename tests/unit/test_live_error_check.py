@@ -4,7 +4,8 @@ After an edit that reached TouchDesigner, the client reads the errors and warnin
 the edited component (the whole project for a rename or delete, leaving out
 TouchDesigner's own /ui and /sys) and adds to the answer only the ones that were not
 there just before the edit. Nothing is added when there is nothing new; when the
-check could not run, one short line says so.
+check could not run, one short line says so. When TouchDesigner does not answer the read
+before the edit in time, the edit is not sent at all (ticket 194).
 
 The client runs end to end here: its real TDClient talks to a stand-in TouchDesigner
 through httpx's MockTransport, so every request the check sends is seen.
@@ -439,15 +440,80 @@ def test_read_only_tools_are_not_checked(td):
 
 # ---- when the check itself could not run --------------------------------------
 
-def test_a_check_that_could_not_read_the_state_before_says_so_in_one_line(td):
-    td.fail = lambda method, path, n: (httpx.ReadTimeout("slow") if n == 1 else None)
+_EDITS = {
+    "create_td_node": {"parent_path": "/project1/comp", "node_type": "mathCHOP"},
+    "update_td_node_parameters": {"node_path": "/project1/comp/math1", "properties": {"gain": 2}},
+    "delete_td_node": {"node_path": "/project1/comp/math1"},
+    "wire_td_node": {"node_path": "/project1/comp/math1", "source_path": "lfo1"},
+    "execute_python_script": {"script": "result = 1"},
+    "exec_node_method": {"node_path": "/project1/comp/math1", "method": "cook"},
+}
+
+
+@pytest.mark.parametrize("slow", [httpx.ReadTimeout, httpx.ConnectTimeout])
+@pytest.mark.parametrize("tool", sorted(_EDITS))
+def test_an_edit_is_not_sent_when_the_check_before_it_gets_no_answer_in_time(td, tool, slow):
+    """TouchDesigner has just shown that it does not answer: an edit sent now would run
+    later, after the client has given up (ticket 194)."""
+    td.fail = lambda method, path, n: slow("") if method == "GET" else None
+    out = _call(tool, _EDITS[tool])
+    assert td.edits() == [], "no POST, PATCH or DELETE may go out"
+    assert isinstance(out, live.LiveFailure) and len(out) == 1
+    text = out[0].text
+    assert text.startswith(f"{tool} was not sent") and "nothing was changed" in text
+    assert slow.__name__ in text and "5 s" in text
+    assert "may still" not in text                     # nothing is on its way
+
+
+def test_the_edits_above_are_all_the_tools_with_a_check():
+    assert set(_EDITS) == set(live.ERROR_CHECK_TOOLS)
+
+
+def test_a_late_answer_to_the_second_read_stops_the_edit_too(td):
+    """The whole project is read in several requests; one without an answer is enough."""
+    td.fail = lambda method, path, n: httpx.ReadTimeout("") if n == 3 else None
+    out = _call("delete_td_node", {"node_path": "/project1/comp/math1"})
+    assert td.edits() == [] and "was not sent" in out[0].text
+
+
+def test_an_edit_not_sent_names_the_reason_the_stall_check_found(td, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        live.td_stall_probe, "diagnose",
+        lambda url, stage="timeout", **k: seen.append(stage) or live.td_stall_probe.Diagnosis(
+            verdict="minimized", sentence="The TouchDesigner window is minimized.", signals={}))
+    td.fail = lambda method, path, n: httpx.ReadTimeout("")
+    text = _call("delete_td_node", {"node_path": "/project1/comp/math1"})[0].text
+    assert seen == ["timeout"] and "was not sent" in text
+    assert "The TouchDesigner window is minimized." in text
+
+
+@pytest.mark.parametrize("fault,reason", [
+    (lambda: httpx.ConnectError("refused"), "TouchDesigner did not answer"),
+    (lambda: httpx.RemoteProtocolError("gone"), "TouchDesigner did not answer"),
+    (lambda: httpx.Response(500, text="boom"), "the webserver answered HTTP 500"),
+    (lambda: httpx.Response(200, json={"success": False, "error": "no"}),
+     "the webserver could not read the errors"),
+    (lambda: httpx.Response(200, text="no json"), "JSONDecodeError in the check"),
+])
+def test_after_any_other_fault_of_the_check_the_edit_goes_ahead(td, fault, reason):
+    def fail(method, path, n):
+        return fault() if n == 1 else None
+    td.fail = fail
     out = _call("update_td_node_parameters",
                 {"node_path": "/project1/comp/math1", "properties": {"gain": 2}})
     assert not isinstance(out, live.LiveFailure)
     assert out[0].text.startswith("Updated 1 parameters")
-    assert out[1].text == ("Error check not run: TouchDesigner did not answer within 5 s "
-                           "before the edit.")
+    assert out[1].text == f"Error check not run: {reason} before the edit."
     assert td.scanned() == ["/project1/comp"]          # no read after: nothing to compare
+
+
+def test_without_the_check_the_edit_goes_out_as_before(td, monkeypatch):
+    monkeypatch.setenv("TD_LIVE_ERROR_CHECK", "0")
+    td.fail = lambda method, path, n: httpx.ReadTimeout("") if method == "GET" else None
+    out = _call("update_td_node_parameters",
+                {"node_path": "/project1/comp/math1", "properties": {"gain": 2}})
+    assert not isinstance(out, live.LiveFailure) and len(td.edits()) == 1
 
 
 def test_a_check_that_could_not_read_the_state_after_says_so_in_one_line(td):

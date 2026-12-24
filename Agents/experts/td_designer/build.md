@@ -854,7 +854,9 @@ design has not set that parameter itself (one wire only; these operators have no
 TouchDesigner):
 - `sphere1 → sopto1` sets `sopto1.sop` to `op('sphere1')`
 - `noise1 → chopto1` sets `chopto1.chop` to `op('noise1')`
-- So a wire OR the `sop`/`chop`/`dat`/`top` parameter is enough; a parameter you set wins.
+- `shape → sopto1` (a component with one Out op) sets it to `op('shape/out1')`
+- So a wire OR the `sop`/`chop`/`dat`/`top` parameter is enough. Give one: a wire and a
+  parameter that name two operators are refused.
   The other settings (attribscope, chanscope, firstrow, ...) still need setting.
 
 ### 4. soptoCHOP DEFAULT SAMPLING (CRITICAL - BUG FIX)

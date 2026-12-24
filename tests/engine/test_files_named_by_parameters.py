@@ -139,7 +139,10 @@ def test_style_and_named():
     assert named('"media/clip.mov"') == ("media/clip.mov", False)
     assert named("clip.mov") == ("clip.mov", False)
     for absolute in ("C:/media/clip.mov", "C:\\media\\clip.mov", "/media/clip.mov",
-                     "\\\\server\\share\\clip.mov", "$MEDIA/clip.mov"):
+                     "\\\\server\\share\\clip.mov", "$MEDIA/clip.mov",
+                     # The address of a file on this machine, not of the web (ticket 180).
+                     "file:///C:/pages/index.html", "FILE:///C:/pages/index.html",
+                     "file://server/share/index.html", "file:/C:/pages/index.html"):
         assert named(absolute) == (absolute, True), absolute
     # Nothing a built file has to carry: empty, a web address, TouchDesigner's own folders,
     # the declared default.
@@ -270,6 +273,20 @@ def test_an_absolute_path_is_listed_and_flagged(tmp_path, tox):
         f"by a path that is not relative, which a copy of the project on another machine "
         f"does not find (copy them into the project folder and name them by relative "
         f"path): 'C:/media/other.mov' (movie2 file)")
+
+
+@pytest.mark.requires_kb
+@BOTH
+def test_a_file_address_is_a_file_outside_the_project(tmp_path, tox):
+    def page(url):
+        return _build(tmp_path, [{"name": "page1", "type": "webrender", "family": "TOP",
+                                  "parameters": {"url": url}}], tox).files_needed()
+    assert page("file:///C:/pages/index.html") == (
+        "the 1 file(s) and folder(s) its parameters name by a path that is not relative, "
+        "which a copy of the project on another machine does not find (copy them into the "
+        "project folder and name them by relative path): 'file:///C:/pages/index.html' "
+        "(page1 url)")
+    assert page("https://example.com/") == SELF_CONTAINED.format("p.tox" if tox else "p.toe")
 
 
 @pytest.mark.requires_kb

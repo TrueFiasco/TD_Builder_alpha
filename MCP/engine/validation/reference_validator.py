@@ -107,19 +107,23 @@ class ReferenceValidator:
         def inside_component(p) -> bool:
             return bool(p) and any(p.startswith(r) for r in component_roots)
 
-        def missing_end(end, path, place):
-            what = "source" if end == "from" else "target"
+        def missing_end(end, sentence, place):
             errors.append(ValidationError(
-                code=f"MISSING_CONNECTION_{what.upper()}",
+                code=f"MISSING_CONNECTION_{'SOURCE' if end == 'from' else 'TARGET'}",
                 stage="reference",
                 severity="error",
-                message=f"Connection {what} '{path}' does not exist",
+                message=sentence,
                 location=place,
                 suggestion="Check operator path spelling or create the operator"
             ))
 
-        # Validate connections
-        for idx, connection in enumerate(connections_data):
+        # Validate connections. A network read from a builder design carries the ends that
+        # name no operator, at any depth, judged by the rules the build stops on and said
+        # in its words (core/wires.py; ticket 153). Any other network is judged by its paths.
+        judged = getattr(network_json, "missing_ends", None)
+        for lost in judged or ():
+            missing_end(lost["end"], lost["sentence"], lost["place"])
+        for idx, connection in enumerate(connections_data if judged is None else ()):
             source = connection.get("from") or connection.get("source")
             target = connection.get("to") or connection.get("target")
             if inside_component(source):
@@ -127,16 +131,11 @@ class ReferenceValidator:
             if inside_component(target):
                 target = None
 
-            if source and source not in operator_paths:
-                missing_end("from", source, connection_place(network_json, idx, "from"))
-
-            if target and target not in operator_paths:
-                missing_end("to", target, connection_place(network_json, idx, "to"))
-
-        # ... and the ones written inside a component, which from_builder keeps apart: the
-        # build stops on them (ticket 157).
-        for lost in getattr(network_json, "nested_missing_ends", None) or ():
-            missing_end(lost["end"], lost["path"], lost["place"])
+            for end, path in (("from", source), ("to", target)):
+                if path and path not in operator_paths:
+                    what = "source" if end == "from" else "target"
+                    missing_end(end, f"Connection {what} '{path}' does not exist",
+                                connection_place(network_json, idx, end))
 
         # Validate children references (optional - warning only)
         for idx, operator in enumerate(operators_data):

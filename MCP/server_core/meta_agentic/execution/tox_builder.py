@@ -87,6 +87,8 @@ class ToxBuilder(ToeBuilderBridge):
                         f"\"operators\" must be a list of objects such as "
                         f"{{\"name\": \"noise1\", \"type\": \"TOP:noise\"}}; got {str(op)[:60]!r}.")
             parent_containers, root_operators, container_ops = _DESIGN.parent_groups(network)
+            self._parented = {f"{component_name}/{parent}/{child.get('name')}"
+                              for parent, group in parent_containers.items() for child in group}
 
             # Step 2: Write parent containers first (create directories)
             for parent_name in parent_containers.keys():
@@ -121,7 +123,7 @@ end
                         op_type, container_path, component_name, parent_name)
                     parm_lines += custom_lines
                     parm_lines.append("?")
-                    self._write_file(f"{container_path}.parm", "\n".join(parm_lines) + "\n")
+                    self._write_parm(f"{container_path}.parm", parm_lines, parent_name)
                     if custom:
                         self._write_custom_parameters(container_path, *custom)
 

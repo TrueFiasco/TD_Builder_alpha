@@ -239,7 +239,7 @@ def test_shipped_from_builder_preserves_component_io():
 
 def test_shipped_single_out_bare_source_is_valid_with_warning():
     _, rep = _pipeline_report({
-        "operators": [_comp("src", ["out1"]), {"name": "dst", "type": "base", "family": "COMP"}],
+        "operators": [_comp("src", ["out1"]), {"name": "dst", "type": "null", "family": "CHOP"}],
         "connections": [{"from": "src", "to": "dst"}]})
     assert rep.valid is True, [(e.stage, e.code, e.message) for e in rep.get_errors()]
     cw = _cw_stage(rep)

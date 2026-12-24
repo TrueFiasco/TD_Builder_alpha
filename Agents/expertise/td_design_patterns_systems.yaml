@@ -267,19 +267,16 @@ design_patterns:
         type: "tableDAT"
       - name: "datToChop1"
         type: "dattoCHOP"
-      - name: "chopToSop1"
-        type: "choptoSOP"
       - name: "geo1"
         type: "geometryCOMP"
-    connections:
-      # CRITICAL: dattoCHOP does NOT connect via wire!
-      # It uses the 'dat' parameter to reference the source DAT
-      - from: "datToChop1"
-        to: "chopToSop1"
-        type: "wire"
-      - from: "chopToSop1"
-        to: "geo1"
-        type: "wire or reference"
+        # A Geometry COMP draws only a SOP inside it whose render flag is on
+        children:
+          - name: "chopToSop1"
+            type: "choptoSOP"
+            flags: {render: true, display: true}
+    # CRITICAL: no wires. dattoCHOP reads its DAT by the 'dat' parameter, and chopToSop1,
+    # inside geo1, reads the CHOP by 'chop' (a wire cannot come from one level up)
+    connections: []
     parameters:
       # CRITICAL: dattoCHOP requires 'dat' param to reference source DAT
       - operator: "dattoCHOP"
@@ -295,8 +292,9 @@ design_patterns:
         value: "names"
         note: "names=first col is channel names, values=first col is data"
       - operator: "choptoSOP"
-        param: "channelscope"
-        value: "tx ty tz"
+        param: "chop"
+        value: "../datToChop1"
+        note: "From inside geo1, '../' is one network up, where datToChop1 stands"
     common_errors:
       - error: "No channels output"
         cause: "dattoCHOP wired to DAT instead of using dat parameter"

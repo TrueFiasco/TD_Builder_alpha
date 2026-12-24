@@ -1315,6 +1315,11 @@
   `glsl.md` also says that a GLSL COMP which does not compile shows no error and no
   warning, so only `get_glsl_status` and its Info DAT know it (measured for ticket 135 on
   TouchDesigner 2025.33550; ticket 165 is to teach the error tools).
+- **The how-to skill warns of a script that ended TouchDesigner** (ticket 288; guidance text
+  and a test). Once, on 2025.33550, TouchDesigner ended in a script that cooked new GLSL MATs by
+  force and deleted them one by one; why is not known. `glsl.md` says to read such a MAT first
+  and to delete its container as a whole in a later call. No script of the repository does it,
+  and `tests/unit/test_new_glsl_mat_cooked_and_deleted.py` keeps it so.
 - **Two sentences of the how-to skill agree with the rule and the tool they speak of** (ticket
   146, from the code review of 2026-12-23; guidance text and tests only). `layout.md` says how
   "start at `(0, 0)`" goes with the always-on "never (0,0)": the rule means an operator left

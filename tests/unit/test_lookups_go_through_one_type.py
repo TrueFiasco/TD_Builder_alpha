@@ -18,48 +18,110 @@ import enhanced_graph_query as egq  # noqa: E402
 
 
 class _Node(dict):
-    """A node that notes when somebody asks what it holds."""
+    """A node that notes its type when somebody asks what it holds."""
     asked: set = set()
 
     def get(self, key, default=None):
-        _Node.asked.add(self["id"])
+        _Node.asked.add(super().get("type"))
         return super().get(key, default)
 
+    def __getitem__(self, key):
+        _Node.asked.add(super().get("type"))
+        return super().__getitem__(key)
 
-def _operator(name):
-    return _Node(type="Operator", id=f"op:TOP/{name}", name=name, family="TOP")
+
+class _ThroughAllNodes(egq.EnhancedGraphQuery):
+    """Every lookup as it was before ticket 178: each question goes through all nodes."""
+
+    def _of_type(self, kind):
+        return {nid: node for nid, node in self.nodes.items() if node.get("type") == kind}
 
 
-def _graph(size, word="word"):
+def _operator(name, family="TOP"):
+    return _Node(type="Operator", id=f"op:{family}/{name}", name=name, family=family)
+
+
+def _graph(size, word="word", query=egq.EnhancedGraphQuery):
+    """``size`` operators, each with an example network of its own. Every third has a CHOP of
+    the same name, every fifth example is not useful, every fourth pattern the same."""
     nodes, edges = {}, []
     for n in range(size):
-        name, example = f"{word}{n}TOP", f"ex:TOP/{word}{n}/example1"
+        one, name, example = f"{word}{n}", f"{word}{n}TOP", f"ex:TOP/{word}{n}/example1"
         for node in (
                 _operator(name),
-                _Node(type="ExampleNetwork", id=example, example_id=example[3:], is_useful=True,
-                      operator_type=f"TOP/{name}",
-                      operators=[{"type": f"TOP:{word}{n}", "name": f"{word}{n}", "parameters": {"size": n}}]),
-                _Node(type="OperatorInstance", id=f"inst:{n}", operator_type=f"TOP:{word}{n}"),
-                _Node(type="ParameterConfig", id=f"par:{n}", operator_instance=f"inst:{n}")):
+                *([_operator(f"{one}CHOP", "CHOP")] if n % 3 == 1 else []),
+                _Node(type="ExampleNetwork", id=example, example_id=example[3:],
+                      is_useful=n % 5 != 4, operator_type=f"TOP/{name}",
+                      searchable_text=f"{one} " * (1 + n % 3) + "beside a null",
+                      operators=[{"type": f"TOP:{one}", "name": one, "parameters": {"size": n}},
+                                 {"type": "TOP:null", "name": "null1"}],
+                      connections=[{"from": one, "to": "null1"}]),
+                _Node(type="OperatorInstance", id=f"inst:{n}", operator_type=f"TOP:{one}",
+                      name=one, in_example=example[3:]),
+                _Node(type="ParameterConfig", id=f"par:{n}", operator_instance=f"inst:{n}",
+                      parameter_name="size", value=n),
+                _Node(type="NetworkPattern", id=f"pat:{n}", pattern_signature=f"sig{n % 4}",
+                      operator_types=[f"TOP:{one}", "TOP:null"], frequency=n)):
             nodes[node["id"]] = node
-        edges.append({"type": "DEMONSTRATES", "from": f"op:TOP/{name}", "to": example})
-    q = egq.EnhancedGraphQuery.__new__(egq.EnhancedGraphQuery)
+        edges += [{"type": "DEMONSTRATES", "from": f"op:TOP/{name}", "to": example},
+                  {"type": "IMPLEMENTS_PATTERN", "from": example, "to": f"pat:{n // 2}"}]
+    q = query.__new__(query)
     q.nodes, q.edges = nodes, edges
     q._build_edge_indices()
     return q
 
 
-@pytest.mark.parametrize("ask", [
-    lambda q: q.get_operator_info("word1TOP"),
-    lambda q: q.find_examples_by_operator("word1TOP"),
-    lambda q: q.get_operators_by_family("TOP"),
-], ids=["info", "examples", "family"])
-def test_a_question_about_an_operator_asks_no_parameter_of_an_example(ask):
-    q = _graph(3)
-    first = ask(q)
+# Every lookup of the class: questions with an answer first, and the types of nodes it reads
+LOOKUPS = {
+    "find_examples_by_operator": (
+        [("word1TOP",), ("word1",), ("word", 3), ("gone",)], {"Operator", "ExampleNetwork"}),
+    "examples_with_operator_sets": (
+        [([{"TOP:word1"}, {"TOP:null"}],), ([{"TOP:null"}], True, 3), ([{"TOP:gone"}],)],
+        {"ExampleNetwork"}),
+    "find_examples_by_operator_combination": (
+        [(["TOP:word1", "TOP:null"],), (["ALL:null"], False, 3), (["TOP:gone"],)],
+        {"ExampleNetwork"}),
+    "find_parameter_examples": (
+        [("word1", "size"), ("", "siz", 3), ("", "size", 3, ["TOP:word2"]), ("gone", "size")],
+        {"ParameterConfig", "OperatorInstance", "ExampleNetwork"}),
+    "parameter_census": (
+        [(["TOP:word1", "TOP:word4"],), (["TOP:word2"], "size"), (["TOP:gone"],)],
+        {"ParameterConfig", "OperatorInstance", "ExampleNetwork"}),
+    "get_example": ([("TOP/word1/example1",), ("ex:TOP/word4/example1",)], {"ExampleNetwork"}),
+    "find_similar_patterns": (
+        [("TOP/word1/example1",), ("ex:TOP/word2/example1", 1), ("gone",)], {"ExampleNetwork"}),
+    "get_network_patterns": ([(0,), (5, False), (99,)], {"NetworkPattern"}),
+    "search_by_text": ([("word1",), ("null", 3), ("gone",)], {"ExampleNetwork"}),
+    "get_operator_info": (
+        [("word1TOP",), ("Word2 TOP",), ("ord3",), ("gone",)], {"Operator", "ExampleNetwork"}),
+    "get_operators_by_family": ([("TOP",), ("chop",), ("MAT",)], {"Operator"}),
+}
+
+
+@pytest.mark.parametrize("lookup", LOOKUPS)
+def test_the_answers_are_those_of_a_scan_of_all_nodes(lookup):
+    questions, _types = LOOKUPS[lookup]
+    q, before = _graph(12), _graph(12, query=_ThroughAllNodes)
+    answers = [getattr(q, lookup)(*question) for question in questions]
+    assert answers[0]
+    assert answers == [getattr(before, lookup)(*question) for question in questions]
+
+
+@pytest.mark.parametrize("lookup", LOOKUPS)
+def test_a_lookup_asks_no_node_of_another_type(lookup):
+    questions, types = LOOKUPS[lookup]
+    q = _graph(12)
+    q._of_type("Operator")                          # the nodes are sorted once
     _Node.asked = set()
-    assert ask(q) == first and first
-    assert not [nid for nid in _Node.asked if nid.startswith(("inst:", "par:"))]
+    for question in questions:
+        getattr(q, lookup)(*question)
+    assert _Node.asked == types
+
+
+def test_every_lookup_is_asked_here():
+    lookups = {name for name, what in vars(egq.EnhancedGraphQuery).items()
+               if callable(what) and not name.startswith("_")}
+    assert lookups == {*LOOKUPS, "get_stats"}       # that one counts all nodes
 
 
 def test_a_node_added_later_is_found():

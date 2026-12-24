@@ -15,14 +15,15 @@ refuses loudly. The non-negotiable contract, pinned here:
 
     opening a missing/empty store RAISES and creates NO file.
 
-Needs chromadb + sentence-transformers on sys.path (engine-kb lane), but no
-real KB — every store below is a tmp fixture.
+Needs chromadb on sys.path (engine-kb lane), but no real KB — every store below
+is a tmp fixture — and no model: see the fixture ``sd``.
 """
 from __future__ import annotations
 
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -33,8 +34,23 @@ for p in (str(REPO), str(REPO / "MCP" / "server_core")):
 
 chromadb = pytest.importorskip("chromadb")
 
-import search_docs as sd  # noqa: E402
 from kb_build import user_components as uc  # noqa: E402
+
+
+@pytest.fixture(scope="module", autouse=True)
+def sd():
+    """search_docs, with a stand-in for the package it takes its model from. No test here gets
+    as far as a model, and the real package brings torch: 40 s of processor time in every run
+    of the engine tests, before the first of them (ticket 178). Other files find the modules
+    as they were."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(sys.modules, "sentence_transformers",
+                      SimpleNamespace(SentenceTransformer=None))
+        for name in ("search_docs", "td_user_search_docs"):     # uc loads its own copy
+            patch.setitem(sys.modules, name, None)
+            del sys.modules[name]
+        import search_docs
+        yield search_docs
 
 
 def _make_tiny_store(vdb: Path, collection: str = "td_unified", rows: int = 2):
@@ -50,7 +66,7 @@ def _make_tiny_store(vdb: Path, collection: str = "td_unified", rows: int = 2):
 # ---------------------------------------------------------------------------
 # the guard helper itself
 # ---------------------------------------------------------------------------
-def test_missing_store_raises_and_creates_no_file(tmp_path):
+def test_missing_store_raises_and_creates_no_file(sd, tmp_path):
     vdb = tmp_path / "vector_db"                      # does not exist at all
     with pytest.raises(sd.ChromaStoreUnavailable):
         sd.open_chroma_or_refuse(vdb)
@@ -62,7 +78,7 @@ def test_missing_store_raises_and_creates_no_file(tmp_path):
     assert list(vdb.iterdir()) == [], "the guard must not manufacture a stub store"
 
 
-def test_empty_collection_refused_via_min_docs(tmp_path):
+def test_empty_collection_refused_via_min_docs(sd, tmp_path):
     vdb = tmp_path / "vector_db"
     _make_tiny_store(vdb, rows=2)
     # wrong collection name: rows exist, but not under the requested collection
@@ -70,7 +86,7 @@ def test_empty_collection_refused_via_min_docs(tmp_path):
         sd.open_chroma_or_refuse(vdb, collection="nope")
 
 
-def test_healthy_store_opens_and_counts(tmp_path):
+def test_healthy_store_opens_and_counts(sd, tmp_path):
     vdb = tmp_path / "vector_db"
     _make_tiny_store(vdb, rows=2)
     client, coll = sd.open_chroma_or_refuse(vdb)
@@ -82,7 +98,7 @@ def test_healthy_store_opens_and_counts(tmp_path):
 # ---------------------------------------------------------------------------
 # TDDocSearch — the server/adapter constructor (mandated site search_docs:158)
 # ---------------------------------------------------------------------------
-def test_tddocsearch_refuses_missing_store_and_creates_nothing(tmp_path):
+def test_tddocsearch_refuses_missing_store_and_creates_nothing(sd, tmp_path):
     vdb = tmp_path / "KB" / "vector_db"
     vdb.mkdir(parents=True)
     with pytest.raises(sd.ChromaStoreUnavailable):

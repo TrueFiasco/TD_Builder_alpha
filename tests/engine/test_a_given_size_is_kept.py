@@ -446,7 +446,10 @@ def test_a_type_whose_size_works_another_way_is_built_as_before(server, tmp_path
         "resolutionh 0 32", "resolutionw 0 64"]
     for name in ("render1", "flex1", "box", "win", "sop1", "chop1"):
         assert not [line for line in parms[name] if line.startswith("outputresolution")], name
-    assert _said(answer) == []
+    # nothing about a size; the SOP and the CHOP have no such parameters (ticket 242)
+    assert [said.partition(", and the knowledge base")[0] for said in _said(answer)] == [
+        f"'{name}': parameter 'resolution' is written as resolutionw, resolutionh"
+        for name in ("sop1", "chop1")]
 
 
 def test_without_a_kb_nothing_is_added(monkeypatch):

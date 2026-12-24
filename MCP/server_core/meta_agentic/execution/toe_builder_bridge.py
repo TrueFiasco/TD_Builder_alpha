@@ -1673,7 +1673,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # The fields are read in core/design_parts.py, where td_validate reads them too.
         is_table = td_type.startswith("DAT:") and "table" in td_type.lower()
         table_data = getattr(self, "table_data_map", {})
-        script, rows_given = _PARTS.dat_script(op)[1] or "", None
+        # Ticket 270: a DAT that keeps its script in a callbacks DAT has none of its own in
+        # "content", "text" or "textContent" (_write_docked_dats wrote it there).
+        script, rows_given = _PARTS.dat_script(
+            op, _PARTS.script_in_callbacks(td_type, _load_docked_dats()))[1] or "", None
         if is_table:                  # its rows, in whichever place the design gives them
             script, rows_given = "", next(
                 (v for _, v in _PARTS.table_places(op, table_data, name)), None)
@@ -1995,7 +1998,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 parm = ("?\n" + _parm_line("op", 0, host_name) + "\n"
                         + _parm_line("language", 0, "text") + "\n?\n")
             elif dat in ("text", "table"):
-                authored = self._authored_for_role(op, spec.get("role", ""), allow_generic=not has_pixel)
+                authored = self._authored_for_role(
+                    op, spec.get("role", ""), allow_generic=not has_pixel,
+                    in_callbacks=_PARTS.script_in_callbacks(td_type, _load_docked_dats()))
                 n = (f"DAT:{dat}\ntile {ix} {iy} {TILE_W} {TILE_H}\nflags =  {flags} parlanguage 0\n"
                      f"color 0.67 0.67 0.67 \ndock {host_name}\nend\n")
                 # Its file in a linked build: the usual name, or one of its own where that
@@ -2074,7 +2079,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self.log(f"    [docking] {host_name}: {[s['suffix'] for s in specs]}")
         return wiring
 
-    def _authored_for_role(self, op: dict, role: str, allow_generic: bool = False):
+    def _authored_for_role(self, op: dict, role: str, allow_generic: bool = False,
+                           in_callbacks: bool = False):
         """Return the author-provided content for a docked child's role (the shader/script
         the expert wrote in the design), or None to fall back to the spec's default stub.
         The design may name it by role or a common alias (e.g. role 'pixel' <- op['shader']).
@@ -2084,8 +2090,12 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         whose shader the experts author under `shader`/`content` (the TOP `pixel` role
         already accepts `shader`). It is gated off for ops that also have a separate pixel
         DAT (a GLSL TOP) so a TOP's pixel `shader` is never duplicated into its compute
-        DAT -- the caller passes allow_generic=not has_pixel (see _write_docked_dats)."""
-        return _PARTS.docked_text(op, role, allow_generic)[1]
+        DAT -- the caller passes allow_generic=not has_pixel (see _write_docked_dats).
+
+        in_callbacks: the operator is a DAT that keeps its script in this callbacks DAT
+        (core/design_parts.script_in_callbacks, ticket 270): `content`, `text` and
+        `textContent` are read for it as well."""
+        return _PARTS.docked_text(op, role, allow_generic, in_callbacks)[1]
 
     def _warn_no_helper(self, host_name: str, child: str, taken: str, spec: dict):
         """Say that an operator has no helper DAT because its name is taken (ticket 167)."""
@@ -2733,6 +2743,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             self._warn(sentence)
         # a table given as null (ticket 215), a list with values left over (ticket 242)
         for note in parts.notes + parts.left_over:
+            self._warn(note)
+        for note in parts.link_texts:   # a text where a DAT is named (ticket 270)
             self._warn(note)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's

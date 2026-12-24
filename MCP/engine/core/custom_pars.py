@@ -745,7 +745,7 @@ def _value_entry(p, code, value):
             and (p["style"] == "python"
                  or (may_promote and p["style"] in OPERATOR_STYLES
                      and _values.is_expression(value, code))):
-        value, expr = "", value
+        value, expr = "", _read(code, {"expr": value})[1]
     elif kind in ("number", "toggle", "menu") and isinstance(value, str) \
             and _values.is_expression(value, code):
         raise _Bad(f"{where} is a text. As an expression it is {{\"expr\": {_show(value)}}}.")

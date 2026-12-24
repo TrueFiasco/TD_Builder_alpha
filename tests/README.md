@@ -49,6 +49,7 @@ two versions are compared on one machine, in turn.
 | `measure/_server.py`, `measure/probe.py` | In-process loaders for the two servers + the probe used by `conftest.py`. |
 | `engine/` | Unit tests for the TD-file engine (builder, expand, quoting, validators, …). Not part of the quick gate above — run with `py -3.11 -m pytest tests\engine -q`. |
 | `conftest.py` | `probe` (offline) + `live_probe` (live) fixtures; warms the KB before KB tests. |
+| `design_tools.py` | One design, or many small ones joined into one, through `td_validate` and both builds as a caller sees them, without the packing program, and readers of the built files that share no code with the builder. |
 | `every_file_runs.py` | The option `--every-file-runs`, which GitHub's lanes use: the run fails when a test file ran no test, and names it. The files that may are listed there with the reason. |
 | `old_runs.py` | Deletes the temp folders of old runs, which pytest would delete one file after the other, four at a time. |
 | `time_limit.py` | Ends a run in which a test hangs, with one thread for all tests (Windows). |

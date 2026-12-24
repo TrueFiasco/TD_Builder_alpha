@@ -1568,6 +1568,40 @@ def _component_wire_shapes():
         out[f"palette below the top/{label}, two levels down in containers"] = {
             "containers": [{"name": "box", "containers": [
                 {"name": "inner", "operators": [pal]}]}]}
+    # an output of a component that lists nothing: one of its parameters fills it, or nothing
+    # does (ticket 236)
+    master = comp("k", [op("out1", kind="out"), op("out2", kind="out")])
+    for label, node in (
+            ("externaltox", op("c", "COMP", "base", parameters={"externaltox": "x.tox"})),
+            ("clone", op("c", "COMP", "base", parameters={"clone": "k"})),
+            ("an Engine COMP's file", op("c", "COMP", "engine", parameters={"file": "x.tox"})),
+            ("nothing", op("c", "COMP", "base")), ("nothing, a Camera COMP", op("c", "COMP", "cam")),
+            ("nothing, a Slider COMP", op("c", "COMP", "slider"))):
+        for wired in (["c/out1"], ["c/out1", "c/out2"], ["c/picOut"], ["c"]):
+            ops = [master, node, op("d", kind="composite", inputs=wired)]
+            what = f"filled by {label}/{' and '.join(wired)}"
+            out[what] = {"operators": ops}
+            out[f"{what}, one level down"] = {"operators": [comp("w", ops)]}
+        out[f"filled by {label}/../c/out1 into a conversion operator"] = {"operators": [
+            master, node, comp("w", [op("s", "CHOP", "sopto", inputs=["../c/out1"])])]}
+    # ... into a component that lists no In op, and beside another c in another parent, where
+    # the one listed last decided for both
+    filled = op("c", "COMP", "base", parameters={"externaltox": "x.tox"})
+    plain, empty = op("c"), op("c", "COMP", "base")
+    for label, node in (("a filled", dict(filled, name="d")), ("an empty", dict(empty, name="d"))):
+        for to in ("d", "d/in1"):
+            out[f"filled by externaltox/c/out1 into {label} component as {to}"] = {
+                "operators": [filled, node], "connections": [{"from": "c/out1", "to": to}]}
+    for label, here, there in (("filled", filled, plain), ("a TOP", plain, filled),
+                               ("filled", filled, empty), ("empty", empty, filled)):
+        for order in ("first", "last"):
+            two = [dict(here, parent="p"), dict(there, parent="q")]
+            ops = [dict(empty, name="p"), dict(empty, name="q"), op("d", parent="p"),
+                   *(two if order == "first" else two[::-1])]
+            beside = there.get("type") + (" that is filled" if there is filled else "")
+            for wired in ("c/out1", "c/picOut"):
+                out[f"one name in two parents/c {label}, listed {order}, beside a {beside}/{wired}"] = {
+                    "operators": ops, "connections": [{"from": f"p/{wired}", "to": "p/d"}]}
     # a "parent" the .tox build cannot follow: a path, an operator that is no component
     # (ticket 241); and the spellings of a parent of the top level it still follows
     nested = {"name": "p", "type": "base", "family": "COMP", "operators": [

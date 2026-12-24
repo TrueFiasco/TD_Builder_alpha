@@ -898,6 +898,13 @@ _ROWS = (
         shows="nothing that says why: after two starts at once on an empty token file one of the "
               "two older components refuses the token in the file like a wrong one",
         readme="replaces an empty token file without looking again"),
+    # ---- 1.24.0 --------------------------------------------------------------
+    Capability(
+        key="stored_values_looked_at", since="1.24.0", kind="cannot_tell",
+        tools=("save_td_project", "execute_python_script"),
+        shows="nothing before the save: with a stored value that cannot be saved an older "
+              "component opens TouchDesigner's dialog, and the call gets no answer",
+        readme="does not look at the stored values before a save"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

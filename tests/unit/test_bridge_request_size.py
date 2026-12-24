@@ -124,6 +124,40 @@ def test_client_sends_a_normal_body(monkeypatch):
     assert len(transport.sent) == 1
 
 
+_TEXTS = {"japanese": "\u65e5\u672c\u8a9e" * 300, "emoji": "\U0001f642" * 200,
+          "plain": "x = 1\n" * 300}
+
+
+def _calls(text):
+    return {
+        "execute_python_script": {"script": text},                                     # POST
+        "update_td_node_parameters": {"node_path": "/a", "properties": {"text": text}},  # PATCH
+    }
+
+
+@pytest.mark.parametrize("tool", ["execute_python_script", "update_td_node_parameters"])
+@pytest.mark.parametrize("text", sorted(_TEXTS))
+def test_the_client_counts_the_bytes_it_really_sends(monkeypatch, tool, text):
+    """A body is counted as it goes out: Japanese text was counted at twice its size, so it
+    was refused at half the limit. One byte less than the body is over, its size is not."""
+    transport = _Transport()
+    _client(monkeypatch, transport)
+    monkeypatch.setattr(live.secrets, "token_hex", lambda n=4: "5c1d0a7e")
+    call = getattr(live, tool)
+    asyncio.run(call(_calls(_TEXTS[text])[tool]))
+    size = len(transport.sent[0].content)
+    assert int(transport.sent[0].headers["content-length"]) == size
+
+    monkeypatch.setenv(live.MAX_REQUEST_ENV, str(size))
+    asyncio.run(call(_calls(_TEXTS[text])[tool]))
+    assert len(transport.sent) == 2, "a body of exactly the limit is sent"
+
+    monkeypatch.setenv(live.MAX_REQUEST_ENV, str(size - 1))
+    out = asyncio.run(call(_calls(_TEXTS[text])[tool]))
+    assert len(transport.sent) == 2 and isinstance(out, live.LiveFailure)
+    assert f"This request is {size:,} bytes, over the {size - 1:,}-byte limit" in out[0].text
+
+
 def test_client_and_component_use_the_same_name_and_default():
     assert live.MAX_REQUEST_ENV == limit.MAX_REQUEST_ENV
     assert live.DEFAULT_MAX_REQUEST_BYTES == limit.DEFAULT_MAX_REQUEST_BYTES

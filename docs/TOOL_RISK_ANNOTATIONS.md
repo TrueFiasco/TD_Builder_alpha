@@ -98,7 +98,7 @@ there.
 | get_error_summary | READ_ONLY | |
 | capture_network_layout | READ_ONLY | also lists nodes whose tiles overlap (MCP API 1.12.0) |
 | get_python_exceptions | READ_ONLY | |
-| capture_op_viewer | READ_ONLY | forces a cook; op-viewer families use a temp viewer created+destroyed within the call |
+| capture_op_viewer | READ_ONLY | forces a cook; op-viewer families use a temp viewer, made by the first of the tool's two requests and removed by the second. One left behind (the second never came) is removed by a later capture_op_viewer once a minute old, and before a numbered save (MCP API 1.20.0) |
 | get_glsl_status | READ_ONLY | reads the shader Info DAT (may create+destroy a temp Info DAT) — no persistent mutation on this surface; the persistent docked `<name>_info` is created only by the update_td_node_parameters receipt (see that row) |
 | get_td_info | READ_ONLY | |
 | get_td_nodes | READ_ONLY | `op_type` / `family` filters (MCP API 1.12.0) |

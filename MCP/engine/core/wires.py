@@ -56,7 +56,9 @@ the build in one sentence (ticket 88; the build said these alone before):
     (``not_an_out_op``);
   * a wire from a component into itself (``into_itself``).
 A component with nothing listed inside it (a Geometry COMP wired to a Render TOP) is not
-judged here; nor is the parent a ``.tox`` design names with ``"parent"``.
+judged here. An operator that names a ``"parent"`` is inside that component before the rules
+are asked, and its wires with it (core/parent_form.py), so they are those of the nested
+design.
 
 Where a wire is (ticket 157): the place the caller wrote it, for td_validate's
 ``location`` and in brackets after the build's sentence. ``connections[N].from`` / ``.to``

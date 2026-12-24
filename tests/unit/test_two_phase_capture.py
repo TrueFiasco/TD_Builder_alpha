@@ -102,6 +102,13 @@ class FakePop:
         self.nodeY = 0
         self._parent = parent
         self._bbox = _BBox() if bbox else None
+        self.touched = []
+
+    def cook(self, force=False):
+        self.touched.append("cook")
+
+    def destroy(self):
+        self.touched.append("destroy")
 
     # Live POP class (TD 099.2025.32820): numPoints is a METHOD
     # numPoints(delayed=False, max=False) -> int (GPU readback), NOT the SOP-style
@@ -297,6 +304,111 @@ def test_overlapping_sibling_primes_do_not_cross_wire(monkeypatch):
     assert viewer_a.destroyed is True                              # its own pull cleaned it up
     # ptsB's viewer is untouched by ptsA's pull, still available for ptsB's own pull
     assert parent.op("temp_opviewer_capture_ptsB") is not None
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 touches only a viewer phase 1 made, and none stays behind (ticket 192)
+# ---------------------------------------------------------------------------
+
+
+def _world(monkeypatch, *names):
+    """A service, its network with one POP per name, and ``clock[0]``: the seconds the
+    list of viewers sees."""
+    registry = {}
+    parent = FakeParent(registry)
+    pops = [parent.add(FakePop(f"/project1/{name}", parent)) for name in names]
+    mod = _load_capture(monkeypatch, registry)
+    from utils import temp_viewers
+    monkeypatch.setattr(temp_viewers, "_viewers", {})
+    clock = [1000.0]
+    monkeypatch.setattr(temp_viewers, "now", lambda: clock[0])
+    return types.SimpleNamespace(svc=mod.CaptureService(), registry=registry, parent=parent,
+                                 pops=pops, clock=clock, viewers=temp_viewers, mod=mod)
+
+
+def _prime(world, name):
+    data = world.svc.capture_op_viewer(f"/project1/{name}", prime_only=True)["data"]
+    return data["handle"], world.registry[data["handle"]]
+
+
+@pytest.mark.parametrize("what", ["a POP", "a component", "the bridge", "a foreign viewer",
+                                  "a foreign viewer with the name of a capture's"])
+def test_pull_refuses_what_no_prime_made(monkeypatch, what):
+    world = _world(monkeypatch, "pts")
+    other = {"a POP": "pts", "a component": "geo1", "the bridge": "mcp_webserver_base",
+             "a foreign viewer": "opviewer1"}.get(what, "temp_opviewer_capture_pts")
+    if "viewer" in what:
+        node = world.parent.add(FakeViewer(f"/project1/{other}", [2274, 55000], world.parent))
+    else:
+        node = (world.pops[0] if other == "pts"
+                else world.parent.add(FakePop(f"/project1/{other}", world.parent)))
+    r = world.svc.pull_op_viewer(node.path, operator_path="/project1/pts")
+    assert r["success"] is False and "handle not found" in r["error"].lower()
+    assert "Nothing was cooked or removed" in r["error"]
+    assert world.registry[node.path] is node
+    if "viewer" in what:
+        assert (node.cook_calls, node.destroyed) == (0, False)
+    else:
+        assert node.touched == []
+
+
+def test_a_node_of_another_type_with_the_viewer_s_name_is_left_alone(monkeypatch):
+    world = _world(monkeypatch, "pts")
+    mine = world.parent.add(FakePop("/project1/temp_opviewer_capture_pts", world.parent))
+    world.svc.capture_op_viewer("/project1/pts", prime_only=True)
+    assert mine.touched == []
+
+
+def test_a_viewer_nobody_came_back_for_is_removed_at_the_next_capture(monkeypatch):
+    world = _world(monkeypatch, "a", "b")
+    left, viewer_a = _prime(world, "a")
+    world.clock[0] += 59
+    going_on, viewer_b = _prime(world, "b")
+    assert viewer_a.destroyed is False          # a capture of `a` may still be going on
+    world.clock[0] += 2
+    top = FakeTop("/project1/noise1")
+    world.registry[top.path] = top
+    assert world.svc.capture_op_viewer(top.path)["success"] is True
+    assert viewer_a.destroyed is True and viewer_b.destroyed is False
+    late = world.svc.pull_op_viewer(left, operator_path="/project1/a")
+    assert late["success"] is False and "capture the operator again" in late["error"]
+    assert world.svc.pull_op_viewer(going_on, operator_path="/project1/b")["success"] is True
+
+
+def test_a_viewer_that_is_still_warming_up_is_not_left_behind(monkeypatch):
+    world = _world(monkeypatch, "a", "b")
+    handle, viewer = _prime(world, "a")
+    viewer._sizes = [2274]
+    world.clock[0] += 50
+    warming = world.svc.pull_op_viewer(handle, operator_path="/project1/a", primed_bytes=2274)
+    assert warming["data"]["type"] == "op_viewer_warming"
+    world.clock[0] += 50
+    _prime(world, "b")
+    assert viewer.destroyed is False
+    world.clock[0] += 11
+    _prime(world, "b")
+    assert viewer.destroyed is True
+
+
+def test_a_viewer_that_cannot_be_removed_is_logged_and_tried_again(monkeypatch):
+    world = _world(monkeypatch, "a", "b")
+    logged = []
+    monkeypatch.setattr(world.viewers, "log_message", lambda text, *a: logged.append(text))
+    handle, viewer = _prime(world, "a")
+    real = viewer.destroy
+
+    def held():
+        raise RuntimeError("the network is locked")
+
+    viewer.destroy = held
+    r = world.svc.pull_op_viewer(handle, operator_path="/project1/a")
+    assert r["success"] is True and r["data"]["type"] == "image"     # the picture is not lost
+    assert len(logged) == 1 and handle in logged[0]
+    assert "RuntimeError: the network is locked" in logged[0]
+    viewer.destroy = real
+    world.clock[0] += 61
+    _prime(world, "b")
+    assert viewer.destroyed is True
 
 
 def test_top_prime_is_direct_no_two_phase(monkeypatch):

@@ -475,6 +475,50 @@ def test_the_root_in_front_of_a_name_hides_nothing(tools, root, palette, wire, w
     assert message.rstrip(".") in tools.build(design)["message"]
 
 
+def _in_a_parent(palette, *wires):
+    """A palette component and two operators placed in p by their "parent"."""
+    design = _beside(palette, 0, wires)
+    for op in design["operators"]:
+        op["parent"] = "p"
+    design["operators"] += [_comp("p"), _op("top", "null")]
+    return design
+
+
+@pytest.mark.parametrize("wire", [("n", "pal"), ("p/n", "p/pal"), ("n", "p/pal/in1")])
+def test_a_palette_component_in_a_parent_takes_a_wire(tools, wire):
+    design = _in_a_parent("one", wire)
+    assert tools.errors(design) == []
+    for mode in ("toe", "tox"):
+        assert tools.build(design, mode)["status"] == "SUCCESS"
+        assert _rows(tools, mode) == [("n", "in1")]
+
+
+@pytest.mark.parametrize("source", ["pal", "p/pal", "p/pal/out1"])
+def test_a_wire_from_a_palette_component_in_a_parent_names_its_out_op(tools, source):
+    """Ticket 204: ``p/pal`` was written without its Out op."""
+    design = _in_a_parent("one", (source, "k"))
+    assert tools.errors(design) == []
+    for mode in ("toe", "tox"):
+        assert tools.build(design, mode)["status"] == "SUCCESS"
+        (found,) = (tools.out_dir / mode).rglob("k.n")
+        assert "0\tpal/out1" in found.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("wire,words", [
+    (("p/pal/out9", "k"), "has no out op named 'out9'"),
+    (("n", "p/pal/in9"), "has no in op named 'in9'"),
+    (("pal", "top"), "takes its source from inside component 'p'"),
+    (("top", "pal"), "reaches inside component 'p'"),
+])
+def test_a_palette_component_in_a_parent_refuses_in_one_sentence(tools, wire, words):
+    design = _in_a_parent("one", wire)
+    ((message, _),) = tools.errors(design)
+    assert words in message, message
+    for mode in ("toe", "tox"):
+        answer = tools.build(design, mode)
+        assert answer["status"] == "ERROR" and message.rstrip(".") in answer["message"]
+
+
 @pytest.mark.parametrize("key", ["operators", "containers"])
 def test_a_wire_written_above_the_component(tools, key):
     """Both ends inside one component, the wire in the list above it."""

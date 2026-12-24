@@ -271,6 +271,94 @@ def test_a_helper_dat_of_the_level_above_is_no_source(tox, tmp_path):
     assert place in _stopped(tmp_path, design, tox)
 
 
+# The "parent" form: the operators of p stand in the design's own list, and are inside p in
+# a .toe as in a .tox (ticket 97), so their wires follow the rules of the nested design.
+
+def _parented(*wires, inputs=None):
+    ops = [B("p"), T("n"), T("k"), B("q"), T("c", parent="q")]
+    ops += [dict(o, parent="p") for o in (
+        T("a"), T("b"), {"name": "i", "type": "TOP:in"}, {"name": "o", "type": "TOP:out"},
+        {"name": "g", "type": "TOP:glsl"}, *DATS)]
+    for o in ops:
+        if o["name"] in (inputs or {}):
+            o["inputs"] = [inputs[o["name"]]]
+    return {"operators": ops, "connections": [W(*w) for w in wires]}
+
+
+def _wire_rows(folder, name) -> list:
+    """The input rows of the one operator called ``name``, as the build wrote them."""
+    (found,) = Path(folder).rglob(f"{name}.n")
+    body = re.search(r"\ninputs\n\{\n(.*?)\n\}", found.read_text(encoding="utf-8"), re.S)
+    return body.group(1).split("\n") if body else []
+
+
+@pytest.mark.parametrize("wire,row", [
+    (("a", "b"), "0\ta"), (("p/a", "p/b"), "0\ta"), (("p/a", "b"), "0\ta"),
+    (("a", "p/b"), "0\ta"), (("/project1/p/a", "p/b/in1"), "0\ta"),
+    (("g_info", "m"), "0\tg_info"), (("p/g_info", "p/m"), "0\tg_info"),
+    (("p/o", "k"), "0\tp/o"), (("o", "k"), "0\tp/o"), (("p", "k"), "0\tp/o"),
+])
+@AS_LIST
+@BOTH
+def test_operators_of_one_parent_are_joined_under_either_spelling(wire, row, as_list, tox, tmp_path):
+    target = [p for p in wire[1].split("/") if p not in ("p", "in1")][0]
+    design = _parented(wire) if as_list else _parented(inputs={target: wire[0]})
+    assert _references(design) == []
+    _build(tmp_path, design, tox)
+    assert _wire_rows(tmp_path, target) == [row]
+
+
+@pytest.mark.parametrize("target", ["p", "p/i"])
+@BOTH
+def test_a_wire_enters_a_parent_through_its_in_op(target, tox, tmp_path):
+    design = _parented(("n", target))
+    assert _references(design) == []
+    _build(tmp_path, design, tox)
+    (found,) = tmp_path.rglob("p.network")
+    assert "compinputs\n{\n0 \tn\n\ti\n\tTOP\n}" in found.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("wire,words", [
+    (("a", "k"), ["takes its source from inside component 'p'"]),
+    (("p/a", "k"), ["takes its source from inside component 'p'"]),
+    (("p/x", "k"), ["takes its source from inside component 'p'"]),
+    (("q", "k"), ["'q' contains no Out operators"]),
+    (("n", "b"), ["a wire enters a component only through one of its In ops"]),
+    (("p", "b"), ["wires component 'p' into itself"]),
+    (("a", "c"), ["takes its source from inside component 'p'", "reaches inside component 'q'"]),
+])
+@BOTH
+def test_a_wire_across_the_border_of_a_parent_is_refused(wire, words, tox, tmp_path):
+    """The build wrote it, and TouchDesigner drops a wire between two components."""
+    design = _parented(wire)
+    said = _refused(design)
+    assert len(said) == len(words) and all(w in s for w, s in zip(words, said)), said
+    stop = _stopped(tmp_path, design, tox)
+    assert all(s.rstrip(".") in stop for s in said), stop
+
+
+@pytest.mark.parametrize("wire,end,name", [
+    (("p/x", "b"), "from", "x"), (("p/n", "b"), "from", "n"),
+    (("a", "p/x"), "to", "x"), (("p/a", "p/x"), "to", "x"),
+])
+@BOTH
+def test_a_name_that_is_not_in_the_parent_is_refused(wire, end, name, tox, tmp_path):
+    design = _parented(wire)
+    ((said, place),) = _references(design)
+    assert f"'{name}' names no operator inside 'p'" in said and place == f"connections[0].{end}"
+    assert "Operators there: ['a', 'b', 'g', 'i', 'm', 'o', 't']." in said
+    assert _stopped(tmp_path, design, tox) == f"{said.rstrip('.')} ({place})."
+
+
+@BOTH
+def test_a_parent_nobody_describes_holds_its_operators_too(tox, tmp_path):
+    ops = [T("a", parent="p"), T("b", parent="p")]
+    _build(tmp_path / "in", {"operators": ops, "connections": [W("p/a", "p/b")]}, tox)
+    assert _wire_rows(tmp_path / "in", "b") == ["0\ta"]
+    assert "wires component 'p' into itself" in _stopped(
+        tmp_path / "out", {"operators": ops, "connections": [W("p", "b")]}, tox)
+
+
 def test_a_design_with_no_operator_at_all_says_none():
     design = {"operators": [], "connections": [W("x", "y")]}
     said = [s for s, _ in _references(design)]

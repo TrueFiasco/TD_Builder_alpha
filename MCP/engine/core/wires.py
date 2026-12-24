@@ -41,7 +41,7 @@ A conversion operator (``sopto`` CHOP, ``chopto`` TOP, ...) reads the operator i
 parameter names, and the build sets that parameter from the operator's first wire
 (ticket 168):
   * by the path the operator sees the source by, ``op('shape/out1')`` (``seen_from``);
-  * only where the design leaves the parameter out or empty (``param_values.is_set``);
+  * only where the design leaves the parameter out or empty (``param_values.is_empty``);
   * only from the family the parameter reads (``sets_source``): two of these operators have
     an input of their own, CHOP to SOP for a SOP and TOP to CHOP for a CHOP (ticket 174);
   * a wire and a parameter that name two operators are refused (``two_sources``): only the
@@ -734,8 +734,8 @@ def design_wire_problems(design: dict,
             component that is loaded, and of a name that is no node of this list."""
             source = nodes.get(s[0]) or {}
             if s[0] not in defined:
-                loaded = any(source.get(k) for k in ("palette", "external_tox", "externaltox"))
-                return ("" if loaded or not source else family_of(source, scope_name)), None
+                known = source and not is_reference(source)
+                return (family_of(source, scope_name) if known else ""), None
             outs = [e for e in _design.connectors(source, listed)[1]
                     if len(s) == 1 or e["name"] == s[1]]
             return (outs[0]["family"] if outs else "",
@@ -747,8 +747,8 @@ def design_wire_problems(design: dict,
                 params = _design.merged_params(node, listed.get(id(node)))
             except ValueError:      # the build refuses it
                 return False
-            return not (_values.is_set(params, lim[3])
-                        or any(sets_source(source_of(w["source"])[0], lim[3]) for w in ws))
+            return (_values.is_empty(_design.value_of(params, lim[3]))
+                    and not any(sets_source(source_of(w["source"])[0], lim[3]) for w in ws))
 
         def disagreement(target, shown, ws, lim):
             """The sentence for a conversion operator with a wire and a source parameter

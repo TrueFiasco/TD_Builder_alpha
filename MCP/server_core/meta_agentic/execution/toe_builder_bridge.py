@@ -1575,7 +1575,7 @@ end
             req_info = CONVERSION_OP_REQUIRED_PARAMS[td_type]
             req_param = req_info["required"]
 
-            if (not _VALUES.is_set(params, req_param)
+            if (_VALUES.is_empty(_DESIGN.value_of(params, req_param))
                     and _WIRES.sets_source(self._source_family(rows[0][1]), req_param)):
                 for key in [k for k in params if str(k).lower() == req_param.lower()]:
                     del params[key]     # empty: the wire's source takes its place

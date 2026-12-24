@@ -151,6 +151,16 @@ def test_an_empty_source_parameter_in_capitals_is_written_once(tmp_path, mode):
 
 
 @BOTH
+def test_of_two_spellings_the_last_one_counts(tmp_path, mode):
+    """As for every parameter the builder looks for itself (ticket 156)."""
+    for i, (given, line) in enumerate((({"SOP": "b", "sop": ""}, ["sop 49 0 op('b')"]),
+                                       ({"SOP": "", "sop": "b"}, ["sop 0 b"]))):
+        design = _top(_op("b", "SOP", "box"), _op("s", "CHOP", "sopto", parameters=given),
+                      conns=[("b", "s")])
+        assert _lines(_write(tmp_path / str(i), design, mode), "s", "sop")[-1:] == line
+
+
+@BOTH
 @EACH
 def test_raw_keeps_the_source_parameter_empty(tmp_path, mode, family, kind, parameter, reads,
                                               source):

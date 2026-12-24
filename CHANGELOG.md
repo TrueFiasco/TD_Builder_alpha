@@ -2224,8 +2224,8 @@
     operators beside an empty `geo1`; it stays for a name with no such component
     (`viz/noise1`) and beside a palette component (`core/op_names.path_problem`). `a/b/n`
     goes under "operators" of 'b' inside 'a'. Beside operators that name `geo1` as their
-    `"parent"`, it says `"name": "sphere1"` and `"parent": "geo1"`: a list inside `geo1`
-    would be the second form, which is refused.
+    `"parent"`, it says `"name": "sphere1"` and `"parent": "geo1"`: the form the design uses
+    already.
   - `"from_output": "out2"` says "output", that only 0 can be built, and to leave it out;
     a component's other output is another Out op named in "from" (`"st/out2"`, also for a
     wire from `"st/out1"`). It said "leave it out to take the next free input", and the

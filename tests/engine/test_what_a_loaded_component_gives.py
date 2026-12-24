@@ -13,6 +13,7 @@ import copy
 import json
 import logging
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -106,7 +107,8 @@ def _write(folder, design, mode):
 
 def _rules(design, notes=None, **kw):
     """What td_validate says of the wires: its own reading of the registry."""
-    converter, cache = FormatConverter(component_registry=lambda: REGISTRY), {}
+    converter, cache = FormatConverter(registry=types.SimpleNamespace(),
+                                       component_registry=lambda: REGISTRY), {}
     return wires.design_wire_problems(
         copy.deepcopy(design), lambda node: converter._wire_component_inputs(node, cache),
         input_limits.limits_for_node, notes=notes, misfits=[], **kw)

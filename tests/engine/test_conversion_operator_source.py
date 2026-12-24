@@ -74,17 +74,17 @@ def _at(deep, *ops, wires=()):
 # The shared rules, with no knowledge base
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("source,container,seen", [
-    ("b", "project1", "b"),
-    ("shape/out1", "project1", "shape/out1"),
-    ("x/b", "project1/x", "b"),
-    ("x/shape/out1", "project1/x", "shape/out1"),
-    ("x/x/out1", "project1/x", "x/out1"),            # a component named like its parent
-    ("../b", "project1/x", "../b"),
-    ("shape/out1", "shape", "shape/out1"),           # a .tox named like a component in it
+@pytest.mark.parametrize("source,scope,seen", [
+    ("b", "", "b"),
+    ("shape/out1", "", "shape/out1"),
+    ("x/b", "x", "b"),
+    ("x/shape/out1", "x", "shape/out1"),
+    ("x/x/out1", "x", "x/out1"),                     # a component named like its parent
+    ("y/x/b/out1", "y/x", "b/out1"),
+    ("../b", "x", "../b"),
 ])
-def test_the_source_as_the_operator_sees_it(source, container, seen):
-    assert wires.seen_from(source, container) == seen
+def test_the_source_as_the_operator_sees_it(source, scope, seen):
+    assert wires.seen_from(source, scope) == seen
 
 
 @pytest.mark.parametrize("value,named", [

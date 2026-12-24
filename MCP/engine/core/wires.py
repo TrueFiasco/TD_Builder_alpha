@@ -493,14 +493,13 @@ def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
             f"operator that takes more inputs.")
 
 
-def seen_from(source: str, container_path: str) -> str:
-    """A wire's source by the path an operator in ``container_path`` sees it by. The builder
-    settles a source as ``<path>`` at the top level and as ``<immediate container>/<path>``
-    inside a container (``toe_builder_bridge._settle_wire``). That one name is taken off;
-    all of the rest is the path: ``shape/out1``, not ``out1``."""
-    above, _, container = container_path.strip("/").rpartition("/")
-    if above and source.startswith(container + "/"):
-        return source[len(container) + 1:]
+def seen_from(source: str, scope: str) -> str:
+    """A wire's source by the path an operator in ``scope`` sees it by. Both are paths below
+    the project, as the builder settles them (``toe_builder_bridge._settle_wire``); ``scope``
+    is "" at the top level. The way down to the scope is taken off; all of the rest is the
+    path: ``shape/out1``, not ``out1``."""
+    if scope and source.startswith(scope + "/"):
+        return source[len(scope) + 1:]
     return source
 
 

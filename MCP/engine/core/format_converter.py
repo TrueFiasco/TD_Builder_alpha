@@ -282,6 +282,7 @@ class FormatConverter:
         missing_ends: List[dict] = []
         misfits: List[dict] = []
         reached: set = set()    # the objects of ``tree`` with a wire on their first input
+        unchecked: List[dict] = []      # components a parameter fills, with a wire out of them
         counted: List[dict] = []    # components a number reaches by another place (ticket 277)
         joined: List[dict] = []     # the parent wires between two components (ticket 231)
         problems.extend(parts.problems)
@@ -290,7 +291,7 @@ class FormatConverter:
             self._wire_input_limits, input_notes, tree.listed, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
             docked=_node_layout.docked_paths(tree), misfits=misfits, reached=reached,
-            joined=joined, counted=counted))
+            unchecked=unchecked, joined=joined, counted=counted))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -346,6 +347,12 @@ class FormatConverter:
             {"families": m["families"], "sentence": m["sentence"], "place":
                 f"/{metadata.root_comp}/{m['entry']}" if m["nested"] else m["entry"]}
             for m in misfits]
+        # ... and the components a parameter fills, whose outputs nobody checked, for the
+        # component stage (ticket 236).
+        network.unchecked_sources = [
+            {"sentence": u["sentence"], "location":
+                f"/{metadata.root_comp}/{u['component']}" if u["nested"] else u["component"]}
+            for u in unchecked]
         # ... and the numbers that reach another In op of a component than its list has in
         # that place: a warning, in the words of the build's (ticket 277).
         network.counted_findings = [

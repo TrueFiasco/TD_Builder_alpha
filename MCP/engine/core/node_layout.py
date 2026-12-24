@@ -230,7 +230,9 @@ def builder_type(node: dict, container_path: str = PROJECT_ROOT) -> str:
 
 def split_family(node: dict) -> Tuple[str, str]:
     """(FAMILY, type) of a design node, read the way td_validate and the builder read it:
-    an explicit family (any case), the "TOP:glsl" colon form, or the "glslTOP" form."""
+    an explicit family (any case), the "TOP:glsl" colon form, or the "glslTOP" form. A word
+    of the builder's alias table that comes with its family is the operator the builder
+    writes for it (``core/op_types.type_judged``, ticket 215)."""
     family = str(node.get("family") or "").strip()
     kind = str(node.get("type") or "").strip()
     if ":" in kind:
@@ -241,7 +243,8 @@ def split_family(node: dict) -> Tuple[str, str]:
         if kind.endswith(fam) and len(kind) > len(fam) and family.upper() in ("", fam):
             family, kind = fam, kind[:-len(fam)].strip()
             break
-    return family.upper(), kind
+    family = family.upper()
+    return family, _sibling("op_types").type_judged(kind, family)
 
 
 def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,

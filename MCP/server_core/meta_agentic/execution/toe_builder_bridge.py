@@ -2442,10 +2442,12 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             wires.append(dict(w, entry=f"{lists}[{i}]"))
         for o in carriers or ():
             if isinstance(o, dict):
-                got, problems = _WIRES.read_op_inputs(o, f"operator '{o.get('name')}'")
+                # only a "containers" entry comes here without a name (_design_tree)
+                name = o.get("name", "container")
+                got, problems = _WIRES.read_op_inputs(o, f"operator '{name}'", name)
                 if problems:
                     raise ValueError(problems[0])
-                wires.extend(dict(w, entry=(f"{path}/{o.get('name')}.inputs[{w['at']}]" if path
+                wires.extend(dict(w, entry=(f"{path}/{name}.inputs[{w['at']}]" if path
                                             else self._inputs_at(o, w["at"]))) for w in got)
         for w in wires:
             key, key_src, number = self._settle_wire(scope_name, children, names, w["from"],

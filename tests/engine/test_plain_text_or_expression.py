@@ -415,7 +415,10 @@ def test_a_parameter_the_kb_gives_no_type_is_never_said_nor_refused(small_kb, tm
     design = PLACES["parameters"]("noise", "TOP", {"harmon": "fast"})
     assert _said(design) == []
     written, warnings = _lines(tmp_path, design, "toe", "parameters", ("harmon",))
-    assert written == ["harmon 0 fast"] and _text_said(warnings) == []
+    # this rule's sentences only: the last look at the lines (#361, ticket 247) reads the
+    # installed KB, which the stand-in here does not replace, and says its own
+    assert written == ["harmon 0 fast"]
+    assert [w for w in _text_said(warnings) if "': parameter '" in w] == []
 
 
 def test_without_a_kb_a_number_parameter_is_not_known_and_nothing_is_said(monkeypatch):

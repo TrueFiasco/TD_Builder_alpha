@@ -28,7 +28,7 @@ bootstrap.setup()
 
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 
-pytestmark = pytest.mark.requires_kb
+pytestmark = [pytest.mark.requires_kb, pytest.mark.usefixtures("no_packing")]
 
 
 # A GLSL TOP with uniforms exercises BOTH the mutation site (docked pixel/compute/info

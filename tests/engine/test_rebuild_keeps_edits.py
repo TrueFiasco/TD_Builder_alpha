@@ -15,7 +15,6 @@ import copy
 import json
 import subprocess as _sp
 import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -27,6 +26,7 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
+import stand_in_tools  # noqa: E402
 from meta_agentic.execution import output_guard as og  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution import tox_builder as tb  # noqa: E402
@@ -145,30 +145,36 @@ def test_no_copy_possible_means_no_replacement(tmp_path):
 NEW = b"NEW-COLLAPSE-OUTPUT" * 10
 
 
-def _fake_collapse(monkeypatch, module, returncode=0, writes=NEW, timeout=False):
-    calls = []
+def _fake_collapse(monkeypatch, returncode=0, writes=True, timeout=False):
+    tools = stand_in_tools.install(monkeypatch)
+    tools.extra = NEW
 
-    def run(args, **_kw):
-        calls.append(args)
+    def collapse(toc):
         if timeout:
             raise _sp.TimeoutExpired(cmd="toecollapse", timeout=1)
-        out = Path(args[1]).with_suffix("")          # x.tox.toc -> x.tox
-        if writes is not None:
-            out.write_bytes(writes)
-        return types.SimpleNamespace(returncode=returncode, stderr="")
+        said = stand_in_tools.collapse(toc, NEW)[1] if writes else ""
+        return returncode, said
 
-    monkeypatch.setattr(module, "resolve_td_tool", lambda *_a, **_k: "toecollapse")
-    monkeypatch.setattr(module, "subprocess",
-                        types.SimpleNamespace(run=run, TimeoutExpired=_sp.TimeoutExpired))
-    return calls
+    tools.collapse = collapse
 
 
 def _collapse(tmp_path, kind, name="p"):
+    """The pack step alone, on a working folder with one operator."""
+    folder = tmp_path / f"{name}.{kind}.dir"
+    folder.mkdir(exist_ok=True)
+    (folder / "a.n").write_text("COMP:base\nend\n", encoding="utf-8")
+    (tmp_path / f"{name}.{kind}.toc").write_text("a.n\n", encoding="utf-8")
     if kind == "tox":
         b = tb.ToxBuilder(str(tmp_path), verbose=False)
         return b, b._collapse_tox(name)
     b = bridge.ToeBuilderBridge(Path(tmp_path), verbose=False)
     return b, b._collapse(name)
+
+
+def _beside(tmp_path, kind):
+    """What lies in the output folder besides the working folder and its .toc."""
+    return sorted(p.name for p in tmp_path.iterdir()
+                  if p.name not in (f"p.{kind}.dir", f"p.{kind}.toc"))
 
 
 MODULES = {"tox": tb, "toe": bridge}
@@ -185,26 +191,25 @@ def test_without_toecollapse_the_previous_file_stays(tmp_path, monkeypatch, kind
 
 
 @pytest.mark.parametrize("kind,how", [(k, h) for k in ("tox", "toe")
-                                      for h in ("returncode", "no output", "timeout")
-                                      if (k, h) != ("toe", "timeout")])  # .toe: no timeout
+                                      for h in ("returncode", "no output", "timeout")])
 def test_a_failed_collapse_leaves_the_previous_file(tmp_path, monkeypatch, kind, how):
     prev = tmp_path / f"p.{kind}"
     prev.write_bytes(b"previous build")
-    _fake_collapse(monkeypatch, MODULES[kind], returncode=1 if how == "returncode" else 0,
-                   writes=None if how == "no output" else NEW, timeout=how == "timeout")
+    _fake_collapse(monkeypatch, returncode=1 if how == "returncode" else 0,
+                   writes=how != "no output", timeout=how == "timeout")
     b, out = _collapse(tmp_path, kind)
     assert out is None
     assert prev.read_bytes() == b"previous build"
-    assert [p.name for p in tmp_path.iterdir()] == [prev.name], "nothing set aside may linger"
+    assert _beside(tmp_path, kind) == [prev.name], "nothing set aside may linger"
 
 
 @pytest.mark.parametrize("kind", ["tox", "toe"])
 def test_a_saved_over_build_is_kept_and_named(tmp_path, monkeypatch, kind):
-    _fake_collapse(monkeypatch, MODULES[kind])
+    _fake_collapse(monkeypatch)
     _collapse(tmp_path, kind)                         # builder writes p.<kind>
     (tmp_path / f"p.{kind}").write_bytes(b"opened in TouchDesigner, worked on, saved")
     b, out = _collapse(tmp_path, kind)
-    assert out.read_bytes() == NEW
+    assert out.read_bytes().endswith(NEW)
     kept = tmp_path / "Backup" / f"p.before-rebuild-1.{kind}"
     assert kept.read_bytes() == b"opened in TouchDesigner, worked on, saved"
     assert len(b.build_warnings) == 1 and f"Backup/p.before-rebuild-1.{kind}" in b.build_warnings[0]
@@ -212,17 +217,18 @@ def test_a_saved_over_build_is_kept_and_named(tmp_path, monkeypatch, kind):
 
 @pytest.mark.parametrize("kind", ["tox", "toe"])
 def test_rebuilding_an_untouched_build_is_quiet(tmp_path, monkeypatch, kind):
-    _fake_collapse(monkeypatch, MODULES[kind])
+    _fake_collapse(monkeypatch)
     _collapse(tmp_path, kind)
     b, out = _collapse(tmp_path, kind)
     assert out is not None and b.build_warnings == []
-    assert sorted(p.name for p in tmp_path.iterdir()) == [og.RECORD_NAME, f"p.{kind}"]
+    assert _beside(tmp_path, kind) == [og.RECORD_NAME, f"p.{kind}"]
 
 
 @pytest.mark.parametrize("kind", ["tox", "toe"])
 def test_an_unrecorded_but_identical_file_leaves_no_copy(tmp_path, monkeypatch, kind):
-    (tmp_path / f"p.{kind}").write_bytes(NEW)          # e.g. built by an older version
-    _fake_collapse(monkeypatch, MODULES[kind])
+    _fake_collapse(monkeypatch)
+    _collapse(tmp_path, kind)
+    (tmp_path / og.RECORD_NAME).unlink()               # e.g. built by an older version
     b, out = _collapse(tmp_path, kind)
     assert out is not None and b.build_warnings == []
     assert not (tmp_path / "Backup").exists()

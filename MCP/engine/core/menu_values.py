@@ -93,6 +93,11 @@ class Entry(NamedTuple):
     names: tuple = ()
 
 
+def is_resolution(param_name) -> bool:
+    """The parameter whose list is a width and a height."""
+    return str(param_name).lower() == "resolution"
+
+
 def split_list(param_name, value) -> Optional[tuple]:
     """How the build splits a list given for a parameter: (``RESOLUTION``, ``VECTOR`` or
     ``INDEXED``, the names it goes by as ``Entry.names`` has them). None for a value that is
@@ -100,7 +105,7 @@ def split_list(param_name, value) -> Optional[tuple]:
     if not isinstance(value, (list, tuple)):
         return None
     lower = str(param_name).lower()
-    if lower == "resolution":
+    if is_resolution(param_name):
         return RESOLUTION, ("resolutionw", "resolutionh")
     if lower in VECTOR_PARAMS and len(value) > 1:
         return VECTOR, tuple(VECTOR_PARAMS[lower])
@@ -124,9 +129,9 @@ def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=Non
     """Each parameter of ``params`` on its way into the file, in the order written, and no
     parameter twice (ticket 156): when several names of the design are the same one
     ("Period" and "period"), the last is written (``STEP`` or ``RAW``) and the others are
-    ``TWICE``. TouchDesigner goes by the last of two lines too (measured on 2025.33550),
-    but a file never holds two. A value and, under the other name, an expression without
-    one are no two values: the value is written beside the expression, as
+    ``TWICE``. TouchDesigner too reads the last of two equal lines in a file (measured on
+    2025.33550, ticket 167), but the builder writes one. A value and, under the other name,
+    an expression without one are no two values: the value is written beside the expression, as
     ``design.merged_params`` keeps it under one name. The other arguments, and what
     ``strict`` does, are ``_walk``'s."""
     walked = list(_walk(params, td_type, op_type, owner, resolve=resolve, strict=strict))

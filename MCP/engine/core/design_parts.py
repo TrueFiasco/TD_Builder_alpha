@@ -58,6 +58,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import design as _design
 from . import node_layout as _layout
+from . import op_names as _op_names
 from . import op_types as _op_types
 from . import param_names as _param_names
 from . import param_values as _values
@@ -155,12 +156,28 @@ def tsv_rows(text: str) -> List[List[str]]:
     return [line.split("\t") for line in str(text).strip("\n").split("\n")]
 
 
+def cell_text(cell) -> str:
+    """The text of one cell of a table: ``null`` is an empty cell (ticket 213; it was
+    written as the word None)."""
+    return "" if cell is None else str(cell)
+
+
+def table_cells(rows) -> List[List[str]]:
+    """The rows a build writes into a table, each cell as text. ``null`` in the place of a
+    row is an empty row; a list with no row first is one row."""
+    if any(isinstance(row, list) for row in rows):
+        rows = [[] if row is None else row for row in rows]
+    if not isinstance(rows[0], list):
+        rows = [rows]
+    return [[cell_text(cell) for cell in row] for row in rows]
+
+
 def _rows(value) -> List[List[str]]:
     if isinstance(value, str):
         value = tsv_rows(value)
     out = []
     for row in value if isinstance(value, list) else []:
-        cells = [str(c) for c in (row if isinstance(row, list) else [row])]
+        cells = [cell_text(c) for c in (row if isinstance(row, list) else [row])]
         while cells and cells[-1] == "":
             cells.pop()
         out.append(cells)
@@ -280,6 +297,20 @@ def _where(node) -> str:
     return f"inside '{'/'.join(node.scope)}'" if node.scope else "at the top level"
 
 
+OPERATOR_FORM = '{"name": "noise1", "type": "TOP:noise"}'
+COMPONENT_FORM = '{"name": "fx", "palette": "<component name>"}'
+
+
+def not_an_object(where: str) -> str:
+    """The sentence for an entry among the operators or the containers that is no object,
+    for td_validate's check of the top level and for ``_form_problems`` at every level."""
+    if where.rpartition(".")[2].startswith("containers["):
+        return (f"{where} is not an object. Write each container as {{\"name\": \"box1\", "
+                f"\"operators\": [{OPERATOR_FORM}]}}.")
+    return (f"{where} is not an object. Write each operator as {OPERATOR_FORM}, or "
+            f"{COMPONENT_FORM} for a palette component.")
+
+
 def no_name(where: str) -> str:
     """The sentence for an operator with no usable name, for td_validate's check of the
     top level and for ``_form_problems`` at every level."""
@@ -319,9 +350,9 @@ def not_a_family(label: str, family: str, families) -> str:
 
 def _form_problems(tree) -> List[str]:
     """Nodes a build would write although nobody can say what they are, and ``"flags"``
-    that no build can read (tickets 143 and 145). Each sentence starts with the place the
-    design lists the node in."""
-    out: List[str] = []
+    that no build can read (tickets 143 and 145). Before them the entries that are no
+    object (ticket 213). Each sentence starts with the place the design lists the node in."""
+    out: List[str] = [not_an_object(place) for place in tree.no_object_places()]
     listed = tree.network.get("operators")
     at_the_top = {id(op) for op in listed} if isinstance(listed, list) else set()
 
@@ -377,6 +408,20 @@ def _form_problems(tree) -> List[str]:
                 out.append(not_a_family(label, written, FAMILY_ORDER))
             elif not base.strip():
                 out.append(no_type)
+    return out
+
+
+def _names_not_taken(tree) -> List[str]:
+    """One sentence for each node with a name TouchDesigner does not take
+    (``core/op_names.py``), with a name no node beside it has."""
+    taken = {scope: {n.name.lower() for n in nodes} for scope, nodes in tree.scopes().items()}
+    out: List[str] = []
+    for node in tree.in_design_order():
+        if not _design.usable_name(node.name) or _op_names.is_legal(node.name):
+            continue                     # no name: _form_problems says so
+        better = _op_names.free_name(node.name, taken[node.scope])
+        taken[node.scope].add(better.lower())
+        out.append(_op_names.problem(node.name, tree.place_of(node), better))
     return out
 
 
@@ -489,6 +534,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     parts.problems.extend(tree.described_twice)
     try:
         parts.problems.extend(_form_problems(tree))
+        parts.problems.extend(_names_not_taken(tree))
         wrong = table_data_problem(tree.network.get("table_data"))
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_same_name_problems(tree))
@@ -505,8 +551,8 @@ def _value_problems(tree) -> List[str]:
     a component of a list. Said here, so that td_validate says it whichever key the value
     stands under (ticket 166) and the build refuses it before it writes anything.
 
-    So is ``null``, for a parameter or in a list of components, and a ``resolution`` with
-    fewer than its two numbers (ticket 207).
+    So is ``null``, for a parameter or in a list of components, and a list that has too few
+    values for a parameter of several fields (tickets 207 and 213).
 
     ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
     rest a value is left alone where the build does not write the parameter from it: a
@@ -545,12 +591,12 @@ def _value_problems(tree) -> List[str]:
                 continue
             if not isinstance(value, (list, tuple)):
                 continue
-            names = menu_values.component_names(pname, value)
-            if menu_values.is_resolution(pname) and len(value) < len(names):
-                said.append(
-                    f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. It needs "
-                    f"two numbers, the width and the height: [1280, 720].")
+            needs = menu_values.list_needs(pname, value)
+            if needs:
+                said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
+                            f"{needs}")
                 continue
+            names = menu_values.component_names(pname, value)
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):
                 continue

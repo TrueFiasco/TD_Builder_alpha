@@ -776,7 +776,7 @@ Here the fix is the key, not a second table: write `config_table`.
 
 When generating `table_data`, the structure MUST be:
 - **Row 0**: Column names/headers (e.g., `["name", "value", "x", "y", "z"]`)
-- **Row 1+**: Data values
+- **Row 1+**: Data values; `null` is an empty cell
 
 ```json
 // CORRECT - Headers in first row

@@ -421,7 +421,9 @@ def in_a_files_form(design, most: int = 8) -> Optional[str]:
     written)."""
     found = []
     for node in design.walk():
-        if node.is_palette and not node.parent_form:
+        # The parameters of one that some "parent" names are written. Ticket 97 takes that
+        # form out of the reader, and the field with it.
+        if node.is_palette and not getattr(node, "parent_form", False):
             continue
         for pname, value in (node.params_or_none() or {}).items():
             for one in value if isinstance(value, (list, tuple)) else [value]:

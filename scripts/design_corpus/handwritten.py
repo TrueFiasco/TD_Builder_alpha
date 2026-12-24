@@ -1524,6 +1524,25 @@ def _component_wire_shapes():
     out["extension/two levels down"] = {"operators": [comp("outer", [
         {"name": "c1", "type": "container", "family": "COMP", "parameters": {"ext0object": call},
          "operators": held}])]}
+    # texts a parameter file writes in another form: backslashes, quotation marks, letters
+    # outside ASCII, two lines (ticket 260); the last stands as a file has it
+    out["letters/in parameters"] = {"operators": [
+        {"name": "videos", "type": "folder", "family": "DAT",
+         "parameters": {"rootfolder": "C:\\My Videos\\", "extensions": "mov mp4"}},
+        *({"name": f"t{n}", "type": "text", "family": "TOP",
+           "parameters": {"text": text, "fontsizex": 20}} for n, text in enumerate((
+               '"Hello World"', '"Hello"', 'say "hi" to me', "10 °C, Größe", "Größe",
+               "C:\\media\\new.mov", "Line one\nLine two", {"expr": "'10 °C ' + me.name"},
+               {"expr": 'str("a") + "b"'}, {"raw": "C:\\my x\\"},
+               '"op(\\"n\\").name + me.name"')))]}
+    out["letters/in custom parameters"] = {"operators": [
+        {"name": "c1", "type": "base", "family": "COMP", "operators": [op("n")],
+         "customPars": [
+             {"name": "Title", "type": "str", "label": "Größe", "page": "Übersicht",
+              "default": 'C:\\a "b"\\'},
+             {"name": "Mode", "type": "menu", "menuNames": ["a", "b"], "page": "Übersicht",
+              "menuLabels": ["Größe eins", '"zwei"']}],
+         "parameters": {"Title": "10 °C\nzwei"}}]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

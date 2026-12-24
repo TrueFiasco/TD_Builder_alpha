@@ -112,7 +112,7 @@ def test_helpers_unit():
     # quoting
     assert _td_emit_token("[3, 2, 7][me.chanIndex]") == '"[3, 2, 7][me.chanIndex]"'
     assert _td_emit_token("t[xyz]") == "t[xyz]"          # no space -> unquoted
-    assert _td_emit_token('"title"') == r'\"title\"'     # the text's own quotes (ticket 260)
+    assert _td_emit_token('"title"') == r'"\"title\""'   # the text's own quotes (ticket 260)
     # toggles
     assert _td_emit_token(True) == "on"
     assert _td_emit_token(False) == "off"

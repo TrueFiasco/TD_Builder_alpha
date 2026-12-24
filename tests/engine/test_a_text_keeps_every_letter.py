@@ -91,6 +91,16 @@ def test_quotes_and_backslashes_without_white_space_need_no_quotes_around_them()
     assert parm_text.written("plain") == "plain"
 
 
+def test_a_text_that_begins_with_a_double_quote_stands_in_quotes():
+    """No saved file shows one without white space. TouchDesigner ends a field that begins
+    with a double quote at the next one: from an older build's "clip"+str(7) it took clip
+    and lost the parameter behind it (read in 2025.33550). In quotes, its own escaped, such
+    a field is read whole, as the title "Hello World" in SAVED."""
+    assert parm_text.written('"clip"+str(7)') == r'"\"clip\"+str(7)"'
+    assert parm_text.written('"Hello"') == r'"\"Hello\""'
+    assert parm_text.written('"Größe"') == M + r'"\"Größe\""'
+
+
 def test_an_older_built_file_is_read_as_touchdesigner_reads_it():
     """Before this change a backslash was written as it is. One before any letter but a quote
     or a backslash stands for itself (read in TouchDesigner 2025.33550)."""
@@ -182,6 +192,8 @@ def _design():
          "parameters": {"file": "assets/Größe 1.mov"}},
         {"name": "videos", "type": "folder", "family": "DAT",
          "parameters": {"rootfolder": "C:\\My Videos\\", "extensions": "mov mp4"}},
+        {"name": "clip", "type": "text", "family": "TOP",
+         "parameters": {"text": {"expr": '"clip"+str(7)'}, "fontsizex": 20}},
         {"name": "panel", "type": "base", "family": "COMP", "customPars": [
             {"name": "Title", "type": "str", "label": "Größe", "page": "Übersicht"},
             {"name": "Mode", "type": "menu", "label": "Mode", "page": "Übersicht",
@@ -213,6 +225,13 @@ def test_a_folder_that_ends_in_a_backslash_keeps_the_parameters_behind_it(built)
     lines = built("videos.parm").splitlines()
     assert r'rootfolder 0 "C:\\My Videos\\"' in lines
     assert 'extensions 0 "mov mp4"' in lines
+
+
+@pytest.mark.requires_kb
+def test_an_expression_that_begins_with_a_double_quote_is_written_whole(built):
+    lines = built("clip.parm").splitlines()
+    assert r'text 49 0 "\"clip\"+str(7)"' in lines
+    assert "fontsizex 0 20" in lines
 
 
 def test_a_warning_shows_the_texts_and_not_the_form_of_the_file():

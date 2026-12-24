@@ -2,13 +2,16 @@
 field and the one that reads it (ticket 260).
 
 Read from files TouchDesigner itself saved: a component made for it in 2025.33550
-(tests/engine/test_a_text_keeps_every_letter.py holds its lines) and 1,630 parameter files
-of its palette.
+(tests/engine/test_a_text_keeps_every_letter.py holds its lines), 1,694 parameter files of
+its palette and 1,837 of single operators. ``written`` gives back each of their fields.
 
 - A double quote and a backslash have a backslash before them, wherever they stand.
 - A field that is empty or holds white space stands in double quotes; a line break in it is
   a line break. A single quote is a letter like any other: every field of those files that
   begins with one is code ('left').
+- None of them shows a field without white space whose text begins with a double quote.
+  ``written`` puts it in quotes too: TouchDesigner ends a field that begins with one at the
+  next (from "clip"+str(7) of an older build it took clip, read in 2025.33550).
 - A field with a letter outside ASCII has the mark before it, before its opening quote too.
   Without the mark TouchDesigner takes each of its bytes for a letter of the computer's own
   code page: "10 °C" came out garbled. Saved files have it since 2022 at the latest.
@@ -34,11 +37,15 @@ _FIELD = re.compile(rf"({_IN_QUOTES})|[^ \t\r\n]+", re.S)
 _FIELD_OR_LINE_END = re.compile(rf"{_IN_QUOTES}|\n", re.S)
 
 
+def _escaped(text: str) -> str:
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def written(text) -> str:
     """The field TouchDesigner saves for a text."""
     s = str(text)
-    field = s.replace("\\", "\\\\").replace('"', '\\"')
-    if not s or any(c.isspace() for c in s):
+    field = _escaped(s)
+    if not s or s[0] == '"' or any(c.isspace() for c in s):
         field = f'"{field}"'
     return field if s.isascii() else MARK + field
 
@@ -56,8 +63,10 @@ def stands_for(value: str) -> Optional[str]:
     '"Play Sound"', one backslash for each two. None for a value that does not look like one
     (say "hi", a network path that begins with two backslashes)."""
     text = read(value)
-    looks_like_one = text != value and (_QUOTED.fullmatch(value) or written(text) == value)
-    return text if looks_like_one else None
+    bare = value.removeprefix(MARK)
+    looks_like_one = _QUOTED.fullmatch(value) or (
+        bare == _escaped(text) and not any(c.isspace() for c in bare))
+    return text if text != value and looks_like_one else None
 
 
 def fields(line: str) -> List[Tuple[str, bool, int, int]]:

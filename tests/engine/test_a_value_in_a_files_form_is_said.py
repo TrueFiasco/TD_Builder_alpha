@@ -41,6 +41,7 @@ def _said(*operators):
     ('"say \\"hi\\""', 'say "hi"'),
     ('dir(sys.modules[\\"io\\"])', 'dir(sys.modules["io"])'),
     ("C:\\\\media\\\\a.mov", "C:\\media\\a.mov"),
+    ('\\"Hello\\"', '"Hello"'),
     ('\ufeff"10 °C"', "10 °C"),
 ])
 def test_a_value_in_the_form_of_a_file_is_named_with_the_text_it_stands_for(value, text):

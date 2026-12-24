@@ -290,6 +290,22 @@ def test_a_component_is_not_written_over_the_file_it_loads(tmp_path, packs, how,
     assert _tree(tmp_path) == before
 
 
+@ROUTES
+@pytest.mark.parametrize("name, ref", [
+    ("my glow", "my glow.tox"), ("my glow", "parts/../my glow.tox"), ("Gr\u00f6\u00dfe", "Gr\u00f6\u00dfe.tox"),
+    ("glow", ".\\glow.tox"), ("my glow", ".\\my glow.tox")],
+    ids=["a blank", "a blank and a folder", "letters outside ASCII", "a backslash", "both"])
+def test_the_file_is_known_however_its_name_is_written_in_the_built_file(tmp_path, packs, name,
+                                                                        ref, route):
+    """A blank, a letter outside ASCII and a backslash have a form of their own in a line of a
+    .parm file. What the component loads is read from that line."""
+    _put(tmp_path, **{f"{name}.tox": "a person's component"})
+    before = _tree(tmp_path)
+    answer = _build(tmp_path, name, "tox", {"operators": [_loads(ref)]}, route)
+    assert answer["status"] == "ERROR" and "'part'" in answer["message"], answer
+    assert _tree(tmp_path) == before
+
+
 HOLDERS = {
     "by itself": lambda part: [part],
     "in a component": lambda part: [{"name": "a", "type": "base", "family": "COMP",

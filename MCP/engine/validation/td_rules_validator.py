@@ -172,6 +172,11 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="TEXT_WHERE_A_DAT_IS_NAMED", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # A text on an Art-Net DAT (core/design_parts.py, ticket 296): written, and said.
+            for note in getattr(network_json, "unread_text_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="TEXT_MAY_BE_LOST", stage="td_rules", severity="warning",
+                    message=note, location="content", suggestion=None))
             # A value under a name that stands for several parameters, with no place there
             # (core/param_groups.py, ticket 248): the build leaves it out.
             for note in getattr(network_json, "several_findings", None) or []:
@@ -210,6 +215,12 @@ class TDRulesValidator:
             for note in getattr(network_json, "layout_findings", None) or []:
                 warnings.append(ValidationError(
                     code="NODES_OVERLAP", stage="td_rules", severity="warning",
+                    message=note, location="position", suggestion=None))
+            # A position that is not [x, y] (core/node_layout.py, ticket 251): the build
+            # places the node itself and warns in these words.
+            for note in getattr(network_json, "position_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="POSITION_NOT_READ", stage="td_rules", severity="warning",
                     message=note, location="position", suggestion=None))
             # A TOP's size that TouchDesigner does not use (core/menu_values.py, ticket 214).
             for note in getattr(network_json, "size_findings", None) or []:

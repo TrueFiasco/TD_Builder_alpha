@@ -2611,6 +2611,14 @@
   one sentence, before a file is written. No wire can enter `p` in this form; the sentence
   says to list the operators inside `p` instead. A `.toe` build does not read `"parent"`,
   so there `p/a` names nothing and is refused.
+- **A wire with an end above its own level is refused** (ticket 204). Inside a component,
+  `{"from": "../n", "to": "t"}` was valid and built, and TouchDesigner drops such a wire:
+  `t` opened with no input. `td_validate` and `td_build_project` refuse it in one sentence,
+  in `connections` and in `inputs`, at every depth: use an In op, or a Select operator that
+  names the source. A target above (`"to": "../t"`) is refused the same way; `td_validate`
+  had passed it. `../a/n` inside `a` is `n` and is written so. The first wire of a
+  conversion operator (SOP to CHOP) may still come from above, from the family it reads: it
+  only sets the parameter that names the source.
 - **The root in front of a name makes no second wire** (ticket 205). `project1/c/out1` in
   the list and `c/out1` in an operator's `inputs` were two sources to `td_validate`, which
   refused the palette component they go into; the build wrote one wire. `project1/pal/out9`

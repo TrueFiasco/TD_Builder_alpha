@@ -938,7 +938,7 @@ hybrid_search = None
 #   graph_ready — _load_kb() is still running, but knowledge_graph is loaded
 #              (seconds after start) while the search stack (embedding model,
 #              vector store, reranker; minutes) is still being built. Graph-only
-#              tools answer; _SEMANTIC_TOOLS still get "kb_warming". Transient:
+#              tools answer; _SEMANTIC_TOOLS wait (_kb_wait). Transient:
 #              the loader always moves on to ready | partial.
 #   ready    — both knowledge_graph AND hybrid_search loaded
 #   partial  — knowledge_graph loaded but hybrid_search is None (semantic search
@@ -956,6 +956,11 @@ _KB_STATUS = "pending"
 _KB_REASON: str = ""
 _DENSE_COUNT: Optional[int] = None
 _kb_lock = threading.Lock()  # serializes warm-up thread vs first KB tool call
+# How long a question waits for a KB that is loading before it is told to come back
+# (ticket 228). Loading takes about half a minute, and some clients give up on a call
+# after about 45 s.
+KB_WAIT_S = 25.0
+_KB_WARMUP_PLANNED = False   # main() is going to load the KB: "pending" ends by itself
 
 
 def _kb_repair_message(problem: str) -> str:
@@ -991,9 +996,10 @@ def _kb_repair_message(problem: str) -> str:
 def _ensure_kb():
     """Build the knowledge graph + unified search on first use (idempotent).
 
-    BLOCKING — used by the warmup thread at startup. Tool handlers should
-    use _kb_check() instead, which is non-blocking and returns a structured
-    "warming" response to the caller rather than waiting on the lock.
+    BLOCKING — used by the warmup thread at startup. Tool handlers use
+    _kb_wait() instead, which leaves the server free for other calls while it
+    waits and ends in a structured "warming" response at the latest after
+    KB_WAIT_S.
     """
     if _KB_STATUS in ("ready", "partial", "failed"):
         return
@@ -1001,6 +1007,26 @@ def _ensure_kb():
         if _KB_STATUS in ("ready", "partial", "failed"):  # double-check after wait
             return
         _load_kb()
+
+
+async def _kb_wait(needs_semantic: bool = False) -> Optional[Dict[str, Any]]:
+    """``_kb_check`` for a tool call: a KB that is still loading is waited for, up to
+    KB_WAIT_S, before the call is refused (ticket 228). Other calls are answered
+    meanwhile: the server runs each in a task of its own, and this one only sleeps.
+
+    A KB nobody is loading (this module imported by a test or a script) is not waited
+    for."""
+    began = time.monotonic()
+    while True:
+        err = _kb_check(needs_semantic)
+        if err is None or err["status"] != "kb_warming" \
+                or (_KB_STATUS == "pending" and not _KB_WARMUP_PLANNED):
+            return err
+        left = began + KB_WAIT_S - time.monotonic()
+        if left <= 0:
+            return {**err, "waited_seconds": KB_WAIT_S,
+                    "message": f"This call waited {KB_WAIT_S:g} s. {err['message']}"}
+        await asyncio.sleep(min(left, 0.1))
 
 
 def _kb_check(needs_semantic: bool = False) -> Optional[Dict[str, Any]]:
@@ -3148,15 +3174,16 @@ def _feedback_tool_names():
 )
 async def call_tool(name: str, arguments: dict) -> Sequence[Union[TextContent, ImageContent]]:
     """Handle tool calls: KB readiness gate → dispatch → partial-health advisory."""
-    # Non-blocking KB readiness check for KB-dependent tools.
-    # If the background warmup hasn't finished yet, return a structured
-    # "kb_warming" response (graph-only tools are let through as soon as the
-    # graph half is loaded — status "graph_ready") so the caller can wait and retry instead of
-    # blocking the MCP request and hitting the client timeout.
+    # KB readiness check for KB-dependent tools.
+    # If the background warmup hasn't finished yet, wait for it (graph-only tools
+    # are let through as soon as the graph half is loaded — status "graph_ready"),
+    # but not past KB_WAIT_S: then return a structured "kb_warming" response, so the
+    # caller can retry instead of hitting the client timeout. Other calls are
+    # answered meanwhile.
     # If the KB partially or fully failed to load (missing files, missing
     # deps, init exception), return a structured error naming the fix.
     if name in _KB_DEPENDENT_TOOLS:
-        kb_err = _kb_check(needs_semantic=(name in _SEMANTIC_TOOLS))
+        kb_err = await _kb_wait(needs_semantic=(name in _SEMANTIC_TOOLS))
         if kb_err is not None:
             return [TextContent(
                 type="text",
@@ -4374,7 +4401,7 @@ async def main():
     # Warm the KB in the background so the first KB-dependent tool call
     # doesn't pay for the load (about half a minute) on a silent socket.
     # Non-blocking: get_server_info / live-TD stay instant; a first
-    # KB call either finds it already warm or briefly waits on _kb_lock.
+    # KB call either finds it already warm or waits for it (_kb_wait).
     #
     # Delay 2s before kicking off the load, so the MCP `initialize` answer is
     # out before the imports compete for the interpreter (clients give the
@@ -4385,6 +4412,8 @@ async def main():
     # Before the warm-up and before the first read: on Windows the load would
     # otherwise stop whenever the client is quiet (see stdio_input).
     private_stdin = take_stdin()
+    global _KB_WARMUP_PLANNED
+    _KB_WARMUP_PLANNED = True
     threading.Thread(target=_delayed_kb_warmup, name="kb-warmup", daemon=True).start()
     try:
         async with stdio_server(

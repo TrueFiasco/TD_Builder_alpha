@@ -37,11 +37,12 @@ class Kind(NamedTuple):
     """``puts``: what TouchDesigner puts into a new one. ``shown``: the palette widget the
     sentences write out, when the palette list has it. ``mouse``: the panel values that say
     what is done with it, for a panel that is used with the mouse. ``other``: an operator that
-    does the job as it is built."""
+    does the job as it is built. ``wired``: whether that one has an output for a wire."""
     puts: str
     shown: str = ""
     mouse: str = ""
     other: str = ""
+    wired: bool = False
 
 
 KINDS: Dict[str, Kind] = {
@@ -51,7 +52,7 @@ KINDS: Dict[str, Kind] = {
     "field": Kind("the text it shows, an output 'out1'", "fieldString", other=(
         "use a Text COMP: it replaced the Field COMP and needs nothing inside")),
     "table": Kind("the tables that describe its cells, an input 'in1'", other=(
-        "use a Table DAT, if it is for rows of data")),
+        "use a Table DAT, if it is for rows of data"), wired=True),
     "animation": Kind("the tables of its keys, an input 'in', an output 'out'"),
     "time": Kind("the operators of its clock"),
 }
@@ -170,7 +171,8 @@ def no_output(kind: str, comp: str, written: str) -> str:
                f"[{{\"name\": \"lfo1\", \"type\": \"lfo\", \"family\": \"CHOP\"}}, "
                f"{{\"name\": \"out1\", \"type\": \"out\", \"family\": \"CHOP\", "
                f"\"inputs\": [\"lfo1\"]}}], and wire from that: \"from\": \"{written}/out1\".")
-    other = f"wire from {_panel_chop(kind, name)}" if new.mouse else new.other
+    other = (f"wire from {_panel_chop(kind, name)}" if new.mouse else
+             new.other if new.wired else "")    # a Text COMP is no source either
     return (f"TouchDesigner fills {_a(kind)} itself when it makes one, but the build writes only "
             f"what the design lists, so '{comp}' is empty and has no output. An Out op added "
             f"alone would carry nothing. {way}" + (f" Or {other}." if other else ""))

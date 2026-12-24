@@ -3,8 +3,8 @@
 A new Button, Slider, Field, Table, Animation or Time COMP has operators inside: the label,
 the knob, the keys, the Out op. A build writes the component and what the design lists in it.
 So a panel of sliders was valid, built with SUCCESS, and opened as bare rectangles. 18 of 98
-designs of the kind models send hold such a component. That the advice about a wire out of one
-works, followed word for word, is tested in ``test_out1_of_a_component_a_parameter_fills.py``.
+designs of the kind models send hold such a component. The advice in the sentences is followed
+word for word here and in ``test_out1_of_a_component_a_parameter_fills.py``.
 """
 import json
 import re
@@ -73,7 +73,8 @@ NO_WIRE = {
     + CHOP.format("state"),
     "slider": REFUSED.format("Slider", "a") + WIDGET.format(*SLIDERS) + FROM.format("CHOP")
     + CHOP.format("u v"),
-    "field": REFUSED.format("Field", "a") + WIDGET.format(*FIELDS) + FROM.format("DAT") + TEXT,
+    # not "Or use a Text COMP": a wire finds no output there either
+    "field": REFUSED.format("Field", "a") + WIDGET.format(*FIELDS) + FROM.format("DAT"),
     "table": REFUSED.format("Table", "a") + INSIDE + ROWS,
     "animation": REFUSED.format("Animation", "an") + INSIDE,
     "time": REFUSED.format("Time", "a") + INSIDE,
@@ -346,6 +347,49 @@ def test_a_wire_out_of_it_is_refused_with_what_works(tmp_path, case):
     with pytest.raises(ValueError) as refused:
         _build(tmp_path, design, "tox" if "parent form" in case else "toe")
     assert str(refused.value) == said
+
+
+def _json_in(sentence, start):
+    return json.JSONDecoder().raw_decode(sentence, sentence.index(start))[0]
+
+
+# How a way out begins -> the design that follows it: the operators in place of the component,
+# where the wire into "n" starts then and as what it is written, and the family of "n".
+FOLLOWED = {
+    "Use the palette's widget": lambda way, comp: (
+        [_json_in(way, '{"name"')], _json_in(way, '"c/'), "c/valueOut",
+        re.search(r"its Out op, a (\w+)", way).group(1)),
+    "List what makes its data": lambda way, comp: (
+        [dict(comp, operators=_json_in(way, '[{"name"'))], _json_in(way, '"c/'), "c/out1",
+        _json_in(way, '[{"name"')[-1]["family"]),
+    "wire from a Panel CHOP": lambda way, comp: (
+        [comp, {"name": "p", "type": "panel", "family": "CHOP",
+                "parameters": json.loads("{" + re.search(r"\((.*?)\)", way).group(1) + "}")}],
+        "p", "p", "CHOP"),
+    "use a Table DAT": lambda way, comp: (
+        [{"name": "c", "type": "table", "family": "DAT"}], "c/out1", "c", "DAT"),
+    "use a Text COMP": lambda way, comp: (
+        [{"name": "c", "type": "text", "family": "COMP"}], "c/out1", "c/out1", "DAT"),
+}
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("comp", TYPES)
+def test_each_way_out_that_the_refusal_names_is_one(tmp_path, comp):
+    """Followed word for word, both tools take the design and the wire is written."""
+    design, *_ = WIRED[f"of a {comp}"]
+    with pytest.raises(DesignError) as judged:
+        _network(design)
+    ways = str(judged.value).partition(" would carry nothing. ")[2].split(". Or ")
+    for i, way in enumerate(ways):
+        follow, = (f for begins, f in FOLLOWED.items() if way.startswith(begins))
+        operators, source, written, family = follow(way, _comp(comp))
+        followed = {"operators": operators + [_null(family=family)],
+                    "connections": [{"from": source, "to": "n"}]}
+        FormatConverter().from_builder(followed)        # refuses nothing
+        _, root = _build(tmp_path / str(i), followed)
+        assert _wires_into(root) == [written]
+    assert len(ways) == (1 if comp in ("field", "animation", "time") else 2)
 
 
 def test_into_a_component_without_an_in_op_both_ends_are_told(tmp_path):

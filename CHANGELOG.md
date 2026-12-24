@@ -1517,9 +1517,10 @@
     list), a Text COMP inside as the label, a component TouchDesigner saved as a `.tox`. And it
     says what needs no change: `op('speed').panel.u` or a Panel CHOP, which is where
     TouchDesigner's own inside takes the value from.
-  - *A wire of data out of one* is refused with the same ways, now also when it stands in
-    `containers`, has TouchDesigner's own `clone`, or is spelled `Slider COMP` (ticket 236 refused
-    the others). By its name alone into another panel it is the parent wire, and stays.
+  - *A wire of data out of one* is refused with the ways that have an output (a Text COMP has
+    none), now also when it stands in `containers`, has TouchDesigner's own `clone`, or is spelled
+    `Slider COMP` (ticket 236 refused the others). By its name alone into another panel it is the
+    parent wire, and stays.
   - *Nothing is said* of one that lists something inside, that loads a `.tox`, or that clones a
     component of the design, which was not read. A Geometry, Camera or Light COMP is there to be
     filled, and an Annotate COMP fills itself.

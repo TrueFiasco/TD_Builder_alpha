@@ -2570,7 +2570,7 @@
   save in one go. The look ends after 2 seconds. When it did not see everything, the answer of
   the save, or the error output of the script, says so.
 - **A live edit's answer says what TouchDesigner does not** (ticket 227; MCP API 1.25.0, rebuilt
-  `mcp_webserver_base.tox`, not run in TouchDesigner yet). A script that changed a shader gets the
+  `mcp_webserver_base.tox`; run in TouchDesigner 2025.33550 but for GLSL MATs). A script that changed a shader gets the
   compile state of every GLSL operator that uses it. A script is told when a plain value ended an
   expression, when `connect()` made no wire, and when cooking is off where it worked. A script
   and the edit tools are told when a reference finds nothing although TouchDesigner gives no warning for it (Render
@@ -2587,6 +2587,24 @@
   behind it was not found. Of an error the class itself raises, no word is quoted any more. A
   value that can be pickled and not copied is refused as well, because TouchDesigner copies the
   storage before it saves it: a dictionary with `def __getattr__(self, name): return self[name]`.
+- **A script does not close or replace a project over unsaved work unknowingly** (ticket 195; MCP
+  API 1.26.0, rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner yet). A script with
+  `project.quit(...)` or `project.load(...)` is not run while something is unsaved. Its answer gives
+  the number of edits made with the tools since the last save, the last eight of them, and what the
+  user changed by hand as far as TouchDesigner shows it. The same call with the new argument
+  `unsaved_work_is_lost=true` runs; it counts for that call only. Right after a numbered save a quit
+  runs at once, also when scripts that only read ran in between. What the script itself changes before
+  it closes counts as unsaved too, and a `project.save` that saved nothing counts for nothing. After a
+  save by hand it is not known what came since, so the call is held back and says that. Not seen is a
+  change made outside the tools that leaves no Undo step and adds no component to TouchDesigner's list.
+  The live client asks the component before it sends such a script, and does not send it to one older
+  than 1.26.0, which would close at once, unless the call has the argument. A plain `project.quit()` is run as `quit(force=True)`, so no dialog can open.
+  `time.sleep` is also refused as `t.sleep` after `import time as t`, and under the name that
+  `from time import sleep as x` gives it.
+- **"Unsaved changes" of a live project is no longer always "yes"** (ticket 195). TouchDesigner's list
+  of changed components has 92 names in an untouched project, and a save does not empty it. It is now
+  compared with the list right after the last save. `get_td_info` says yes, no or not known, and a
+  checkpoint no longer calls every project unsaved.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
   (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where
@@ -2617,6 +2635,18 @@
   by then, and says not to create it again. A wire that changed although the edit failed is
   recorded the same way, also for a disconnect. A position outside 32 bits is refused before
   anything is made.
+- **Read-only mode works in the component on its own** (ticket 196; MCP API 1.26.0). With
+  `TD_BUILDER_LIVE_READONLY=1` a component that ran from the `.tox` alone refused every request,
+  reads too, because the list of what only reads stood in the repository. The `.tox` carries it now;
+  `TD_LIVE_TOOL_RISK_FILE` still names another one. A missing list is said on the textport at the
+  start and in each refusal. In the mode `get_td_module_help` loads no module, because loading runs
+  it, and a module that ends the program while it loads gets an answer in either mode.
+  `Config/SETTINGS.md` and the component's README describe the mode.
+- **A caller without the token reads no name of a folder, a user or a project** (ticket 200; MCP API
+  1.26.0). The open route gives the restore copy's status without its path, the 401 says
+  `~/.td_builder/api_token`, and after a failed start only a program on the same computer gets the
+  reason. The token is checked before the size of a request and before its body is read, and a
+  refused request is one line on the textport. With the token nothing changes.
 - **Requests and files the component cannot use are named** (ticket 201, findings 13, 22, 23 and
   25; MCP API 1.22.0). A `.DS_Store` or `Thumbs.db` in the `modules` folder stopped the component with a decoding
   error; only `.py` and `.yaml` files are read now, and one that is not UTF-8 is named. `args`

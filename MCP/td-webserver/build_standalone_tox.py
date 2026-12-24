@@ -41,6 +41,9 @@ DEFAULT_OUT = HERE / "mcp_webserver_base.tox"
 # Content hashes of what DEFAULT_OUT embeds, so a test can tell the committed .tox
 # is stale without TouchDesigner's toeexpand (see hashes_path_for).
 HASHES_OUT = HERE / "mcp_webserver_base.hashes.json"
+# Which live operation only reads: what read-only mode goes by (ticket 196). It stands
+# outside ``modules/`` because the live client's annotations are checked against it too.
+RISK_FILE = REPO / "MCP" / "live_tool_risk.json"
 
 COMP = "mcp_webserver_base"
 EMBEDDED_COMP = "embedded"
@@ -137,10 +140,13 @@ def _normalize(text: str) -> str:
 def collect_module_files(modules_dir: Path = MODULES_DIR) -> dict[str, str]:
 	"""``{relpath: text}`` for every file under ``modules_dir`` that the .tox
 	embeds: the bootstrap's own reading rules, minus the legacy callbacks script
-	(the .tox's callbacks DAT comes from ``webserver_callbacks.py``)."""
+	(the .tox's callbacks DAT comes from ``webserver_callbacks.py``), plus the list of
+	what only reads (``RISK_FILE``)."""
 	boot = _bootstrap_module()
 	files = boot.read_folder(str(modules_dir))
-	return {rel: text for rel, text in files.items() if rel not in boot.NOT_IMPORTED}
+	files = {rel: text for rel, text in files.items() if rel not in boot.NOT_IMPORTED}
+	files[boot.RISK_RELPATH] = _normalize(RISK_FILE.read_text(encoding="utf-8"))
+	return files
 
 
 def dat_name_for(relpath: str) -> str:
@@ -190,7 +196,8 @@ def compose_tox_dir(
 	manifest = {
 		"about": (
 			"TD Builder webserver modules embedded by build_standalone_tox.py. "
-			"Each DAT holds one file of MCP/td-webserver/modules/."
+			"Each DAT holds one file of MCP/td-webserver/modules/, and one holds "
+			"MCP/live_tool_risk.json."
 		),
 		"built_from": built_from,
 		"files": names,
@@ -219,8 +226,10 @@ def sha256_bytes(blob: bytes) -> str:
 
 def content_hashes(files: dict[str, str], bootstrap_text: str, callbacks_text: str) -> dict[str, str]:
 	"""``{path: sha256}`` of every file the .tox embeds (UTF-8, CRLF folded to LF):
-	``modules/<relpath>`` for each module, plus the bootstrap and the callbacks."""
-	texts = {f"modules/{rel}": text for rel, text in files.items()}
+	``modules/<relpath>`` for each module, plus the bootstrap, the callbacks and the
+	list of what only reads."""
+	outside = _bootstrap_module().RISK_RELPATH
+	texts = {rel if rel == outside else f"modules/{rel}": text for rel, text in files.items()}
 	texts[BOOTSTRAP.name] = bootstrap_text
 	texts[CALLBACKS.name] = callbacks_text
 	return {k: sha256_bytes(_normalize(v).encode("utf-8")) for k, v in sorted(texts.items())}
@@ -232,7 +241,7 @@ def hashes_path_for(out_path: Path) -> Path:
 
 
 def built_from_label() -> str:
-	"""``<MCP API version> @ <git commit>``, flagged when modules/ has local edits."""
+	"""``<MCP API version> @ <git commit>``, flagged when a file it embeds has local edits."""
 	sys.path.insert(0, str(MODULES_DIR))
 	try:
 		from utils.version import MCP_API_VERSION
@@ -246,7 +255,7 @@ def built_from_label() -> str:
 			cwd=REPO, capture_output=True, text=True, check=True,
 		).stdout.strip()
 		dirty = subprocess.run(
-			["git", "status", "--porcelain", "--", str(HERE)],
+			["git", "status", "--porcelain", "--", str(HERE), str(RISK_FILE)],
 			cwd=REPO, capture_output=True, text=True, check=True,
 		).stdout.strip()
 	except Exception:  # noqa: BLE001

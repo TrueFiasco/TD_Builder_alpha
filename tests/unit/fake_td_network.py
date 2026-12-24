@@ -6,16 +6,19 @@ TouchDesigner 2025.33550 was measured to (readings of 24 December 2026, tickets 
 
 * a plain value given to a parameter that follows an expression makes its mode CONSTANT;
   the text stays in ``.expr``
-* ``connect()`` with something it cannot take raises and makes no wire; between two
-  families it makes none and says nothing
+* ``connect()`` with something it cannot take, a component or another family, raises and
+  leaves the wires as they were. No call was seen that makes no wire and says nothing
+* a Composite and a Switch TOP have one empty input after the last wire and no other: an
+  input after that is an ``IndexError``, a second wire from the same operator is a wire, and
+  a disconnect closes the gap
+* the wire from a component has the component as its ``owner``; ``inputs`` of the operator it
+  goes to holds the Out operator inside
 * a new operator's parameter can follow an expression from the start (162 of 11,080 do)
 * a parameter of a deleted operator raises when it is read
 * ``evalOPs()`` of a reference that finds nothing is an empty list
 
 Not measured, on the safe side: a parameter acts as its value, so every use of it as one, its
-truth value too, evaluates it, and raises when its expression does (``BROKEN``). A Composite
-and a Switch TOP close the gap when a wire goes to a later input than the next free one
-(measured when a file is loaded, not for a script).
+truth value too, evaluates it, and raises when its expression does (``BROKEN``).
 
 ``network()`` gives the module that stands for ``td``. ``reads`` counts what is asked of
 parameters, so a test can say that nothing was read.
@@ -44,7 +47,7 @@ class tdAttributeError(tdError, AttributeError):  # noqa: N801
 
 
 BROKEN = "1/0"      # in an expression: it raises when it is evaluated
-CLOSES_GAPS = ("compositeTOP", "switchTOP")
+MANY_INPUTS = ("compositeTOP", "switchTOP")
 
 
 class Par:
@@ -151,26 +154,33 @@ class ParCollection:
 class Connector:
     def __init__(self, owner, is_input, index=0):
         self.owner, self.isInput, self.index, self.connections = owner, is_input, index, []
+        self.inside = None      # of a component: the In or Out operator behind it
+
+    @property
+    def family(self):
+        return (self.inside or self.owner).family
 
     def connect(self, target):
         if not isinstance(target, Connector):
             if not isinstance(target, OP) or target.isCOMP and self.isInput:
                 raise tdError("Invalid number or type of arguments. See help for details.")
             target = (target.outputConnectors if self.isInput else target.inputConnectors)[0]
-        if self.owner.family != target.owner.family:
-            return          # no wire and no word
+        if self.family != target.family:
+            raise tdError("Invalid number or type of arguments. See help for details.")
         into, out = (self, target) if self.isInput else (target, self)
-        into.disconnect()
-        if into.owner.OPType in CLOSES_GAPS:
-            into = next((c for c in into.owner.inputConnectors[:into.index]
-                         if not c.connections), into)
+        into._take_off()
         into.connections.append(out)
         out.connections.append(into)
+        into.owner.keep_one_empty_input()
 
-    def disconnect(self):
+    def _take_off(self):
         for other in self.connections:
             other.connections.remove(self)
         self.connections.clear()
+
+    def disconnect(self):
+        self._take_off()
+        self.owner.keep_one_empty_input()
 
 
 OPERATOR_PARS = {"geometry", "lights", "material", "top", "tops", "chop", "dat", "panels",
@@ -205,7 +215,8 @@ class OP:
         self.isCOMP = self.family == "COMP"
         self.allowCooking, self.text, self.storage, self.dock = True, "", {}, None
         self.nodeX = self.nodeY = 0
-        self.inputConnectors = [Connector(self, True), Connector(self, True, 1)]
+        self.inputConnectors = [Connector(self, True, n)
+                                for n in range(1 if op_type in MANY_INPUTS else 2)]
         self.outputConnectors = [Connector(self, False)]
         self.cooked = 0
 
@@ -257,6 +268,17 @@ class OP:
 
     def clear(self):
         self.text = ""
+
+    @property
+    def inputs(self):
+        return [wire.inside or wire.owner for c in self.inputConnectors for wire in c.connections]
+
+    def keep_one_empty_input(self):
+        if self.OPType in MANY_INPUTS:
+            wired = [c for c in self.inputConnectors if c.connections]
+            self.inputConnectors[:] = wired + [Connector(self, True)]
+            for index, connector in enumerate(self.inputConnectors):
+                connector.index = index
 
     def findChildren(self, type=None, depth=None, maxDepth=None, **_):  # noqa: A002, N802, N803
         found = []

@@ -99,6 +99,32 @@ def is_resolution(param_name) -> bool:
     return str(param_name).lower() == "resolution"
 
 
+# Names of VECTOR_PARAMS that are a parameter of one field on other operators: the size of a
+# Blur TOP, the rotate of a Transform TOP, the offset of an LFO CHOP.
+_ALSO_ONE_FIELD = ("size", "rotate", "offset")
+
+
+def list_needs(param_name, value) -> Optional[str]:
+    """What a list given for a parameter of several fields has too few values for, as the
+    end of a sentence, or None. A vector takes two values and more: ``t`` of a Transform TOP
+    has two fields, and a colour may leave its alpha out. With fewer the build would write
+    the list as text under a name that is no parameter (ticket 213)."""
+    lower = str(param_name).lower()
+    if is_resolution(param_name) and len(value) < 2:
+        return "It needs two numbers, the width and the height: [1280, 720]."
+    if lower in VECTOR_PARAMS and len(value) < 2:
+        fields = VECTOR_PARAMS[lower]
+        alone = (f"without the list: {{\"{lower}\": 5}}" if lower in _ALSO_ONE_FIELD else
+                 f"without the list, under its own name: {{\"{fields[0]}\": 5}}")
+        return (f"A list for it needs {len(fields)} values, one for each of "
+                f"{', '.join(fields)}. Write a single value {alone}.")
+    if lower in INDEXED_PARAMS and not value:
+        base = INDEXED_PARAMS[lower]
+        return (f"A list for it needs at least one value: they are written as {base}1, "
+                f"{base}2 and so on.")
+    return None
+
+
 def split_list(param_name, value) -> Optional[tuple]:
     """How the build splits a list given for a parameter: (``RESOLUTION``, ``VECTOR`` or
     ``INDEXED``, the names it goes by as ``Entry.names`` has them). None for a value that is

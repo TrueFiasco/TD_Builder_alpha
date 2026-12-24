@@ -1,0 +1,51 @@
+"""The names TouchDesigner takes for an operator: the one rule (ticket 209).
+
+Letters A to Z, digits and underscores, in any order. Measured with 2025.33550:
+``create()`` refuses every name that ``tdu.legalName`` changes (a space, ``-``, ``.``,
+``#``, a letter outside ASCII) and a name with a ``/``; ``1noise`` and ``Noise1`` are taken.
+Its ``toecollapse`` leaves out the file of an operator with a space or a letter outside
+ASCII in its name, and every file listed after it.
+
+Who asks: ``design_parts.settle`` for every node of a design (so td_validate and both builds
+refuse it in one sentence), ``validation/td_rules_validator`` for a parsed network, and the
+.tox build for the component it names after the project.
+"""
+import re
+
+_NOT_TAKEN = re.compile(r"[^A-Za-z0-9_]")
+
+
+def is_legal(name) -> bool:
+    return bool(str(name)) and not _NOT_TAKEN.search(str(name))
+
+
+def legal_name(name) -> str:
+    """``name`` with an underscore for every character TouchDesigner does not take: what its
+    own ``tdu.validName`` is documented to give (``'a#bc def'`` -> ``'a_bc_def'``)."""
+    return _NOT_TAKEN.sub("_", str(name))
+
+
+def free_name(name, taken) -> str:
+    """The legal form of ``name``, with a number behind it when ``taken`` (names in lower
+    case) holds it: two names that differ only in upper and lower case are one file on
+    Windows."""
+    legal, number = legal_name(name), 0
+    free = legal
+    while free.lower() in taken:
+        number += 1
+        free = f"{legal}{number}"
+    return free
+
+
+def problem(name, where: str = "", better: str = None) -> "str | None":
+    """The sentence for a name TouchDesigner does not take, or None for one it takes.
+    ``where`` is the place the design lists the node in, ``better`` a name that works
+    (``legal_name`` when left out)."""
+    found = list(dict.fromkeys(_NOT_TAKEN.findall(str(name))))
+    if not found:       # an empty name has a sentence of its own (design_parts.no_name)
+        return None
+    shown = ["spaces" if c == " " else repr(c) for c in found[:5]]
+    said = " or ".join([", ".join(shown[:-1]), shown[-1]] if len(shown) > 1 else shown)
+    return (f"Operator name '{name}' cannot contain {said}{f' ({where})' if where else ''}. "
+            f"TouchDesigner takes the letters A to Z, digits and underscores. Name it "
+            f"'{better or legal_name(name)}', also in the wires and expressions that name it.")

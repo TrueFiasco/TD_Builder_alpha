@@ -12,6 +12,7 @@ from core.models import ValidationError, StageReport, TDNetwork, OperatorFamily
 from core.operator_registry import OperatorRegistry
 from core.glsl_uniforms import design_uniform_findings
 from core.custom_pars import design_custom_par_findings
+from core import op_names
 
 
 class TDRulesValidator:
@@ -165,31 +166,19 @@ class TDRulesValidator:
                     suggestion=f"Remove children or change operator to COMP family"
                 ))
 
-        # Rule: Check naming conventions
+        # Rule: a name TouchDesigner takes (core/op_names.py)
         name = operator.get("name", "")
         if name:
-            # Name should start with letter or underscore
-            if not (name[0].isalpha() or name[0] == '_'):
-                warnings.append(ValidationError(
-                    code="INVALID_OPERATOR_NAME",
-                    stage="td_rules",
-                    severity="warning",
-                    message=f"Operator name '{name}' should start with letter or underscore",
-                    location=f"operators[{index}].name",
-                    path=path,
-                    suggestion="Rename to start with a letter or underscore"
-                ))
-
-            # Name should not contain spaces
-            if ' ' in name:
+            wrong = op_names.problem(name, f"operators[{index}]")
+            if wrong:
                 errors.append(ValidationError(
-                    code="OPERATOR_NAME_HAS_SPACES",
+                    code="OPERATOR_NAME_NOT_LEGAL",
                     stage="td_rules",
                     severity="error",
-                    message=f"Operator name '{name}' cannot contain spaces",
+                    message=wrong,
                     location=f"operators[{index}].name",
                     path=path,
-                    suggestion="Remove spaces from operator name"
+                    suggestion=f"Rename it to '{op_names.legal_name(name)}'"
                 ))
 
         # Rule: Path should be absolute and valid

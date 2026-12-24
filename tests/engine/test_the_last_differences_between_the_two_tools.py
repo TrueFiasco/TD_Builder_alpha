@@ -151,39 +151,210 @@ def test_the_build_says_the_same_with_the_place_and_writes_nothing(case, tox, tm
         f"{said.rstrip('.')} ({place})." for said, place in _sentences(rows))
 
 
-STILL_WRITTEN = {
-    "from inside an operator": (
-        {"operators": [T("a"), T("b")], "connections": [W("a/x", "b")]},
-        ["Connection 'a/x' -> 'b': the source 'a/x' names no operator at the top level, so "
-         "TouchDesigner would drop the wire. Operators there: ['a', 'b']."]),
-    "from inside an operator, in a component": (
-        {"operators": [B("c", T("a"), T("b"), connections=[W("a/x", "b")])]}, []),
-    "from a helper DAT no operator there has": (    # a Null docks none
-        {"operators": [T("a"), T("b")], "connections": [W("a_pixel", "b")]},
-        ["Connection 'a_pixel' -> 'b': the source 'a_pixel' names no operator at the top "
-         "level, so TouchDesigner would drop the wire. Operators there: ['a', 'b']."]),
-    "from the shader DAT of a GLSL TOP that names its own": (
-        {"operators": [{"name": "g", "type": "TOP:glsl", "parameters": {"pixeldat": "t"}},
-                       {"name": "t", "type": "DAT:text"}, {"name": "m", "type": "DAT:null"}],
-         "connections": [W("g_pixel", "m")]},
-        ["Connection 'g_pixel' -> 'm': the source 'g_pixel' names no operator at the top "
-         "level, so TouchDesigner would drop the wire. Operators there: ['g', 'm', 't']."]),
-    "from a parent that is only named": (
-        {"operators": [T("a", parent="p"), T("b", parent="p")],
-         "connections": [W("p", "b")]}, []),
+# ---------------------------------------------------------------------------
+# A source that is not in the file (ticket 204)
+# ---------------------------------------------------------------------------
+
+G_OWN = {"name": "g", "type": "TOP:glsl", "parameters": {"pixeldat": "t"}}
+DATS = [{"name": "t", "type": "DAT:text"}, {"name": "m", "type": "DAT:null"}]
+LEVEL = pytest.mark.parametrize("level", [0, 1, 2], ids=["top", "in c", "in c/d"])
+AS_LIST = pytest.mark.parametrize("as_list", [True, False], ids=["connections", "inputs"])
+
+
+def _down(level, ops, wire, as_list):
+    """``ops`` with the one ``wire``, in the list of connections or as an operator's inputs."""
+    if as_list:
+        design = {"operators": ops, "connections": [W(*wire)]}
+    else:
+        design = {"operators": [dict(o, inputs=[wire[0]]) if o["name"] == wire[1] else o
+                                for o in ops]}
+    for name in ("d", "c")[-level:] if level else ():
+        design = {"operators": [dict(B(name), **design)]}
+    return design
+
+
+NOT_IN_THE_FILE = {     # the build wrote each of these, and TouchDesigner drops the wire
+    "below an operator": ([T("a"), T("b")], ("a/x", "b"), "['a', 'b']"),
+    "further below it": ([T("a"), T("b")], ("a/x/out1", "b"), "['a', 'b']"),
+    "below a helper DAT": ([{"name": "g", "type": "TOP:glsl"}, *DATS], ("g_info/x", "m"),
+                           "['g', 'm', 't']"),
+    "a helper DAT of an operator that docks none": ([T("a"), T("b")], ("a_pixel", "b"), "['a', 'b']"),
+    "a helper DAT this operator does not dock":
+        ([{"name": "g", "type": "TOP:glsl"}, T("b")], ("g_callbacks", "b"), "['b', 'g']"),
+    "the shader DAT of a GLSL TOP that names its own":
+        ([G_OWN, *DATS], ("g_pixel", "m"), "['g', 'm', 't']"),
 }
 
 
 @BOTH
-@pytest.mark.parametrize("case", [    # the build looks a GLSL TOP's parameter up in the KB
-    pytest.param(c, marks=pytest.mark.requires_kb) if "GLSL" in c else c for c in STILL_WRITTEN])
-def test_a_source_the_build_writes_as_it_stands_still_builds(case, tox, tmp_path):
-    """Ticket 153 moves no design from built to refused for a wire. td_validate answers these
-    as before, the first in the new sentence."""
-    design, said = STILL_WRITTEN[case]
-    assert [sentence for sentence, _ in _references(design)] == said
+@LEVEL
+@AS_LIST
+@pytest.mark.parametrize("case", list(NOT_IN_THE_FILE))
+def test_a_source_that_is_not_in_the_file_is_refused_by_both(case, as_list, level, tox, tmp_path):
+    ops, wire, there = NOT_IN_THE_FILE[case]
+    design = _down(level, ops, wire, as_list)
+    ((said, place),) = _references(design)
+    assert said == (
+        f"Connection '{wire[0]}' -> '{wire[1]}': the source '{wire[0]}' names no operator "
+        f"{('at the top level', 'inside {!r}'.format('c'), 'inside {!r}'.format('c/d'))[level]}, "
+        f"so TouchDesigner would drop the wire. Operators there: {there}.")
+    path = ("", "/project1/c", "/project1/c/d")[level]
+    if as_list:
+        assert place == (f"{path}.connections[0].from" if path else "connections[0].from")
+    else:
+        assert place.startswith(f"{path}/{wire[1]}.inputs[0]" if path else "operators[")
+    assert _stopped(tmp_path, design, tox) == f"{said.rstrip('.')} ({place})."
+
+
+IN_THE_FILE = {
+    "a helper DAT the build docks": ([{"name": "g", "type": "TOP:glsl"}, *DATS], ("g_info", "m")),
+    "the one that is left when the design names its own": ([G_OWN, *DATS], ("g_info", "m")),
+    "a helper DAT under the name its own link gives":
+        ([dict(G_OWN, parameters={"pixeldat": "shade"}, pixel_shader="void main(){}"), *DATS],
+         ("shade", "m")),
+    "a DAT of the design with a helper's name":
+        ([T("a"), {"name": "a_pixel", "type": "DAT:text"}, *DATS], ("a_pixel", "m")),
+    "an operator's own output": ([T("a"), T("b")], ("a/out1", "b")),
+    "what a .tox given as a parameter holds":
+        ([{"name": "f", "type": "COMP:base", "parameters": {"externaltox": "fx.tox"}}, T("b")],
+         ("f/image", "b")),
+    "what a clone holds":
+        ([{"name": "f", "type": "COMP:base", "parameters": {"clone": "../master"}}, T("b")],
+         ("f/image", "b")),
+}
+
+
+@BOTH
+@LEVEL
+@AS_LIST
+@pytest.mark.parametrize("case", [    # the build looks a parameter up in the KB
+    pytest.param(c, marks=pytest.mark.requires_kb) if any("parameters" in o for o in ops) else c
+    for c, (ops, _wire) in IN_THE_FILE.items()])
+def test_a_source_that_is_in_the_file_stays_right(case, as_list, level, tox, tmp_path):
+    ops, wire = IN_THE_FILE[case]
+    design = _down(level, ops, wire, as_list)
+    assert _references(design) == []
     _build(tmp_path, design, tox)
     assert _files(tmp_path)
+
+
+@BOTH
+@pytest.mark.parametrize("wire", [("*n", "k"), ("n", "*k")], ids=["from", "to"])
+@pytest.mark.parametrize("root", ["project1/", "/project1/"])
+def test_a_component_of_the_design_named_project1_is_that_component(root, wire, tox, tmp_path):
+    """Ticket 205: "project1/n" is n only where no component of the design has that name."""
+    ops, wire = [T("n"), T("k")], W(*(end.replace("*", root) for end in wire))
+    assert _references({"operators": ops, "connections": [wire]}) == []
+    _build(tmp_path / "root", {"operators": ops, "connections": [wire]}, tox)
+    design = {"operators": [B("project1", T("n"), T("k")), *ops], "connections": [wire]}
+    from core.wires import design_wire_problems
+    assert design_wire_problems(design), "a wire into or out of a component has no such way in"
+    _stopped(tmp_path / "own", design, tox)
+
+
+@BOTH
+@pytest.mark.parametrize("wire", [("p/n", "k"), ("n", "p/k")], ids=["from", "to"])
+def test_the_name_of_the_file_is_not_the_root(wire, tox, tmp_path):
+    """Both tools read ``project1``, also in a .tox whose component gets the file's name."""
+    design = {"operators": [T("n"), T("k")], "connections": [W(*wire)]}
+    ((said, place),) = _references(design)
+    assert "'p' names no operator at the top level" in said
+    assert place in _stopped(tmp_path, design, tox)
+
+
+@BOTH
+def test_a_helper_dat_of_the_level_above_is_no_source(tox, tmp_path):
+    design = {"operators": [{"name": "g", "type": "TOP:glsl"},
+                            B("c", *DATS, connections=[W("g_info", "m")])]}
+    ((said, place),) = _references(design)
+    assert "the source 'g_info' names no operator inside 'c'" in said
+    assert place in _stopped(tmp_path, design, tox)
+
+
+# The "parent" form of a .tox: the operators of p stand in the design's own list.
+
+def _parented(*wires, inputs=None):
+    ops = [B("p"), T("n"), T("k"), B("q"), T("c", parent="q")]
+    ops += [dict(o, parent="p") for o in (
+        T("a"), T("b"), {"name": "i", "type": "TOP:in"}, {"name": "o", "type": "TOP:out"},
+        {"name": "g", "type": "TOP:glsl"}, *DATS)]
+    for o in ops:
+        if o["name"] in (inputs or {}):
+            o["inputs"] = [inputs[o["name"]]]
+    return {"operators": ops, "connections": [W(*w) for w in wires]}
+
+
+def _wire_rows(folder, name) -> list:
+    """The input rows of the one operator called ``name``, as the build wrote them."""
+    (found,) = Path(folder).rglob(f"{name}.n")
+    body = re.search(r"\ninputs\n\{\n(.*?)\n\}", found.read_text(encoding="utf-8"), re.S)
+    return body.group(1).split("\n") if body else []
+
+
+@pytest.mark.parametrize("wire,row", [
+    (("a", "b"), "0\ta"), (("p/a", "p/b"), "0\ta"), (("p/a", "b"), "0\ta"),
+    (("a", "p/b"), "0\ta"), (("/project1/p/a", "p/b/in1"), "0\ta"),
+    (("g_info", "m"), "0\tg_info"), (("p/g_info", "p/m"), "0\tg_info"),
+    (("p/o", "k"), "0\tp/o"),
+])
+@AS_LIST
+def test_operators_of_one_parent_are_joined_under_either_spelling(wire, row, as_list, tmp_path):
+    target = [p for p in wire[1].split("/") if p not in ("p", "in1")][0]
+    design = _parented(wire) if as_list else _parented(inputs={target: wire[0]})
+    assert _references(design) == []
+    _build(tmp_path, design, True)
+    assert _wire_rows(tmp_path, target) == [row]
+
+
+@pytest.mark.parametrize("wire,end,words", [
+    (("a", "k"), "from", "takes its source from inside component 'p'"),
+    (("p/a", "k"), "from", "takes its source from inside component 'p'"),
+    (("o", "k"), "from", "'p' Out ops: ['o']. Use \"from\": \"p/<Out op>\""),
+    (("p", "k"), "from", "name its Out op. 'p' has 1 Out ops: ['o']"),
+    (("q", "k"), "from", "'q' contains no Out operators"),
+    (("n", "b"), "to", "enters component 'p' from outside"),
+    (("n", "p"), "to", "enters component 'p' from outside"),
+    (("n", "p/i"), "to", "enters component 'p' from outside"),
+    (("p", "b"), "to", "enters component 'p' from outside"),
+    (("a", "c"), "to", "enters component 'q' from outside"),
+])
+def test_a_wire_across_the_border_of_a_parent_is_refused(wire, end, words, tmp_path):
+    """The build wrote it, and TouchDesigner drops a wire between two components."""
+    design = _parented(wire)
+    (said,) = _refused(design)
+    assert words in said and said.endswith(f" (connections[0].{end}).")
+    assert _stopped(tmp_path, design, True) == said
+
+
+@pytest.mark.parametrize("wire,end,name", [
+    (("p/x", "b"), "from", "x"), (("p/x", "k"), "from", "x"), (("p/n", "b"), "from", "n"),
+    (("a", "p/x"), "to", "x"), (("p/a", "p/x"), "to", "x"),
+])
+def test_a_name_that_is_not_in_the_parent_is_refused(wire, end, name, tmp_path):
+    design = _parented(wire)
+    ((said, place),) = _references(design)
+    assert f"'{name}' names no operator inside 'p'" in said and place == f"connections[0].{end}"
+    assert "Operators there: ['a', 'b', 'g', 'i', 'm', 'o', 't']." in said
+    assert _stopped(tmp_path, design, True) == f"{said.rstrip('.')} ({place})."
+
+
+def test_a_parent_nobody_describes_holds_its_operators_too(tmp_path):
+    ops = [T("a", parent="p"), T("b", parent="p")]
+    _build(tmp_path / "in", {"operators": ops, "connections": [W("p/a", "p/b")]}, True)
+    assert _wire_rows(tmp_path / "in", "b") == ["0\ta"]
+    assert "enters component 'p'" in _stopped(
+        tmp_path / "out", {"operators": ops, "connections": [W("p", "b")]}, True)
+
+
+def test_a_toe_has_nothing_in_a_parent(tmp_path):
+    """A .toe build does not read "parent": a stands at the top level, and nothing in p."""
+    design = _parented(("p/a", "b"))
+    assert "'p/a' names no operator at the top level" in _stopped(tmp_path / "a", design, False)
+    design["meta"] = {"mode": "toe"}
+    ((said, _),) = _references(design)
+    assert "'p/a' names no operator at the top level" in said
+    _build(tmp_path / "b", _parented(("a", "b")), False)
+    assert _wire_rows(tmp_path / "b", "b") == ["0\ta"]
 
 
 def test_a_design_with_no_operator_at_all_says_none():

@@ -2175,8 +2175,9 @@
   - A name that several tables have goes to the one without rows of its own, with a warning
     that says which. Where several have none, both tools refuse the design with their paths.
     **A design that gave two tables the same rows under one name was built and is refused now.**
-  - `"cfg"` is the path of a table `cfg` at the top level: only that one gets the rows, and a
-    warning names the tables of that name below it that get none. They got the same rows before.
+  - `"cfg"` is the path of a table `cfg` at the top level: only that one gets the rows, unless
+    it has others of its own, and a warning names the tables of that name below it that get
+    none. **They got the same rows before.**
   - A path that finds no table is refused with the path or the operator that works.
   - Defined once, in `MCP/engine/core/table_data.py`, for `td_validate` and both builders. The
     names in front of a path are read by `parent_form.from_the_top`, as in a `"parent"`.

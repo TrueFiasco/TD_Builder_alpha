@@ -1343,9 +1343,7 @@ def _settle_texts(parts: Parts, specs: dict, reach) -> list:
                 if not same_rows(places[0][1], value):
                     parts.problems.append(
                         f"'{node.name}' gets its rows twice, from \"{places[0][0]}\" and from "
-                        f"\"{field}\", and they differ. Give the rows once."
-                        + (reach.instead.get(node.scope + (node.name,), "")
-                           if field == "table_data" else ""))
+                        f"\"{field}\", and they differ. Give the rows once.")
                     break
             if places:
                 parts.texts.append(Text(node, *places[0], node.path, "table"))
@@ -1438,8 +1436,7 @@ def _settle_texts(parts: Parts, specs: dict, reach) -> list:
             if field and spec["dat"] == "table" and not same_rows(text, rows):
                 parts.problems.append(
                     f"'{name}' gets its rows twice, from \"{field}\" of '{host.name}' and "
-                    f"from \"table_data\", and they differ. Give the rows once."
-                    + reach.instead.get(scope + (name,), ""))
+                    f"from \"table_data\", and they differ. Give the rows once.")
     for name, rows in table_data.items():
         if no_rows(rows):
             _note_no_rows(parts, specs, reach, name, rows)

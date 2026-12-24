@@ -258,15 +258,19 @@ def test_other_rows_for_tables_that_all_have_some_are_refused(tmp_path, tox):
 
 
 @BOTH
-def test_other_rows_for_the_table_at_the_top_name_the_one_that_has_none(tmp_path, tox):
-    """The path is that of ``cfg`` at the top level, which has rows. If ``a/cfg`` was meant
-    the sentence gives the key for it."""
-    design = _design(_cfg(rows=OTHER), _comp("a", _cfg()), table_data={"cfg": ROWS})
-    said = refusal(tmp_path, design, tox)
-    assert "gets its rows twice" in said, said
-    _paths, followed = _follow_the_paths(said, design, [ROWS])
-    top, _b = run(tmp_path, followed, tox)
-    assert (_rows(top, "cfg"), _rows(top, "a/cfg")) == (OTHER, ROWS)
+@pytest.mark.parametrize("top", ["rows on the table", "keys of an operator", "another entry"])
+def test_a_table_at_the_top_that_has_rows_keeps_them_too(tmp_path, top, tox):
+    """The name is its path as well, but it needs no rows: the table below takes them."""
+    ops, more = {"rows on the table": ([_op("ramp1_keys", "table", rows=OTHER)], {}),
+                 "keys of an operator": ([_ramp(keys=OTHER)], {}),
+                 "another entry": ([_op("ramp1_keys", "table")],
+                                   {"/project1/ramp1_keys": OTHER})}[top]
+    design = _design(*ops, _comp("a", _op("ramp1_keys", "table")),
+                     table_data={"ramp1_keys": ROWS, **more})
+    built_in, builder = run(tmp_path, design, tox)
+    assert (_rows(built_in, "ramp1_keys"), _rows(built_in, "a/ramp1_keys")) == (OTHER, ROWS)
+    (note,) = _notes(design, tox)
+    assert "'a/ramp1_keys'" in note and note in builder.build_warnings, note
 
 
 def test_the_same_rows_for_the_table_at_the_top_say_that_the_other_gets_none():

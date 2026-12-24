@@ -10,9 +10,9 @@ operator (``ramp1_keys``). A key is read
       What may stand in front is what a ``"parent"`` takes there (``parent_form.from_the_top``).
   then as a name
       ``"cfg"`` is the one table called ``cfg``, however deep. Where several are, a table
-      with rows of its own, and one another entry names by its path, are left out. One that
-      remains takes the rows, and a note says which it is. Several are a refusal with their
-      paths: nobody can say which one is meant.
+      with rows of its own, and one another entry names by its path, are left out (also one
+      at the top level). One that remains takes the rows, and a note says which it is.
+      Several are a refusal with their paths: nobody can say which one is meant.
 
 A key that finds no table is a refusal with the path, or the operator, that works.
 """
@@ -43,15 +43,12 @@ class Reach:
                   entries that give one table two sets of rows
     ``notes``     one sentence for each entry whose name other tables have too: which one
                   takes the rows
-    ``instead``   {path of a table that has rows: the end of the sentence that refuses the
-                  entry's as a second set, where another table of that name has none}
     """
 
     def __init__(self, tree, seats: List[Seat]):
         self.rows: Dict[Path, Any] = {}
         self.problems: List[str] = []
         self.notes: List[str] = []
-        self.instead: Dict[Path, str] = {}
         self._seats = {seat.path: seat for seat in seats}
         self._nodes: Dict[Path, Any] = {}
         for node in tree.in_design_order():
@@ -132,21 +129,28 @@ def reach(tree, specs: dict) -> Reach:
     entries = [(str(key), rows) for key, rows in data.items()
                if isinstance(rows, list) and _parts.is_text(rows)
                and not _parts.rows_problem(rows, "", "")]
-    by_name = []
     keys: Dict[Path, str] = {}
     for key, rows in entries:               # a path goes before a name
-        path = got.path_of(key)
+        path = got.path_of(key) if is_path(key) else None
         if path in got._seats:
             _take(got, keys, path, key, rows)
-        else:
-            by_name.append((key, rows))
-    paths = set(got.rows)
-    for key, rows in by_name:
-        called = [] if is_path(key) else got._called(key)
+        elif path is not None:
+            got.problems.append(_finds_nothing(got, key))
+
+    def has(path):
+        return got.rows.get(path, got._seats[path].own)
+
+    for key, rows in entries:
+        if is_path(key):
+            continue
+        called, top = got._called(key), got.path_of(key)
         if not called:
             got.problems.append(_finds_nothing(got, key))
             continue
-        free = [path for path in called if path not in paths and got._seats[path].own is None]
+        if top in called and (has(top) is None or _parts.same_rows(has(top), rows)):
+            _take(got, keys, top, key, rows)
+            continue
+        free = [path for path in called if has(path) is None]
         if len(free) > 1:
             got.problems.append(
                 f"\"table_data\" gives rows for '{key}', and {len(free)} tables of that name "
@@ -160,8 +164,7 @@ def reach(tree, specs: dict) -> Reach:
                     f"\"table_data\" gives rows for '{key}', and {len(called)} tables have "
                     f"that name: they go to {_shown([path])}, the one without rows of its "
                     f"own. That path as the key names it alone.")
-        elif not any(_parts.same_rows(rows, got.rows.get(path, got._seats[path].own))
-                     for path in called):
+        elif not any(_parts.same_rows(rows, has(path)) for path in called):
             got.problems.append(
                 f"\"table_data\" gives rows for '{key}', and each table of that name, "
                 f"{_shown(called)}, has other rows of its own. Give the rows of a table once.")
@@ -190,13 +193,6 @@ def _say_of_the_others(got: Reach, keys: Dict[Path, str], key: str) -> None:
     others = [other for other in got._called(path[-1])
               if other != path and other not in got.rows and got._seats[other].own is None]
     if not others:
-        return
-    own = got._seats[path].own
-    if own is not None and not _parts.same_rows(own, got.rows[path]):
-        got.instead[path] = (f" If they are for {_shown(others)}, write that path as the key."
-                             if len(others) == 1 else
-                             f" If they are for one of {_shown(others)}, write its path as the "
-                             f"key.")
         return
     where = f"'{path[-1]}' at the top level" if len(path) == 1 else _shown([path])
     got.notes.append(

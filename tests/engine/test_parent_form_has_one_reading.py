@@ -47,6 +47,7 @@ BASE = _op("g", "COMP:base")
 A, B, C = _op("a", "TOP:noise"), _op("b", "TOP:null"), _op("c", "TOP:noise")
 IN1, SPHERE, EXTRA = _op("in1", "SOP:in"), _op("sphere1", "SOP:sphere"), _op("extra", "SOP:null")
 TO_CHOP = _op("s", "CHOP:sopto")
+NULL = _op("n", "COMP:null")
 A_TO_B, C_TO_D = [{"from": "a", "to": "b"}], {"from": "c", "to": "d"}
 A_TO_B_IN_G = [{"from": "g/a", "to": "g/b"}]
 M, IN_OUT = _op("m", "COMP:base"), [_op("in1", "TOP:in"), _op("out1", "TOP:out", inputs=["in1"])]
@@ -386,6 +387,19 @@ PAIRS = {
         {"operators": [{**_op(name, "COMP:base"), "operators": [EXTRA, {
             **BASE, "operators": [TO_CHOP], "connections": [{"from": "../extra", "to": "s"}]}]}
                        for name in "xy"]}),
+    # (ticket 231: the parent wire of a 3D scene; a .toe had both beside the component)
+    "a parent wire between two components inside": (
+        {"operators": [BASE, *_in("g", NULL, GEO)], "connections": [{"from": "n", "to": "geo1"}]},
+        {"operators": [{**BASE, "operators": [NULL, GEO]}],
+         "connections": [{"from": "g/n", "to": "g/geo1"}]}),
+    "the same in the component's own inputs, its two names at the top level too": (
+        {"operators": [BASE, NULL, GEO, *_in("g", NULL, {**GEO, "inputs": ["n"]})]},
+        {"operators": [{**BASE, "operators": [NULL, {**GEO, "inputs": ["n"]}]}, NULL, GEO]}),
+    "a component with a list of its own as the parent of one at the top level": (
+        {"operators": [{**GEO, "operators": [SPHERE]}, _op("n", "COMP:geo"), *_in("geo1", EXTRA)],
+         "connections": [{"from": "geo1", "to": "n"}]},
+        {"operators": [{**GEO, "operators": [SPHERE, EXTRA]}, _op("n", "COMP:geo")],
+         "connections": [{"from": "geo1", "to": "n"}]}),
     "a shader operator and its helper DAT": (
         {"operators": [BASE, *_in("g", _op("glsl1", "TOP:glsl", pixel_shader=SHADER),
                                   _op("log", "DAT:null"))],
@@ -621,6 +635,9 @@ REFUSED = {
     "a wire into an operator beside the component, in its own inputs": (       # (ticket 285)
         {"operators": [BASE, *_in("g", A, B), {**B, "inputs": ["a"]}]},
         ["'g/a' -> 'b'", "'g'", "Out op"]),
+    "a wire into a component beside the component, in its own inputs": (       # (a parent wire)
+        {"operators": [BASE, *_in("g", NULL, GEO), {**GEO, "inputs": ["n"]}]},
+        ["'g/n' -> 'geo1'", "'g'", "Out op"]),
     "a wire from above the component": (
         {**INTO_IT, "connections": [{"from": "../a", "to": "b"}]},
         ["'g/../a' -> 'g/b'", "starts above component 'g'"]),
@@ -904,11 +921,12 @@ def test_the_tools_call_it_valid_and_build_it_whole_in_both_modes(server, tmp_pa
 
 
 @pytest.mark.requires_kb
-@pytest.mark.parametrize("what", ["the parent", "above", "the root", "out of", "into"])
+@pytest.mark.parametrize("what", ["the parent", "above", "the root", "out of", "beside", "into"])
 def test_both_tools_refuse_it_in_the_same_sentences(server, tmp_path, what):
     def about(case):        # a build names three wires at a time, and none beside a parent
         return ("the parent" if not case.startswith("a wire") else
-                next((words for words in ("above", "the root", "out of") if words in case), "into"))
+                next((words for words in ("above", "the root", "out of", "beside") if words in case),
+                     "into"))
     cases = [case for case in REFUSED if about(case) == what]
     said = refused(server, tmp_path, joined(
         {f"k{i}_": REFUSED[case][0] for i, case in enumerate(cases)}))

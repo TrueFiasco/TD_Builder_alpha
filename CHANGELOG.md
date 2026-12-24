@@ -2080,18 +2080,29 @@
     `[{"name": "speed", "value": 0.5}]` is `const0name`, `const0value`. Each field is then
     written as if given by itself. Any other list is left out, and both tools name the
     fields of block 0 and the list of blocks in one warning.
-  - A parameter of one field: its first value, as if given alone.
+  - A parameter of one field: its first value, as if given alone. One expression given for
+    the list is that field's, with the first value beside it, as the build wrote it before.
   - A list with more values than the operator has fields: the fields there are, and a
-    warning in both tools that names the rest (`'n1': parameter 'period' has 1 field,
-    period, and the list gives 2 values. Left over: 2.`). More than the table gives the name
-    on any operator stays refused (ticket 242), with the operator's own fields named.
+    warning in both tools that names the operator's place, its fields, the rest, and what
+    to write instead (`'c/n1': parameter 'period' has 1 field, period, and the list gives 2
+    values. Left over: 2. Give it one value: {"period": 1}.`). For a list of names under a
+    parameter that takes names (a Render TOP's `geometry`, a Select CHOP's `channames`) the
+    advice gives one name, and where the parameter takes several, one text with a space
+    between (`{"geometry": "geo1 geo2"}`); the build joins nothing itself. A warning and no
+    refusal: by the owner's ruling of 23 December (menu check, S1) a rule only the KB knows
+    refuses only on a KB marked as compared with TouchDesigner, and the KB in use is not.
+    More than the table gives the name on any operator stays refused (ticket 242), with the
+    operator's own fields named.
   - The table is for a name the operator has no record of (`rgba` on a Constant TOP) and
     for every name without a KB. `const` and `fills` are out of it.
   - A Transform TOP's `rotate` is split by the table as before: it is ticket 291's.
   - A list given with one expression for all of it (`"t": [1, 2, 3]` with
     `"expressions": {"t": "absTime.seconds"}`, or `{"expr": ..., "value": [1, 2, 3]}`) wrote
-    three constants and lost the expression, silently (ticket 245). Both tools refuse it
-    now, and say to put the expression in the list in the place of its field.
+    three constants and lost the expression, silently (ticket 245). Where the list goes to
+    several fields, both tools refuse it now, and say to put the expression in the list in
+    the place of its field. A list of expressions beside the list (`"expressions": {"t":
+    ["absTime.seconds", "0", "0"]}`) is refused in its own words, with each expression put
+    in its field's place (`[{"expr": "absTime.seconds"}, {"expr": "0"}, {"expr": "0"}]`).
 - **A value given under a name that stands for several parameters is no longer lost**
   (ticket 248). The KB lists three kinds of names in one table of an operator: parameters
   (`radx`), groups, one row of the dialog that stands for several parameters (`rad` of the

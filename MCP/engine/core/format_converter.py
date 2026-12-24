@@ -74,6 +74,19 @@ def _root_comp(meta: Dict[str, Any]) -> str:
     return root if isinstance(root, str) and root.strip() else "project1"
 
 
+def _called(node: Dict[str, Any], default: Optional[str] = None):
+    """What one of a design's own operators is called: its ``name``, which is all the build
+    reads, whatever its ``path`` says (ticket 239). The ``path`` where it gives no name a
+    build can write."""
+    name = node.get("name", default)
+    return name if _design.usable_name(name) else node.get("path") or name
+
+
+def _above(node: Dict[str, Any]) -> List[str]:
+    """What the ``path`` of an operator says it is in, from the root down."""
+    return [part for part in str(node.get("path") or "").split("/") if part][:-1]
+
+
 def _key_not_text(node: Dict[str, Any]) -> Optional[str]:
     """``"type"`` or ``"family"`` when a node gives it and it is not text, else None."""
     for key in ("type", "family"):
@@ -136,9 +149,9 @@ def declared_paths(builder_json: Dict[str, Any], root_comp: str = "project1",
         if not (named or node.raw.get("name") or node.kind == "parent"):
             continue        # a node that gives no name: nothing can be wired to it by name
         if isinstance(named, str) and named.startswith("/"):
-            paths.add(named)
+            paths.add("/".join(["", *_above(node.raw), node.name]))
         else:
-            paths.add("/".join((root,) + node.scope + (str(named or node.name),)))
+            paths.add("/".join((root,) + node.scope + (node.name,)))
     return paths
 
 
@@ -400,7 +413,14 @@ class FormatConverter:
         # Wires an operator's own `inputs` do not already carry (top-level connections,
         # a canonical network's wires), each with its input number.
         carried = {(op.path, inp.index) for op in network.operators for inp in op.inputs}
-        wires = [{"from": c.source, "to": c.target, "to_input": c.target_input}
+        root = f"/{network.metadata.root_comp}/"
+
+        def end(path):
+            """Without the root in front: a build knows it as project1 only, and not where
+            an operator has that name (core/wires.py ``below_root``)."""
+            return path[len(root) - 1:] if path.startswith(root) else path
+
+        wires = [{"from": end(c.source), "to": end(c.target), "to_input": c.target_input}
                  for c in network.connections if (c.target, c.target_input) not in carried]
         if wires:
             builder["connections"] = wires
@@ -465,8 +485,8 @@ class FormatConverter:
         if not isinstance(node, dict):
             return _design_parts.not_an_object(where)
         entry = where.startswith("containers[")     # called "container" when it leaves it out
-        name = node.get("path") or node.get("name", "container" if entry else None)
-        if not isinstance(name, str) or not name.strip("/").strip():
+        name = _called(node, "container" if entry else None)
+        if not _design.usable_name(name):
             return _design_parts.no_name(where)
         label = f"{where} ('{name}')"
         if _is_component_node(node):
@@ -483,7 +503,7 @@ class FormatConverter:
         family that is none. A palette / external .tox reference states no type to judge."""
         if _is_component_node(node):
             return None
-        name = node.get("path") or node.get("name")
+        name = _called(node)
         label = f"{where} ('{name}')" if name else where
         for key in ("type", "family"):
             if node.get(key) is not None and not isinstance(node.get(key), str):
@@ -590,8 +610,8 @@ class FormatConverter:
                     unreadable.append({"message": problem, "stated": node.get("type")})
                 continue
             family, type_name = self._top_level_type(node)
-            name = str(node.get("path") or node.get("name") or f"op{at}").strip("/") or f"op{at}"
-            operators.append({"path": "/" + name, "name": name.split("/")[-1],
+            name = str(_called(node) or "").strip("/").split("/")[-1] or f"op{at}"
+            operators.append({"path": "/".join(["", *_above(node), name]), "name": name,
                               "family": family, "type": type_name, "parameters": {},
                               "location": where, "stated": node.get("type")})
         root_comp = _root_comp(meta)
@@ -723,23 +743,11 @@ class FormatConverter:
     def _builder_node_to_operator(self, node: Dict[str, Any], root_comp: str,
                                   registry_cache: Optional[Dict[str, Any]] = None) -> Operator:
         """Convert builder node to Operator."""
-        # Accept the AI-friendly builder shape: prefer explicit "path", but
-        # fall back to "name" (what td_build_project accepts and what
-        # td_validate/td_convert callers actually send). Without this,
-        # name-only operators collapse to path "/" and fail schema with
-        # "'' does not match ..." (cascading to duplicate-path errors).
-        path = node.get("path") or node.get("name", "container") or ""
-
-        # Ensure absolute path
-        if not path.startswith("/"):
-            # If path already includes root_comp, don't duplicate
-            if path.startswith(root_comp + "/") or path == root_comp:
-                path = "/" + path
-            else:
-                path = f"/{path}"
-
-        name = path.split("/")[-1]
-        parent = "/".join(path.split("/")[:-1]) if "/" in path and path.count("/") > 1 else None
+        # The name is what the build reads. A "path" (td_convert's shape) says what the
+        # operator is in, and ends with that name whatever is written there (ticket 239).
+        name = [part for part in _called(node, "container").split("/") if part][-1]
+        path = "/".join(["", *_above(node), name])
+        parent = "/".join(path.split("/")[:-1]) or None
 
         family_str, type_str = self._top_level_type(node)
         try:
@@ -914,7 +922,7 @@ class FormatConverter:
                     # Relative - resolve to parent
                     if operator.parent:
                         source_path = f"{operator.parent}/{source_path}"
-                    elif f"/{source_path}" in paths or source_path.startswith(f"{root_comp}/"):
+                    elif f"/{source_path}" in paths:
                         source_path = f"/{source_path}"
                     else:
                         # An operator given by its name alone has the path "/<name>". What
@@ -984,16 +992,12 @@ class FormatConverter:
             wires.extend(dict(w, op=op, entry=written_at(node, w["at"])) for w in got)
         groups: Dict[str, List[dict]] = {}
         for w in wires:
-            d = [p for p in w["to"].split("/") if p]
-            if len(d) > 1 and d[0] == root_comp and root_comp not in by_name:
-                d = d[1:]
-            s = [p for p in w["from"].split("/") if p]
-            if len(s) > 1 and s[0] == root_comp and root_comp not in by_name:
-                s = s[1:]
-            for end, parts in (("from", s), ("to", d)):     # '../project1/n' is 'n'
-                if parts[:1] == [".."]:
-                    parts[:] = _wires.own_level(parts, None)
+            for end in ("from", "to"):      # 'project1/n' and '../project1/n' are 'n'
+                given = [p for p in w[end].split("/") if p]
+                parts = _wires.below_root(_wires.own_level(given, None), by_name)
+                if parts != given:
                     w[end] = "/".join(parts)
+            s, d = ([p for p in w[end].split("/") if p] for end in ("from", "to"))
             if homes and s and d:       # "p/a" to "p/b", both placed in p
                 s, d = _wires.in_one_parent(s, d, homes)[:2]
                 w["from"], w["to"] = "/".join(s), "/".join(d)
@@ -1041,18 +1045,14 @@ class FormatConverter:
         operators: List[Operator],
         root_comp: str,
     ) -> str:
-        """Resolve a bare operator name to an absolute path using the parsed operators.
-
-        Already-absolute paths pass through unchanged. Bare names match against the
-        operator's `.name` field — first match wins. Falls back to `/<root_comp>/<name>`
-        if no match.
+        """The path of the operator ``name`` or ``/name`` names, first match wins. Any
+        other absolute path passes through unchanged; any other name is one from the root,
+        ``/<root_comp>/<name>``.
         """
-        if name.startswith("/"):
-            return name
         for op in operators:
-            if op.name == name:
+            if op.name == name.strip("/"):
                 return op.path
-        return f"/{root_comp}/{name}"
+        return name if name.startswith("/") else f"/{root_comp}/{name}"
 
     # =========================================================================
     # Layer 3: Canonical JSON ↔ Extended JSON
@@ -1353,6 +1353,7 @@ class FormatConverter:
             lose(f'"{key}" of the design', "",
                  '"meta": ' + json.dumps({"project_name": value}) if key == "project" else "")
         meta = tree.network.get("meta")
+        roots = (_design.PROJECT_ROOT, _root_comp(meta if isinstance(meta, dict) else {}))
         for key, _ in left_over(meta if isinstance(meta, dict) else {}, "meta"):
             lose(f'"{key}" of "meta"', "")
         for node in tree.top:
@@ -1368,6 +1369,9 @@ class FormatConverter:
                     name, text = next(iter(value.items()))
                     instead = '"params": ' + json.dumps({name: {"expr": text}})
                 lose(f'"{key}"', node.name, instead)
+            above = _above(raw)
+            if len(above) > 1 or above and above[0] not in roots:
+                lose('a "path" into another component', f"{node.name} at {raw['path']}")
             family, kind = self._top_level_type(raw)
             if not _is_component_node(raw) and node.token != _design.token(
                     dict(raw, family=family, type=kind), node.container_path, node.is_container):
@@ -1382,6 +1386,8 @@ class FormatConverter:
                 lose('"position"', node.name,
                      '"position": ' + json.dumps({"tile": got}) if got else "")
         advice['"containers"'] = " with what is inside them"
+        advice['a "path" into another component'] = (
+            ', which the build puts at the top level, by "name"')
         phrases = []
         for what, names in lost.items():
             shown = ", ".join(names[:5]) + (

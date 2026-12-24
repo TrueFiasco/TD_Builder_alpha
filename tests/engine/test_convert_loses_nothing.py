@@ -236,6 +236,10 @@ BUILDS = {
         "a", "c", _op("a", path="/show/a"), _op("c", "composite", path="/show/c"),
         meta={"root_comp": "show"}),
     "an operator called project1": _wired("project1/out1", "c", _op("project1"), C),
+    "... beside a helper DAT": _wired("g_info", "s", G, S, _op("project1")),
+    "... beside operators with a path": _wired(
+        "a", "c", _op("a", path="/project1/a"), _op("c", "composite", path="/project1/c"),
+        _op("project1")),
     "a path that is no path": _wired("a", "c", _op("a", path=5), C),
 }
 
@@ -278,6 +282,12 @@ def test_a_wire_that_names_nothing_still_names_nothing(tmp_path):
     for n, one in enumerate((design, _there_and_back(design))):
         with pytest.raises(ValueError, match="the source 'm' names no operator"):
             _built(one, tmp_path / str(n), False)
+    # the build knows the root as project1 only, whatever root_comp says
+    design = {"meta": {"root_comp": "show"},
+              "operators": [A, _op("c", "composite", inputs=["show/a"])]}
+    for n, one in enumerate((design, _there_and_back(design))):
+        with pytest.raises(ValueError, match="the source 'show' names no operator"):
+            _built(one, tmp_path / f"show{n}", False)
 
 
 @pytest.mark.requires_kb

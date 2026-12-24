@@ -1469,6 +1469,8 @@ def _component_wire_shapes():
             ("another root, the build's in front", (a, c), "project1/a", "project1/c", show),
             ("another root and a helper DAT", (glsl, reads), "g_info", "s", show),
             ("an operator called project1", (top_named, c), "project1", "c", {}),
+            ("an operator called project1 and a helper DAT", (top_named, glsl, reads),
+             "g_info", "s", {}),
             ("an operator called project1, its connectors", (a, top_named),
              "a", "project1/in1", {})):
         out[f"there and back/{label}"] = {

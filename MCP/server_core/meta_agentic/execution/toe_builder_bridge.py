@@ -2550,11 +2550,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         lbl = lbl or _WIRES.label(src, dst)
         if not s or not d:
             return None, None, None
-        s, d = _WIRES.own_level(s, scope_name), _WIRES.own_level(d, scope_name)
-        root = "project1" if scope_name is None else scope_name.rsplit("/", 1)[-1]
-        for parts in (s, d):
-            if len(parts) > 1 and parts[0] == root and root not in names:
-                del parts[0]
+        s, d = (_WIRES.below_root(_WIRES.own_level(parts, scope_name), names, scope_name)
+                for parts in (s, d))
         if scope_name is None and self._homes:    # "p/a" to "p/b", both placed in p
             s, d = _WIRES.in_one_parent(s, d, self._homes)[:2]
         # A wire whose two ends sit inside the same component belongs to that scope.

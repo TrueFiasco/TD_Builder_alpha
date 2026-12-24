@@ -711,10 +711,10 @@ def two_families(source: Tuple[str, str], target: Tuple[str, str], optype: str =
 
 
 # What joins two components: the parent wire of a 3D scene, or of panels. Read in
-# TouchDesigner 2025.33550 from a built file (ticket 231): it stays from object to object and
-# from panel to panel, and every other one is dropped without an error. Button and Slider
-# are panels by TouchDesigner's own help. A type that is in no list has not been read
-# (Engine, Window, Shared Mem ...). The long words are what a type is without the KB.
+# TouchDesigner 2025.33550 from built files (ticket 231): it stays from object to object and
+# from panel to panel, and every other one is dropped without an error. A type that is in no
+# list has not been read (Engine, Window, Shared Mem ...). The long words are what a type is
+# without the KB.
 _OBJECTS = frozenset((
     "actor", "ambient", "ambientlight", "blend", "bone", "cam", "camblend", "camera",
     "camerablend", "constraint", "environment", "environmentlight", "fbx", "force", "geo",

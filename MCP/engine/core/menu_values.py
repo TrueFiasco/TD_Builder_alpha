@@ -356,9 +356,10 @@ def given_twice(design, *, resolve=None) -> List[str]:
 
 
 def left_out_sentence(owner: str, td_type: str, entry: Entry) -> str:
-    """The sentence for a ``NO_PLACE`` entry of ``owner`` (of the type ``td_type``), the
-    words both builders say as they leave it out and td_validate says beforehand
-    (``stands_for_several``), from ``param_groups.sentence`` (ticket 248)."""
+    """The sentence for a ``NO_PLACE`` entry of the operator at ``owner``, its place below the
+    root (``c/n1``; of the type ``td_type``), the words both builders say as they leave it out
+    and td_validate says beforehand (``stands_for_several``), from ``param_groups.sentence``
+    (ticket 248)."""
     where = _groups.place(td_type, entry.written, entry.value, entry.expression)
     return _groups.sentence(owner, entry.given, entry.written, entry.value, entry.expression,
                             where)
@@ -382,7 +383,7 @@ def stands_for_several(parts, *, resolve=None) -> List[str]:
             for entry in entries(_parts.writer_params(node, parts), token, op_type, node.name,
                                  resolve=resolve, strict=False):
                 if entry.kind == NO_PLACE:
-                    said.append(left_out_sentence(node.name, token, entry))
+                    said.append(left_out_sentence(node.rel_path, token, entry))
         except OSError:
             return said
     return said

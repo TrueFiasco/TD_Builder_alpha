@@ -2014,15 +2014,17 @@
   said SUCCESS. One rule now, `core/param_groups.py`, read from the operator's own records
   in the KB, which the parameter walk of both builds and of `td_validate` asks
   (`core/menu_values.py`):
-  - A group: one value goes to every part where it has one meaning (a scale, a size, a
-    radius, a group of one part) and to the first part of a uniform's or an attribute's
-    value (`vec0value` is `vec0valuex`, `attr0value` is `attr0value0`); `adjusted` says
-    where it went. Anywhere else (`t`, `color`, `resolution`: `"64x32"` or one expression)
-    it is left out, and both tools name the parts in one warning.
-  - A counter: a whole number is the number of blocks and is written as given, as the
-    recorded designs give it. Any other value goes to the one field of a block that has
-    one (`expr0expr`, `merge0sop` of the Object Merge SOP, `pulse0value`, `input0pop` of
-    the Switch POP), else it is left out and both tools name the fields of block 0.
+  - A group: one value goes to every part where it has one meaning (a scale, a size or a
+    radius whose parts the KB starts at one value, a group of one part) and to the first
+    part of a uniform's or an attribute's value (`vec0value` is `vec0valuex`, `attr0value`
+    is `attr0value0`); `adjusted` says where it went. Anywhere else it is left out, and both
+    tools name the parts in one warning, with the operator's place (`c/n1`): `t`, `color`,
+    `resolution` (`"64x32"` or one expression), and the radius of the Torus SOP and POP,
+    whose `radx` is the torus's (1) and `rady` its inner ring's (0.5).
+  - A counter: a whole number is the number of blocks and is written as given. Any other
+    value goes to the one field of a block that has one (`expr0expr`, `merge0sop` of the
+    Object Merge SOP, `pulse0value`, `input0pop` of the Switch POP), else it is left out
+    and both tools name the fields of block 0.
   - A parameter of the same name wins: `scale` of a Geometry COMP is one.
   - A list is not judged here; how a list is split is ticket 254.
   - Under `params`, `td_validate` refused the names of every block after the first

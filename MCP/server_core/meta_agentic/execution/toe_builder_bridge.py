@@ -1341,8 +1341,9 @@ end
             if entry.kind == _MENU.NO_PLACE:
                 # A value under a name that stands for several parameters, where it has no
                 # one meaning for them (core/param_groups.py, ticket 248): left out, in the
-                # words td_validate uses.
-                self._warn(_MENU.left_out_sentence(name, td_type, entry))
+                # words td_validate uses, by the place below the root (``c/n1``): the path
+                # this build writes it at, without the root in front.
+                self._warn(_MENU.left_out_sentence(full_path.split("/", 1)[-1], td_type, entry))
                 continue
 
             if entry.kind == _MENU.PARTS:

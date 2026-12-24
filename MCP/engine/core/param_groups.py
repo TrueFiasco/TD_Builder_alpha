@@ -24,10 +24,12 @@ td_validate share (``core/menu_values.py``) asks it for every name it writes:
 The rules, all read from the operator's own records in the KB:
 
   a group      one value goes to every part where one value has one meaning (a scale, a
-               size, a radius, a group of one part) and to the first part of the value of a
-               uniform or an attribute, whose type says how many parts count (a float
-               uniform reads ``vec0valuex`` alone). Anywhere else (``t``, ``color``,
-               ``resolution``) one value has no one meaning: it is left out.
+               size or a radius whose parts the KB starts at one default, a group of one
+               part) and to the first part of the value of a uniform or an attribute, whose
+               type says how many parts count (a float uniform reads ``vec0valuex`` alone).
+               Anywhere else (``t``, ``color``, ``resolution``, the radius of a torus, whose
+               ``radx`` is the torus's at 1 and ``rady`` its inner ring's at 0.5) one value
+               has no one meaning: it is left out.
   a counter    a whole number is the number of blocks and is written as given. Any other
                value goes to the one field of a block that has one (``expr0expr``,
                ``merge0sop``), else it is left out.
@@ -49,7 +51,8 @@ from . import repeating_blocks as _blocks
 PARTS = "parts"           # written to each of the names
 NO_PLACE = "no_place"     # left out: both tools name the names
 
-# The labels of the groups whose one value means the same for every part.
+# The labels of the groups whose one value means the same for every part, where the KB starts
+# the parts at one default: parts that start apart are different things (a torus and its ring).
 EVERY_PART = frozenset(("scale", "size", "radius"))
 # The labels of the groups that hold the value of a uniform or an attribute: the first part
 # is the value of a one-part type.
@@ -71,15 +74,15 @@ class Place(NamedTuple):
     label: str
 
 
-_index: dict = {}         # {token: (records, real codes, groups, sequences)}
+_index: dict = {}         # {token: (records, real codes, groups, counters)}
 _zeros: dict = {}         # {(token, name): block_zero's answer}
 _index_from = None        # the KB they were read from
 
 
 def _of(td_type: str) -> Optional[tuple]:
-    """(the records, the codes that are parameters, {group: (label, parts)}, {counter:
-    (label, the fields of block 0)}) of the operator with build token ``td_type``. None
-    without a KB to ask."""
+    """(the records, the codes that are parameters, {group: (label, parts, whether the KB
+    starts every part at one default)}, {counter: (label, the fields of block 0)}) of the
+    operator with build token ``td_type``. None without a KB to ask."""
     global _index, _zeros, _index_from
     try:
         kb = _names.load_kb()
@@ -90,11 +93,14 @@ def _of(td_type: str) -> Optional[tuple]:
         _index, _zeros, _index_from = {}, {}, kb
     if td_type not in _index:
         real = {code for code, r in records if not r.get("tuple_group")}
+        start = {code: json.dumps(r.get("default"), sort_keys=True, default=str)
+                 for code, r in reversed(records) if code in real}
         groups: dict = {}
         for code, r in records:
             parts = tuple(r.get("tuple_components") or ())
             if r.get("tuple_group") and parts and code not in real:
-                groups.setdefault(code, (str(r.get("display_name") or ""), parts))
+                alike = len({start.get(part) for part in parts}) == 1
+                groups.setdefault(code, (str(r.get("display_name") or ""), parts, alike))
         labels = {code: str(r.get("display_name") or "") for code, r in reversed(records)}
         counters = {head: (labels.get(head, ""),
                            tuple(c for c in dict.fromkeys(block) if c not in groups))
@@ -152,12 +158,12 @@ def place(td_type: str, name, value, expression: Optional[str] = None) -> Option
     zero = None if group else block_zero(td_type, name)
     if zero in groups:          # a group of block N: the parts of block 0, numbered N
         block = _blocks.block_of(_records, name)
-        label, parts = groups[zero]
-        group = (label, tuple(block.rename(part) for part in parts))
+        label, parts, alike = groups[zero]
+        group = (label, tuple(block.rename(part) for part in parts), alike)
     if group is None:
         return None
-    label, parts = group
-    if len(parts) == 1 or label.lower() in EVERY_PART:
+    label, parts, alike = group
+    if len(parts) == 1 or (alike and label.lower() in EVERY_PART):
         return Place(PARTS, parts, True, label)
     if label.lower() in FIRST_PART:
         return Place(PARTS, parts[:1], True, label)
@@ -181,9 +187,9 @@ def _shown(value, expression) -> str:
 
 
 def sentence(owner, given, written, value, expression, where: Place) -> str:
-    """The warning both tools give for a value ``where`` leaves out (``NO_PLACE``): ``given``
-    is the name the design gives, ``written`` the name it stands for (another one when the
-    design gives a label)."""
+    """The warning both tools give for a value ``where`` leaves out (``NO_PLACE``): ``owner``
+    is the operator's place below the root (``c/n1``), ``given`` the name the design gives,
+    ``written`` the name it stands for (another one when the design gives a label)."""
     named = f'"{given}"' if str(given) == str(written) else f'"{given}" ({written})'
     shown = _shown(value, expression)
     if where.group:

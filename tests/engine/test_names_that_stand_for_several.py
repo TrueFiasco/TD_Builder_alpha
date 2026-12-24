@@ -11,9 +11,10 @@ Now one rule (``core/param_groups.py``), asked by the parameter walk both builde
 td_validate share (``core/menu_values.py``):
 
   a group      one value goes to every part where one value has one meaning (a scale, a
-               size, a radius, a group of one part), to the first part of a uniform's or an
-               attribute's value (``vec0value`` is ``vec0valuex``), else it is left out and
-               both tools name the parts
+               size or a radius whose parts start at one default, a group of one part), to
+               the first part of a uniform's or an attribute's value (``vec0value`` is
+               ``vec0valuex``), else it is left out and both tools name the parts, by the
+               operator's place below the root (``c/n1``)
   a counter    a whole number is the number of blocks and is written as given; any other
                value goes to the one field of a block that has one, else it is left out and
                both tools name the fields
@@ -75,7 +76,11 @@ def _record(name, token, *params):
 # The records as KB 0.2.2 has them, in its order: a group stands before its parts.
 _FAKE_KB = {"operators": [
     _record("Sphere SOP", "SOP:sphere", _group("rad", "Radius", "radx", "rady", "radz"),
-            _p("radx", "Radius"), _p("rady", "Radius"), _p("radz", "Radius")),
+            _p("radx", "Radius", default=1.0), _p("rady", "Radius", default=1.0),
+            _p("radz", "Radius", default=1.0)),
+    # The radius of the torus and of its inner ring: one row, two meanings.
+    _record("Torus SOP", "SOP:torus", _group("rad", "Radius", "radx", "rady"),
+            _p("radx", "Radius", default=1.0), _p("rady", "Radius", default=0.5)),
     _record("Geometry COMP", "COMP:geo", _group("s", "Scale", "sx", "sy", "sz"),
             _p("sx", "Scale"), _p("sy", "Scale"), _p("sz", "Scale"),
             _p("scale", "Uniform Scale"),
@@ -305,6 +310,9 @@ NO_MEANING = [
      '"red"'),
     ("glsl", "TOP", "glsl1", {"dispatchsize": 8}, "dispatchsize",
      "dispatchsizex, dispatchsizey and dispatchsizez", "8"),
+    ("torus", "SOP", "t1", {"rad": 1}, "rad", "radx and rady", "1"),
+    ("torus", "SOP", "t1", {"rad": {"expr": "absTime.seconds"}}, "rad",
+     "radx and rady", 'the expression "absTime.seconds"'),
     ("noise", "TOP", "n1", {"t": {"raw": 1}}, "t", "tx, ty and tz", "1"),
 ]
 
@@ -318,12 +326,20 @@ def test_a_value_with_no_one_meaning_is_left_out_by_name(tmp_path, fake_kb, mode
                                                          shown):
     design = _design(_op(name, family, kind, parameters=given), deep=deep)
     said, = _checked(design)
-    assert said.startswith(f"'{name}': \"{code}\" stands for {parts} together")
+    place = f"c/{name}" if deep else name
+    assert said.startswith(f"'{place}': \"{code}\" stands for {parts} together")
     assert f"so {shown} was left out" in said
     root, b = _build(tmp_path, design, mode)
     assert _parm(root, f"c/{name}" if deep else name) == []
     assert _said(b.build_warnings) == [said]
     assert not any("written as" in a for a in b.adjusted())
+
+
+def test_one_value_for_parts_of_different_defaults_has_no_one_meaning(fake_kb):
+    """The label "Radius" does not decide it: where the KB starts the parts at different
+    values, they are different things (the torus and its inner ring)."""
+    assert param_groups.place("SOP:torus", "rad", 1).kind == param_groups.NO_PLACE
+    assert param_groups.place("SOP:sphere", "rad", 1).kind == param_groups.PARTS
 
 
 def test_a_label_given_for_the_group_is_named_with_its_code(fake_kb):
@@ -381,7 +397,6 @@ def test_a_value_under_a_counter_goes_to_the_one_field(tmp_path, fake_kb, mode, 
 ])
 def test_a_whole_number_is_the_number_of_blocks(tmp_path, fake_kb, mode, kind, family, given,
                                                 line):
-    """As the 16 counters in 14 of the 154 recorded designs give it."""
     design = _design(_op("o1", family, kind, parameters=given))
     assert _checked(design) == []
     root, _b = _build(tmp_path, design, mode)
@@ -402,7 +417,8 @@ def test_a_value_under_a_counter_of_several_fields_is_left_out_by_name(
     design = _design(_op(name, family, kind, parameters=given), deep=deep)
     said, = _checked(design)
     code = next(iter(given))
-    assert said.startswith(f"'{name}': \"{code}\" is the number of blocks of a sequence")
+    place = f"c/{name}" if deep else name
+    assert said.startswith(f"'{place}': \"{code}\" is the number of blocks of a sequence")
     assert f"and {shown} is no whole number, so it was left out" in said
     assert f"block 0 has {fields}" in said
     root, b = _build(tmp_path, design, mode)
@@ -474,6 +490,17 @@ def test_every_place_a_value_goes_is_a_parameter_of_the_operator():
 
 
 @pytest.mark.requires_kb
+@pytest.mark.parametrize("token, name, kind", [
+    ("SOP:torus", "rad", param_groups.NO_PLACE),
+    ("POP:torus", "rad", param_groups.NO_PLACE),
+    ("SOP:sphere", "rad", param_groups.PARTS),
+    ("COMP:geo", "s", param_groups.PARTS),
+])
+def test_a_radius_of_the_torus_and_its_ring_is_two_values(token, name, kind):
+    assert param_groups.place(token, name, 1).kind == kind
+
+
+@pytest.mark.requires_kb
 def test_the_constant_chop_has_no_names_of_its_own_in_the_registry():
     from core.models import OperatorFamily
     from core.operator_registry import OperatorRegistry
@@ -491,6 +518,8 @@ def _ask(server, tool, **arguments):
     (_design(_op("sphere1", "SOP", "sphere", parameters={"radius": 0.5})), 0),
     (_design(_op("x1", "CHOP", "express", parameters={"expr": "me.inputVal*2"})), 0),
     (_design(_op("n1", "TOP", "noise", parameters={"t": 0.5})), 1),
+    (_design(_op("t1", "SOP", "torus", parameters={"radius": 1})), 1),
+    (_design(_op("t1", "POP", "torus", parameters={"rad": 1}), deep=True), 1),
     (_design(_op("n1", "TOP", "noise", parameters={"resolution": "64x32"}), deep=True), 1),
     (_design(_op("g1", "TOP", "glsl", params={"vec0name": "a", "vec1name": "b",
                                                "vec1valuex": 2})), 0),

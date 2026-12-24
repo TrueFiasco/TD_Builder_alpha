@@ -290,6 +290,7 @@ _FILES = _import_engine_core("file_parameters", "style")
 _VALUES = _import_engine_core("param_values", "value_and_expr")
 _NAMES = _import_engine_core("param_names", "written_name")
 _MENU = _import_engine_core("menu_values", "menu_step")
+_SWITCHES = _import_engine_core("switch_values", "written")
 _OFF = _import_engine_core("switched_off", "findings")
 TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
 COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
@@ -1018,6 +1019,7 @@ class ToeBuilderBridge:
         self._say_what_is_switched_off()
         self._say_what_the_flags_do()
         self._say_what_the_dat_files_do()
+        self._say_what_is_no_switch_value()
         comps = getattr(self, "external_components", None)
         if not comps:
             return
@@ -1333,6 +1335,9 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             if entry.kind == _MENU.TWICE:       # named by _say_what_is_given_twice
                 continue
 
+            if entry.kind == _MENU.NO_SWITCH:   # named by _say_what_is_no_switch_value
+                continue
+
             if entry.kind == _MENU.NO_PLACE:
                 # A value under a name that stands for several parameters, where it has no
                 # one meaning for them (core/param_groups.py, ticket 248): left out, in the
@@ -1345,8 +1350,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 # A name that stands for several parameters (core/param_groups.py, ticket
                 # 248): the one value is written to each of them.
                 for part in entry.names:
-                    td_value = (param_value if entry.raw
-                                else resolve_menu_value(part, param_value))
+                    td_value = (param_value if entry.raw else resolve_menu_value(
+                        part, _SWITCHES.written(td_type, part, param_value)))
                     if entry.expression:
                         lines.append(_parm_line(part, 49, td_value, entry.expression))
                     else:
@@ -1370,9 +1375,10 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             # fail-soft returned "invalid", so this menu-resolve branch always ran); it was
             # quarantined in W3a. Name resolution is done above by resolve_param_name against
             # the shipped KB — the single source of truth. See quarantine/README.md.
-            # {"raw": X} is written as it is and never gets there (ticket 105).
-            td_value = (param_value if entry.kind == _MENU.RAW
-                        else resolve_menu_value(td_param_name, param_value))
+            # {"raw": X} is written as it is and never gets there (ticket 105). "yes" on a
+            # switch is on, true on a number is 1 (core/switch_values.py, ticket 275).
+            td_value = (param_value if entry.kind == _MENU.RAW else resolve_menu_value(
+                td_param_name, _SWITCHES.written(td_type, td_param_name, param_value)))
 
             expression = entry.expression
             if expression:
@@ -2865,6 +2871,14 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         words (core/menu_values.py, ticket 214)."""
         parts = getattr(self, "_parts", None)
         for said in _MENU.size_findings(parts.design, self._reached) if parts else ():
+            self._warn(said)
+
+    def _say_what_is_no_switch_value(self):
+        """A warning for each number or wrong word on a switch, which was left out, and each
+        true or false on a number, written as 1 or 0, in td_validate's words
+        (core/switch_values.py, ticket 275)."""
+        parts = getattr(self, "_parts", None)
+        for said in _MENU.switch_findings(parts, resolve=resolve_param_name) if parts else []:
             self._warn(said)
 
     def _say_what_is_switched_off(self):

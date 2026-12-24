@@ -424,6 +424,9 @@ class FormatConverter:
         network.operator_name_findings = list(parts.warnings) if parts else []
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
+        # A number or a wrong word on a switch, and true or false on a number
+        # (core/switch_values.py, ticket 275): a warning, in the words of the build's.
+        network.switch_findings = _menu_values.switch_findings(parts) if parts else []
         # Geometry COMPs with nothing in them to draw, flags that have no effect
         # (core/operator_flags.py, ticket 212).
         network.flag_findings = _operator_flags.design_flag_findings(builder_json, as_tox)

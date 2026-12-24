@@ -783,6 +783,7 @@ def _other_project_note(data: dict) -> str:
 
 # --- what an edit did that TouchDesigner does not say (ticket 227, MCP API 1.25.0) ---
 _NOTICED_MOST = 400     # characters an answer may grow by
+_NOTICED_PATHS = {"shadersNotRead", "cookingOff"}    # their entries are paths alone
 _SHADER_STATES = {
     "compiled": "compiles",
     "failed": "does NOT compile",
@@ -797,16 +798,34 @@ _SHADER_STATES = {
 _said_loaded: set = set()
 
 
+class _Entry(dict):
+    """One thing noticed. A field that is not there, or is no text, reads as ``?``: the edit
+    is done, and its answer must not be lost over a remark (ticket 227)."""
+
+    def __getitem__(self, field: str) -> str:
+        value = self.get(field)
+        return value if isinstance(value, str) and value else "?"
+
+
+def _noticed_entries(noticed: dict, kind: str) -> list:
+    """What was noticed of one kind: ``_Entry``s, or texts. Anything else is left out."""
+    entries = noticed.get(kind)
+    return [_Entry(entry) if isinstance(entry, dict) else entry
+            for entry in (entries if isinstance(entries, list) else [])
+            if entry and isinstance(entry, str if kind in _NOTICED_PATHS else dict)]
+
+
 def _noticed_parts(noticed: dict, most: int, project) -> list:
     """One text per kind, the edit's own doing first, each naming at most ``most``."""
     parts = []
+    left_out = noticed.get("more") if isinstance(noticed.get("more"), dict) else {}
 
     def add(kind: str, head: str, shown, tail: str = "") -> None:
-        entries = noticed.get(kind) or []
+        entries = _noticed_entries(noticed, kind)
         if not entries:
             return
         more = len(entries) - most if len(entries) > most else 0
-        more += (noticed.get("more") or {}).get(kind) or 0
+        more += left_out[kind] if isinstance(left_out.get(kind), int) else 0
         parts.append(head + "; ".join(shown(entry) for entry in entries[:most])
                      + (f" and {more} more" if more else "") + tail)
 
@@ -818,10 +837,10 @@ def _noticed_parts(noticed: dict, most: int, project) -> list:
                   + (f" `{e['text']}`)" if e.get("text") else ")"), ".")
     add("shaders", "Shaders after a forced cook: ",
         lambda e: f"`{e['path']}` " + _SHADER_STATES.get(
-            e.get("state"), "was not checked").format(at=e.get("at")), ".")
+            e["state"], "was not checked").format(at=e["at"]), ".")
     add("shadersNotRead", "Shaders changed and not read, call get_glsl_status: ",
         lambda path: f"`{path}`", ".")
-    fresh = [e for e in noticed.get("loadedFromFile") or []
+    fresh = [e for e in _noticed_entries(noticed, "loadedFromFile")
              if (project, e["path"], e["file"]) not in _said_loaded]
     if fresh:
         parts.append("⚠️ Loaded from a file at every start, so this edit inside is gone then "
@@ -830,7 +849,7 @@ def _noticed_parts(noticed: dict, most: int, project) -> list:
                      + (f" and {len(fresh) - most} more" if len(fresh) > most else "") + ".")
     add("cookingOff", "⚠️ Cooking is off on ", lambda path: f"`{path}`",
         ": what is read inside is from the last cook, or black.")
-    if noticed.get("lookedAt"):
+    if isinstance(noticed.get("lookedAt"), int):
         parts.append(f"Only the first {noticed['lookedAt']} changes of the script were looked at.")
     return parts
 
@@ -843,7 +862,7 @@ def _noticed_note(data) -> str:
     noticed = data.get("noticed") if isinstance(data, dict) else None
     if not isinstance(noticed, dict):
         return ""
-    project = data.get("openProject")
+    project = str(data.get("openProject"))
     for most in (5, 3, 2, 1):
         parts = _noticed_parts(noticed, most, project)
         text = "\n\n" + "\n".join(parts)
@@ -857,7 +876,7 @@ def _noticed_note(data) -> str:
             parts + [f"({left} more {'remark' if left == 1 else 'remarks'} did not fit here.)"])
     if not parts and not left:
         return ""
-    for entry in noticed.get("loadedFromFile") or []:
+    for entry in _noticed_entries(noticed, "loadedFromFile"):
         if f"`{entry['path']}` ({entry['file']})" in text:
             _said_loaded.add((project, entry["path"], entry["file"]))
     return text

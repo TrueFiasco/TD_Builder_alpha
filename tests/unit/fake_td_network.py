@@ -12,6 +12,11 @@ TouchDesigner 2025.33550 was measured to (readings of 24 December 2026, tickets 
 * a parameter of a deleted operator raises when it is read
 * ``evalOPs()`` of a reference that finds nothing is an empty list
 
+Not measured, on the safe side: a parameter acts as its value, so every use of it as one, its
+truth value too, evaluates it, and raises when its expression does (``BROKEN``). A Composite
+and a Switch TOP close the gap when a wire goes to a later input than the next free one
+(measured when a file is loaded, not for a script).
+
 ``network()`` gives the module that stands for ``td``. ``reads`` counts what is asked of
 parameters, so a test can say that nothing was read.
 """
@@ -36,6 +41,10 @@ class tdError(Exception):  # noqa: N801 - TouchDesigner's name
 
 class tdAttributeError(tdError, AttributeError):  # noqa: N801
     pass
+
+
+BROKEN = "1/0"      # in an expression: it raises when it is evaluated
+CLOSES_GAPS = ("compositeTOP", "switchTOP")
 
 
 class Par:
@@ -100,15 +109,22 @@ class Par:
         return found
 
     def eval(self):
+        if self._mode is ParMode.EXPRESSION and BROKEN in self._expr:
+            raise ZeroDivisionError("division by zero")
         if self.name in OPERATOR_PARS:
             return next(iter(self.evalOPs()), None)
         return self._val
 
     def __iadd__(self, more):
-        return self._val + more
+        return self.eval() + more
 
     def __bool__(self):
-        return bool(self._val)
+        return bool(self.eval())
+
+    def __eq__(self, other):
+        return self.eval() == other
+
+    __hash__ = object.__hash__
 
 
 class ParCollection:
@@ -145,6 +161,9 @@ class Connector:
             return          # no wire and no word
         into, out = (self, target) if self.isInput else (target, self)
         into.disconnect()
+        if into.owner.OPType in CLOSES_GAPS:
+            into = next((c for c in into.owner.inputConnectors[:into.index]
+                         if not c.connections), into)
         into.connections.append(out)
         out.connections.append(into)
 

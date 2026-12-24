@@ -1066,7 +1066,7 @@ hybrid_search = None
 #   graph_ready — _load_kb() is still running, but knowledge_graph is loaded
 #              (seconds after start) while the search stack (embedding model,
 #              vector store, reranker; minutes) is still being built. Graph-only
-#              tools answer; _SEMANTIC_TOOLS still get "kb_warming". Transient:
+#              tools answer; _SEMANTIC_TOOLS wait (_kb_wait). Transient:
 #              the loader always moves on to ready | partial.
 #   ready    — both knowledge_graph AND hybrid_search loaded
 #   partial  — knowledge_graph loaded but hybrid_search is None (semantic search
@@ -1084,6 +1084,11 @@ _KB_STATUS = "pending"
 _KB_REASON: str = ""
 _DENSE_COUNT: Optional[int] = None
 _kb_lock = threading.Lock()  # serializes warm-up thread vs first KB tool call
+# How long a question waits for a KB that is loading before it is told to come back
+# (ticket 228). Loading takes about half a minute, and some clients give up on a call
+# after about 45 s.
+KB_WAIT_S = 25.0
+_KB_WARMUP_PLANNED = False   # main() is going to load the KB: "pending" ends by itself
 
 
 def _kb_repair_message(problem: str) -> str:
@@ -1119,9 +1124,10 @@ def _kb_repair_message(problem: str) -> str:
 def _ensure_kb():
     """Build the knowledge graph + unified search on first use (idempotent).
 
-    BLOCKING — used by the warmup thread at startup. Tool handlers should
-    use _kb_check() instead, which is non-blocking and returns a structured
-    "warming" response to the caller rather than waiting on the lock.
+    BLOCKING — used by the warmup thread at startup. Tool handlers use
+    _kb_wait() instead, which leaves the server free for other calls while it
+    waits and ends in a structured "warming" response at the latest after
+    KB_WAIT_S.
     """
     if _KB_STATUS in ("ready", "partial", "failed"):
         return
@@ -1129,6 +1135,26 @@ def _ensure_kb():
         if _KB_STATUS in ("ready", "partial", "failed"):  # double-check after wait
             return
         _load_kb()
+
+
+async def _kb_wait(needs_semantic: bool = False) -> Optional[Dict[str, Any]]:
+    """``_kb_check`` for a tool call: a KB that is still loading is waited for, up to
+    KB_WAIT_S, before the call is refused (ticket 228). Other calls are answered
+    meanwhile: the server runs each in a task of its own, and this one only sleeps.
+
+    A KB nobody is loading (this module imported by a test or a script) is not waited
+    for."""
+    began = time.monotonic()
+    while True:
+        err = _kb_check(needs_semantic)
+        if err is None or err["status"] != "kb_warming" \
+                or (_KB_STATUS == "pending" and not _KB_WARMUP_PLANNED):
+            return err
+        left = began + KB_WAIT_S - time.monotonic()
+        if left <= 0:
+            return {**err, "waited_seconds": KB_WAIT_S,
+                    "message": f"This call waited {KB_WAIT_S:g} s. {err['message']}"}
+        await asyncio.sleep(min(left, 0.1))
 
 
 def _kb_check(needs_semantic: bool = False) -> Optional[Dict[str, Any]]:
@@ -3385,15 +3411,16 @@ def _feedback_tool_names():
 )
 async def call_tool(name: str, arguments: dict) -> Sequence[Union[TextContent, ImageContent]]:
     """Handle tool calls: KB readiness gate → dispatch → partial-health advisory."""
-    # Non-blocking KB readiness check for KB-dependent tools.
-    # If the background warmup hasn't finished yet, return a structured
-    # "kb_warming" response (graph-only tools are let through as soon as the
-    # graph half is loaded — status "graph_ready") so the caller can wait and retry instead of
-    # blocking the MCP request and hitting the client timeout.
+    # KB readiness check for KB-dependent tools.
+    # If the background warmup hasn't finished yet, wait for it (graph-only tools
+    # are let through as soon as the graph half is loaded — status "graph_ready"),
+    # but not past KB_WAIT_S: then return a structured "kb_warming" response, so the
+    # caller can retry instead of hitting the client timeout. Other calls are
+    # answered meanwhile.
     # If the KB partially or fully failed to load (missing files, missing
     # deps, init exception), return a structured error naming the fix.
     if name in _KB_DEPENDENT_TOOLS:
-        kb_err = _kb_check(needs_semantic=(name in _SEMANTIC_TOOLS))
+        kb_err = await _kb_wait(needs_semantic=(name in _SEMANTIC_TOOLS))
         if kb_err is not None:
             return [TextContent(
                 type="text",
@@ -4476,10 +4503,14 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             import tempfile as _tempfile
             import glob as _glob
 
+            incomplete = None     # what toeexpand left out (ticket 228)
+
             def _expand_err(msg, hint=None):
                 err = {"message": msg}
                 if hint:
                     err["hint"] = hint
+                if incomplete:
+                    err["incomplete"] = incomplete
                 return [TextContent(type="text", text=json.dumps({
                     "ok": False, "data": None, "error": err,
                     "meta": {"tool": "expand_toe_file", "server": SERVER_NAME},
@@ -4497,7 +4528,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 return _expand_err(f"Path not found: {src}",
                                    "Pass an absolute path to a .toe/.tox file or an expanded .toe.dir/.tox.dir.")
 
-            cleanup_dir = None
+            cleanup_dir = exe = None
+            expander_said = b""
             if src.is_dir() and src.name.endswith(".dir"):
                 toe_dir = src
             elif src.is_file() and src.suffix.lower() in (".toe", ".tox"):
@@ -4512,10 +4544,11 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 cleanup_dir = work
                 work_proj = work / src.name
                 _shutil.copy2(src, work_proj)
-                # toeexpand returns rc 1 even on success on some builds.
+                # toeexpand returns rc 1 even on success on some builds. Bytes, not text: it
+                # answers in UTF-8, which the console's code page cannot always decode.
                 try:
                     proc = _subprocess.run([str(exe), str(work_proj)], cwd=str(work),
-                                           capture_output=True, text=True, timeout=EXPAND_TIMEOUT_S,
+                                           capture_output=True, timeout=EXPAND_TIMEOUT_S,
                                            creationflags=td_tool_flags())
                 except _subprocess.TimeoutExpired:
                     _shutil.rmtree(work, ignore_errors=True)
@@ -4523,6 +4556,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         f"toeexpand exceeded {EXPAND_TIMEOUT_S}s and was aborted.",
                         "The .toe/.tox may be very large; note the MCP client's own ~45s "
                         "tool-call timeout may also fire first.")
+                expander_said = proc.stderr or b""
                 toe_dir = work / f"{src.name}.dir"
                 if not toe_dir.exists():
                     alts = list(work.glob("*.dir"))
@@ -4532,7 +4566,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         _shutil.rmtree(work, ignore_errors=True)
                         return _expand_err(
                             f"toeexpand produced no .dir output (rc={proc.returncode}).",
-                            (proc.stderr or proc.stdout or "").strip()[:500] or None)
+                            (expander_said or proc.stdout or b"").decode(
+                                "utf-8", errors="replace").strip()[:500] or None)
             else:
                 return _expand_err(f"Unsupported input: {src}",
                                    "Expected a .toe/.tox file or an expanded .toe.dir/.tox.dir.")
@@ -4540,6 +4575,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             expand_truncated = False
             part_meta = None
             try:
+                from meta_agentic.execution.packing import half_expanded
+                incomplete = half_expanded(toe_dir, expander_said, exe)
                 from parsers.lossless_parser import parse_toe_lossless
                 network = parse_toe_lossless(toe_dir, registry=None, verbose=False)
                 if out_mode == "full":
@@ -4584,6 +4621,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             if expand_truncated:
                 _meta["truncated"] = True
             envelope = {"ok": True}
+            if incomplete:
+                envelope["incomplete"] = incomplete
             if part_meta is not None:
                 envelope["_part"] = part_meta
             envelope.update({"data": data, "meta": _meta})
@@ -4616,7 +4655,7 @@ async def main():
     # Warm the KB in the background so the first KB-dependent tool call
     # doesn't pay for the load (about half a minute) on a silent socket.
     # Non-blocking: get_server_info / live-TD stay instant; a first
-    # KB call either finds it already warm or briefly waits on _kb_lock.
+    # KB call either finds it already warm or waits for it (_kb_wait).
     #
     # Delay 2s before kicking off the load, so the MCP `initialize` answer is
     # out before the imports compete for the interpreter (clients give the
@@ -4627,6 +4666,8 @@ async def main():
     # Before the warm-up and before the first read: on Windows the load would
     # otherwise stop whenever the client is quiet (see stdio_input).
     private_stdin = take_stdin()
+    global _KB_WARMUP_PLANNED
+    _KB_WARMUP_PLANNED = True
     threading.Thread(target=_delayed_kb_warmup, name="kb-warmup", daemon=True).start()
     try:
         async with stdio_server(

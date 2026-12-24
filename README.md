@@ -62,8 +62,8 @@ Step 5 for your client: [Claude Code](docs/SETUP/claude-code.md) ·
 
 > **After each start** the server loads the knowledge base in the background: exact lookups answer
 > within seconds, searches after about half a minute (14–26 s measured on a 6-core PC). Until then a
-> search answers "still loading" and says when to retry. The very first run also downloads the small
-> embedding model once.
+> search waits, up to 25 seconds, and after that answers "still loading" and says when to retry.
+> The very first run also downloads the small embedding model once.
 
 > **Live tools** need TouchDesigner open with `MCP/td-webserver/mcp_webserver_base.tox` in the
 > project. Its port, 9981, is open to the network by default; every request except the health check

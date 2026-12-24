@@ -165,12 +165,12 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     TouchDesigner, on a small test project of its own: a relative `project.save` after a save to
     another folder in the same script lands in that other folder.
   - MCP API 1.19.0 (ticket 165) has not run live yet.
-  - MCP API 1.20.0 (tickets 189 to 193 and 197) has not run live yet. What it takes from
-    TouchDesigner was read by script in a scratch container, deleted afterwards (ticket 202, 23
-    December 2026): an empty expression text raises nothing, deletes the expression and makes the
-    parameter constant; a number parameter refuses an object and no value at all, a text parameter
-    takes both and then holds the text of the object; `password` can be set on a custom text
-    parameter and reads back `True`; TouchDesigner's own objects have no `__dict__`.
+  - MCP API 1.20.0 (tickets 189 to 193 and 197) has not run live yet. Read by script for it, in a
+    scratch container that was deleted afterwards (ticket 202, 23 December 2026): an empty
+    expression text raises nothing, deletes the expression and makes the parameter constant; a
+    number parameter refuses an object and a missing value, a text parameter takes either and then
+    holds the text of the object, or none; `password` can be set on a custom text parameter and
+    reads back `True`; TouchDesigner's own objects have no `__dict__`.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

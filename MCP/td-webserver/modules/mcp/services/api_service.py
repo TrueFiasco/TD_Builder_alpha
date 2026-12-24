@@ -308,8 +308,6 @@ def _whole_number(value) -> Optional[int]:
 	return None
 
 
-# --- what a parameter write really left behind (read back) ----------------------
-
 # --- a password field (ticket 197) ----------------------------------------------------
 _PASSWORD_WORDS = "<a password, not shown>"
 
@@ -322,6 +320,8 @@ def _is_password(par) -> bool:
 	except Exception:  # noqa: BLE001 - a build without the flag
 		return False
 
+
+# --- what a parameter write really left behind (read back) ----------------------
 
 def _plain(value):
 	"""A JSON-safe copy of a value read from TouchDesigner."""

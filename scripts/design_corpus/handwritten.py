@@ -654,6 +654,11 @@ def designs() -> dict:
                         ("syncfile as an object that is off", {"syncfile": {"value": False}})):
         out[f"files/{label}, linked"] = {"standalone": False, "operators": [
             dict(left["text"], text="x", parameters={"file": "a.txt", **more})]}
+    for label, more in (("nothing else", {}), ("loadonstart off", {"loadonstart": False}),
+                        ("syncfile off", {"syncfile": False})):
+        out[f"files/{label} beside a linked file and no text"] = {
+            "standalone": False,
+            "operators": [dict(left["text"], parameters={"file": "a.txt", **more})]}
     for label, path in (("an address", "https://a.b/c"), ("a drive", "C:/x/a.txt")):
         out[f"files/{label} as an object"] = {"operators": [
             dict(left["text"], file={"value": path}, text="x")]}

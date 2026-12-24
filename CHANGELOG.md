@@ -917,6 +917,11 @@
   - `"file": {"value": "a.txt"}` is the path `a.txt`. It was written into the parameter without
     any check: `td_validate` and the build took an address and an absolute path, and an empty
     DAT was not named. `{"raw": ...}` is still written as it stands.
+- **A linked DAT that has its text only from its file is no longer empty** (ticket 287, a fix).
+  In a build with `"standalone": false` a Text, Table or Execute DAT with a `file`, no text in
+  the design and no `"sync": true` got the file's name and nothing that loads it. Loaded as a
+  `.tox` in TouchDesigner 2025.33550 it was empty, without an error. It is built with Load on
+  Start on now. Sync to File stays off, and `"loadonstart": false` is written as given.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
   do not change). The command had a writer of its own that checked nothing and read a design

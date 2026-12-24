@@ -116,10 +116,11 @@ def test_linked_toe_links_relatively(tmp_path):
 
 
 def test_file_without_sync_leaves_sync_off(tmp_path):
+    """The DAT still loads its file, its only source (ticket 287)."""
     _tox(tmp_path, [_text_dat(file="shaders/sim.glsl")], standalone=False)
     p = _parm(_op_dir(tmp_path), "sh")
     assert p.get("file") == "0 shaders/sim.glsl", p
-    assert "syncfile" not in p and "loadonstart" not in p, p
+    assert "syncfile" not in p and p.get("loadonstart") == "0 on", p
 
 
 def test_authored_text_is_written_into_the_file_byte_exact(tmp_path):

@@ -30,6 +30,7 @@ def td(monkeypatch, tmp_path):
     monkeypatch.setenv("TD_RESTORE_DIR", str(tmp_path / "restore_points"))
     fake = network()
     monkeypatch.setattr(api, "td", fake)
+    monkeypatch.setattr(script_watch, "MOST_SECONDS", 60)    # not a race on a busy computer
     return fake
 
 
@@ -333,6 +334,7 @@ def glsl(td, service, monkeypatch):
         os.path.join(MODULES_DIR, "mcp", "services", "glsl_status.py"),
         "td_webserver_glsl_status_says_the_state", monkeypatch, td_stub=td)
     reader = module.GlslStatusService()
+    reader._SCRIPT_SECONDS = 60
     monkeypatch.setattr(api, "_shader_states", reader.states_after_script)
 
     def make(name, info=True, around="/project1"):
@@ -401,6 +403,15 @@ def test_no_shader_is_called_good_that_was_not_read(td, glsl, noticed):
     assert states == {"no_info": "no_info_dat", "idle": "not_run", "empty": "missing",
                       "asleep": "cooking_off"}
     assert td.op("/project1").op("no_info_info") is None        # and nothing was made for it
+
+
+def test_no_further_shader_is_cooked_when_the_time_is_up(td, glsl, noticed, monkeypatch):
+    reader = api._shader_states.__self__
+    reader._SCRIPT_SECONDS = -1
+    top = glsl("glsl1")
+    assert noticed("op('/project1/glsl1_pixel').text += ' '") == {
+        "shadersNotRead": ["/project1/glsl1"]}
+    assert top.cooked == 0
 
 
 def test_the_shaders_beyond_the_limit_are_named_as_not_read(td, glsl, noticed):

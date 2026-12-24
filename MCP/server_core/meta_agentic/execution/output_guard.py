@@ -378,17 +378,16 @@ class OutputGuard:
             raise self._cannot_keep(rel, e) from e
         return {"rel": rel, "aside": aside, "kept": not known, "made": made}
 
-    def restore(self, token, made=None):
-        """The build did not succeed: put the previous file back where it was. `made` is
-        the new one, when it was packed and the files it links could not be written."""
+    def restore(self, token, rel: str):
+        """The build did not succeed: put the previous file back where it was. There was
+        none (no `token`): what is at `rel` now is this build's, whole or broken, and goes."""
+        path = self.root / rel
         if not token:
-            if made:
-                try:
-                    Path(made).unlink()
-                except OSError:
-                    pass
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as e:
+                self._log(f"    could not remove '{rel}' of the failed build: {e}")
             return
-        path = self.root / token["rel"]
         try:
             if path.exists():
                 path.unlink()

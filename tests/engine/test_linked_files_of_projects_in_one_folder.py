@@ -26,7 +26,9 @@ import bootstrap  # noqa: E402
 
 bootstrap.setup()
 
+import stand_in_tools  # noqa: E402
 from meta_agentic.execution import output_guard as og  # noqa: E402
+from meta_agentic.execution import packing  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution import tox_builder as tb  # noqa: E402
 from test_command_line_builds_like_the_tool import _run, _tool  # noqa: E402
@@ -161,9 +163,6 @@ def test_a_default_build_says_nothing_wrong_of_another_projects_files(build):
 # ---------------------------------------------------------------------------
 # A build that stops after the operators are written (no KB)
 # ---------------------------------------------------------------------------
-PACKED = b"packed " * 40
-
-
 def _builder(folder, kind):
     return (tb.ToxBuilder(str(folder), verbose=False) if kind == "tox"
             else bridge.ToeBuilderBridge(Path(folder), verbose=False))
@@ -181,40 +180,74 @@ def _make(folder, name, design, spoil=None):
 
 @pytest.fixture
 def packs(monkeypatch):
-    """toecollapse, played: ``packs["how"]`` is what it does."""
-    state = {"how": "works"}
+    """TouchDesigner's two programs, stood in for; ``packs(how)`` spoils toecollapse."""
+    tools = stand_in_tools.install(monkeypatch)
 
-    def run(args, **_kw):
-        out = Path(args[1]).with_suffix("")
-        if state["how"] != "writes nothing":
-            out.write_bytes(PACKED)
-        return type("Done", (), {"returncode": 1 if state["how"] == "fails" else 0,
-                                 "stderr": ""})()
+    def spoil(how):
+        def collapse(toc):
+            if how == "an error nobody foresaw":
+                Path(toc).with_suffix("").write_bytes(b"half a file")
+                raise ArithmeticError("nobody foresaw this")
+            if how == "writes nothing":
+                return 0, ""
+            code, said = stand_in_tools.collapse(toc, keep=3 if how == "lacks a part" else None)
+            return (1 if how == "fails" else code), said
+        tools.collapse = collapse
+        if how == "is missing":
+            for module in (bridge, tb):
+                monkeypatch.setattr(module, "resolve_td_tool", lambda *_a, **_k: None)
+    return spoil
 
-    for module in (bridge, tb):
-        monkeypatch.setattr(module, "resolve_td_tool", lambda *_a, **_k: (
-            None if state["how"] == "is missing" else "toecollapse"))
-        monkeypatch.setattr(module.subprocess, "run", run)
-    return state
+
+# How the pack step can end a build, and what comes out of the builder then.
+STOPS = {"fails": None, "writes nothing": None, "is missing": None,
+         "lacks a part": packing.PackedFileIncomplete, "an error nobody foresaw": ArithmeticError}
 
 
 @pytest.mark.parametrize("kind", ["toe", "tox"])
-@pytest.mark.parametrize("how", ["fails", "writes nothing", "is missing"])
+@pytest.mark.parametrize("how", STOPS)
 @pytest.mark.parametrize("earlier", [True, False], ids=["a rebuild", "a first build"])
 def test_a_build_that_is_not_packed_leaves_every_file_as_it_was(tmp_path, packs, kind, how,
                                                                 earlier):
+    """The linked files, the record, the earlier built file; and after a first build no
+    broken one is left either."""
     if earlier:
         _make(tmp_path, f"p.{kind}", _linked(_glsl(RED)))
         assert (tmp_path / PIXEL).read_text(encoding="utf-8") == RED
     before = _held(tmp_path)
-    packs["how"] = how
-    _b, made = _make(tmp_path, f"p.{kind}", _linked(_glsl(BLUE), _glsl(GREEN, "glsl2")))
-    assert made is None
-    after = _held(tmp_path)
-    if not earlier and how == "fails":
-        after.pop(f"p.{kind}", None)     # what a failing toecollapse leaves is not a linked file
-    assert after == before
-    assert not list(tmp_path.glob("shaders")) or earlier
+    assert bool(before) == earlier
+    packs(how)
+    design = _linked(_glsl(BLUE), _glsl(GREEN, "glsl2"))
+    if STOPS[how]:
+        with pytest.raises(STOPS[how]):
+            _make(tmp_path, f"p.{kind}", design)
+    else:
+        assert _make(tmp_path, f"p.{kind}", design)[1] is None
+    assert _held(tmp_path) == before
+    assert (tmp_path / "shaders").exists() == earlier
+
+
+@pytest.mark.parametrize("name", ["p.toe", "p.tox"])
+@pytest.mark.parametrize("route", ["design", "network_design"])
+@pytest.mark.parametrize("how", STOPS)
+def test_the_answer_lists_the_files_that_were_not_written(tmp_path, packs, name, route, how):
+    import asyncio
+
+    import design_build
+
+    def answer(design):
+        given = {"design": None, "network_design": None, route: design}
+        return asyncio.run(design_build.run_build(
+            given["network_design"], given["design"], None, "p", str(tmp_path),
+            name.rpartition(".")[2]))
+    packs(how)
+    said = answer(_linked(_glsl(RED), _dat("x", "scripts/t1.py")))
+    assert said["status"] == "ERROR"
+    assert {PIXEL, "scripts/t1.py"} <= set(said["files_not_written"]), said
+    # A design that is refused was not written at all, and one that links nothing has none.
+    assert "files_not_written" not in answer(_linked(_glsl(RED), _dat("x", "../t1.py")))
+    said = answer({"operators": [_glsl(RED)]})
+    assert said["status"] == "ERROR" and "files_not_written" not in said
 
 
 @pytest.mark.parametrize("kind", ["toe", "tox"])

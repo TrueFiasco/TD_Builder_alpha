@@ -168,18 +168,19 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
             return {
                 "status": "ERROR",
                 "message": _NO_TOX,
-                **_not_written(builder),
+                **_not_written(builder.files_not_written()),
             }
 
     except Exception as e:
-        return {"status": "ERROR", "message": what_failed("td_build_project", e)}
+        return {"status": "ERROR", "message": what_failed("td_build_project", e),
+                **_not_written(getattr(e, "files_not_written", None))}
 
 
-def _not_written(builder) -> Dict:
-    """For the answer of a build that made no file: the files a linked one
-    (``"standalone": false``) would have put beside it. They are written with the built
-    file or not at all (ticket 208)."""
-    held = builder.files_not_written()
+def _not_written(held) -> Dict:
+    """For the answer of a build that wrote its project and made no file of it: the files a
+    linked one (``"standalone": false``) would have put beside it. They are written with the
+    built file or not at all (ticket 208). An error while the file was packed carries them
+    (``ToeBuilderBridge._pack``); a design that is refused before that has none to name."""
     return {"files_not_written": held} if held else {}
 
 
@@ -470,13 +471,14 @@ async def run_build(network_design, design, table_data, project_name, output_dir
                 "builder": "ToeBuilderBridge",
                 "message": _NO_FILE,
                 "attempted_path": str(result_path) if result_path else None,
-                **_not_written(bridge),
+                **_not_written(bridge.files_not_written()),
             }
         except Exception as e:
             return {
                 "status": "ERROR",
                 "builder": "ToeBuilderBridge",
                 "message": what_failed("td_build_project", e),
+                **_not_written(getattr(e, "files_not_written", None)),
             }
 
     # Simple design path (the rows of `table_data` are in `design` already)

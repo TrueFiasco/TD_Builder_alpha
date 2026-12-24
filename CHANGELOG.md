@@ -2828,6 +2828,25 @@
     over; a personal copy wins over a project copy of the same name, so an old personal copy
     hides a newer project one.
   - `Agents/README.md` no longer lists the skill's files by name.
+- **A built file that lacks a part is an error, not a SUCCESS** (ticket 209, first half).
+  TouchDesigner's `toecollapse` stops at the first file of a project it cannot open, packs
+  what it has so far and reports no failure; the build took the result for a good one.
+  A `.tox` of a project named `My Show` or `Bühne` held nothing at all, and a container
+  named `Audio Analysis` took everything listed after it along, in both modes. It stops at
+  a space or a letter outside ASCII in a name, a file that has gone and a path over 259
+  characters; two names in one component that differ only in upper and lower case are one
+  file on Windows, so one of the two was lost as well. Every packed file is now read back
+  with TouchDesigner's `toeexpand`, in a temporary folder, and compared with the project's
+  `.toc`. If a part is missing the build answers ERROR, names the first missing file and
+  says what to do; the incomplete file is removed and the one of the build before is put
+  back. Where the file cannot be read back (no `toeexpand`, or a path only just inside the
+  limit) the answer warns that it was packed but not checked. The check costs one more
+  program start: 0.6 to 0.9 s for a small project and about 5 s for 600 operators, measured
+  on a computer under full load.
+  **Files built before this change:** a `.tox` of about 110 bytes is empty. A file that lost
+  only a part does not show it by its size: build again any project with a space, an umlaut
+  or another letter outside ASCII in the name of a container or an operator, and any `.tox`
+  with one in its own name.
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the
@@ -3222,9 +3241,10 @@
   the record of them, are written together once the `.toe` or `.tox` is packed**: a build
   that ends in an ERROR leaves every one as it was, and if one of them cannot be written
   the others and the previous `.toe`/`.tox` are put back. So a linked build with no
-  working `toecollapse` writes no linked file any more: its answer lists them under
-  `files_not_written`, and the command line no longer advises packing such a project by
-  hand. A default build no longer says of another project's linked files that they "are
+  working `toecollapse`, or one whose packed file came out incomplete (ticket 209),
+  writes no linked file any more: its answer lists them under `files_not_written`, and
+  the command line no longer advises packing such a project by hand. A first build that
+  fails while it is packed leaves no broken `.toe` or `.tox` behind. A default build no longer says of another project's linked files that they "are
   not read". `.td_builder_written.json` has a new field, `links` (what each built file
   links now); a record without it is still read.
 - **A rebuild no longer silently replaces work, and bad GLSL `uniforms` are refused.**

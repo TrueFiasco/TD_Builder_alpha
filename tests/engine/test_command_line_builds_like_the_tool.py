@@ -9,8 +9,8 @@ same answer on both roads, and that is what is tested here: the command line as 
 starts it (the launcher, in a process of its own) beside the tool as a client calls it.
 
 ``toecollapse`` is TouchDesigner's own program. These tests point the documented setting
-``TD_TOECOLLAPSE`` at a stand-in that writes a file (``stand_in``, tests/conftest.py), so
-they run without TouchDesigner.
+``TD_TOECOLLAPSE`` at a stand-in (``stand_in`` in tests/conftest.py, the programs of
+``stand_in_tools.py``), so they run without TouchDesigner.
 """
 import asyncio
 import copy
@@ -51,7 +51,7 @@ def _run(design, output, *options, collapse=None, env=None):
     source.write_text(design if isinstance(design, str) else json.dumps(design),
                       encoding="utf-8")
     settings = {k: v for k, v in os.environ.items()
-                if k not in ("TD_BUILDER_ROOT", "TD_BIN_DIR", "TD_TOECOLLAPSE")}
+                if k not in ("TD_BUILDER_ROOT", "TD_BIN_DIR", "TD_TOECOLLAPSE", "TD_TOEEXPAND")}
     if collapse:
         settings["TD_TOECOLLAPSE"] = str(collapse)
     done = subprocess.run([sys.executable, str(LAUNCHER), str(source), "--output", str(output),

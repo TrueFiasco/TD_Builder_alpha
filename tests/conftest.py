@@ -10,7 +10,6 @@ import itertools
 import os
 import re
 import socket
-import stat
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -71,38 +70,29 @@ def _user_dir_pin(tmp_path_factory):
     os.environ["TD_USER_PALETTE_DIR"] = str(tmp_path_factory.mktemp("td_palette_pin"))
 
 
+def _stand_in_tools():
+    """tests/engine/stand_in_tools.py: toecollapse and toeexpand, stood in for."""
+    folder = str(Path(__file__).resolve().parent / "engine")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import stand_in_tools
+    return stand_in_tools
+
+
 @pytest.fixture
 def stand_in(tmp_path):
-    """The path of a program that takes toecollapse's place: it writes the packed file the
-    ``.toc`` it is given stands for."""
+    """The path of a program that takes toecollapse's place, with one beside it that takes
+    toeexpand's: the build reads every packed file back (ticket 209)."""
     folder = tmp_path / "stand in"
     folder.mkdir()
-    script = folder / "collapse.py"
-    script.write_text("import sys\nfrom pathlib import Path\n"
-                      "Path(sys.argv[1]).with_suffix('').write_bytes(b'packed ' * 40)\n",
-                      encoding="utf-8")
-    if os.name == "nt":
-        program = folder / "toecollapse.cmd"
-        program.write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
-    else:
-        program = folder / "toecollapse"
-        program.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n',
-                           encoding="utf-8")
-        program.chmod(program.stat().st_mode | stat.S_IXUSR)
-    return program
+    return _stand_in_tools().write_programs(folder)
 
 
 @pytest.fixture
-def can_pack(stand_in, monkeypatch):
-    """A build reaches its end on a machine without TouchDesigner too: the stand-in packs
-    when no toecollapse is found. A linked build writes the files it links only then
-    (ticket 208)."""
-    root = str(Path(__file__).resolve().parents[1])
-    if root not in sys.path:
-        sys.path.insert(0, root)
-    from paths import resolve_td_tool
-    if resolve_td_tool("toecollapse") is None:
-        monkeypatch.setenv("TD_TOECOLLAPSE", str(stand_in))
+def can_pack(monkeypatch):
+    """A build in this process reaches its end on a computer without TouchDesigner too. A
+    linked build writes the files it links only then (ticket 208)."""
+    return _stand_in_tools().install(monkeypatch)
 
 
 _folder_numbers = itertools.count()

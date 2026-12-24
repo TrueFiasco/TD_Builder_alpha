@@ -241,7 +241,7 @@ def hashes_path_for(out_path: Path) -> Path:
 
 
 def built_from_label() -> str:
-	"""``<MCP API version> @ <git commit>``, flagged when modules/ has local edits."""
+	"""``<MCP API version> @ <git commit>``, flagged when a file it embeds has local edits."""
 	sys.path.insert(0, str(MODULES_DIR))
 	try:
 		from utils.version import MCP_API_VERSION
@@ -255,7 +255,7 @@ def built_from_label() -> str:
 			cwd=REPO, capture_output=True, text=True, check=True,
 		).stdout.strip()
 		dirty = subprocess.run(
-			["git", "status", "--porcelain", "--", str(HERE)],
+			["git", "status", "--porcelain", "--", str(HERE), str(RISK_FILE)],
 			cwd=REPO, capture_output=True, text=True, check=True,
 		).stdout.strip()
 	except Exception:  # noqa: BLE001

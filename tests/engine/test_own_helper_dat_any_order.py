@@ -34,6 +34,14 @@ pytestmark = pytest.mark.requires_kb
 CODE = "# the design's own\nx = 1\n"
 
 
+@pytest.fixture(autouse=True)
+def _only_a_linked_build_is_packed(request):
+    """The tests read the unpacked folder. The two with a linked build ask for
+    ``can_pack``: the files it links are written with the packed one."""
+    if "can_pack" not in request.fixturenames:
+        request.getfixturevalue("no_packing")
+
+
 def _one_operator_per_role():
     """[(operator token, the helper's table entry)]: the first operator with each link
     parameter, text and table helpers apart."""
@@ -339,7 +347,8 @@ def test_a_linked_build_leaves_no_stub_file_of_a_replaced_helper(
 @pytest.mark.parametrize("standalone", [True, False])
 @pytest.mark.parametrize("order", ["before", "after"])
 @pytest.mark.parametrize("form", ["field", "parameter"])
-def test_an_own_dat_that_names_a_file_keeps_that_file(tmp_path, form, order, standalone):
+def test_an_own_dat_that_names_a_file_keeps_that_file(tmp_path, can_pack, form, order,
+                                                      standalone):
     """A DAT whose text is in a file is not a DAT without text."""
     (tmp_path / "mine.py").write_text(CODE, encoding="utf-8")
     own = {"name": "cb_callbacks", "type": "text", "family": "DAT",
@@ -347,6 +356,7 @@ def test_an_own_dat_that_names_a_file_keeps_that_file(tmp_path, form, order, sta
     host = _host(CHOP)
     folder, builder = _built(tmp_path, "tox", "top", [own, host] if order == "before"
                              else [host, own], standalone=standalone)
+    assert (tmp_path / "t.tox").is_file()     # a linked build writes over a file with it
     assert (tmp_path / "mine.py").read_text(encoding="utf-8") == CODE
     if standalone:
         assert _text(folder / "cb_callbacks.text").replace("\r\n", "\n") == CODE
@@ -354,6 +364,14 @@ def test_an_own_dat_that_names_a_file_keeps_that_file(tmp_path, form, order, sta
         assert any(ln.startswith("file 0 ") and "mine.py" in ln
                    for ln in _parm(folder, "cb_callbacks"))
     assert not [line for line in builder.adjusted() if "default text" in line]
+
+
+@pytest.mark.parametrize("kind", ["tox", "toe"])
+def test_a_linked_build_without_packing_is_refused(tmp_path, kind):
+    """By the fixture ``no_packing``: such a build writes none of the files it links, and
+    the test above would pass whatever the builder does to `mine.py`."""
+    with pytest.raises(AssertionError, match="ask for can_pack"):
+        _built(tmp_path, kind, "top", [_own("mine")], standalone=False)
 
 
 @pytest.mark.parametrize("turn", [0, 1, 2])

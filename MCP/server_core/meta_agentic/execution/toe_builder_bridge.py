@@ -284,6 +284,8 @@ _STARTS = _import_engine_core("starting_values", "write")
 # The flags a new operator has on, and the ones a design gives (ticket 212).
 _FLAGS = _import_engine_core("operator_flags", "settled")
 _DAT_FILES = _import_engine_core("dat_files", "text_given")
+# The last look at the parameter lines it has written (ticket 247).
+_PARM_LINES = _import_engine_core("parm_lines", "findings")
 # Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
 _FILES = _import_engine_core("file_parameters", "style")
 # The parameter writer's steps (ticket 104): how a value is read, the name a parameter is
@@ -1021,6 +1023,8 @@ class ToeBuilderBridge:
         self._say_what_the_flags_do()
         self._say_what_the_dat_files_do()
         comps = getattr(self, "external_components", None)
+        # The last one: it leaves out what another check has said (ticket 247).
+        self._say_which_lines_are_lost()
         if not comps:
             return
         lines = [f"# {project_name} — external components ({len(comps)})", ""]
@@ -2956,6 +2960,20 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             f"enters a component through one of its In ops (\"to\": \"<comp>/<In op>\", "
             f"declared beside the component) and leaves through an Out op "
             f"(\"from\": \"<comp>/<Out op>\").")
+
+    def _say_which_lines_are_lost(self):
+        """A warning for each parameter line TouchDesigner cannot use, read out of the files
+        just written, whichever step wrote it (core/parm_lines.py, ticket 247). What another
+        check has said by then is left out, so this one is asked last."""
+        try:
+            lost = _PARM_LINES.findings(getattr(self, "_parts", None), self.project_dir,
+                                        said_already=self.build_warnings,
+                                        resolve=resolve_param_name)
+        except Exception:  # noqa: BLE001 -- advice must never stop a build
+            logger.exception("The look at the finished parameter lines stopped (ticket 247)")
+            return
+        for said in lost:
+            self._warn(said)
 
     def _palette_io_entry(self, component_name: str, op_name: str = None) -> dict:
         """Registry-backed io_map entry for a `palette` reference (raises the unknown-name

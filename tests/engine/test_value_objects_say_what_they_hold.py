@@ -527,6 +527,34 @@ def test_the_form_of_the_warning_followed_is_said_no_more(small_kb, label):
     assert _warned(PLACES["parameters"](kind, family, json.loads(form))) == []
 
 
+# A list with null or an object in it is written by no build: refused, as on main, and the
+# sentence gives the form the parameter takes, never what a file would hold.
+HELD = {
+    "an object for a menu": ("noise", "CHOP", {"type": [{"value": 1}, "random"]}, "type",
+                             '{"type": "random"}'),
+    "null for a menu": ("noise", "CHOP", {"type": [None, "random"]}, "type",
+                        '{"type": "random"}'),
+    "an object for one operator": ("select", "TOP", {"top": [{"expr": "me.digits"}, "a"]},
+                                   "top", '{"top": "a"}'),
+}
+
+
+@pytest.mark.parametrize("label", list(HELD))
+def test_a_list_with_null_or_an_object_stays_refused_with_the_form(small_kb, label):
+    kind, family, params, named, form = HELD[label]
+    problem, = _refused(PLACES["parameters"](kind, family, params))
+    assert problem.startswith(f"'n1': parameter '{named}' is "), problem
+    assert form in problem and "written as the text" not in problem, problem
+
+
+@BOTH_MODES
+@pytest.mark.parametrize("label", list(HELD))
+def test_no_builder_writes_a_list_with_null_or_an_object(small_kb, tmp_path, label, mode):
+    kind, family, params, _named, _form = HELD[label]
+    design = PLACES["parameters"](kind, family, params)
+    assert _refused_by_the_builder(tmp_path, design, mode) == _refused(design)[0]
+
+
 def test_only_what_the_kb_says_of_several_operators_is_said(small_kb):
     """Several names in one text only where the KB says the parameter takes several (a
     label "CHOPs"); for "TOP", one operator, the name given first, as ticket 251 reads it."""

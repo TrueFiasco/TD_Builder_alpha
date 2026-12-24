@@ -361,7 +361,8 @@ def _one_of(token: str, written) -> tuple:
     return found, index.takes_several(token, written)
 
 
-def list_for_one(param_name, value, token: str, op_type: str, given_lower) -> Optional[str]:
+def list_for_one(param_name, value, token: str, op_type: str, given_lower, *,
+                 written: bool = True) -> Optional[str]:
     """The end of the warning for a list given for a parameter that takes one word of a menu
     or one text of operator names, as the KB says, or None (ticket 253). Such a list is
     written as the Python text ``['a', 'b']``, which is no word of the menu and names no
@@ -371,32 +372,36 @@ def list_for_one(param_name, value, token: str, op_type: str, given_lower) -> Op
     silent. ``given_lower``: all names the design gives the operator, in lower case
     (``param_names.written_name``). Nothing is said without a KB, or for a parameter it
     does not know, and nothing raises: it runs inside ``design_parts.settle``, where an
-    error would hide every later sentence."""
+    error would hide every later sentence. ``written`` False: the list holds null or an
+    object, which no build writes (a refusal, as on main); the sentence then gives only the
+    form the parameter takes."""
     if split_list(param_name, value, token) is not None:
         return None
     try:
-        written = _names.written_name(str(op_type or ""), token, param_name, given_lower)
-        found, several = _one_of(token, written)
+        code = _names.written_name(str(op_type or ""), token, param_name, given_lower)
+        found, several = _one_of(token, code)
         joined = found is not None and found.menu.get("type") == "op" \
-            and _op_paths.names_as_text(token, written, value) is not None
+            and _op_paths.names_as_text(token, code, value) is not None
     except Exception:  # noqa: BLE001 -- no KB, or a node no lookup can read (type null)
         return None
     if found is None or joined:     # names the build writes as one text (ticket 251)
         return None
     words = [one for one in value if isinstance(one, str)]
     head = f"It is written as the text {json.dumps(str(list(value)))}, which "
-    if found.menu.get("type") == "menu":
+    menu = found.menu.get("type") == "menu"
+    lead = ("" if not written else f"{head}is no word of the menu. " if menu
+            else f"{head}names no operator. ")
+    if menu:
         word = (words[0] if words else
                 str(found.menu.get("default") or (found.menu.get("menuNames") or ("word",))[0]))
-        return (f"{head}is no word of the menu. A menu takes one of its words, not a list: "
+        return (f"{lead}A menu takes one of its words, not a list: "
                 f"{{\"{param_name}\": {json.dumps(word)}}}.")
     if several:
         names = " ".join(words) if words and len(words) == len(value) else "a b"
-        return (f"{head}names no operator. It takes one text, not a list: the name of an "
-                f"operator, or several with a space between them, "
-                f"{{\"{param_name}\": {json.dumps(names)}}}.")
+        return (f"{lead}It takes one text, not a list: the name of an operator, or several "
+                f"with a space between them, {{\"{param_name}\": {json.dumps(names)}}}.")
     name = words[0] if words else "a"           # one operator: ticket 251's reading
-    return (f"{head}names no operator. '{written}' takes one operator: give it one name. "
+    return (f"{lead}'{code}' takes one operator: give it one name. "
             f"Write {{\"{param_name}\": {json.dumps(name)}}}.")
 
 

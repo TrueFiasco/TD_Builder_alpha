@@ -842,11 +842,15 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                 if more[1]:
                     continue
             names = menu_values.component_names(pname, value, token)
+            # null or an object in the list: no build writes it, as on main (refused below);
+            # the sentence gives the form of the parameter
+            held = any(x is None or isinstance(x, dict) for x in value)
             one = None if expr or names is not None else menu_values.list_for_one(
-                pname, value, token, menu_values.design_type(node), given_lower)
+                pname, value, token, menu_values.design_type(node), given_lower,
+                written=not held)
             if one:     # a warning, the owner's ruling (24 Dec): the build goes ahead
-                left_over.append(f"'{node.name}': parameter '{pname}' is "
-                                 f"{str(list(value))[:80]}. {one}")
+                (said if held else left_over).append(
+                    f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. {one}")
                 continue
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):

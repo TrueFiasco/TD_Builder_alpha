@@ -1797,9 +1797,10 @@ def _scripts_for_a_callbacks_dat():
             held = {"operators": [st, op("n", "noise", "TOP"), op("x", "null", "TOP"),
                                   op("c", "base", "COMP", operators=[op("in1", "in", "TOP")])],
                     "connections": [{"from": src, "to": dst}]}
-            out[f"loaded end/{kind}: {src} to {dst}"] = held
-            out[f"loaded end/{kind}: {src} to {dst}, in a component"] = {
+            ends = f"{src} to {dst}".replace("/", ".")     # a label is a file name too
+            out[f"loaded end/{kind} {ends}"] = held
+            out[f"loaded end/{kind} {ends}, in a component"] = {
                 "operators": [op("box", "base", "COMP", **held)]}
-            out[f"loaded end/{kind}: {src} to {dst}, in containers"] = {
+            out[f"loaded end/{kind} {ends}, in containers"] = {
                 "containers": [{"name": "box", "type": "base", **held}]}
     return out

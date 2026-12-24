@@ -216,6 +216,20 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     `polygons` it reads the value written; with both it reads the one under `polygons`. So
     TouchDesigner did not read this built-in parameter under another letter case; no other
     operator was tried.
+  - What a point holds that is given no value (ticket 163, the table in the description of pull
+    request 259), on operators made by script in scratch containers, removed afterwards (eight
+    calls shared with another ticket, cooking on, and seven on 24 December). On a Line POP a
+    point takes the attribute's own value, `attr0value0` to `attr0value3`, which start at 0, 0,
+    0, 1, for `color`, `tex`, `n`, `pointscale` and `linewidth` too; a colour is multiplied by
+    its alpha (0.2, 0.3, 0.4, 0.5 gives 0.1, 0.15, 0.2, 0.5), also with `premultcolor` off (1,
+    0.6, 0.4, 0.5 gives 0.5, 0.3, 0.2, 0.5). That switch works on the geometry: on, the colour in
+    the point data is the point's value times alpha once more; off, it is the value. The fourth
+    component of a custom attribute starts at 1 (0, 0, 0, 1). A point that is there already keeps
+    what it has. A Point and a Primitive POP give the five names fixed values (a colour 1, 1, 1,
+    1). Every other field of a point and of a Layer Mix TOP's layer read as the builder writes
+    it. Derivative's release notes list the Line POP's behaviour as a fix of 2025.33550; the
+    sample files installed with 2025.33070 hold the fixed colour also where the attribute's value
+    is set.
   - The build number a built file names (ticket 100, pull request 198): `.tox` files that differ
     only in the build their `.build` file names (2025.31760, the number every built file names,
     2025.33070 and 2025.33550) were loaded one at a time into a scratch container with cooking off,
@@ -265,7 +279,7 @@ tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-
 compile test); the descriptions of pull requests 104, 106, 107, 113, 114, 117, 119, 122, 125,
 126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175, 182, 198
 (its "Measurements" section), 218 (ticket 132's table), 221 (ticket 102; closed, not merged),
-226 ("Compiled in TouchDesigner") and 237 (ticket 156), and the comment on pull request 192 that records ticket 101's live
+226 ("Compiled in TouchDesigner"), 237 (ticket 156) and 259 (ticket 163), and the comment on pull request 192 that records ticket 101's live
 proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", "Texture Map POP
 `outsidenearfaru/v/w` from a built file"). Kept
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with

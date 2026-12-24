@@ -931,6 +931,17 @@ def designs() -> dict:
         op("g1", "glsl", "TOP", parameters={"pixeldat": ""})]}
     out["letter case/the two viewers of an Annotate COMP"] = {"operators": [
         op("a1", "annotate", "COMP", parameters={"opviewer": "a", "Opviewer": "b"})]}
+    # --- ticket 163: what a point holds that the design gives no value for ----------------
+    named = {"pt0pos": [0, 0, 0], "pt1pos": [1, 0, 0]}
+    for kind in ("line", "point", "primitive"):
+        for name in ("color", "n", "pointscale"):
+            out[f"point defaults/{name} of a {kind} POP"] = {"operators": [
+                op("l1", kind, "POP", parameters={"attr0name": name, **named})]}
+    out["point defaults/a line coloured by its attribute"] = {"operators": [
+        op("l1", "line", "POP", parameters={
+            "attr0name": "color", "attr0value0": 1, "attr0value1": 0.5, "attr0value3": 0.5, **named})]}
+    out["point defaults/four components of its own"] = {"operators": [
+        op("l1", "line", "POP", parameters={"attr0customname": "foo", "attr0numcomps": "4", **named})]}
     out["writer/list items beside another parameter"] = {"operators": [
         op("l1", "line", "POP", parameters={"pt0pos": [1, 2, 3], "pt1posx": 4, "numpts": 2})]}
     out["writer/a list field by its label"] = {"operators": [

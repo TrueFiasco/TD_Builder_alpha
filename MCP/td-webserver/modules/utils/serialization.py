@@ -3,6 +3,7 @@ TouchDesigner MCP Web Server Serialization Utilities
 Provides JSON serialization functionality for objects
 """
 
+import enum
 import itertools
 import json
 import types
@@ -77,9 +78,9 @@ class ValueReader:
 	Numbers, texts, lists and dicts come out as they are. A Python object comes out as
 	its attributes, and once: where it comes again the answer names the place that shows
 	it, so an extension whose helpers point back to it is as long as its helpers. Code (a
-	module, a class, a function) is given by its text, an operator by path, name and
-	type, a parameter by its value. Past a limit (above) the answer says how much is
-	missing.
+	module, a class, a function) is given by its text and so is an enum member
+	(``ParMode.EXPRESSION``), an operator by path, name and type, a parameter by its
+	value. Past a limit (above) the answer says how much is missing.
 
 	Whatever a value raises while it is read (its text cannot be made) leaves here: the
 	caller says that the value could not be read.
@@ -143,6 +144,8 @@ class ValueReader:
 			return self._words(value)
 		if isinstance(value, (list, tuple, set, frozenset, dict)):
 			return self._container(value, place, depth)
+		if isinstance(value, enum.Enum):
+			return self._words(str(value))
 		if isinstance(value, _BY_THEIR_TEXT):
 			if depth == 0 and isinstance(value, types.ModuleType):
 				names = {k: v for k, v in vars(value).items() if not k.startswith("__")}

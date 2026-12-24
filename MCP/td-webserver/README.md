@@ -884,8 +884,9 @@ TouchDesigner's main thread. Since MCP API 1.20.0 that always ends (`ValueReader
   `opType`. An older component evaluated every parameter of every one:
   `findChildren()` as the last line of a script cooked its way through the project. One
   operator alone still comes with its parameters.
-- **A module, a class, a function and an exception** are given by their text. A module
-  alone (`op('text1').module` as the last line) gives the names it defines.
+- **A module, a class, a function, an exception and an enum member**
+  (`ParMode.EXPRESSION`) are given by their text. A module alone (`op('text1').module`
+  as the last line) gives the names it defines.
 
 Numbers, texts, lists and dicts come out as before. A custom parameter that holds an
 object nobody can read says so (`<Odd, could not be read (ValueError: ...)>`) and leaves

@@ -22,10 +22,13 @@ were, in the builder.
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Iterator, List, NamedTuple, Optional
 
+from . import custom_pars as _custom_pars
 from . import design_parts as _parts
+from . import item_lists as _item_lists
 from . import menu_index as _menu_index
 from . import param_names as _names
 from . import param_values as _values
@@ -37,7 +40,7 @@ RESOLUTION = "resolution"    # ``resolution: [w, h]`` -> resolutionw, resolution
 VECTOR = "vector"            # ``t: [1, 2, 3]`` -> tx, ty, tz
 INDEXED = "indexed"          # ``fromrange: [0, 1]`` -> fromrange1, fromrange2
 NO_LABEL = "no_label"        # a name with a space that is no label: left out, with a warning
-TWICE = "twice"              # given again further on: left out, with a warning
+TWICE = "twice"              # given again further on: left out (``given_twice`` names it)
 
 # Vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
 VECTOR_PARAMS = {
@@ -157,21 +160,14 @@ def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=Non
     parameter twice (ticket 156): when several names of the design are the same one
     ("Period" and "period"), the last is written (``STEP`` or ``RAW``) and the others are
     ``TWICE``. TouchDesigner too reads the last of two equal lines in a file (measured on
-    2025.33550, ticket 167), but the builder writes one. A value and, under the other name,
-    an expression without one are no two values: the value is written beside the expression, as
-    ``design.merged_params`` keeps it under one name. The other arguments, and what
-    ``strict`` does, are ``_walk``'s."""
+    2025.33550, ticket 167), but the builder writes one. A line holds what one name gives:
+    the value of one is never written beside the expression of the other (ticket 211). The
+    other arguments, and what ``strict`` does, are ``_walk``'s."""
     walked = list(_walk(params, td_type, op_type, owner, resolve=resolve, strict=strict))
     last = {entry.written: i for i, entry in enumerate(walked) if entry.kind in (STEP, RAW)}
     for i, entry in enumerate(walked):
-        kept = last.get(entry.written, i) if entry.kind in (STEP, RAW) else i
-        if kept == i:
-            yield entry
-        elif (entry.kind == STEP and not entry.expression
-              and walked[kept].expression and walked[kept].value == 0):
-            walked[kept] = walked[kept]._replace(value=entry.value)
-        else:
-            yield entry._replace(kind=TWICE)
+        dropped = entry.kind in (STEP, RAW) and last[entry.written] != i
+        yield entry._replace(kind=TWICE) if dropped else entry
 
 
 def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
@@ -233,6 +229,53 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
                 param_value = 0  # Default value for expression parameters
 
         yield Entry(STEP, param_name, td_param_name, param_value, inline_expression)
+
+
+def given_twice(design, *, resolve=None) -> List[str]:
+    """One sentence for each parameter ``design`` (``design.read``) gives a node more than
+    once, in two spellings (``Period``, ``period``) or in a list and by itself (``t``,
+    ``tx``): every name with its value, and the last, which is the one a build writes.
+    td_validate and both builders say it in these words (ticket 211).
+
+    Not looked at: a palette component (its parameters are not written), the custom
+    parameters a component declares (``Speed`` beside a built-in ``speed`` is another one)
+    and the items of a list operator (given twice they are refused). Without a knowledge
+    base no name can be read, and nothing is said."""
+    said = []
+    for node in design.walk():
+        token = node.token if node.parent_form else _parts.written_token(node)
+        op_type, own = design_type(node), _custom_pars.declared_names(node.raw)
+        given = {k: v for k, v in (node.params_or_none() or {}).items()
+                 if k not in own and not _item_lists.is_item(token, str(k))}
+        if (node.is_palette and not node.parent_form) or len(given) < 2 \
+                or not isinstance(op_type, str):
+            continue
+        by_name: dict = {}          # {name written: the names given for it, in order}
+        try:
+            for entry in entries(given, token, op_type, node.name, resolve=resolve, strict=False):
+                names = (component_names(entry.given, entry.value)[:len(entry.value)]
+                         if entry.kind in (RESOLUTION, VECTOR, INDEXED)
+                         else () if entry.kind == NO_LABEL else (entry.written,))
+                for name in names:
+                    by_name.setdefault(name, []).append(entry.given)
+        except OSError:
+            return said
+        together: dict = {}         # tx, ty and tz of two lists are one sentence
+        for name, names in by_name.items():
+            if len(names) > 1:
+                together.setdefault(tuple(names), []).append(name)
+        for names, codes in together.items():
+            shown = ", ".join(f'"{n}": {_short(given[n])}' for n in names)
+            said.append(f"'{node.name}': the parameter{'s' if len(codes) > 1 else ''} "
+                        f"{', '.join(codes)} {'are' if len(codes) > 1 else 'is'} given more "
+                        f"than once: {shown}. Only the last, \"{names[-1]}\", counts.")
+    return said
+
+
+def _short(value, most: int = 60) -> str:
+    """A value as the design writes it, cut to ``most`` letters."""
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= most else text[:most - 3] + "..."
 
 
 def written_unchecked(parts, *, resolve=None) -> List[str]:
@@ -316,15 +359,30 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
 
 
 # --- the size of a TOP (ticket 214) -----------------------------------------------------
-# A TOP takes its size from the wire into it unless its Output Resolution menu says that the
-# two numbers count. A TOP with no wire has the size of the numbers at "useinput" too. Both
-# read on 2025.33550.
+# A TOP takes its size from the wire on its first input unless its Output Resolution menu says
+# that the two numbers count. A TOP with no wire has the size of the numbers at "useinput" too.
+# Both read on 2025.33550, and so was which TOPs work another way: when TouchDesigner switches
+# the two numbers off (`par.enable`, ticket 220: 93 of the 147 TOPs with the menu, one setting
+# or a wire on the first input at a time).
 SIZE_MENU, CUSTOM = "outputresolution", "custom"
 SIZE = ("resolutionw", "resolutionh")
 # The entries that leave the two numbers unused, by word or label (small letters and digits).
 # "fit" and "limit" use them, as "custom" does.
 _FROM_INPUT = frozenset(("useinput", "eighth", "quarter", "half", "2x", "4x", "8x"))
 _FROM_PANEL = frozenset(("parpanel", "parentpanelsize"))
+# The numbers are off, and so is the menu, whatever is set: no size of their own.
+_NO_SIZE = frozenset("TOP:" + t for t in (
+    "analyze", "blobtrack", "cubemap", "depth", "importselect", "in", "null", "opticalflow",
+    "out", "pack", "prefiltermap", "renderpass", "renderselect", "spectrum"))
+# The numbers are off without a wire too, until the menu says that they count.
+_SOURCE_DECIDES = frozenset("TOP:" + t for t in (
+    "chopto", "moviefilein", "opview", "pointfilein", "pointfileselect"))
+# Not judged: the numbers of the two Render TOPs are never off, a Script TOP's picture comes
+# from its script, and a POP to TOP's hang on another parameter (`layout`).
+_NOT_JUDGED = frozenset(("TOP:popto", "TOP:render", "TOP:rendersimple", "TOP:script"))
+# The menu is at "custom" on a new one, though its declared default is another word. A KB with
+# `starts_at` says so (starting-values-2025.33550.json); KB 0.2.2 does not.
+_STARTS_CUSTOM = frozenset("TOP:" + t for t in ("fit", "notch", "nvflow", "opview", "webrender"))
 
 _size_menus: dict = {}          # {token: (the menu's declared default, its value left out)}
 _size_menus_from = None         # the KB they were read from
@@ -353,19 +411,18 @@ def _size_menu(td_type: str) -> Optional[tuple]:
 
 def _given_size(params: dict) -> tuple:
     """(the names ``params`` give a size by, the numbers of it they give, the name they give
-    the menu by or None)."""
-    names, numbers, menu = [], set(), None
+    the menu by or None). Of two spellings the last counts, as in the file (``given_twice``
+    names the other)."""
+    by, menu = {}, None             # {number: the name that gives it}
     for name, value in params.items():
         code = str(name).lower()
         if is_resolution(name) and isinstance(value, (list, tuple)):
-            names.append(name)
-            numbers.update(SIZE)
+            by.update(dict.fromkeys(SIZE, name))
         elif code in SIZE:
-            names.append(name)
-            numbers.add(code)
+            by[code] = name
         elif "".join(code.split()) == SIZE_MENU:
             menu = name
-    return names, numbers, menu
+    return [name for name in params if name in by.values()], set(by), menu
 
 
 def with_size_menu(params: dict, td_type: str) -> dict:
@@ -374,9 +431,10 @@ def with_size_menu(params: dict, td_type: str) -> dict:
 
     One number alone gets no menu: the other would be the 256 a file starts with, a size the
     design does not ask for (``size_findings`` names it). Nor does an operator without the
-    menu, or one whose menu is at ``custom`` in every file that leaves it out (Render TOP)."""
+    menu, one whose menu is at ``custom`` in every file that leaves it out (Render TOP), or
+    one that has no size of its own (Null TOP): the menu would change nothing there."""
     _said, numbers, menu = _given_size(params)
-    if menu is not None or len(numbers) < len(SIZE):
+    if menu is not None or len(numbers) < len(SIZE) or td_type in _NO_SIZE:
         return params
     known = _size_menu(td_type)
     return params if known is None or known[0] == CUSTOM else {**params, SIZE_MENU: CUSTOM}
@@ -386,30 +444,36 @@ def size_findings(design, wired) -> List[str]:
     """One sentence for each TOP of ``design`` (``design.read``) whose size counts for
     nothing in TouchDesigner. td_validate and both builders say it in these words.
 
-    ``wired`` holds the ``id`` of each design object a wire goes into
-    (``wires.design_wire_problems``): without a wire the numbers count at any menu value but
-    the parent panel's size. A menu that runs on an expression is not judged."""
+    ``wired`` holds the ``id`` of each design object with a wire on its first input
+    (``wires.design_wire_problems``): without one the numbers of most TOPs count at any menu
+    value but the parent panel's size. A menu that runs on an expression is not judged."""
     said = []
     for node in design.in_design_order():
         token = _parts.written_token(node)
-        if node.is_palette or not token.startswith("TOP:"):
+        if node.is_palette or not token.startswith("TOP:") or token in _NOT_JUDGED:
             continue
         params = node.params_or_none() or {}
         names, numbers, menu = _given_size(params)
         if not names:
             continue
-        both, has_wire = len(numbers) == len(SIZE), id(node.raw) in wired
+        both, source = len(numbers) == len(SIZE), token in _SOURCE_DECIDES
+        from_input = source or id(node.raw) in wired
+        whose = "its source's size" if source else "the input's size"
         lost = (f"'{node.name}': {' and '.join(map(str, names))} "
                 f"{'count' if len(names) > 1 else 'counts'} for nothing. ")
+        if token in _NO_SIZE:
+            said.append(f"{lost}This type ({token}) has no size of its own: TouchDesigner "
+                        f"switches the numbers off there, whatever {SIZE_MENU} is. Give the "
+                        f"size to a TOP before or after it.")
+            continue
         if menu is None:
-            if both or not has_wire:
-                continue
             known = _size_menu(token)
-            if known is None or known[1] == CUSTOM:
+            if both or not from_input or known is None or known[1] == CUSTOM \
+                    or token in _STARTS_CUSTOM:
                 continue
             other, = set(SIZE) - numbers
             said.append(f"{lost}It is one number of a size, so {SIZE_MENU} stays at "
-                        f"\"{known[1]}\", and with a wire into it the TOP has the input's size. "
+                        f"\"{known[1]}\", and the TOP has {whose}. "
                         f"Give {other} too, or \"resolution\": [width, height].")
             continue
         try:
@@ -417,9 +481,9 @@ def size_findings(design, wired) -> List[str]:
         except ValueError:          # no value: the build refuses it
             continue
         word = "".join(c for c in str(value).lower() if c.isalnum())
-        if expression or not (word in _FROM_PANEL or (word in _FROM_INPUT and has_wire)):
+        if expression or not (word in _FROM_PANEL or (word in _FROM_INPUT and from_input)):
             continue
-        whose = "the parent panel's size" if word in _FROM_PANEL else "the input's size"
+        whose = "the parent panel's size" if word in _FROM_PANEL else whose
         said.append(f"{lost}{SIZE_MENU} is \"{value}\", so TouchDesigner works from {whose}. "
                     + (f"For the size given, set {SIZE_MENU} to \"{CUSTOM}\" or leave it out "
                        f"(the build then writes \"{CUSTOM}\")." if both else

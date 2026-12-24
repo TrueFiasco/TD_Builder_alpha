@@ -122,6 +122,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="INPUTS_NOT_ALL_WIRED", stage="td_rules", severity="warning",
                     message=note, location="connections", suggestion=None))
+            # A parameter given in two spellings (core/menu_values.py, ticket 211): the
+            # build writes the last one.
+            for note in getattr(network_json, "twice_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="PARAMETER_GIVEN_TWICE", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # Nodes that would sit on top of each other once built, docked helper DATs
             # counted (core/node_layout.py, ticket 17): advice, never an error; none at
             # all when nothing overlaps.

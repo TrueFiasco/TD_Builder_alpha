@@ -63,8 +63,9 @@
     In and Out operators, the points and layers of a list operator, the DAT a link names, the
     checks of wires and layouts, and the schema stage of `td_validate`.
   - A value for a component's own menu may be a word that menu lacks: it is written into
-    the file as given. What TouchDesigner shows for it after loading is not measured; set
-    by script, such a menu falls to its first entry (ticket 159).
+    the file as given. After loading, TouchDesigner 2025.33550 shows the menu's first entry
+    and a warning on the component (read on 24 December 2026), and set by script such a menu
+    falls to its first entry too (ticket 159).
   - `td_convert` keeps the form. A component of a list may use it.
 - **`td_validate` reads a parameter value the way the build does** (ticket 166). At the top
   level of a design it refused every value written as an object under `params`,
@@ -117,12 +118,18 @@
   the TOP then came out 16 x 16 (read on 2025.33550), and neither tool said a word.
   - Both numbers and no `outputresolution`: the build writes the menu as `custom`, for
     `resolution` and for `resolutionw` with `resolutionh`, at every depth, in a `.toe` and a
-    `.tox`, from the tool and the command line. Every TOP that has the menu gets it; the four
-    whose menu is `custom` in a new file anyway (Render, Render Simple, Script and NVIDIA
-    Flex TOP) are built as before. The size of a TOP without an input does not change.
+    `.tox`, from the tool and the command line. Every TOP that has the menu gets it, but for
+    the four whose menu is `custom` in a new file anyway (Render, Render Simple, Script and
+    NVIDIA Flex TOP) and the fourteen below. A size given in two spellings (ticket 211) is
+    one size, the last. The size of a TOP without an input does not change.
   - An `outputresolution` the design gives stays. Where it leaves the numbers unused (`useinput`
-    or a fraction or multiple of the input with a wire into the TOP, or the parent panel's
-    size), `td_validate` and the build say so in one and the same warning.
+    or a fraction or multiple of the input with a wire on the TOP's first input, or the parent
+    panel's size), `td_validate` and the build say so in one and the same warning.
+  - What works another way was read in TouchDesigner (ticket 220, 93 of the 147 TOPs with the
+    menu). Fourteen have no size of their own, whatever the menu says (Null, In, Out, Analyze
+    TOP and others): no menu is written and the warning says it. A Movie File In, Point File
+    In, Point File Select, CHOP to and OP Viewer TOP leave the numbers unused without a wire
+    too. A Render TOP never does, so nothing is said there.
   - One number without the menu stays as given: the other would be the 256 a file starts with,
     which no design asked for. With a wire into the TOP it counts for nothing, and both tools
     say so. The count behind it: in 2,498 recorded designs 25 TOPs give a size without the
@@ -3331,6 +3338,35 @@
     was written without its Out op, and TouchDesigner drops such a wire.
   - Every wire is kept by its path below the project now. A refusal by the build names a
     component by that path (`x/a/b`, not `a/b`), as `td_validate` does.
+- **A conversion operator's source: an empty parameter, and a wire that is no source**
+  (ticket 174).
+  - `"sop": ""` beside a wire counted as set, and the wire did nothing. An empty value
+    (also blanks and `{"value": ""}`) counts as left out, as it does for a helper
+    DAT's link, and the wire sets the parameter. A design that wants it empty writes
+    `{"raw": ""}`.
+  - Only a wire from the family the parameter reads sets it. A CHOP to SOP has an input of
+    its own, for the SOP it changes, and a TOP to CHOP one for a CHOP: the build wrote what
+    was wired in there as `chop` or `top` as well. A CHOP wired into a SOP to CHOP, or a TOP
+    into a CHOP to TOP, was written as the source too.
+  - `td_validate` notes a conversion operator that nothing gives a source, as a warning
+    (`INPUTS_NOT_ALL_WIRED`).
+  - A palette or `external_tox` component wired into a CHOP to SOP that sets its `chop` is no
+    longer refused for two sources. The rules do not know what its Out op gives, and took
+    it for a CHOP.
+- **A parameter given in two spellings gets one answer** (ticket 211). `td_validate` and
+  both builds go by the last one, the one that is written, and name every spelling in the
+  same words: `'x': the parameter sop is given more than once: "SOP": "s2", "sop": "s". Only
+  the last, "sop", counts.`
+  - The wire of a conversion operator was compared with the first of the two. A design was
+    refused for a source the build would not write, and one whose wire would do nothing
+    was built.
+  - A value and an expression from two spellings are no longer written into one line:
+    `{"Period": 3, "period": {"expr": "absTime.seconds"}}` gave `period 49 3
+    absTime.seconds` without a word (a rule of ticket 156). The value beside an expression
+    is now only the one its own spelling gives, else 0.
+  - `td_validate` said nothing of a parameter given twice. It is a warning now
+    (`PARAMETER_GIVEN_TWICE`), also for a list and one of its components (`t` and `tx`)
+    and for a parameter the build writes another way (a DAT's `file`, a helper's link).
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

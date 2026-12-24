@@ -12,6 +12,10 @@ SUCCESS, and nothing named it.
   one number, no menu       stays as given: the other number would be TouchDesigner's 256, which
                             no design asked for. With a wire into the TOP both tools say that it
                             counts for nothing
+
+Which TOPs work another way was read of ``par.enable`` for 93 of the 147 with the menu (ticket
+220): the numbers go off with a wire on the first input, on a few also without one, and on
+fourteen (Null, In, Out TOP) they and the menu are always off.
 """
 import asyncio
 import copy
@@ -158,13 +162,16 @@ def test_every_type_that_has_the_menu_gets_it():
     for op in kb_operators.entries():
         if op.build_token and any(p.code == "outputresolution" for p in op.parameters):
             has.append(op.build_token)
+    none = menu_values._NO_SIZE
     assert len(has) > 140 and all(token.startswith("TOP:") for token in has)
+    assert none | menu_values._SOURCE_DECIDES | menu_values._NOT_JUDGED \
+        | menu_values._STARTS_CUSTOM <= set(has)
     design = {"operators": [_op(f"n{i}", token[4:], parameters={"resolution": [64, 32]})
                             for i, token in enumerate(has)]}
     parts = design_parts.settle(design)
     without = {node.token for node in parts.design.walk() if design_parts.writer_params(
         node, parts) != {"resolution": [64, 32], "outputresolution": "custom"}}
-    assert without == already & set(has)
+    assert without == (already & set(has)) | none
 
 
 def test_the_command_line_builds_it_too(tmp_path, stand_in):
@@ -211,6 +218,34 @@ def test_a_menu_that_leaves_the_size_to_the_input_is_named(server, tmp_path, mon
     assert _said(answer) == [said]
     assert all(word in said for word in words), said
     assert CUSTOM not in parms["l1"]
+
+
+@pytest.mark.parametrize("given, counts", [
+    ({"Resolution": [16, 16], "resolution": [64, 32]}, "resolution"),
+    ({"resolution": [64, 32], "Resolution": [16, 16]}, "Resolution"),
+    ({"resolutionW": 16, "resolution": [64, 32]}, "resolution"),
+], ids=str)
+@pytest.mark.parametrize("menus, built", [
+    ({}, "custom"),
+    ({"outputresolution": "useinput", "OutputResolution": "custom"}, "custom"),
+    ({"OutputResolution": "custom", "outputresolution": "useinput"}, "useinput"),
+], ids=str)
+@BOTH_MODES
+def test_a_size_in_two_spellings(server, tmp_path, monkeypatch, given, counts, menus, built, mode):
+    """Where tickets 211 and 214 meet: the last spelling counts, of the size and of the menu,
+    in the file and in what both tools say. One warning names each pair, and the one about the
+    size is there only when the menu that counts loses it, and names what counts."""
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out",
+                                                _behind(**given, **menus), mode)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    size = given[counts]
+    assert _size(parms["l1"]) == [f"outputresolution 0 {built}", f"resolutionh 0 {size[1]}",
+                                  f"resolutionw 0 {size[0]}"]
+    twice = [t for t in _said(verdict) if "more than once" in t]
+    lost = [t for t in _said(verdict) if "for nothing" in t]
+    assert len(twice) == (2 if menus else 1) and sorted(twice + lost) == sorted(_said(answer))
+    assert len(lost) == (built == "useinput")
+    assert all(f"'l1': {counts} counts for nothing" in t and '"useinput"' in t for t in lost)
 
 
 def test_the_parent_panels_size_needs_no_wire(server, tmp_path, monkeypatch):
@@ -267,6 +302,74 @@ def test_a_wire_counts_however_it_is_written(server, tmp_path, monkeypatch, labe
                                                 WIRED[label])
     said, = _said(verdict)
     assert _said(answer) == [said] and "'l1': resolutionw counts for nothing" in said
+
+
+def test_only_a_wire_on_the_first_input_counts(server, tmp_path, monkeypatch):
+    """That is the wire ticket 220 read; for one on the second input alone nothing is known."""
+    design = {"operators": [_op("in1", "constant"),
+                            _op("c1", "comp", parameters={"resolutionw": 64})],
+              "connections": [{"from": "in1", "to": "c1", "to_input": 1}]}
+    verdict, answer, _parm = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    assert answer["status"] == "SUCCESS" and _said(verdict) == _said(answer) == []
+    design["connections"][0]["to_input"] = 0
+    verdict, answer, _parm = _through_the_tools(server, monkeypatch, tmp_path / "again", design)
+    said, = _said(verdict)
+    assert _said(answer) == [said] and "'c1': resolutionw counts for nothing" in said
+
+
+# ---------------------------------------------------------------------------
+# The TOPs TouchDesigner switches the numbers off for in another way (ticket 220)
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("params", [
+    {"resolution": [64, 32]}, {"resolutionw": 64},
+    {"resolution": [64, 32], "outputresolution": "custom"}], ids=str)
+@BOTH_MODES
+def test_a_top_without_a_size_of_its_own_is_named(server, tmp_path, monkeypatch, params, mode):
+    """A Null TOP has its input's size at every menu value, so no menu is written for it."""
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out",
+                                                _behind("n1", "null", **params), mode)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    said, = _said(verdict)
+    assert _said(answer) == [said]
+    assert "'n1': resolution" in said and "TOP:null" in said and "no size of its own" in said
+    assert (CUSTOM in parms["n1"]) == ("outputresolution" in params)
+
+
+@pytest.mark.parametrize("params, lost", [
+    ({"resolution": [64, 32]}, False),
+    ({"resolution": [64, 32], "outputresolution": "fit"}, False),
+    ({"resolution": [64, 32], "outputresolution": "useinput"}, True),
+    ({"resolutionw": 64}, True)], ids=str)
+def test_a_file_decides_without_a_wire(server, tmp_path, monkeypatch, params, lost):
+    """A Movie File In TOP has the size of its film until the menu says otherwise."""
+    design = {"operators": [_op("m1", "moviefilein", parameters=params)]}
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    assert _said(verdict) == _said(answer) and len(_said(verdict)) == lost
+    assert all("'m1': resolution" in t and "its source's size" in t for t in _said(verdict))
+    assert (CUSTOM in parms["m1"]) == (params == {"resolution": [64, 32]})
+
+
+@pytest.mark.parametrize("kind, params", [
+    ("fit", {"resolutionw": 64}),                       # a new one is at "custom"
+    ("render", {"resolution": [64, 32], "outputresolution": "parpanel"}),   # never off
+    ("rendersimple", {"resolution": [64, 32], "outputresolution": "parpanel"}),
+], ids=str)
+def test_no_word_where_the_numbers_stay_on(server, tmp_path, monkeypatch, kind, params):
+    design = _behind("x1", kind, **params)
+    if kind != "fit":
+        design = {"operators": design["operators"][1:]}
+    verdict, answer, _parm = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    assert _said(verdict) == _said(answer) == []
+
+
+def test_the_types_that_start_at_custom_are_the_measured_ones():
+    path = _REPO_ROOT / "kb_build" / "corrections_data" / "starting-values-2025.33550.json"
+    values = json.loads(path.read_text(encoding="utf-8"))["operators"]
+    from core import kb_operators
+    token = {op.name: op.build_token for op in kb_operators.entries()}
+    measured = {token[name] for name, pars in values.items()
+                if (pars.get("outputresolution") or {}).get("val") == "custom"}
+    assert menu_values._STARTS_CUSTOM == measured - menu_values._NOT_JUDGED
 
 
 # ---------------------------------------------------------------------------

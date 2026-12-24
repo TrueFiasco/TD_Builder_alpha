@@ -241,6 +241,8 @@ def _make_chroma_sqlite(vdb: Path, *, docs: int = 0, collection: str | None = "t
     conn = sqlite3.connect(str(vdb / "chroma.sqlite3"))
     try:
         conn.executescript(
+            # A throwaway file: do not wait until the disk has it, table by table.
+            "PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY;"
             "CREATE TABLE collections (id TEXT PRIMARY KEY, name TEXT);"
             "CREATE TABLE segments (id TEXT PRIMARY KEY, type TEXT, scope TEXT,"
             "                       collection TEXT);"

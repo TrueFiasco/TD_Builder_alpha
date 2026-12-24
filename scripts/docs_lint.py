@@ -107,8 +107,10 @@ def check_tool_counts(rules: dict, findings: list[Finding]) -> None:
 
     allowed = {exp_off, exp_live, exp_off + exp_live}
     context = re.compile(tc["claim_context_regex"], re.IGNORECASE)
-    # Tolerate markdown emphasis around the number ("**17** key-free tools").
-    claim = re.compile(r"(\d+)[*_`]{0,2}\s+(?:[A-Za-z-]+\s+){0,2}tools?\b")
+    # Tolerate markdown emphasis around the number ("**17** key-free tools") and line
+    # breaks inside the claim ("19 extra" at the end of a line, "tool schemas" on the next).
+    gap = r"(?:[ \t]+|[ \t]*\n[ \t]*)"
+    claim = re.compile(rf"(\d+)[*_`]{{0,2}}{gap}(?:[A-Za-z-]+{gap}){{0,2}}tools?\b")
     saw_off = saw_live = False
     for rel in tc["claim_files"]:
         p = REPO / rel
@@ -116,19 +118,22 @@ def check_tool_counts(rules: dict, findings: list[Finding]) -> None:
             findings.append(("error", rel, 0, "tool-count",
                              "claim file missing — update docs_lint_rules.json if it moved"))
             continue
-        for lineno, line in enumerate(_read(p).splitlines(), 1):
-            if "tool" not in line.lower() or not context.search(line):
+        text = _read(p)
+        lines = text.split("\n")
+        for m in claim.finditer(text):
+            first, last = text.count("\n", 0, m.start()), text.count("\n", 0, m.end())
+            line = " ".join(part.strip() for part in lines[first:last + 1])
+            if not context.search(line):
                 continue
-            for m in claim.finditer(line):
-                n = int(m.group(1))
-                if n == exp_off:
-                    saw_off = True
-                elif n == exp_live:
-                    saw_live = True
-                if n not in allowed:
-                    findings.append(("error", rel, lineno, "tool-count",
-                                     f"claims {n} tools; allowed counts are {sorted(allowed)} "
-                                     f"(offline/live/total): {line.strip()!r}"))
+            n = int(m.group(1))
+            if n == exp_off:
+                saw_off = True
+            elif n == exp_live:
+                saw_live = True
+            if n not in allowed:
+                findings.append(("error", rel, first + 1, "tool-count",
+                                 f"claims {n} tools; allowed counts are {sorted(allowed)} "
+                                 f"(offline/live/total): {line!r}"))
     if not saw_off:
         findings.append(("error", tc["claim_files"][0], 0, "tool-count",
                          f"no doc claims the offline count ({exp_off}) any more — "

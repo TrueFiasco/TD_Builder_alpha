@@ -246,14 +246,13 @@ def no_effect_message(op_name, op_type) -> str:
             f"(e.g. \"vec0name\", \"vec0valuex\").")
 
 
-def design_uniform_findings(builder_json, as_tox: bool = False):
+def design_uniform_findings(builder_json):
     """td_validate's half: [(severity, message)] for every operator in a builder-shape
     design that carries `uniforms`, at any depth. "error" = the builder would refuse the
     build with this same message; "warning" = `uniforms` has no effect. The nodes are the
-    ones the builder writes, each judged by the token it writes (core/design.py; ``as_tox``
-    reads the ``"parent"`` form as the .tox builder does)."""
+    ones the builder writes, each judged by the token it writes (core/design.py)."""
     findings = []
-    for node in _design.read(builder_json, as_tox=as_tox).in_design_order():
+    for node in _design.read(builder_json).in_design_order():
         raw = node.raw
         if "uniforms" not in raw:
             continue

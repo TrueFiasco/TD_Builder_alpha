@@ -261,8 +261,7 @@ def test_a_table_of_nothing_but_null_is_built(tmp_path, rows, mode):
 
 
 def test_a_linked_table_has_an_empty_cell_too():
-    from meta_agentic.execution.toe_builder_bridge import _table_text
-    assert _table_text([["a", None, "c"], None, [None, 1]]) == "a\t\tc\n\n\t1\n"
+    assert design_parts.table_file_text([["a", None, "c"], None, [None, 1]]) == "a\t\tc\n\n\t1\n"
 
 
 def test_a_null_cell_and_an_empty_one_are_the_same_rows():

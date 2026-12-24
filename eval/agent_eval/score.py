@@ -1039,25 +1039,26 @@ def _score_artifact(spec, run: NormalizedRun, work_dir: Path, res: ScoreResult) 
 
 
 def _decode_dat_text(path: Path) -> str:
-    """Text of an expanded DAT `.text`/`.table`. `.text` is TD's binary form
-    (b"2\\n*" + 5 x u32 + u32 length + utf-8 body); `.table` is b"1\\n*" + pad +
-    4 x u32 (?, rows, cols, ?) then cells (u32 type, u8 len, bytes, 3 pad),
-    returned as tab-separated rows. Anything else is read as plain utf-8."""
+    """Text of an expanded DAT `.text`/`.table`. Both are TD's binary form, with
+    numbers of four bytes, high byte first: `.text` is b"2\\n*" + 5 numbers + the
+    length + the utf-8 body; `.table` is b"1\\n*" + 4 numbers (1, rows, cols, 0),
+    then each cell as its kind (2), its length and its bytes, returned as
+    tab-separated rows. Anything else is read as plain utf-8."""
     import struct
     raw = path.read_bytes()
     try:
         if path.suffix == ".text" and raw[:3] == b"2\n*" and len(raw) >= 27:
             (n,) = struct.unpack(">I", raw[23:27])
             return raw[27:27 + n].decode("utf-8", errors="replace")
-        if path.suffix == ".table" and raw[:3] == b"1\n*" and len(raw) >= 22:
-            _, rows, cols, _ = struct.unpack("<4I", raw[6:22])
-            pos, out = 22, []
+        if path.suffix == ".table" and raw[:3] == b"1\n*" and len(raw) >= 19:
+            _, rows, cols, _ = struct.unpack(">4I", raw[3:19])
+            pos, out = 19, []
             for _r in range(rows):
                 row = []
                 for _c in range(cols):
-                    ln = raw[pos + 4]
-                    row.append(raw[pos + 5:pos + 5 + ln].decode("utf-8", errors="replace"))
-                    pos += 5 + ln + 3
+                    _kind, ln = struct.unpack(">2I", raw[pos:pos + 8])
+                    row.append(raw[pos + 8:pos + 8 + ln].decode("utf-8", errors="replace"))
+                    pos += 8 + ln
                 out.append("\t".join(row))
             return "\n".join(out) + "\n"
     except (struct.error, IndexError):

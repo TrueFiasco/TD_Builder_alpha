@@ -79,7 +79,11 @@ LOST = {
         {"operators": [_op("b1", "base", "COMP", customPars=[{"name": "Speed"}])]},
         ['"customPars" (b1)']),
     "the parent it is in": (
-        {"operators": [_op("b1", "base", "COMP"), _op("n1", parent="b1")]}, ['"parent" (n1)']),
+        {"operators": [_op("b1", "base", "COMP"), _op("n1", parent="b1")]},
+        ['"parent" (n1)', '"path": "/project1/b1/n1"']),
+    "what is inside a component, in an entry that only names it": (
+        {"operators": [_op("b2", "base", "COMP"), _op("n2")],
+         "containers": [{"parent": "b2", "operators": [_op("n3")]}]}, ['"containers" (b2)']),
     "a position given as a list": (
         {"operators": [_op("n1", position=[200, 100])]},
         ['"position" (n1)', '{"tile": [200, 100]}']),
@@ -317,15 +321,16 @@ def test_a_wire_that_names_nothing_still_names_nothing(tmp_path):
 
 
 @pytest.mark.requires_kb
-def test_a_path_into_another_component_is_refused_with_both():
-    """The build puts every one of a design's own operators at its top level, by its name."""
+@pytest.mark.usefixtures("no_packing")
+def test_a_path_into_another_component_is_converted(tmp_path):
+    """It was refused, because a build put the operator at the top level (ticket 266). ``k`` has
+    a path that ends in another name: it keeps its name, and stands in the component."""
     design = {"operators": [_op("b", "base", "COMP"), _op("n", path="/project1/b/n"),
                             _op("k", path="/project1/b/m")]}
-    with pytest.raises(DesignError) as refused:
-        FormatConverter().convert(design, "builder", "canonical")
-    said = str(refused.value)
-    assert "n at /project1/b/n" in said and "k at /project1/b/m" in said
-    assert "at the top level" in said
+    there, back = (_built(one, tmp_path / f"build{n}", False)
+                   for n, one in enumerate((design, _there_and_back(design))))
+    assert there == back
+    assert {"p.toe.dir/project1/b/n.n", "p.toe.dir/project1/b/k.n"} <= set(there)
 
 
 def test_one_rule_takes_the_root_off():
@@ -366,10 +371,11 @@ INTO = '"path" into another component (n at /project1/b/n, m at /project1/b/m)'
 # Files whose design would build something else than the file says. The first two are the
 # ticket's; the others were found beside them.
 NOT_FLAT = {
-    "operators inside a component": (_file(BOX, *IN_BOX), [INTO, "at the top level"]),
-    "... and a wire between them": (
-        _file(BOX, *IN_BOX, wires=[("/project1/b/n", "/project1/b/m")]), [INTO]),
-    "... that is not in the file": (_file(*IN_BOX), [INTO]),
+    # (one the file lists is built with them in it: ticket 266)
+    "operators inside a component that is not in the file": (
+        _file(*IN_BOX), [INTO, "does not list as a component"]),
+    "... that is no component": (
+        _file(("/project1/b", "/project1", "b", "TOP", "noise"), *IN_BOX), [INTO]),
     "... of a root of its own": (
         _file(("/show/b/n", "/show/b", "n", "TOP", "noise"), root="show"), ["n at /show/b/n"]),
     "... that only the parent names": (
@@ -436,10 +442,24 @@ def test_a_file_of_top_level_operators_is_read_as_before(given, tmp_path):
 
 @pytest.mark.requires_kb
 @pytest.mark.usefixtures("no_packing")
+@pytest.mark.parametrize("root", ["project1", "show"])
+def test_a_file_with_a_component_is_built_with_what_is_in_it(tmp_path, root):
+    """A build put them at the top level (ticket 293) until it read a "path" (ticket 266)."""
+    file = json.loads(json.dumps(_file(
+        BOX, *IN_BOX, wires=[("/project1/b/n", "/project1/b/m")], root=root)).replace(
+            "/project1", f"/{root}"))
+    files = _built(FormatConverter().convert(file, "canonical", "builder"), tmp_path / "build", False)
+    assert {"p.toe.dir/project1/b/n.n", "p.toe.dir/project1/b/m.n"} <= set(files)
+    assert b"inputs" in files["p.toe.dir/project1/b/m.n"]
+
+
+@pytest.mark.requires_kb
+@pytest.mark.usefixtures("no_packing")
 def test_the_advice_followed_builds_what_the_file_says(tmp_path):
     with pytest.raises(DesignError, match='each of these in the "operators" of its component'):
-        FormatConverter().convert(NOT_FLAT["operators inside a component"][0],
-                                  "canonical", "builder")
+        FormatConverter().convert(
+            NOT_FLAT["operators inside a component that is not in the file"][0],
+            "canonical", "builder")
     files = _built({"operators": [_op("b", "base", "COMP", operators=[
         _op("n"), _op("m", "null")])]}, tmp_path / "nested", False)
     assert {"p.toe.dir/project1/b/n.n", "p.toe.dir/project1/b/m.n"} <= set(files)

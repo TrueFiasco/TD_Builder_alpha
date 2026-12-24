@@ -204,6 +204,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="NODES_OVERLAP", stage="td_rules", severity="warning",
                     message=note, location="position", suggestion=None))
+            # A "parent" that is not where the node is built, or that the design does not
+            # describe (core/parent_form.py).
+            for note in getattr(network_json, "parent_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="PARENT_FORM", stage="td_rules", severity="warning",
+                    message=note, location="parent", suggestion=None))
             # A TOP's size that TouchDesigner does not use (core/menu_values.py, ticket 214).
             for note in getattr(network_json, "size_findings", None) or []:
                 warnings.append(ValidationError(

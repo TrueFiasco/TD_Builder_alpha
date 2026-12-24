@@ -20,7 +20,6 @@ and the answer said "text embedded" and "self-contained" of it.
 from __future__ import annotations
 
 import json
-import posixpath
 import re
 from typing import Any, List, Optional, Tuple
 
@@ -40,17 +39,15 @@ _ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+://")
 _NOT_TAKEN = re.compile(r'[<>:"|?*\x00-\x1f]')
 
 
-def text_given(raw: dict, given, table_data, name):
-    """The text or the rows the design gives the DAT ``raw`` to hold, or None: the text of the
-    operator that links it (``given``, ``Parts.given``), its own text, its own rows or those of
-    ``table_data``."""
-    if isinstance(given, (str, list)) and given:
-        return given
-    text = _parts.dat_script(raw)[1]
-    if isinstance(text, str):
-        return text
-    rows = _parts.dat_rows(raw, table_data, name)[1]
-    return rows if isinstance(rows, list) else None
+def text_given(node, given, table_data):
+    """The text or the rows the design gives the DAT ``node`` to hold, or None: the text of
+    the operator that links it (``given``, ``Parts.given``), else its own, as the builder
+    reads it (``design_parts``)."""
+    if given is None and _parts.is_table(node):
+        given = next((v for _, v in _parts.table_places(node.raw, table_data, node.name)), None)
+    elif given is None:
+        given = _parts.dat_script(node.raw)[1]
+    return given or None
 
 
 def _dats(tree):
@@ -72,21 +69,14 @@ def left_to_a_file(parts) -> List[Tuple[Any, str]]:
         file = _names.text_file(node.params_or_none() or {}, node.raw.get("file"), token)
         if not file:
             continue
-        text = text_given(node.raw, parts.given.get(id(node.raw)), network.get("table_data"),
-                          node.name)
+        text = text_given(node, parts.given.get(id(node.raw)), network.get("table_data"))
         if text is None:
             found.append((node, file))
         elif text:
-            filled.add(_one_spelling(file))
+            filled.add(_parts.file_key(file))
     if _flags.is_on(network.get("standalone", True)):
         return found
-    return [(node, file) for node, file in found if _one_spelling(file) not in filled]
-
-
-def _one_spelling(file: str) -> str:
-    """The same text for the spellings of one file, as the build tells files apart
-    (``output_guard._key``)."""
-    return posixpath.normpath(file.replace("\\", "/")).casefold()
+    return [(node, file) for node, file in found if _parts.file_key(file) not in filled]
 
 
 def refused(name: str, file, why: str) -> str:
@@ -184,7 +174,7 @@ def _dat_at(parts, node, text: Optional[str]) -> Tuple[Optional[Any], bool, bool
     keeps = not dat.is_container and _parts.written_token(dat) in _names.DATS_WITH_OWN_TEXT_FILE
     given = None if id(dat.raw) in parts.defaulted else parts.given.get(id(dat.raw))
     return dat, keeps, keeps and text_given(
-        dat.raw, given, parts.design.network.get("table_data"), dat.name) is not None
+        dat, given, parts.design.network.get("table_data")) is not None
 
 
 def _instead(held: str, thing: str, fields, dats) -> str:
@@ -233,8 +223,8 @@ def _way(parts, node, token: str, file) -> str:
             _files.style(token, "externaltox"):
         return (" To load the component from that file give it as \"external_tox\""
                 + (" and take out what the design lists inside it." if node.children() else "."))
-    specs = [spec for spec in _layout.load_docked_specs().get(token) or []
-             if spec.get("dat") in ("text", "table")]
+    docked = _layout.load_docked_specs()
+    specs = [spec for spec in docked.get(token) or [] if spec.get("dat") in ("text", "table")]
     if not specs:
         return ""
     held = "rows" if all(spec["dat"] == "table" for spec in specs) else "text"
@@ -244,7 +234,8 @@ def _way(parts, node, token: str, file) -> str:
     codes = _names.codes_given(params, token)
     ways = []
     for spec in pixel + [spec for spec in specs if spec not in pixel]:
-        field, text = _parts.docked_text(node.raw, spec["role"], allow_generic=not pixel)
+        field, text = _parts.docked_text(node.raw, spec["role"], not pixel,
+                                         _parts.script_in_callbacks(token, docked))
         ways.append(f"its {held} {'are the ones' if held == 'rows' else 'is the one'} in "
                     f"\"{field}\"." if _parts.is_text(text) else _for_helper(
                         parts, node, spec, _design.value_of(

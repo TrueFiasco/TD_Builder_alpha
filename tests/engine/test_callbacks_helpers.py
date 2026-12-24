@@ -22,9 +22,9 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
-from core import node_layout  # noqa: E402
+from core import kb_operators, node_layout  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
-from paths import KB_DOCKED_DATS, KB_ROOT  # noqa: E402
+from paths import KB_DOCKED_DATS  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("no_packing")
 
@@ -129,15 +129,14 @@ def test_the_entry_has_the_form_of_its_nearest_relative(token, like):
 @pytest.mark.requires_kb
 def test_every_operator_with_callbacks_has_an_entry_or_a_reason():
     table = _table()
-    operators = json.loads((Path(KB_ROOT) / "operators.json").read_text(encoding="utf-8"))
     lacking, listed = set(), set()
-    for o in operators["operators"]:
-        if not any(p.get("code") == "callbacks" for p in o.get("parameters") or []):
+    for o in kb_operators.entries():
+        if not any(p.code == "callbacks" for p in o.parameters):
             continue
-        listed.add(o["name"])
-        specs = table.get(o.get("build_token") or "") or []
+        listed.add(o.name)
+        specs = table.get(o.build_token or "") or []
         if not any(s.get("host_param") == "callbacks" for s in specs):
-            lacking.add(o["name"])
+            lacking.add(o.name)
     assert len(listed) > 50, "the KB's operators were not read"
     assert lacking - set(WITHOUT_HELPER) == set(), "no docking entry, and no reason for it"
     assert set(WITHOUT_HELPER) & listed - lacking == set(), "has an entry now: drop the reason"

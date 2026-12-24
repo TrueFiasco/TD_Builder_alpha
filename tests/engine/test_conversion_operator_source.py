@@ -117,7 +117,7 @@ def _two(value, src="b", deep=False, **more):
 
 
 SAID = ("Connection '{src}' -> 's' and the \"sop\" parameter of '{at}' (soptoCHOP) name two "
-        "operators, '{src}' and '{value}'. It reads only the one its parameter names, so the "
+        "operators, '{source}' and '{value}'. It reads only the one its parameter names, so the "
         "wire would do nothing. Remove the wire, or leave \"sop\" out and the wire sets it.")
 
 
@@ -133,7 +133,9 @@ def test_a_wire_beside_a_parameter_that_names_another_operator_is_refused(deep, 
     if value == "../b" and not deep:
         return      # above the design: a .tox may sit in anything
     assert _problems(_two(value, src, deep)) == [
-        SAID.format(src=src, at="x/s" if deep else "s", value=shown)]
+        SAID.format(src=src, at="x/s" if deep else "s", value=shown,
+                    # the Out op the build takes, where the wire names none (ticket 238)
+                    source="shape/out1" if src == "shape" else src)]
 
 
 @DEPTHS
@@ -314,7 +316,7 @@ def test_a_component_of_another_family_stays_refused(server):
 @DEPTHS
 def test_both_tools_refuse_two_sources_in_one_sentence(server, tmp_path, deep):
     design = _two("b2", deep=deep)
-    said = SAID.format(src="b", at="x/s" if deep else "s", value="b2")
+    said = SAID.format(src="b", source="b", at="x/s" if deep else "s", value="b2")
     assert said in _messages(_validate(server, design))
     for mode in ("toe", "tox"):
         answer = _build(server, tmp_path / mode, design, mode)

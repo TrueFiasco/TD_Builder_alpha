@@ -42,7 +42,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 PARTS = ("validate", "toe", "tox", "types")
 # A folder the builder makes to read an external .tox: its name is random.
-_RANDOM_FOLDER = re.compile(r"td_extmanifest_[A-Za-z0-9_]+")
+_RANDOM_FOLDER = re.compile(r"(?:td_extmanifest|tdb)_[A-Za-z0-9_]+")   # before ticket 252, since
 
 
 def _without_out(value, forms):

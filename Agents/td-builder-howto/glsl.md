@@ -54,7 +54,7 @@ void main() {
 
 With an input wired, sample it: `texture(sTD2DInputs[0], uv)`. `uTD2DInfos` exists only then; with no input it is an undeclared identifier. A uniform that is declared but not set on a page reads 0, and only `op.warnings()` says so.
 
-In an open project the text goes into the DAT that the operator's `pixeldat` names. In a design for `td_build_project` it goes into the operator's `shader` field, and the value into its `uniforms`: `[{"name": "uGain", "value": 1.0}]`.
+In an open project the text goes into the DAT that the operator's `pixeldat` names. In a design for `td_build_project` it goes into the operator's `shader` field (a compute shader on a GLSL TOP into `compute_shader`, whatever `mode` says), and the value into its `uniforms`: `[{"name": "uGain", "value": 1.0}]`.
 
 On 2025.33550 `op.sample()` gives red again as its fourth value (a GLSL TOP and a Constant TOP; no other build was read): read alpha with `op.numpyArray()`.
 
@@ -80,3 +80,5 @@ if node_warnings:
 `create()` in a script also makes the operator's shader DATs, docked to it (GLSL TOP: `<name>_pixel` and `<name>_compute`; GLSL POP: `<name>_compute`; GLSL MAT: `<name>_vertex` and `<name>_pixel`), and `<name>_info`. Write into those, do not make your own.
 
 **Find the shader DAT by the operator's parameter, not by its name:** `op('glsl1').par.pixeldat.eval()`; the parameter is `computedat` on a GLSL POP, `vdat` and `pdat` on a GLSL MAT. If a DAT with the name is already there, the new one gets a `1` at the end, the parameter points at the new one, and the old DAT is used by nothing, with no warning (seen on a GLSL TOP, 2025.33550 only). `create_td_node` names the DATs in its answer.
+
+**Do not cook a new GLSL MAT by force and delete it in the same script.** Read it, then delete its container as a whole in a later call. TouchDesigner 2025.33550 ended once when a script did this with six of them; why is not known.

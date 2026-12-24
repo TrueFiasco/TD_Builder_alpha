@@ -22,6 +22,8 @@ bootstrap.setup()
 
 from core.glsl_uniforms import check_uniforms, uniform_host  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("no_packing")
+
 BAD = {
     "list of strings": ["uScale"],
     "bare string": "uScale",

@@ -10,7 +10,6 @@ import difflib
 import importlib
 import importlib.util
 import math
-import subprocess
 import re
 import sys
 import json
@@ -22,7 +21,7 @@ import logging
 from .param_name_resolver import (resolve_param_name, resolve_menu_value, kb_lists_parameter,
                                   kb_parameter_default)
 from .output_guard import OutputGuard
-from . import working_folder
+from . import packing, working_folder
 
 logger = logging.getLogger(__name__)
 
@@ -3368,26 +3367,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         return made
 
     def _run_toecollapse(self, toecollapse, project_name: str, toe_path: Path) -> Optional[Path]:
-        # Pass the .toc file path, not the .dir directory
-        toc_path = self.output_dir / f"{project_name}.toe.toc"
-        result = subprocess.run(
-            [str(toecollapse), str(toc_path)],
-            capture_output=True,
-            text=True
-        )
-
-        # Check for subprocess errors
-        if result.returncode != 0:
-            self.log(f"[ERROR] toecollapse failed with return code {result.returncode}")
-            if result.stderr:
-                self.log(f"  stderr: {result.stderr}")
-            return None
-
-        if toe_path.exists() and toe_path.stat().st_size > 100:
-            return toe_path
-        else:
-            self.log(f"[ERROR] Collapse failed: {result.stderr}")
-            return None
+        """Pack and check the .toe: None when toecollapse failed; a file that lacks an entry
+        of its .toc is removed and raises packing.PackedFileIncomplete."""
+        return packing.pack(toecollapse, self.output_dir / f"{project_name}.toe.toc",
+                            self.log, self._warn)
 
 
 def build_toe_from_design(

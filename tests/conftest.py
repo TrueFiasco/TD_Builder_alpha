@@ -127,6 +127,20 @@ def probe(server):
     p.close()
 
 
+@pytest.fixture
+def no_packing(monkeypatch):
+    """A build ends with its unpacked folder. For a file whose tests read only that folder:
+    ``pytestmark = pytest.mark.usefixtures("no_packing")`` (ticket 178).
+
+    Where TouchDesigner is installed, a build ends by starting its packing program: half a
+    second on a free computer, two and more on a busy one, for a file such a test never
+    opens. Where it is not installed, as on GitHub, nothing is packed anyway."""
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    monkeypatch.setattr(ToeBuilderBridge, "_collapse", lambda self, name: None)
+    monkeypatch.setattr(ToxBuilder, "_collapse_tox", lambda self, name: None)
+
+
 def _is_first_party_module(root: str) -> bool:
     """True when `root` names one of our own modules (a live-server import
     regression), not a third-party dependency."""

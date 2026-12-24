@@ -150,6 +150,22 @@
     a size, none of them one number alone.
   - Written once, in `MCP/engine/core/menu_values.py` (`with_size_menu`, `size_findings`).
     `td_convert` and the reader of a `.toe` or `.tox` file add nothing.
+- **A component's extension is written as the text it is** (ticket 246). `"ext0object":
+  "op('./MyExt').module.MyExt(me)"`, the form the guide pages give, was taken for an expression
+  because of the `op(` in it and written in expression mode. TouchDesigner runs the text of
+  this parameter itself; from such an expression the component comes up without its extension,
+  and `errors()` and `warnings()` stay empty (read on 2025.33550, with the plain text beside
+  it, which works). Neither tool said a word.
+  - `ext<n>object`, and `extension<n>` as older files name it, are now written as plain text, at
+    every depth, in a `containers` entry and in the `"parent"` form, under `parameters` and
+    `params`, given by name or by the label `Object`, in a `.toe` and a `.tox`.
+  - An expression asked for by name (`{"expr": ...}`) is written as asked. When it gives the
+    extension object itself, `td_validate` (`EXTENSION_AS_EXPRESSION`, stage `td_rules`) and
+    the build warn in one and the same sentence, which gives the text to write instead. An
+    expression that gives the text (`op('./code').text`) works, and nothing is said.
+  - Written once, in `MCP/engine/core/param_values.py` (`is_extension`, which `is_expression`
+    asks); the sentence is `extension_findings` in `menu_values.py`. `python.md` says in one
+    line how a design gives an extension.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -1315,6 +1331,11 @@
   `glsl.md` also says that a GLSL COMP which does not compile shows no error and no
   warning, so only `get_glsl_status` and its Info DAT know it (measured for ticket 135 on
   TouchDesigner 2025.33550; ticket 165 is to teach the error tools).
+- **The how-to skill warns of a script that ended TouchDesigner** (ticket 288; guidance text
+  and a test). Once, on 2025.33550, TouchDesigner ended in a script that cooked new GLSL MATs by
+  force and deleted them one by one; why is not known. `glsl.md` says to read such a MAT first
+  and to delete its container as a whole in a later call. No script of the repository does it,
+  and `tests/unit/test_new_glsl_mat_cooked_and_deleted.py` keeps it so.
 - **Two sentences of the how-to skill agree with the rule and the tool they speak of** (ticket
   146, from the code review of 2026-12-23; guidance text and tests only). `layout.md` says how
   "start at `(0, 0)`" goes with the always-on "never (0,0)": the rule means an operator left
@@ -3788,6 +3809,21 @@
   both builds refuse it at every level, whatever the source parameter says: `Connection 'c'
   -> 's' … would take input 0 of 's' (soptoCHOP), which takes no inputs`. CHOP to SOP and
   TOP to CHOP have an input for such a wire and keep it.
+- **A conversion operator's check knows what a palette component gives out** (ticket 238). A
+  wire from one operator and a source parameter that names another are refused, for the wire
+  would do nothing. Out of a palette component into a TOP to CHOP or a CHOP to SOP that was
+  valid and built, because the check took the family of its output for unknown: `splitter`
+  (a TOP output) beside `"top": "n"`, `sliderVert` (a CHOP output) beside `"chop": "n"`.
+  - `td_validate` and both builds go by the family the component is registered with, at every
+    level: `Connection 'b' -> 'x' and the "top" parameter of 'x' (toptoCHOP) name two
+    operators, 'b/out_source' and 'n'`. The sentence names the Out op a wire takes when the
+    wire does not, for a component of the design too.
+  - Another Out op of the same component is another operator, into each of the seven:
+    `"top": "b/out_uvs"` beside a wire from `b/out_source`.
+  - A wire into the operator's own input stays valid (`superFormula`, a SOP output, into a CHOP
+    to SOP), and with no `chop` beside it `td_validate` notes that the operator has no source.
+  - An external `.tox` counts where the build can read its Out ops. `td_validate` does not open
+    the file, and a component whose Out ops are not known is not refused.
 - **A parameter given in two spellings gets one answer** (ticket 211). `td_validate` and
   both builds go by the last one, the one that is written, and name every spelling in the
   same words: `'x': the parameter sop is given more than once: "SOP": "s2", "sop": "s". Only

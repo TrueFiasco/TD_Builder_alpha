@@ -23,6 +23,9 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))  # make `measure` importable
 
+from compiled_files import keep_compiled_files  # noqa: E402
+keep_compiled_files()       # before the imports below, so that they are kept too
+
 from measure._server import load_server  # noqa: E402
 from measure.probe import Probe  # noqa: E402
 from time_limit import pytest_timeout_set_timer  # noqa: E402,F401  one thread for all tests

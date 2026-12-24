@@ -19,8 +19,8 @@ import copy
 
 import pytest
 
-from design_tools import (BOTH, built, files_in, joined, parm, prefixed, refusal, refused, run,
-                          said_by, shown, tree_of, validate, with_kb)
+from design_tools import (BOTH, built, files_in, inputs, joined, parm, prefixed, refusal,
+                          refused, run, said_by, shown, tree_of, validate, with_kb)
 
 SHADER = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"
 OTHER = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(0.5); }\n"
@@ -137,6 +137,54 @@ def test_the_tools_call_it_valid_and_build_it_whole(server, tmp_path, linked):
 
 
 @BOTH
+def test_one_list_of_wires_under_two_keys_is_one(tmp_path, tox):
+    wires = [{"from": "n1", "to": "n2"}]
+    top, _b = run(tmp_path, {"operators": [
+        _op("c1", "COMP:base", operators=PAIR, connections=wires,
+            network={"connections": copy.deepcopy(wires)})]}, tox)
+    assert inputs(top / "c1" / "n2.n") == {0: "n1"}
+
+
+@BOTH
+def test_a_value_no_build_reads_is_named_in_a_warning(tmp_path, tox):
+    """An operator with no DAT for a text: a text there is refused, and a number or an
+    object was left out without a word."""
+    top, b = run(tmp_path, {"operators": [
+        _op("t1", "TOP:text", content=5), _op("c1", "CHOP:constant", data={"value0": 1}),
+        _op("n1", "TOP:noise", content="", data=None, rows=[]),
+        _op("n2", "TOP:null", network="main")]}, tox)
+    assert tree_of(top) == {"t1": "TOP:text", "c1": "CHOP:constant", "n1": "TOP:noise",
+                            "n2": "TOP:null"}
+    said = " ".join(b.build_warnings)
+    for name, key in (("t1", "content"), ("c1", "data"), ("n2", "network")):
+        assert f"'{name}': the builder does not read '{key}'" in said, said
+    assert "'n1'" not in said, said
+
+
+@BOTH
+def test_true_asks_for_the_dat_the_build_makes_anyway(tmp_path, tox):
+    """``"callbacks": true`` ended the build in a Python error, on a design td_validate
+    called valid."""
+    kinds = {"CHOP:timer": "callbacks", "TOP:glsl": "shader", "DAT:text": "content",
+             "DAT:table": "rows"}
+    folders = []
+    for asked in (True, False):
+        design = {"operators": [_op(f"o{i}", kind, **({field: True} if asked else {}))
+                                for i, (kind, field) in enumerate(kinds.items())]}
+        folders.append(files_in(run(tmp_path / str(asked), design, tox)[1].project_dir))
+    assert folders[0] == folders[1]
+
+
+@BOTH
+@pytest.mark.parametrize("entries", ["tx = 1", 5])
+def test_expressions_that_are_no_list_get_one_warning(tmp_path, entries, tox):
+    """A text got a warning for each of its letters, a number ended in a Python error."""
+    _top, b = run(tmp_path, {"operators": [_op("n1", "TOP:noise")], "expressions": entries}, tox)
+    said = [w for w in b.build_warnings if "expression" in w]
+    assert len(said) == 1 and f"expression {entries} had no effect" in said[0], said
+
+
+@BOTH
 def test_a_second_text_of_one_name_gets_a_file_under_its_component(tmp_path, tox):
     """The first keeps the name it had. A shader that is the same is one file."""
     run(tmp_path / "two", _two({"shader": SHADER}, {"shader": OTHER}), tox)
@@ -192,7 +240,73 @@ REFUSED = {
          '"parent": "<the component\'s name>" on \'n8\'']),
     "an operator given as a name": (
         {"operators": [_op("n7", "TOP:noise"), "n6"]}, ["] is not an object"]),
+    # given where no build reads it: it was left out, and the build said SUCCESS
+    "rows given as a number": (
+        {"operators": [_op("t3", "DAT:table", rows=3)]},
+        ["'t3' gives \"rows\" as a number", "a list of rows"]),
+    "a text given as an object": (
+        {"operators": [_op("t4", "DAT:text", content={"a": 1})]},
+        ["'t4' gives \"content\" as an object", "one string"]),
+    "a shader given as an object": (
+        {"operators": [_op("h2", "TOP:glsl", shader={"pixel": SHADER})]},
+        ["'h2' gives the text of its pixel DAT in \"shader\" as an object", "one string"]),
+    "operators inside an entry that is no component": (
+        {"containers": [{"name": "k1", "type": "noise", "family": "TOP",
+                         "operators": [_op("k2", "TOP:null")]}]},
+        ["'k1' is a TOP:noise, not a component", "'k2'"]),
+    "wires in an operator that is no component": (
+        {"operators": [_op("k3", "TOP:noise"),
+                       _op("k4", "TOP:null", connections=[{"from": "k3", "to": "k4"}])]},
+        ["'k4' is a TOP:null, not a component", '"connections"', '"inputs"']),
+    "wires in a component with nothing inside": (
+        {"operators": [_op("k5", "TOP:noise"), _op("k6", "TOP:null"),
+                       _op("k7", "COMP:base", operators=[],
+                           connections=[{"from": "k5", "to": "k6"}])]},
+        ["'k7' lists wires and no operators"]),
+    "wires in a component that loads its inside from a file": (
+        {"operators": [{"name": "k8", "external_tox": "lib/x.tox",
+                        "connections": [{"from": "in1", "to": "out1"}]}]},
+        ["'k8' loads its inside from 'lib/x.tox'", "wires"]),
+    "two lists of wires": (
+        {"operators": [_op("k9", "COMP:base", operators=[_op("a", "TOP:noise"),
+                                                         _op("b", "TOP:null")],
+                           connections=[{"from": "a", "to": "b"}],
+                           network={"connections": [{"from": "b", "to": "a"}]})]},
+        ["'k9' lists its wires under both \"connections\" and \"network\""]),
 }
+
+
+def _of_another_kind():
+    """[(a node with something else where a list, an object or a name belongs, what the
+    sentence about it says)]. td_validate called nearly all of them valid; the build ended
+    in a Python error, or left the part out."""
+    found = []
+
+    def one(said, kind="COMP:base", **more):
+        name = f"q{len(found)}"
+        found.append((_op(name, kind, **more), said.format(name=name)))
+
+    kinds = {"an object": {"a": 1}, "text": "n1", "a number": 5, "true or false": True}
+    for key in ("operators", "children", "containers", "connections"):
+        for kind, value in kinds.items():
+            one(f"'{{name}}' gives \"{key}\" as {kind}", **{key: value})
+            if key != "children":
+                one(f"'{{name}}' gives \"network.{key}\" as {kind}", network={key: value})
+    one("'{name}' gives \"network\" as a list", network=[_op("a", "TOP:noise")])
+    for key in ("params", "parameters", "expressions"):
+        for value in ("x", 5) if key == "expressions" else ("x", 5, [1]):
+            one(f"'{{name}}': \"{key}\" must be an object of parameter names", "TOP:noise",
+                **{key: value})
+    for key in ("palette", "external_tox"):
+        for value in (5, [1], {"a": 1}):
+            one(f"('in{len(found)}'): \"{key}\" must be a string",
+                operators=[{"name": f"in{len(found)}", key: value}])
+    return found
+
+
+REFUSED["something else than what is read there"] = (
+    {"operators": [node for node, _said in _of_another_kind()]},
+    [said for _node, said in _of_another_kind()])
 TWO_TEXTS = {"standalone": False, "operators": [
     _op("t1", "DAT:text", content="one", file="scripts/a.txt"),
     _op("t2", "DAT:text", content="two", file="scripts/a.txt")]}
@@ -216,6 +330,23 @@ def test_both_tools_refuse_all_of_it_in_one_go(server, tmp_path):
     said = refused(server, tmp_path, design)
     for case, (_design, words) in REFUSED.items():
         assert all(word in said for word in words), (case, said)
+
+
+@pytest.mark.parametrize("key", ["operators", "containers", "connections"])
+def test_a_list_of_the_design_that_is_none(tmp_path, key):
+    """A build said of ``"connections": {"from": "a", "to": "b"}`` that ``connections[0]``
+    is no object."""
+    for i, value in enumerate(({"from": "a", "to": "b"}, "a -> b", 5)):
+        design = {"operators": [_op("a", "TOP:noise"), _op("b", "TOP:null")], key: value}
+        for tox in (False, True):
+            assert refusal(tmp_path / f"{i}{tox}", design, tox) == f'"{key}" must be a list.'
+
+
+@pytest.mark.requires_kb
+def test_both_tools_refuse_wires_that_are_no_list(server, tmp_path):
+    assert refused(server, tmp_path, {
+        "operators": [_op("a", "TOP:noise"), _op("b", "TOP:null")],
+        "connections": {"from": "a", "to": "b"}}) == '"connections" must be a list.'
 
 
 @BOTH

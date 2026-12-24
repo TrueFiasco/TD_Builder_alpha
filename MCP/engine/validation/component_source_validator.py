@@ -72,7 +72,7 @@ sys.path.insert(0, str(_Path(__file__).parent.parent))
 from core.component_registry import (  # noqa: E402
     connectors, load_registry, palette_param_drop_message, unknown_component_message)
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
-from core.wires import connection_place, two_wires  # noqa: E402
+from core.wires import connection_place, node_at, two_wires  # noqa: E402
 
 _OUT_ALNUM = "out"
 
@@ -112,9 +112,9 @@ def component_wire_ends(components: dict, connections: list) -> list:
     and logical stages."""
     explicit_claims: dict = {}
     for src, dst in connections:
-        segs = dst.split("/") if dst else []
-        if len(segs) == 2 and segs[0] in components:
-            explicit_claims.setdefault(segs[0], set()).add(segs[1])
+        comp, below = node_at(components, dst)
+        if comp and len(below) == 1:
+            explicit_claims.setdefault(comp, set()).add(below[0])
     next_free: dict = {}
     ends = []
     for src, dst in connections:
@@ -124,25 +124,23 @@ def component_wire_ends(components: dict, connections: list) -> list:
 
 
 def _end(components, ident, side, claims):
-    if not ident:
-        return None
-    segs = ident.split("/")
-    iface = components.get(segs[0])
+    comp, below = node_at(components, ident)
+    iface = components.get(comp)
     if not iface or iface.get("kind") != "palette" or not iface.get("known"):
         return None
     conns = iface.get(side) or []
-    if len(segs) == 2:
-        return next((c for c in conns if c.get("name") == segs[1]), None)
-    if len(segs) != 1 or not conns:
+    if len(below) == 1:
+        return next((c for c in conns if c.get("name") == below[0]), None)
+    if below or not conns:
         return None
     if side == "outputs":
         return conns[0] if (iface.get("index_authority") or len(conns) == 1) else None
     explicit, next_free = claims
     if not iface.get("index_authority"):
         return conns[0] if len(conns) == 1 else None
-    free = [c for c in conns if c.get("name") not in explicit.get(segs[0], set())]
-    k = next_free.get(segs[0], 0)
-    next_free[segs[0]] = k + 1
+    free = [c for c in conns if c.get("name") not in explicit.get(comp, set())]
+    k = next_free.get(comp, 0)
+    next_free[comp] = k + 1
     return free[k] if k < len(free) else None
 
 
@@ -368,9 +366,9 @@ class ComponentSourceValidator:
                     if found:
                         sev, msg, sugg = found
                         add(sev, "COMPONENT_AS_SOURCE", msg, place(i, "from"), sugg)
-            elif src and "/" in src:
-                head, rest = src.split("/", 1)
-                iface = components.get(head)
+            else:
+                head, below = node_at(components, src)
+                iface, rest = components.get(head), "/".join(below)
                 if iface is not None and iface.get("kind") == "external_tox":
                     unchecked.setdefault(head, []).append(label)
                 elif iface is not None and iface.get("kind") == "palette" and iface.get("known"):
@@ -384,10 +382,8 @@ class ComponentSourceValidator:
                             f"Its out ops: {outs}. {fix}", place(i, "from"),
                             f"{head}/{outs[0]}" if outs else None)
             # TARGET: a wire into a palette / external_tox component.
-            if not dst:
-                continue
-            head, _, rest = dst.partition("/")
-            iface = components.get(head)
+            head, below = node_at(components, dst)
+            iface, rest = components.get(head), "/".join(below)
             if iface is None or iface.get("kind") not in ("palette", "external_tox"):
                 continue
             if iface.get("kind") == "external_tox":

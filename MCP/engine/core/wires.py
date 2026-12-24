@@ -151,6 +151,17 @@ def connection_place(network, idx: int, end: Optional[str] = None) -> str:
     return place_of(entry or f"connections[{idx}]", end)
 
 
+def node_at(paths, end) -> Tuple[Optional[str], List[str]]:
+    """(the node of the design an end of a wire is at, the steps of the end after it):
+    ``g/fx/in2`` is ``in2`` of ``g/fx`` when ``paths`` has that one, else ``fx/in2`` of
+    ``g``. ``paths``: the paths of the nodes, or anything that is keyed by them."""
+    steps = [p for p in str(end or "").split("/") if p]
+    for n in range(len(steps), 0, -1):
+        if "/".join(steps[:n]) in paths:
+            return "/".join(steps[:n]), steps[n:]
+    return None, steps
+
+
 def with_place(sentence: str, entry: Optional[str], end: Optional[str] = None) -> str:
     """A refusal with the wire's place in brackets, as an operator type's has it."""
     place = place_of(entry, end)

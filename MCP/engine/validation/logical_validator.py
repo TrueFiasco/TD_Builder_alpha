@@ -11,7 +11,7 @@ from typing import List, Dict, Any, Optional, Set
 from core import input_limits as _input_limits
 from core.models import ValidationError, StageReport, TDNetwork, OperatorFamily
 from core.operator_registry import OperatorRegistry
-from core.wires import connection_place
+from core.wires import connection_place, node_at
 from validation.component_source_validator import _norm_identity, component_wire_ends
 
 
@@ -145,18 +145,22 @@ class LogicalValidator:
         it binds to. None when neither end is such a component (the ordinary check runs);
         False when there is nothing to report (families fit, or an end's connector is
         unknown — the component_wiring stage says why); otherwise the error."""
-        heads = [_norm_identity(p, root).split("/")[0] for p in (source, target)]
-        if not any(h in components for h in heads):
+        # The component each end is at. An operator the design lists is itself, though it
+        # stands inside a component (one that names a "parent").
+        at = [(None, []) if path in operator_map and named not in components
+              else node_at(components, named)
+              for path, named in ((p, _norm_identity(p, root)) for p in (source, target))]
+        heads = [head for head, _ in at]
+        if not any(heads):
             return None
         sides = []
-        for path, head, end, kind in ((source, heads[0], end_pair[0], "Out"),
-                                      (target, heads[1], end_pair[1], "In")):
-            if head in components:
+        for path, (head, inner), end, kind in ((source, at[0], end_pair[0], "Out"),
+                                               (target, at[1], end_pair[1], "In")):
+            if head:
                 if components[head].get("kind") == "comp":
                     conns = components[head].get("outputs" if kind == "Out" else "inputs") or []
                     if not conns:
                         return None
-                    inner = _norm_identity(path, root).split("/")[1:]
                     fits = [c for c in conns if not inner or c["name"] == "/".join(inner)]
                     # Bare: which connector it takes is the wiring stage's business; the
                     # family is certain only when every candidate has the same one.

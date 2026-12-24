@@ -31,7 +31,6 @@ from .component_registry import (
 
 _FAMILIES = tuple(f.value for f in OperatorFamily)
 _OPERATOR_FORM = '{"name": "noise1", "type": "TOP:noise"}'
-_COMPONENT_FORM = '{"name": "fx", "palette": "<component name>"}'
 
 
 class DesignError(ValueError):
@@ -201,20 +200,16 @@ class FormatConverter:
         )
 
         # The design read once, as both builds read it (core/design_parts.py): ``tree`` is
-        # what is built of it, ``flat`` its top level as the caller lists it, and
-        # ``problems`` has a sentence for each part no build would write (ticket 78).
+        # what is built of it, and ``problems`` has a sentence for each part no build would
+        # write (ticket 78).
         parts = _design_parts.settle(builder_json, root=metadata.root_comp)
         tree = parts.design
-        flat = tree.listed_as
         written_at = _wires.inputs_at(builder_json, tree.copies)
 
         # Every node is checked before conversion: a malformed one becomes a sentence in
         # DesignError (reported as a validation error), never a Python exception.
         problems: List[str] = []
         nodes = []
-        for key in ("operators", "containers", "connections"):
-            if not isinstance(flat.get(key) or [], list):
-                problems.append(f'"{key}" must be a list.')
         listed = []
         for _where, node, problem, _about_type in self._top_level(tree):
             listed.append(node)
@@ -225,9 +220,6 @@ class FormatConverter:
         problems.extend(found["message"] for found in self._types_not_text(
             tree, listed, metadata.root_comp))
 
-        top_level = flat.get("connections") or []
-        if not isinstance(top_level, list):
-            top_level = []
         # Every wire, at any depth, read by the rules the builder uses (core/wires.py):
         # the same refusals in the same words.
         # (connector order reads the expressions listed apart from their operator)
@@ -243,18 +235,20 @@ class FormatConverter:
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
-        # Convert operators list to Operator objects
-        operators = []
-        for node in nodes:
-            at = tree.node_of(tree.own(node))
-            operator = self._builder_node_to_operator(
-                _built(tree, node), metadata.root_comp, registry_cache, at.scope if at else ())
-            operators.append(operator)
+        # Convert operators list to Operator objects. From here on a node is the one a build
+        # writes, and it goes by the path it is written at, as the wires of ``tree`` do.
+        scopes = [at.scope if at else () for at in (tree.node_of(tree.own(n)) for n in nodes)]
+        nodes = [_built(tree, node) for node in nodes]
+        operators = [self._builder_node_to_operator(node, metadata.root_comp, registry_cache, scope)
+                     for node, scope in zip(nodes, scopes)]
+        paths = ["/".join((*scope, operator.name)) for scope, operator in zip(scopes, operators)]
 
         # The input each wire goes to, decided as the builder decides it (per-operator
         # `inputs` and top-level `connections` together).
         entries: Dict[int, str] = {}    # id(Input or Connection) -> where the caller wrote it
-        top_wires = self._place_top_level_wires(top_level, nodes, operators,
+        wires = tree.network.get("connections")
+        top_wires = self._place_top_level_wires(wires if isinstance(wires, list) else [],
+                                                nodes, operators, paths,
                                                 metadata.root_comp, registry_cache,
                                                 written_at, entries)
 
@@ -394,14 +388,7 @@ class FormatConverter:
         name = node.get("path") or node.get("name")
         if not isinstance(name, str) or not name.strip("/").strip():
             return _design_parts.no_name(where)
-        label = f"{where} ('{name}')"
-        if _is_component_node(node):
-            for key in ("palette", "external_tox", "externaltox"):
-                if node.get(key) and not isinstance(node.get(key), str):
-                    return (f"{label}: \"{key}\" must be a string: a registered component name "
-                            f"for \"palette\" (e.g. {_COMPONENT_FORM}), a .tox file path for "
-                            f"\"external_tox\".")
-        return None
+        return _design_parts.no_component(f"{where} ('{name}')", node)
 
     def _type_problem(self, node: Dict[str, Any], where: str) -> Optional[str]:
         """What is wrong with the type a builder node states, for a node whose form is
@@ -857,7 +844,7 @@ class FormatConverter:
         tox = str(spec.get("tox_path") or f"{node.get('palette')}.tox").replace("\\", "/")
         return [d["name"] for d in io["inputs"]], io["index_authority"], tox
 
-    def _place_top_level_wires(self, top_level, nodes, operators, root_comp: str,
+    def _place_top_level_wires(self, top_level, nodes, operators, paths, root_comp: str,
                                registry_cache: Dict[str, Any], written_at,
                                entries: Dict[int, str]) -> List[Connection]:
         """Top-level wires and the top-level operators' own `inputs`, numbered the way
@@ -866,45 +853,57 @@ class FormatConverter:
         component names its In op, and wires without a number take the free inputs in
         the order given. Fills each operator's `inputs`; returns the top-level wires as
         Connections. Only readable wires arrive here (the rest are DesignErrors).
-        ``entries`` receives where the design holds each Input and Connection made here
-        (``written_at``: core/wires.py ``inputs_at``)."""
-        by_name = {op.name: (node, op) for node, op in zip(nodes, operators)}
-        plain = {n for n, (_, op) in by_name.items()
+        ``paths`` are the paths of the operators below the top level, as the wires name
+        them: ``g/noise1`` for one that names the ``"parent"`` ``g``. ``entries`` receives
+        where the design holds each Input and Connection made here (``written_at``:
+        core/wires.py ``inputs_at``)."""
+        by_path = {path: (node, op) for path, node, op in zip(paths, nodes, operators)}
+        plain = {path for path, (_, op) in by_path.items()
                  if not (op.custom_data or {}).get("component_io")}
+
+        def steps(end):
+            got = [p for p in end.split("/") if p]
+            return got[1:] if len(got) > 1 and got[0] == root_comp \
+                and root_comp not in by_path else got
+
+        def path_of(end):
+            if end in by_path:
+                return by_path[end][1].path
+            return end if end.startswith("/") else f"/{root_comp}/{end}"
+
         wires = []
         for i, conn in enumerate(top_level):
             w, _ = _wires.read_wire(conn, "")
             if w:
-                wires.append(dict(w, op=None, entry=f"connections[{i}]"))
-        for node, op in zip(nodes, operators):
+                wires.append(dict(w, op=None, home=[],
+                                  entry=written_at(conn) or f"connections[{i}]"))
+        for path, node, op in zip(paths, nodes, operators):
             got, _ = _wires.read_op_inputs(node, "")
-            wires.extend(dict(w, op=op, entry=written_at(node, w["at"])) for w in got)
+            wires.extend(dict(w, op=op, to=path, home=path.split("/")[:-1],
+                              entry=written_at(node, w["at"])) for w in got)
         groups: Dict[str, List[dict]] = {}
         for w in wires:
-            d = [p for p in w["to"].split("/") if p]
-            if len(d) > 1 and d[0] == root_comp and root_comp not in by_name:
-                d = d[1:]
-            s = [p for p in w["from"].split("/") if p]
-            if len(s) > 1 and s[0] == root_comp and root_comp not in by_name:
-                s = s[1:]
-            if len(s) == 2 and s[0] in plain and _wires.out_suffix(s[1]):
-                w["from"] = s[0]  # 'noise1/out1' on an ordinary operator is 'noise1'
+            source = steps(w["from"])
+            at, below = _wires.node_at(by_path, "/".join(w["home"] + source))
+            if at in plain and len(below) == 1 and _wires.out_suffix(below[0]):
+                w["from"] = "/".join(source[:-1])  # 'noise1/out1' on an ordinary one is 'noise1'
             n = w["input"]
             w["slot"] = n or 0
-            if w["op"] is None and d and d[0] in plain and len(d) == 2:
-                is_in, sn, problem = _wires.in_suffix(d[1])
+            at, below = _wires.node_at(by_path, "/".join(steps(w["to"])))
+            if w["op"] is None and at in plain and len(below) == 1:
+                is_in, sn, problem = _wires.in_suffix(below[0])
                 if is_in and not problem:
-                    w["to"], n = d[0], (sn if sn is not None else n)
+                    w["to"], n, below = at, (sn if sn is not None else n), []
                     w["input"] = n
-            if d and d[0] in plain and (w["op"] is not None or len(d) == 1 or w["to"] == d[0]):
-                groups.setdefault(d[0], []).append(w)
-            elif w["op"] is None and n is not None and d and d[0] in by_name:
-                io = self._wire_component_inputs(by_name[d[0]][0], registry_cache)
+            if at in plain and not below:
+                groups.setdefault(at, []).append(w)
+            elif w["op"] is None and n is not None and at:
+                io = self._wire_component_inputs(by_path[at][0], registry_cache)
                 if io is not None:
                     name, problem = _wires.component_input(
-                        d[0], io[2], io[0], io[1], n, d[1] if len(d) == 2 else None, "")
+                        at, io[2], io[0], io[1], n, below[0] if len(below) == 1 else None, "")
                     if name and not problem:
-                        w["to"], w["slot"] = f"{d[0]}/{name}", 0
+                        w["to"], w["slot"] = f"{at}/{name}", 0
         for target, ws in groups.items():
             placed, _ = _wires.place(target, ws)
             for slot, w in placed:
@@ -915,34 +914,13 @@ class FormatConverter:
                 made = Input(index=w["slot"], src=w["from"])
                 w["op"].inputs.append(made)
             else:
-                made = Connection(
-                    source=self._resolve_name_to_path(w["from"], operators, root_comp),
-                    target=self._resolve_name_to_path(w["to"], operators, root_comp),
-                    source_output=0, target_input=w["slot"])
+                made = Connection(source=path_of(w["from"]), target=path_of(w["to"]),
+                                  source_output=0, target_input=w["slot"])
                 top_wires.append(made)
             entries[id(made)] = w["entry"]
         for op in operators:
             op.inputs.sort(key=lambda i: i.index)
         return top_wires
-
-    def _resolve_name_to_path(
-        self,
-        name: str,
-        operators: List[Operator],
-        root_comp: str,
-    ) -> str:
-        """Resolve a bare operator name to an absolute path using the parsed operators.
-
-        Already-absolute paths pass through unchanged. Bare names match against the
-        operator's `.name` field — first match wins. Falls back to `/<root_comp>/<name>`
-        if no match.
-        """
-        if name.startswith("/"):
-            return name
-        for op in operators:
-            if op.name == name:
-                return op.path
-        return f"/{root_comp}/{name}"
 
     # =========================================================================
     # Layer 3: Canonical JSON ↔ Extended JSON

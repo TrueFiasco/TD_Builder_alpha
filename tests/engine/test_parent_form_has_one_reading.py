@@ -26,6 +26,7 @@ from design_tools import (BOTH, build, built, files_in, inputs, joined, refusal,
 
 from core import design as reader  # design_tools has set the paths up
 from core import node_layout
+from core.format_converter import FormatConverter
 
 SHADER = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"
 
@@ -138,6 +139,11 @@ PAIRS = {
         {"operators": [{**BASE, "operators": [_op("glsl1", "TOP:glsl", pixel_shader=SHADER),
                                               _op("log", "DAT:null")]}],
          "connections": [{"from": "g/glsl1_info", "to": "g/log"}]}),
+    "a palette component and its wires": (          # (ticket 204's added line)
+        {"operators": [BASE, *_in("g", A, {"name": "f", "palette": "bloom"}, B)],
+         "connections": [{"from": "a", "to": "f"}, {"from": "g/f", "to": "g/b"}]},
+        {"operators": [{**BASE, "operators": [A, {"name": "f", "palette": "bloom"}, B]}],
+         "connections": [{"from": "g/a", "to": "g/f"}, {"from": "g/f", "to": "g/b"}]}),
     "rows of a table inside": (
         {"operators": [BASE, *_in("g", _op("t", "DAT:table"))], "table_data": {"t": [["x", "y"]]}},
         {"operators": [{**BASE, "operators": [_op("t", "DAT:table")]}],
@@ -149,7 +155,8 @@ PAIRS = {
          "expressions": [{"operator": "g/a", "param": "period", "expression": "absTime.seconds"}]}),
 }
 EACH_PAIR = pytest.mark.parametrize("pair", with_kb(
-    PAIRS, "a component with parameters", "an expression listed apart"))
+    PAIRS, "a component with parameters", "an expression listed apart",
+    "a palette component and its wires"))
 MADE_UP = "the design describes no component"      # said of a parent nobody describes
 # what is built of each, below the top level (without the helper DATs)
 TREES = {
@@ -207,6 +214,14 @@ def test_the_layout_td_validate_judges_is_the_one_built(tmp_path, pair, tox):
     assert node_layout.design_layout(copy.deepcopy(PAIRS[pair][0]), as_tox=tox) == b._placed
 
 
+@EACH_PAIR
+def test_td_validate_judges_the_wires_that_are_built(pair):
+    """Each by the paths of its two ends: ``a`` is another operator in ``g`` than in ``h``."""
+    named, nested = ({(c.source, c.target) for c in FormatConverter(registry=object())
+                      .from_builder(copy.deepcopy(design)).connections} for design in PAIRS[pair])
+    assert named >= nested      # an operator's own "inputs" are listed only at the top level
+
+
 def test_a_node_is_named_by_the_place_the_caller_wrote_it_in():
     design = {"operators": [BASE, *_in("g", A, {"name": "x", "type": 5}), C]}
     tree = reader.read(design)
@@ -224,6 +239,9 @@ INTO_IT = {"operators": [BASE, *_in("g", B), A], "connections": A_TO_B}
 REFUSED = {
     "a wire out of the component": (OUT_OF_IT, ["'g'", "Out op"]),
     "a wire into the component": (INTO_IT, ["'g'", "In op"]),
+    "a wire out of the component from a palette component": (
+        {"operators": [BASE, *_in("g", {"name": "f", "palette": "bloom"}), B],
+         "connections": [{"from": "g/f", "to": "b"}]}, ["'g'", "Out op"]),
     "a wire from the component to a node inside it": (
         {"operators": [BASE, *_in("g", B)], "connections": [{"from": "g", "to": "b"}]},
         ["'g' -> 'g/b'", "'g' into itself"]),
@@ -244,7 +262,8 @@ REFUSED = {
 }
 
 
-@pytest.mark.parametrize("case", list(REFUSED))
+@pytest.mark.parametrize("case", with_kb(
+    REFUSED, "a wire out of the component from a palette component"))
 def test_it_is_refused_before_a_file_is_written_in_both_modes(tmp_path, case):
     design, words = REFUSED[case]
     said = refusal(tmp_path / "toe", design, False)
@@ -320,9 +339,12 @@ def test_the_tools_call_it_valid_and_build_it_whole_in_both_modes(server, tmp_pa
 
 
 @pytest.mark.requires_kb
-@pytest.mark.parametrize("wires", [False, True], ids=["the parent", "the wires"])
-def test_both_tools_refuse_it_in_the_same_sentences(server, tmp_path, wires):
-    cases = [case for case in REFUSED if case.startswith("a wire") is wires]
+@pytest.mark.parametrize("what", ["the parent", "the wires", "a palette component"])
+def test_both_tools_refuse_it_in_the_same_sentences(server, tmp_path, what):
+    def about(case):        # a build names three wires at a time
+        return ("a palette component" if "palette" in case else
+                "the wires" if case.startswith("a wire") else "the parent")
+    cases = [case for case in REFUSED if about(case) == what]
     said = refused(server, tmp_path, joined(
         {f"k{i}_": REFUSED[case][0] for i, case in enumerate(cases)}))
     said = re.sub(r"\bk\d_", "", said)

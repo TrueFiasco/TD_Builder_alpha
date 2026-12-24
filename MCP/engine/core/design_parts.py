@@ -23,10 +23,11 @@ What ``settle`` refuses:
       the second would be written over the first. Two names that differ only in capitals
       are one file on Windows and macOS, so they are one name here, for a helper DAT the
       build makes too; a name with a character no file can have is none.
-  an operator listed where no build reads it
-      under a second child key of one node (the same list again is no loss), inside an
-      operator that is no component, inside a component that loads its inside from a
-      file, in a child key given as an object, or as anything that is not an object.
+  an operator or a wire listed where no build reads it
+      under a second key of one node (the same list again is no loss), inside an operator
+      that is no component, inside a component that loads its inside from a file, in a key
+      that holds something else than a list, or as anything that is not an object.
+  parameters that are no object of names, a component's name or file that is no text
   a node whose type nobody can judge
       an operator inside a component with no type, any node with a family that is none or
       with an empty type. (An operator of the top level has its sentence from
@@ -117,6 +118,27 @@ def is_text(value) -> bool:
         (isinstance(value, list) and bool(value))
 
 
+def no_text(value) -> bool:
+    """``value`` stands where a text or rows belong and is neither: a number, an object. No
+    build writes one."""
+    return isinstance(value, dict) and bool(value) or \
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _says(value) -> bool:
+    """A text field holds something. ``true`` only asks for the DAT, and the build makes
+    that anyway."""
+    return bool(value) and value is not True
+
+
+def no_build_reads(key, value) -> bool:
+    """``key`` is one a node may have, and no build reads ``value`` there: a number as a
+    text, a text as ``"network"``. The build says so in a warning; where a part of the
+    design would be lost with it, ``settle`` refuses the design before that."""
+    return key in TEXT_FIELDS and no_text(value) or \
+        key == "network" and bool(value) and not isinstance(value, dict)
+
+
 def role_fields(role: str, allow_generic: bool = False) -> List[str]:
     fields = list(ROLE_FIELDS.get(role, [role]))
     if allow_generic and role == "compute":
@@ -134,7 +156,7 @@ def docked_text(op: dict, role: str, allow_generic: bool = False) -> Tuple[Optio
     ``shader`` is the pixel shader and must not land in the compute DAT as well."""
     for field in role_fields(role, allow_generic):
         value = op.get(field)
-        if value:
+        if _says(value):
             return field, value
     return None, None
 
@@ -144,7 +166,7 @@ def dat_script(op: dict) -> Tuple[Optional[str], Any]:
     ``textContent``, ``content`` that holds anything."""
     for field in SCRIPT_FIELDS:
         value = op.get(field)
-        if value:
+        if _says(value):
             return field, value
     return None, None
 
@@ -166,7 +188,7 @@ def dat_rows(op: dict, table_data, name) -> Tuple[Optional[str], Any]:
     ``table_data`` entry of its name (the field is then ``"table_data"``)."""
     for field in ROWS_FIELDS:
         value = op.get(field)
-        if value:
+        if _says(value):
             return field, value
     value = table_data.get(name) if isinstance(table_data, dict) else None
     return ("table_data", value) if value else (None, None)
@@ -412,6 +434,17 @@ def not_an_object(where: str, value=None) -> str:
     return said
 
 
+def no_component(label: str, node: dict) -> Optional[str]:
+    """The sentence for a node that names its component, or the file it is in, with
+    something that is no text, at any level and for both tools; or None."""
+    for key in ("palette", "external_tox", "externaltox"):
+        if node.get(key) and not isinstance(node.get(key), str):
+            return (f"{label}: \"{key}\" must be a string: a registered component name for "
+                    f"\"palette\" (e.g. {{\"name\": \"fx\", \"palette\": \"<component name>\"}}), "
+                    f"a .tox file path for \"external_tox\".")
+    return None
+
+
 def table_data_problem(value) -> Optional[str]:
     """What is wrong with a ``"table_data"``, in the design or as the tools' argument, or
     None. Its rows were left out without a word when it was no object, and those of a table
@@ -467,6 +500,8 @@ def _form_problems(tree) -> List[str]:
             out.append(f"{label}: \"flags\" is {_design.kind_of(flags)}. Write it as an "
                        f"object, \"flags\": {{\"viewer\": true}}.")
         if node.is_palette or node.is_external:
+            wrong = no_component(label, raw)
+            out.extend([wrong] if wrong else [])
             continue
         kind, family = raw.get("type"), raw.get("family")
         if not (blank(kind) or isinstance(kind, str)) or \
@@ -537,21 +572,36 @@ def _name_problems(tree, helpers) -> List[str]:
     return out
 
 
-def _not_objects(design: dict) -> List[str]:
-    """Entries of the design's lists of operators, at any depth, that are no object. No
-    build reads them; they ended one in a Python error. A list at the top that is no list
-    has its sentence here too."""
+def _not_as_read(design: dict) -> List[str]:
+    """What the design holds in the place of a list, or of an operator in it, at any depth:
+    no build reads it, and most of it ended one in a Python error."""
     out: List[str] = []
 
+    def no_list(node, key, value):
+        what, form = (("wires", '"connections": [{"from": "noise1", "to": "comp1"}]')
+                      if key.endswith("connections") else
+                      ("operators", '"operators": [{"name": "noise1", "type": "TOP:noise"}]'))
+        out.append(f"'{node.get('name')}' gives \"{key}\" as {_design.kind_of(value)}, and no "
+                   f"build reads it. The {what} inside a component are a list, e.g. {form}.")
+
     def level(node, before, top=False):
-        net = node.get("network") if not top and isinstance(node.get("network"), dict) else {}
-        keys = ("operators", "containers") if top else ("operators", "children", "containers")
-        for holder, via, names in ((node, "", keys), (net, "network.", ("operators", "containers"))):
-            for key in names:
+        net = {} if top else node.get("network")
+        if net and isinstance(net, list):
+            no_list(node, "network", net)
+        for holder, via in ((node, ""), (net if isinstance(net, dict) else {}, "network.")):
+            for key in ("operators", "children", "containers", "connections"):
                 got = holder.get(key)
-                if top and got and not isinstance(got, list):
-                    out.append(f'"{key}" must be a list.')
-                for i, child in enumerate(got if isinstance(got, list) else []):
+                if not got or key == "children" and (top or via):
+                    continue            # ("children" is read on a node only)
+                if not isinstance(got, list):
+                    if top:
+                        out.append(f'"{key}" must be a list.')
+                    else:
+                        no_list(node, via + key, got)
+                    continue
+                if key == "connections":        # its entries: core/wires.py
+                    continue
+                for i, child in enumerate(got):
                     where = f"{before}{via}{key}[{i}]"
                     if isinstance(child, dict):
                         level(child, where + ".")
@@ -561,10 +611,52 @@ def _not_objects(design: dict) -> List[str]:
     return out
 
 
+def _wires_problem(node) -> Optional[str]:
+    """The sentence for wires ``node`` lists where no build reads them, or None: in a node
+    that is written with nothing inside it, or in a second list. (The same list again is
+    no loss.)"""
+    raw, name = node.raw, node.name
+    inner = raw.get("network") if isinstance(raw.get("network"), dict) else {}
+    mine, second = (got if isinstance(got, list) else [] for got in (
+        raw.get("connections"), inner.get("connections")))
+    if not mine and not second:
+        return None
+    if node.holds:
+        return None if not mine or not second or mine == second else (
+            f"'{name}' lists its wires under both \"connections\" and \"network\": only the "
+            f"first list is read, so the wires of the second would not be built. Put them in "
+            f"one list.")
+    loads = raw.get("palette") or raw.get("external_tox") or raw.get("externaltox")
+    if loads:
+        return (f"'{name}' loads its inside from '{loads}', so the wires the design lists "
+                f"inside it would not be built. Remove them; a wire to or from '{name}' itself "
+                f"goes in the \"connections\" of the place it stands in.")
+    if not _design.is_comp_type(raw):
+        return (f"'{name}' is a {node.token or 'node'}, not a component, so the wires in its "
+                f"\"connections\" would not be built. Name the operators wired into it under "
+                f"\"inputs\", e.g. \"inputs\": [\"noise1\"], or list the wire in the "
+                f"\"connections\" of the place it stands in.")
+    return (f"'{name}' lists wires and no operators, so they would not be built. List the "
+            f"operators they join under its \"operators\"; wires between operators beside "
+            f"'{name}' go in the \"connections\" of the place they stand in.")
+
+
 def _unread_problems(tree) -> List[str]:
-    """Operators a design lists where no build reads them. A list that is given twice is
-    one list."""
+    """Operators and wires a design lists where no build reads them. A list that is given
+    twice is one list."""
     out: List[str] = []
+
+    def not_a_component(node, unread):
+        return (f"'{node.name}' is a {node.token or 'node'}, not a component, so what it "
+                f"lists inside it would not be built: {_names(unread)}. Make "
+                f"'{node.name}' a component (e.g. \"type\": \"base\", \"family\": "
+                f"\"COMP\") or list them beside it.")
+
+    def another_type(node):
+        """The type of a ``containers`` entry is one and is no component's. (One nobody can
+        judge has its sentence from ``_form_problems``.)"""
+        return bool(str(node.raw.get("type") or "").strip() and node.base) \
+            and node.family in _op_types.FAMILIES and node.family != "COMP"
 
     def lists(raw):
         net = raw.get("network") if isinstance(raw.get("network"), dict) else {}
@@ -575,14 +667,11 @@ def _unread_problems(tree) -> List[str]:
 
     for node in tree.in_design_order():
         raw = node.raw
-        inner = raw.get("network") if isinstance(raw.get("network"), dict) else {}
-        for key, got in (("operators", raw.get("operators")), ("children", raw.get("children")),
-                         ("network", inner.get("operators"))):
-            if isinstance(got, dict) and got:
-                out.append(f"'{node.name}' gives \"{key}\" as an object, and what is inside "
-                           f"a node is a list: no build reads it. List the operators, e.g. "
-                           f"\"operators\": [{{\"name\": \"noise1\", \"type\": "
-                           f"\"TOP:noise\"}}].")
+        wrong = _wires_problem(node)
+        out.extend([wrong] if wrong else [])
+        if node.holds and node.children() and another_type(node):
+            out.append(not_a_component(node, [child.given for child in node.children()]))
+            continue
         for key, got in lists(raw):
             read_here = [child.given for child in node.children()]
             unread = [c for c in got if isinstance(c, dict) and tree.node_of(c) is None
@@ -597,10 +686,7 @@ def _unread_problems(tree) -> List[str]:
                            f"lists inside it would not be built: {names}. Remove the "
                            f"list, or build them in a component of their own.")
             elif not node.is_container:
-                out.append(f"'{name}' is a {node.token or 'node'}, not a component, so "
-                           f"what it lists inside it would not be built: {names}. Make "
-                           f"'{name}' a component (e.g. \"type\": \"base\", \"family\": "
-                           f"\"COMP\") or list them beside it.")
+                out.append(not_a_component(node, unread))
             else:
                 read = next((k for k, g in lists(raw) if any(
                     isinstance(c, dict) and tree.node_of(c) is not None for c in g)), None)
@@ -735,7 +821,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     parts.problems.extend(tree.misplaced)
     parts.remarks.extend(tree.remarks)
     try:
-        parts.problems.extend(_not_objects(tree.given_design))
+        parts.problems.extend(_not_as_read(tree.given_design))
         parts.problems.extend(_form_problems(tree))
         wrong = table_data_problem(tree.network.get("table_data"))
         parts.problems.extend([wrong] if wrong else [])
@@ -759,11 +845,16 @@ def _value_problems(tree) -> List[str]:
     rest a value is left alone where the build does not write the parameter from it: a
     palette component (its parameters are dropped with a warning), and what has a rule and
     a sentence of its own (a component's custom parameters, the items of a list operator
-    whose list has a fault)."""
+    whose list has a fault). Parameters that are no object of names are wrong on every
+    node: td_validate called such a design valid, or ended in a Python error."""
     from . import custom_pars, item_lists, menu_values, param_names
     said = []
     for node in tree.in_design_order():
-        params = node.params_or_none() or {}
+        try:
+            params = node.params
+        except ValueError as e:
+            said.append(str(e))
+            continue
         rest = {}
         for pname, value in params.items():
             each = value if isinstance(value, (list, tuple)) else [value]
@@ -850,7 +941,7 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
             link = _values.plain(given)
             usual = f"{node.name}{spec.get('suffix', '')}"
             beside = scopes.get(node.scope, {})
-            if not is_text(text):
+            if not is_text(text) and not no_text(text):
                 own = beside.get(usual)
                 if own is not None and _takes_default_text(node, own, spec, params, table_data):
                     without_text.append((own, node, spec["stub"]))
@@ -859,10 +950,11 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                 continue
             chose(node, role_fields(role, allow_generic=generic), field)
             kind = "table" if spec.get("dat") == "table" else "text"
-            if kind == "text" and not isinstance(text, str):
+            if no_text(text) or (kind == "text" and not isinstance(text, str)):
                 parts.problems.append(
                     f"'{node.name}' gives the text of its {role or 'helper'} DAT in "
-                    f"\"{field}\" as a list: no build writes it. Give it as one string.")
+                    f"\"{field}\" as {_design.kind_of(text)}: no build writes it. Give it as "
+                    f"{'one string' if kind == 'text' else 'a list of rows'}.")
                 continue
             if kind == "table" and id(text) not in from_data and \
                     rows_are_wrong(text, f"'{node.name}'", f'"{field}"'):
@@ -977,19 +1069,18 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
         mine, instead = used.get(id(node), set()), rivals.get(id(node), {})
         for field in TEXT_FIELDS:
             value = node.raw.get(field)
-            if not is_text(value) or field in mine or \
+            if not (is_text(value) or no_text(value) and is_dat(node)) or field in mine or \
                     any(same_text(value, node.raw.get(u)) for u in mine):
-                continue
-            if field in instead:
+                continue          # (a number on another operator: the build warns of it)
+            if field in instead and is_text(value):
                 parts.problems.append(
                     f"'{node.name}' gives one text twice, in \"{instead[field]}\" and in "
                     f"\"{field}\", with two contents: only \"{instead[field]}\" would be "
                     f"built. Give it once.")
             elif is_dat(node):
                 parts.problems.append(
-                    f"'{node.name}' gives \"{field}\" as "
-                    f"{'a list' if isinstance(value, list) else 'text'}, and no build "
-                    f"writes it there: the text of a DAT goes in \"content\" as one "
+                    f"'{node.name}' gives \"{field}\" as {_design.kind_of(value)}, and no "
+                    f"build writes it there: the text of a DAT goes in \"content\" as one "
                     f"string, the rows of a table in \"rows\" as a list of rows.")
             else:
                 what = ("a component written with operators inside it"

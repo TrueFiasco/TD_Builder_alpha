@@ -814,21 +814,22 @@ class ToeBuilderBridge:
     def _warn_unread_keys(self, nodes):
         """Name every key of an operator or container the builder does not read. The field
         that carries the text of a helper DAT ("keys" of a Ramp TOP) is read on an operator
-        that has this helper."""
+        that has this helper; a number in a text field is read on none."""
         parts = getattr(self, "_parts", None)
         for node in nodes or []:
             if not isinstance(node, dict):
                 continue
             of = parts.design.node_of(node) if parts is not None else None
             known = _NODE_KEYS | _PARTS.helper_fields(of, _load_docked_dats())
-            unread = [k for k in node if isinstance(k, str) and k not in known
-                      and not k.startswith("_")]
+            unread = [k for k in node if isinstance(k, str) and not k.startswith("_") and
+                      (k not in known or _PARTS.no_build_reads(k, node[k]))]
             if unread:
                 shown = []
                 for k in unread[:8]:
                     near = difflib.get_close_matches(k.replace("_", "").lower(),
                                                      [n.lower() for n in known], 1, 0.7)
                     near = next((n for n in sorted(known) if near and n.lower() == near[0]), None)
+                    near = None if near == k else near
                     if "custom" in k.lower():
                         near = "customPars"
                     shown.append(f"'{k}'" + (f" (did you mean '{near}'?)" if near else ""))

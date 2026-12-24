@@ -598,6 +598,8 @@ def listed_expressions(network: dict, roots=(PROJECT_ROOT,)) -> Tuple[Dict[int, 
     for scope, entries in lists:
         if isinstance(entries, dict):      # design level {"viz/level1/opacity": "..."}
             entries = [{"parameter": k, "expression": v} for k, v in entries.items()]
+        elif entries and not isinstance(entries, (list, tuple)):    # one entry, unreadable
+            entries = [entries]
         for e in entries or []:
             node = par = expr = None
             if isinstance(e, dict):

@@ -432,6 +432,18 @@ def declared_names(op) -> set:
             if isinstance(entry, dict) and isinstance(entry.get("name"), str)}
 
 
+def loaded_names(op) -> set:
+    """The names an operator that loads a .tox (``external_tox``) gives in the form of a
+    custom parameter: a capital, then small letters and digits. That .tox declares its
+    own custom parameters, which no design lists, so these are taken for them, as a
+    palette component's are never looked up (ticket 251). A built-in parameter's name is
+    all small letters, and is still looked up."""
+    if not isinstance(op, dict) or not (op.get("external_tox") or op.get("externaltox")):
+        return set()
+    return {k for key in ("params", "parameters") if isinstance(op.get(key), dict)
+            for k in op[key] if isinstance(k, str) and _NAME.match(k)}
+
+
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------
@@ -567,15 +579,15 @@ def _value_entry(p, code, value):
     return (code, CPARM_CONSTANT_MODE, value, None)
 
 
-def design_custom_par_findings(builder_json, as_tox: bool = False):
+def design_custom_par_findings(builder_json):
     """td_validate's half: [(severity, message)] for every operator of a builder-shape
     design that carries custom parameters, at any depth. "error" = the builder refuses
     the build with this same message; "warning" = they have no effect there. The nodes
     are the ones the builder writes, each with the parameters it merges and the family
-    of the token it writes (core/design.py; ``as_tox`` reads the ``"parent"`` form as the
-    .tox builder does)."""
+    of the token it writes (core/design.py: an external .tox is a Base COMP, which
+    carries them)."""
     findings = []
-    for node in _design.read(builder_json, as_tox=as_tox).in_design_order():
+    for node in _design.read(builder_json).in_design_order():
         raw = node.raw
         name = str(raw.get("name") or raw.get("path") or "?")
         if has_custom_pars(raw) and raw.get("palette"):
@@ -587,7 +599,7 @@ def design_custom_par_findings(builder_json, as_tox: bool = False):
                 params = node.params_or_none() or {}
                 findings.extend(("error", p) for p in value_entries(pars, params, name)[2])
             # Only the "no effect" warning needs the family: the one the builder writes.
-            if node.family not in ("", "COMP"):
+            if node.written_token.partition(":")[0] not in ("", "COMP"):
                 findings.append(("warning", no_effect_message(name, raw.get("type"))))
     return findings
 

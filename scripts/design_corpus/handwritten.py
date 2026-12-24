@@ -1056,6 +1056,19 @@ def designs() -> dict:
         op(f"{kind}1", kind, "COMP") for kind in (
             "actor annotate base blend bone bulletsolver button camera camerablend container "
             "environmentlight fbx geotext gltfin gltfout handle light null slider usd").split()]}
+    # The components TouchDesigner fills when it makes one, and a build leaves empty (ticket 249)
+    for kind in ("button", "slider", "field", "table", "animation", "time"):
+        empty, null = op("c", kind, "COMP"), op("n", "null", "DAT" if kind == "field" else "CHOP")
+        for name, design in {
+                "alone": {"operators": [empty]}, "in containers": {"containers": [empty]},
+                "inside a component": {"operators": [op("ui", "container", "COMP", operators=[empty])]},
+                "with something inside": {"operators": [op("c", kind, "COMP", operators=[null])]},
+                "with a clone": {"operators": [
+                    op("c", kind, "COMP", parameters={"clone": f"/sys/TDTox/defaultCOMPs/{kind}"})]},
+                "wired": {"operators": [empty, null], "connections": [{"from": "c/out1", "to": "n"}]},
+                "wired in containers": {"operators": [null], "containers": [empty],
+                                        "connections": [{"from": "c/out1", "to": "n"}]}}.items():
+            out[f"built empty/{kind} {name}"] = design
     out["writer/list items beside another parameter"] = {"operators": [
         op("l1", "line", "POP", parameters={"pt0pos": [1, 2, 3], "pt1posx": 4, "numpts": 2})]}
     out["writer/a list field by its label"] = {"operators": [
@@ -1171,6 +1184,7 @@ def designs() -> dict:
     out.update(_component_wire_shapes())
     out.update(_raw_values())
     out.update(_object_values())
+    out.update(_one_meaning())
     out.update(_two_spellings())
     out.update(_scripts_for_a_callbacks_dat())
     return out
@@ -1193,6 +1207,112 @@ def _object_values():
                 ("in a list that is not split", ("noise", "TOP"), {"period": [1, expr]})):
             out[f"object/{label}, under {key}"] = {"operators": [
                 {"name": "n1", "type": kind[0], "family": kind[1], key: params}]}
+    return out
+
+
+def _one_meaning():
+    """Ticket 97: what a table's rows are, a design that says a thing twice, a name in a
+    text field, two names that are one file, and the "parent" form beside another one."""
+    out = {}
+
+    def op(name, kind, **kw):
+        family, _, type_ = kind.partition(":")
+        return {"name": name, "type": type_, "family": family, **kw}
+    table, ramp = op("t", "DAT:table"), op("ramp1", "TOP:ramp")
+    base, a, b = op("g", "COMP:base"), op("a", "TOP:noise"), op("b", "TOP:null")
+    text = "name\tvalue\na\t1\nb\t2"
+    shapes = {"a flat list": ["a", "b", "c"], "a flat list of one": ["a"],
+              "a flat list of numbers": [1, 2.5, 3], "a list of rows": [["a", "b"], ["1", "2"]],
+              "one row": [["a", "b", "c"]], "one column": [["a"], ["b"], ["c"]],
+              "rows of unequal length": [["a", "b", "c"], ["1"]],
+              "among rows, one that is not a list": [["a", "b"], "cd"],
+              "text": text, "text with Windows line ends": text.replace("\n", "\r\n"),
+              "text with old Mac line ends": text.replace("\n", "\r"),
+              "a cell of 300 bytes": [["k", "x" * 300]],
+              "300 rows": [[str(i), "v"] for i in range(300)],
+              "objects": [{"name": "a", "value": 1}]}
+    for label, value in shapes.items():
+        out[f"row shapes/{label}"] = {"operators": [{**table, "rows": value},
+                                                    {**ramp, "keys": value}]}
+        out[f"row shapes/{label}, linked"] = {"standalone": False, "operators": [
+            {**table, "rows": value, "file": "tables/t.tsv"}, {**ramp, "keys": value}]}
+    flat = shapes["a flat list"]
+    for field in ("data", "tableData", "content"):
+        out[f"row shapes/a flat list, in \"{field}\""] = {"operators": [{**table, field: flat}]}
+    out["row shapes/a flat list, in table_data"] = {
+        "operators": [table], "table_data": {"t": flat}}
+    out["row shapes/a flat list, in a component"] = {
+        "operators": [{**base, "operators": [{**table, "rows": flat}]}]}
+    out["row shapes/a flat list and its one row, given twice"] = {
+        "operators": [{**table, "rows": ["a", "b"]}], "table_data": {"t": [["a", "b"]]}}
+    out["row shapes/a flat list and a column, given twice"] = {
+        "operators": [{**table, "rows": ["a", "b"]}], "table_data": {"t": [["a"], ["b"]]}}
+    out["row shapes/a flat list beside the same row as text"] = {
+        "operators": [{**table, "rows": ["a", "b"], "content": "a\tb"}]}
+    out["row shapes/table_data under the name of a docked table"] = {
+        "operators": [ramp], "table_data": {"ramp1_keys": [["pos"], ["0"]]}}
+
+    def two(first, second, **more):
+        return {**more, "containers": [
+            {"name": "c1", "operators": [op("glsl1", "TOP:glsl", **first)]},
+            {"name": "c2", "operators": [op("glsl1", "TOP:glsl", **second)]}]}
+    other = FRAG.replace("1.0", "0.5")
+    for label, second in (("two shaders", {"shader": other}), ("one shader", {"shader": FRAG}),
+                          ("a shader and none", {})):
+        out[f"one file/{label} for one name"] = two({"shader": FRAG}, second)
+        out[f"one file/{label} for one name, linked"] = two({"shader": FRAG}, second,
+                                                            standalone=False)
+    for label, second in (("one text", "x"), ("two texts", "y")):
+        out[f"one file/{label} for one file of two DATs"] = {"standalone": False, "operators": [
+            op("t1", "DAT:text", content="x", file="scripts/a.txt"),
+            op("t2", "DAT:text", content=second, file="scripts/a.txt")]}
+    out["one file/two operators, other capitals"] = {
+        "operators": [op("Noise1", "TOP:noise"), op("noise1", "CHOP:noise")]}
+    out["one file/two containers, other capitals"] = {"containers": [
+        {"name": "Box", "operators": [a]}, {"name": "box", "operators": [b]}]}
+    out["one file/an operator and a helper DAT, other capitals"] = {
+        "operators": [_glsl("g"), op("G_Pixel", "TOP:noise")]}
+
+    out["a name/a DAT in a shader field"] = {"operators": [
+        op("g", "TOP:glsl", pixel_shader="frag"), op("frag", "DAT:text", content=FRAG)]}
+    out["a name/a DAT in a callbacks field"] = {"operators": [
+        op("timer1", "CHOP:timer", callbacks="cb"), op("cb", "DAT:text", content="x = 1")]}
+    out["a name/the operator itself as its link"] = {"operators": [
+        op("g", "TOP:glsl", pixel_shader=FRAG, parameters={"pixeldat": "g"})]}
+    out["a name/children given as names"] = {
+        "operators": [{**base, "children": ["a", "b"]}, a, b]}
+
+    inner = [{"name": "inner", "operators": [a]}]
+    out["said twice/one list under two keys"] = {
+        "operators": [{**base, "operators": [a, b], "children": [dict(a), dict(b)]}]}
+    out["said twice/an operator whose inside is containers"] = {
+        "operators": [{**base, "containers": inner}]}
+    out["said twice/an operator and an entry that holds containers"] = {
+        "operators": [base], "containers": [{"name": "g", "containers": inner}]}
+    out["external/a containers entry"] = {"containers": [{"name": "e", "external_tox": "x.tox"}]}
+    out["external/a containers entry with operators"] = {"containers": [
+        {"name": "e", "external_tox": "x.tox", "operators": [a]}]}
+
+    def inside(node, parent="g"):
+        return {**node, "parent": parent}
+    wire = [{"from": "a", "to": "b"}]
+    out["parent/the root"] = {"operators": [inside(a, "/project1"), inside(b, "project1")],
+                              "connections": wire}
+    out["parent/a chain"] = {"operators": [op("o", "COMP:base"), inside(base, "o"), inside(a)]}
+    out["parent/beside an entry"] = {
+        "operators": [inside(a)], "containers": [{"name": "g", "operators": [b]}]}
+    out["parent/beside a list of its own"] = {
+        "operators": [{**base, "operators": [b]}, inside(a)]}
+    out["parent/an entry that names the root"] = {"operators": [base, inside(a)], "containers": [
+        {"name": "g", "parent": "/project1", "operators": [b]}]}
+    out["parent/a wire out"] = {"operators": [base, inside(a), b], "connections": wire}
+    out["parent/a wire in"] = {"operators": [base, a, inside(b)], "connections": wire}
+    out["parent/no component"] = {"operators": [b, inside(a, "b")]}
+    out["parent/below the top level"] = {"operators": [
+        {**base, "operators": [inside(a, "h")]}, op("h", "COMP:base")]}
+    out["parent/one name in two components"] = {"operators": [
+        base, op("h", "COMP:base"), inside(a), inside(b), inside(a, "h"), inside(b, "h")],
+        "connections": wire}
     return out
 
 
@@ -1438,6 +1558,33 @@ def _component_wire_shapes():
             out[label] = level
             out[f"{label}, one level down"] = {
                 "operators": [dict(comp("x", ops), connections=level["connections"])]}
+    # numbers into a component whose In ops are listed in another order than TouchDesigner
+    # counts them in, by connectorder and then by name (ticket 277)
+    def ordered(**order):
+        return [op(n, kind="in", parameters={"connectorder": i}) for n, i in order.items()]
+
+    for label, found in (
+            ("in1 and in2", ins("in1", "in2")), ("in2 before in1", ins("in2", "in1")),
+            ("listed by name", ins("a", "b")), ("another order", ins("program_in", "preview_in")),
+            ("numbered names and another", ins("deck1", "deck2", "camera")),
+            ("the middle one alike", ins("z", "m", "a")),
+            ("connectorder as listed", ordered(program_in=0, preview_in=1)),
+            ("connectorder against the list", ordered(program_in=1, preview_in=0)),
+            ("one connectorder for both", ordered(program_in=2, preview_in=2))):
+        sources = [op(f"s{i}", kind="noise") for i in range(len(found))]
+        numbers = [{"from": s["name"], "to": "m", "to_input": i} for i, s in enumerate(sources)]
+        m, listed = comp("m", found), [s["name"] for s in sources]
+        out[f"numbers into a component/{label}"] = {
+            "operators": [*sources, m], "connections": numbers}
+        out[f"numbers into a component/{label}, an inputs list"] = {
+            "operators": [*sources, dict(m, inputs=listed)]}
+        out[f"numbers into a component/{label}, a containers entry"] = {
+            "operators": sources, "containers": [m], "connections": numbers}
+        out[f"numbers into a component/{label}, one level down"] = {
+            "operators": [dict(comp("x", [*sources, m]), connections=numbers)]}
+        out[f"numbers into a component/{label}, by name"] = {
+            "operators": [*sources, m], "connections": [
+                {"from": s, "to": f"m/{i['name']}"} for s, i in zip(listed, found)]}
     # one name on two levels, or the project's own ("p" where a row names no project): each
     # wire belongs to its own level (ticket 173)
     def fed(name, source):
@@ -1486,8 +1633,7 @@ def _component_wire_shapes():
             out[f"alias word/{word}, {family} as {label}"] = {"operators": [node]}
             out[f"alias word/{word}, {family} as {label}, one level down"] = {
                 "operators": [comp("c", [node])]}
-    # one name in two parents of the "parent" form: two operators in a .tox, one name
-    # twice at the top level in a .toe (ticket 217)
+    # one name in two parents of the "parent" form: two operators (tickets 217 and 97)
     two = [{"name": "p", "type": "base", "family": "COMP"},
            {"name": "q", "type": "base", "family": "COMP"}]
     for mode in ("tox", "toe"):
@@ -1540,6 +1686,40 @@ def _component_wire_shapes():
         out[f"palette below the top/{label}, two levels down in containers"] = {
             "containers": [{"name": "box", "containers": [
                 {"name": "inner", "operators": [pal]}]}]}
+    # an output of a component that lists nothing: one of its parameters fills it, or nothing
+    # does (ticket 236)
+    master = comp("k", [op("out1", kind="out"), op("out2", kind="out")])
+    for label, node in (
+            ("externaltox", op("c", "COMP", "base", parameters={"externaltox": "x.tox"})),
+            ("clone", op("c", "COMP", "base", parameters={"clone": "k"})),
+            ("an Engine COMP's file", op("c", "COMP", "engine", parameters={"file": "x.tox"})),
+            ("nothing", op("c", "COMP", "base")), ("nothing, a Camera COMP", op("c", "COMP", "cam")),
+            ("nothing, a Slider COMP", op("c", "COMP", "slider"))):
+        for wired in (["c/out1"], ["c/out1", "c/out2"], ["c/picOut"], ["c"]):
+            ops = [master, node, op("d", kind="composite", inputs=wired)]
+            what = f"filled by {label}/{' and '.join(wired)}"
+            out[what] = {"operators": ops}
+            out[f"{what}, one level down"] = {"operators": [comp("w", ops)]}
+        out[f"filled by {label}/../c/out1 into a conversion operator"] = {"operators": [
+            master, node, comp("w", [op("s", "CHOP", "sopto", inputs=["../c/out1"])])]}
+    # ... into a component that lists no In op, and beside another c in another parent, where
+    # the one listed last decided for both
+    filled = op("c", "COMP", "base", parameters={"externaltox": "x.tox"})
+    plain, empty = op("c"), op("c", "COMP", "base")
+    for label, node in (("a filled", dict(filled, name="d")), ("an empty", dict(empty, name="d"))):
+        for to in ("d", "d/in1"):
+            out[f"filled by externaltox/c/out1 into {label} component as {to}"] = {
+                "operators": [filled, node], "connections": [{"from": "c/out1", "to": to}]}
+    for label, here, there in (("filled", filled, plain), ("a TOP", plain, filled),
+                               ("filled", filled, empty), ("empty", empty, filled)):
+        for order in ("first", "last"):
+            two = [dict(here, parent="p"), dict(there, parent="q")]
+            ops = [dict(empty, name="p"), dict(empty, name="q"), op("d", parent="p"),
+                   *(two if order == "first" else two[::-1])]
+            beside = there.get("type") + (" that is filled" if there is filled else "")
+            for wired in ("c/out1", "c/picOut"):
+                out[f"one name in two parents/c {label}, listed {order}, beside a {beside}/{wired}"] = {
+                    "operators": ops, "connections": [{"from": f"p/{wired}", "to": "p/d"}]}
     # a "parent" the .tox build cannot follow: a path, an operator that is no component
     # (ticket 241); and the spellings of a parent of the top level it still follows
     nested = {"name": "p", "type": "base", "family": "COMP", "operators": [
@@ -1752,6 +1932,20 @@ def _scripts_for_a_callbacks_dat():
             op("u1", kind, family, callbacks=script)]}
     out["no helper/content on a UDP Out DAT"] = {"operators": [
         op("u1", "udpout", "DAT", content=script)]}
+    # ... which keep no text of their own at all (ticket 296)
+    for kind in ("oscout", "udpout", "artnet"):
+        for what, more in (("text", {"text": script}), ("script", {"script": script}),
+                           ("rows as text", {"content": "a\tb\n1\t2\n"}),
+                           ("rows", {"rows": [["a", "b"], ["1", "2"]]}), ("nothing", {})):
+            out[f"keeps no text/{kind} with {what}"] = {"operators": [
+                op("u1", kind, "DAT", **more)]}
+        out[f"keeps no text/{kind} with content, in a component"] = {"operators": [
+            op("box", "base", "COMP", operators=[op("u1", kind, "DAT", content=script)])]}
+        out[f"keeps no text/{kind} with rows in table_data"] = {
+            "operators": [op("u1", kind, "DAT")], "table_data": {"u1": [["a"], ["1"]]}}
+        out[f"keeps no text/{kind} named for a shader"] = {"operators": [
+            op("g1", "glsl", "TOP", pixel_shader="void main() {}",
+               parameters={"pixeldat": "u1"}), op("u1", kind, "DAT")]}
     out["no helper/content on a Clip CHOP"] = {"operators": [
         op("u1", "clip", "CHOP", content=script)]}
     out["no helper/a Text DAT named in the parameter"] = {"operators": [

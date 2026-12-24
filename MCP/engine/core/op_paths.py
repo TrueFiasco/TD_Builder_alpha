@@ -22,7 +22,8 @@ operator of that name when the design has exactly one. A warning, never a refusa
 may point at something the user adds later. Nothing is said where the design cannot tell:
 
   - an expression, or a text the build writes as one (``param_values.is_expression``);
-  - a pattern or several names (``*``, ``?``, ``[...]``, ``^``, a space);
+  - a pattern or several names in one text (``*``, ``?``, ``[...]``, ``^``, a space); the
+    names of a list are judged one by one (``names_as_text``, ticket 251);
   - a text that leaves a ``.tox`` (its parent is the user's project) or that leaves the
     top level when the kind of file is not known, unless the design has an operator of
     the name it ends in beside the one that asks: then ``leaves`` says so and gives the
@@ -163,6 +164,24 @@ def takes_an_operator(index, token: str, code: str) -> bool:
     return bool(found) and found.menu.get("type") == "op"
 
 
+def names_as_text(token: str, code: str, value, index=None) -> Optional[str]:
+    """A list of operator names for a parameter that takes operators, as TouchDesigner
+    writes several in one: the names with a space between (``["a", "b"]`` -> ``"a b"``).
+    More than one name only where the KB says the parameter takes several
+    (``MenuIndex.takes_several``): a Select TOP's "top" takes one TOP. None for anything
+    else, which stays as it is given (ticket 251). ``index``: the KB's parameter records
+    (``kb_index()`` when left out)."""
+    if not isinstance(value, (list, tuple)) or not value or not all(
+            isinstance(v, str) and v.strip() and not _PATTERN.search(v.strip())
+            for v in value):
+        return None
+    index = kb_index() if index is None else index
+    if not takes_an_operator(index, token, code) or (
+            len(value) > 1 and not index.takes_several(token, code)):
+        return None
+    return " ".join(v.strip() for v in value)
+
+
 def _judged_text(owner: str, code: str, value) -> Optional[str]:
     """The text a parameter's value is written as, or None for one nothing can judge: an
     expression, a text the build writes as one, a number, nothing, a pattern."""
@@ -194,7 +213,7 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
     index = kb_index() if index is None else index
     nodes = list(tree.walk())
     if docked is None:
-        docked = _layout.docked_paths(tree.network, as_tox=tree.as_tox)
+        docked = _layout.docked_paths(tree)
     there = {n.scope + (n.name,) for n in nodes} | {tuple(p.split("/")) for p in docked}
     # what the design does not write the inside of: TouchDesigner's or a file's
     unknown = {n.scope + (n.name,) for n in nodes
@@ -220,25 +239,29 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
                     or (id(node.raw), code) in judged:
                 continue
             value = _design.value_of(params, code, codes)
-            text = _judged_text(node.rel_path, code, value)
-            if text is None:
-                continue
-            target = finds(here, text)
-            if target is None:
-                continue
-            if not toe and target[:len(top)] != top:          # it leaves the component
-                beside = node.scope + target[-1:]
-                if target and target[-1] != node.name and beside in there:
-                    out.append(leaves(node.rel_path, str(given), text,
-                                      fix=text_for(here, top + beside)))
-                continue
-            if not _finds_nothing(target, top, toe, there, unknown, copies):
-                continue
-            name = target[-1]
-            same = by_name.get(name, [])
-            fix = text_for(here, top + same[0]) if len(same) == 1 else None
-            out.append(not_found(node.rel_path, str(given), text, fix=fix,
-                                 same_name=len(same)))
+            # a list of names is written as the names with a space between: each is judged
+            joined = names_as_text(node.token, code, value, index)
+            texts = [_judged_text(node.rel_path, code, v)
+                     for v in (joined.split(" ") if joined is not None else [value])]
+            for text in texts:
+                if text is None:
+                    continue
+                target = finds(here, text)
+                if target is None:
+                    continue
+                if not toe and target[:len(top)] != top:          # it leaves the component
+                    beside = node.scope + target[-1:]
+                    if target and target[-1] != node.name and beside in there:
+                        out.append(leaves(node.rel_path, str(given), text,
+                                          fix=text_for(here, top + beside)))
+                    continue
+                if not _finds_nothing(target, top, toe, there, unknown, copies):
+                    continue
+                name = target[-1]
+                same = by_name.get(name, [])
+                fix = text_for(here, top + same[0]) if len(same) == 1 else None
+                out.append(not_found(node.rel_path, str(given), text, fix=fix,
+                                     same_name=len(same)))
     return out
 
 

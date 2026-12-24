@@ -34,6 +34,7 @@ from . import custom_pars as _custom_pars
 from . import design_parts as _parts
 from . import item_lists as _item_lists
 from . import menu_index as _menu_index
+from . import op_paths as _op_paths
 from . import param_groups as _groups
 from . import param_names as _names
 from . import param_values as _values
@@ -273,6 +274,30 @@ def split_list(param_name, value, token: str) -> Optional[tuple]:
     return None
 
 
+# The last letter of a parameter that is one field of several (tx, colorr, fromrange1).
+_FIELD_ENDS = frozenset("xyzwrgbauv1234")
+
+
+def list_left_as_text(owner: str, given, token: str, code: str, text) -> str:
+    """The build's warning for a list it writes as one text (``split_list`` has no form for
+    it, and it is no list of operators for a parameter that takes them): it names the
+    fields to set when the KB lists them, and says that the parameter takes one value when
+    the KB knows it as one, or one operator (a Select TOP's "top"; ticket 251)."""
+    index = _menu_index.installed()
+    codes = index.codes(token)
+    fields = [c for c in codes if len(c) == len(code) + 1 and c.startswith(code)
+              and c[-1] in _FIELD_ENDS]
+    head = (f"'{owner}': '{given}' was given a list, which the builder cannot split for this "
+            f"parameter; it was written as the text {str(text)[:60]!r}.")
+    if fields:
+        return f"{head} Set each component by its own name: {', '.join(fields)}."
+    if _op_paths.takes_an_operator(index, token, code):
+        return f"{head} '{code}' takes one operator: give it one name."
+    if code in codes:
+        return f"{head} '{code}' takes one value: give it one."
+    return f"{head} Set each component by its own name."
+
+
 def component_names(param_name, value, token: str) -> Optional[tuple]:
     """The name each component of a list is written under, or None (``split_list``). A
     vector has as many as TouchDesigner gives it: a list with more is refused
@@ -345,6 +370,14 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             yield Entry(NO_LABEL, param_name, td_param_name, param_value, inline_expression)
             continue
 
+        # Several operators for a parameter that takes them: one text, as TouchDesigner
+        # writes it (core/op_paths.py, ticket 251).
+        if inline_expression is None:
+            joined = _op_paths.names_as_text(td_type, td_param_name, param_value)
+            if joined is not None:
+                yield Entry(STEP, param_name, td_param_name, joined, None)
+                continue
+
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):
             # Auto-detect expression strings containing TD Python patterns; both the
@@ -380,12 +413,11 @@ def given_twice(design, *, resolve=None) -> List[str]:
     base no name can be read, and nothing is said."""
     said = []
     for node in design.walk():
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         op_type, own = design_type(node), _custom_pars.declared_names(node.raw)
         given = {k: v for k, v in (node.params_or_none() or {}).items()
                  if k not in own and not _item_lists.is_item(token, str(k))}
-        if (node.is_palette and not node.parent_form) or len(given) < 2 \
-                or not isinstance(op_type, str):
+        if node.is_palette or len(given) < 2 or not isinstance(op_type, str):
             continue
         by_name: dict = {}          # {name written: the names given for it, in order}
         try:
@@ -430,7 +462,7 @@ def stands_for_several(parts, *, resolve=None) -> List[str]:
     ``adjusted`` lines, as a name written another way is."""
     said = []
     for node in parts.design.walk():
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         op_type = design_type(node)
         if not token or not isinstance(op_type, str):
             continue
@@ -458,14 +490,14 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
     is no parameter, and a value given again further on."""
     names = []
     for node in parts.design.walk():
-        if node.is_palette and not node.parent_form:
+        if node.is_palette:
             continue
         params = node.params_or_none() or {}
         asked = [k for k, v in params.items()
                  if any(_values.is_raw(x) for x in (v if isinstance(v, (list, tuple)) else [v]))]
         if not asked:
             continue
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         out = set()
         if token.startswith("DAT:") and _names.take_file_link(dict(params), node.raw.get("file"), token):
             out = {k for k in asked if str(k).lower() in _names.DAT_FILE_LINK_PARAMS}
@@ -504,8 +536,6 @@ class Step(NamedTuple):
 def design_type(node):
     """The type the name step is asked with for ``node``: the design's own word for it,
     or what its writer takes when the design gives none."""
-    if node.parent_form:
-        return node.raw.get("type", "base")
     if node.is_container:
         return node.raw.get("type", "container")
     return node.raw.get("type", "null")
@@ -520,7 +550,7 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     the build writes no parameter for, or whose type cannot be read, yields nothing; a
     value no build can write is passed over (the build refuses the design on it), and so is
     ``{"raw": X}``, which never gets there."""
-    token = node.token if node.parent_form else _parts.written_token(node)
+    token = _parts.written_token(node)
     op_type = design_type(node)
     if not token or not isinstance(op_type, str):
         return

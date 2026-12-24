@@ -146,11 +146,14 @@ Sweet 16 includes: noise, math, null, constant, analyze, filter, select, merge (
 |----------|-------------------|-----------------|
 | Position only (DEFAULT) | `"P"` | tx, ty, tz |
 | Position + Normals | `"P N"` | tx, ty, tz, nx, ny, nz |
-| Position + UVs | `"P uv"` | tx, ty, tz, u, v |
-| Custom attributes | `"P customAttr"` | tx, ty, tz, customAttr |
+| Position + UVs | `"P uv"` | tx, ty, tz, u, v, w |
+| Custom attributes | `"P customAttr"` | tx, ty, tz, and one name for each value of customAttr |
 
-`attribscope` counts only with `custom: on`. Set `position: off` beside it, and give the channels
-their names in `renamescope` (`"tx ty tz"`).
+`attribscope` counts only with `custom: on`. With `custom` off the operator gives the position
+alone, `tx ty tz`, whatever `attribscope` says: right for the first row, wrong for the others.
+With it on, set `position: off` and write the names of the last column in `renamescope`, one for
+each value (`"tx ty tz nx ny nz"` for `"P N"`). One name too few (`u v` for `uv`, which has three
+values) and the operator fails without a channel; with no `renamescope` they are `p0 p1 p2 n0 n1 n2`.
 
 **HARD RULE**: Unless user explicitly asks for normals/UVs/other attributes, ALWAYS use `attribscope: "P"`.
 
@@ -902,19 +905,32 @@ Both names work. The short one needs its `family` beside it:
 | dattoCHOP | `datto` |
 | choptoTOP | `chopto` |
 | toptoCHOP | `topto` |
+| toptoPOP | `topto` |
+
+All sixteen are written this way: SOP, TOP, DAT and POP to CHOP (`soptoCHOP` ...), CHOP and
+POP to TOP, CHOP, DAT and POP to SOP, CHOP, SOP and POP to DAT, and CHOP, SOP, TOP and DAT
+to POP.
 
 ### 3. Conversion Operators Auto-Populate from Wires
 
 The builder turns a conversion operator's FIRST wire into its source parameter, when it comes
-from the family that parameter reads and the design has not set it (one wire only). Five of
-the seven have no input in TouchDesigner, so a wire of their own family (a CHOP into a
-soptoCHOP) is refused; a choptoSOP takes a SOP and a toptoCHOP a CHOP as their own input:
+from the family it reads and the design has not set it (one wire only). All but three have no
+input in TouchDesigner, so a wire of their own family (a CHOP into a soptoCHOP) is refused; a
+choptoSOP and a dattoSOP take a SOP and a toptoCHOP a CHOP as their own input:
 - `sphere1 → sopto1` sets `sopto1.sop` to `op('sphere1')`
 - `noise1 → chopto1` sets `chopto1.chop` to `op('noise1')`
 - `shape → sopto1` (a component with one Out op) sets it to `op('shape/out1')`
-- So a wire OR the `sop`/`chop`/`dat`/`top` parameter is enough. Give one: a wire and a
-  parameter that name two operators are refused.
+- `grid1 → popto1` (a poptoCHOP, poptoSOP, poptoTOP or poptoDAT) sets `popto1.pop`
+- `table1 → datto1` sets `pointsdat` of a dattoPOP or dattoSOP, `dat` of a dattoCHOP
+- `noise1 → topto1` sets `input0top` of a toptoPOP, `top` of a toptoCHOP
+- So a wire OR the source parameter is enough. Give one: a wire and a parameter that name
+  two operators are refused.
   The other settings (attribscope, chanscope, firstrow, ...) still need setting.
+- dattoPOP, dattoSOP and toptoPOP read several sources. The wire sets the first; name the
+  others in their parameters (`primsdat`, `verticesdat`, `input1top` ...) without a wire.
+- A dattoSOP with points alone is empty, with an error: name a table of primitives in
+  `primsdat`, or set `build` (`"all"`, `"pts3"`, `"polyrow"` ...; it starts at `"dat"`). With
+  primitives alone it is empty too: name the points in `pointsdat`.
 
 ### 4. soptoCHOP DEFAULT SAMPLING (CRITICAL - BUG FIX)
 

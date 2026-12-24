@@ -97,6 +97,23 @@ _HOW = {
 }
 
 
+def _free_attribute(params, told=None) -> int:
+    """The first attribute number neither the design uses (attr0name, attr1name, ...) nor
+    the advice has given another missing attribute (``told``: field -> number). Two missing
+    attributes get two numbers: one attribute holds one (ticket 251)."""
+    used = {int(m.group(1)) for m in (re.match(r"attr(\d+)", str(k), re.I) for k in params)
+            if m} | set((told or {}).values())
+    return next(i for i in range(len(used) + 1) if i not in used)
+
+
+def _how(field: str, params, told: dict) -> str:
+    if field in _ATTRIBUTES:
+        if field not in told:
+            told[field] = _free_attribute(params, told)
+        return f'give it an attribute: attr{told[field]}name "{field}"'
+    return _HOW[field]
+
+
 _EXPRESSION = "\0expression"
 # the setting's value -> whether it switches a field on; any other value (an expression, a
 # label) cannot be judged here, and the field then exists when the design uses it
@@ -258,6 +275,7 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
         ends.setdefault(f, (f, None))
     guess = any(re.match(r"attr\d", str(k), re.I) and _plain(v) == _EXPRESSION
                 for k, v in params.items())
+    told: dict = {}       # a missing attribute -> the number the advice gave it
 
     def give(item, field, suffix, value, code):
         if (item, field, suffix) in got:
@@ -299,7 +317,7 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
                 why = "only the points of a Line POP have it"
             elif known and (known != "pos" or td_type == "POP:point"):
                 why = (f"a {what} of this operator has it only once the operator is set up for "
-                       f"it: {_HOW[known]}")
+                       f"it: {_how(known, params, told)}")
             elif any(end.startswith(u) for u in unknown):
                 why = (f"the builder does not know how TouchDesigner stores the attribute '{end}' "
                        f"with this name or type")
@@ -343,6 +361,11 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
     return cparm_text(base, fields), rest, values, errors, warnings
 
 
+def same_field(owner: str, label: str, code: str) -> str:
+    """The refusal of a field given under its label ("Position") and under its name."""
+    return f"'{owner}': '{label}' and '{code}' are the same parameter; give it once."
+
+
 def cparm_text(base: str, fields: Dict[str, Field]) -> str:
     lines = ["?"] + _HEADS[base] + [f"{spec.line(name)} {n}" for n, (name, spec)
                                     in enumerate(fields.items(), 1)] + ["?"]
@@ -350,20 +373,26 @@ def cparm_text(base: str, fields: Dict[str, Field]) -> str:
 
 
 def design_item_list_findings(builder_json,
-                              token_of: Optional[Callable[[dict], Optional[str]]] = None,
-                              as_tox: bool = False):
+                              token_of: Optional[Callable[[dict], Optional[str]]] = None):
     """td_validate's half: [("error" | "warning", message)] for every list in a builder-shape
     design, at any depth, in the builder's words. The nodes are the ones the builder
-    writes, each with the parameters it merges and the token it writes (core/design.py;
-    ``as_tox`` reads the ``"parent"`` form as the .tox builder does). ``token_of(node)``
-    -> "POP:line" or None, when given, stands in for the token."""
+    writes, each with the parameters it merges and the token it writes (core/design.py).
+    ``token_of(node)`` -> "POP:line" or None, when given, stands in for the token."""
+    from .param_names import item_list_names        # which asks this module for the fields
     findings = []
-    for node in _design.read(builder_json, as_tox=as_tox).in_design_order():
+    for node in _design.read(builder_json).in_design_order():
         params = node.params_or_none()     # None: the build refuses the node itself
         if params and not node.is_palette:
             name = str(node.raw.get("name") or node.raw.get("path") or "?")
-            token = token_of(node.raw) if token_of else node.token
-            _c, _r, _v, errors, warnings = take(token or "", params, name)
+            token = (token_of(node.raw) if token_of else node.token) or ""
+            try:
+                params, twice = item_list_names(token, params)
+            except OSError:                       # no KB to look a label up in
+                twice = None
+            if twice:
+                findings.append(("error", same_field(name, *twice)))
+                continue
+            _c, _r, _v, errors, warnings = take(token, params, name)
             findings.extend([("error", e) for e in errors]
                             + [("warning", w) for w in warnings])
     return findings

@@ -117,6 +117,9 @@ def _validate(*ops):
     ({"pt": 200000}, "from 1 to 10000"), ({"pt99999posx": 1}, "at most 10000"),
     ({"attr0customname": "Posx", "pt0posx": 5}, "'pos' and 'posx'"),
     ({"pt0posx": 1, "PT0POSX": 2}, "given twice"), ({"pt1posx": 1, "pt01posx": 2}, "given twice"),
+    # by the field's label: the build alone looked it up, and td_validate said valid
+    ({"Position": 1}, "'pt0pos' = 1 cannot be read"),
+    ({"Position": [1, 2, 3], "pt0pos": [4, 5, 6]}, "'Position' and 'pt0pos' are the same"),
 ])
 def test_what_nobody_can_read_fails_validate_and_build_in_the_same_words(
         tmp_path, parameters, words):

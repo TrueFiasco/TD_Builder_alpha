@@ -520,8 +520,12 @@ def test_a_design_holding_every_operator_of_the_kb_half(tmp_path, monkeypatch,
         per_family[family] = per_family.get(family, 0) + len(set(data[operator]) - left_out)
     assert {family: n for family, n in per_family.items() if n} == WRITTEN_PER_FAMILY
     assert b.starting_values == 182
-    [empty] = b.build_warnings           # one of the 135 is a Geometry COMP with nothing inside
+    # among the 135, with nothing inside: a Geometry COMP, and the six TouchDesigner fills
+    bare = [w for w in b.build_warnings if " COMP) will be empty" in w]
+    [empty] = [w for w in b.build_warnings if w not in bare]
     assert "(Geometry COMP) will draw nothing" in empty
+    assert sorted(w.partition(" COMP) will be empty")[0].partition("(")[2] for w in bare) == [
+        "Animation", "Button", "Field", "Slider", "Table", "Time"]
 
 
 # --------------------------------------------------------------------------------------
@@ -596,20 +600,17 @@ def test_nodes_the_build_makes_itself_are_not_touched(tmp_path, kb, tox):
     assert "zz_probe" not in _parm(top, "ramp1_keys")
     assert _parm(top, "ramp1")["dat"] == "0 ramp1_keys"
     assert "zz_probe" not in _parm(top.parent, top.name)
-    if tox:
-        assert _parm(top, "made_up") == {}
-        assert _parm(top, "made_up/lag1") == {"timeslice": "0 on", **SNAP}
-    else:
+    assert _parm(top, "made_up") == {}
+    assert _parm(top, "made_up/lag1") == {"timeslice": "0 on", **SNAP}
+    if not tox:
         assert "zz_probe" not in _parm(top.parent, "perform")
-        assert _parm(top, "lag1") == {"timeslice": "0 on", **SNAP}
     assert b.starting_values == 2
 
 
 @BOTH
 def test_every_depth_and_every_writer(tmp_path, kb, tox):
     """A container, an operator that is a component with children, an operator inside
-    each, and the parent of the "parent" form (a .tox reads it; a .toe leaves the
-    operator at the top)."""
+    each, and the parent of the "parent" form."""
     design = {
         "operators": [
             _node("cam1", "COMP:cam", operators=[_node("lag1", "CHOP:lag")]),
@@ -622,7 +623,7 @@ def test_every_depth_and_every_writer(tmp_path, kb, tox):
     assert _parm(top, "cam1") == {"tz": "0 5.0"}
     assert _parm(top, "cam1/lag1") == {"timeslice": "0 on", **SNAP}
     assert _parm(top, "pars1")["bgcolorr"] == f"49 0.0 {UI_RED}"
-    assert _parm(top, "pars1/exec1" if tox else "exec1") == {"language": "0 python"}
+    assert _parm(top, "pars1/exec1") == {"language": "0 python"}
     assert _parm(top, "box") == {"zz_probe": "0 1"}          # a design's own container
     assert _parm(top, "box/lag2") == {"timeslice": "0 on", **SNAP}
     assert _parm(top, "box/cam2") == {"tz": "0 5.0"}

@@ -311,6 +311,10 @@ class FormatConverter:
             place: sorted(names) for place, node in enumerate(nodes)
             for names in [_declared_custom_names(node)] if names}
         network.nested_operators = self._nested_operators(tree, nodes, metadata.root_comp)
+        # Every palette reference below the top level, for the component-wiring stage: the
+        # build refuses a name nobody registered and drops parameter values at any depth,
+        # where the converted operators carry only the top level's (ticket 217).
+        network.nested_palettes = self._nested_palettes(tree, registry_cache)
         # Same reason for GLSL `uniforms`: judged on the design, at any depth, by the rule
         # set the builder uses (core/glsl_uniforms.py); the td_rules stage reports them.
         network.uniform_findings = design_uniform_findings(tree)
@@ -580,6 +584,17 @@ class FormatConverter:
                         "location": "/" + node.path, "stated": raw.get("type"),
                         "placed": placed})
         return out
+
+    def _nested_palettes(self, tree, registry_cache: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Every palette reference the build writes inside a component, in design order:
+        {"path", "name", "interface"}. ``path`` is the one the build gives it
+        (``/project1/c/pal``), the form of every nested finding's location; ``interface``
+        is what ``_component_interface`` gives a top-level one."""
+        return [{"path": "/" + node.path, "name": node.name,
+                 "interface": self._component_interface(
+                     node.raw, {"kind": "palette", "palette": node.raw["palette"]},
+                     registry_cache)}
+                for node in tree.in_design_order() if node.scope and node.is_palette]
 
     def _component_interface(self, node: Dict[str, Any], io: Dict[str, Any],
                              registry_cache: Dict[str, Any]) -> Dict[str, Any]:

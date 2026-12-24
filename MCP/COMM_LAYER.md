@@ -108,13 +108,17 @@ cross-origin responses or complete a preflight for the `Authorization` header.
 **Token lifecycle.**
 - **Storage:** `~/.td_builder/api_token` (per-user home dir). On first boot TD
   generates a random token there if none exists and prints only the *path* (never
-  the value) to the textport.
+  the value) to the textport. A file that holds something is never replaced: when TD
+  cannot read it or it holds no token, the textport says why, every call that needs the
+  token gets 401, and TD reads the file again when the next call with a token comes.
+  Two TouchDesigners that start together use one token.
 - **Resolve order (both TD and client):** `TD_API_TOKEN` env → `TD_API_TOKEN_FILE`
   env (path override) → the default file above.
 - **Same machine:** zero config — the client reads the same file automatically.
-- **A file you write yourself:** one line of plain ASCII text. The client reads UTF-8 with
-  and without a byte order mark and UTF-16 (`>` in Windows PowerShell 5.1). When it cannot
-  use the file, its answer names the file and says what to do.
+- **A file you write yourself:** one line of plain ASCII text, 16 characters or more (TD warns
+  about a shorter one). TD and the client read UTF-8 with and without a byte order mark and
+  UTF-16 (`>` in Windows PowerShell 5.1). When the client cannot use the file, its answer
+  names the file and says what to do.
 - **Remote client (client and TD on different machines):** copy the token *value*
   from the TD machine's `~/.td_builder/api_token` and set `TD_API_TOKEN` in the
   MCP client config's `env` block. (You could also point both at a shared
@@ -146,8 +150,8 @@ cross-origin responses or complete a preflight for the `Authorization` header.
   limit").
 - **Screenshare leak.** Only the token *path* is printed on generation, never the
   value; still, treat `~/.td_builder/api_token` as a secret.
-- **File permissions.** `chmod 600` is applied on POSIX only; on Windows the file
-  is protected by the per-user `%USERPROFILE%` ACLs, not a mode bit.
+- **File permissions.** On Mac and Linux the file is created for its owner only
+  (mode 600); on Windows it is protected by the per-user `%USERPROFILE%` ACLs, not a mode bit.
 - TouchDesigner's WebServer DAT has a native `password` parameter, but the
   header/Bearer scheme was chosen instead: it works uniformly across MCP clients
   and needs no per-DAT UI configuration.

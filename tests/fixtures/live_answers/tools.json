@@ -27,7 +27,7 @@
        }
       ],
       "default": "original",
-      "description": "Output size: a whole number (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
+      "description": "Output size: a whole number up to 4096 (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
      },
      "format": {
       "type": "string",
@@ -214,7 +214,9 @@
      "depth": {
       "type": "integer",
       "default": 1,
-      "description": "How deep to search for children"
+      "minimum": 1,
+      "maximum": 10,
+      "description": "How many levels of children to read, up to 10"
      }
     },
     "required": [
@@ -254,7 +256,7 @@
   },
   {
    "name": "capture_op_viewer",
-   "description": "Universal operator viewer - captures any operator type (TOP, CHOP, SOP, DAT, MAT, COMP, POP). Returns a rendered image for visual ops (POP/SOP images carry a point/prim-count + bounds sidecar), text for DATs, channel data for CHOPs. POP/SOP/MAT/COMP captures take ~0.1s (two-phase render).",
+   "description": "Universal operator viewer - captures any operator type (TOP, CHOP, SOP, DAT, MAT, COMP, POP). Returns a rendered image for visual ops (POP/SOP images carry a point/prim-count + bounds sidecar), text for DATs (the first 100 rows, 50 columns and 5,000 characters; the answer says what was left out), channel data for CHOPs. POP/SOP/MAT/COMP captures take ~0.1s (two-phase render).",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -265,7 +267,8 @@
      "resolution": {
       "type": "integer",
       "minimum": 1,
-      "description": "Longest side in pixels. A TOP comes back at its own size unless a smaller size is asked for (aspect kept, never enlarged; the answer names the original size). Other operators render a square viewer of this size, 512 when omitted."
+      "maximum": 4096,
+      "description": "Longest side in pixels, up to 4096. A TOP comes back at its own size unless a smaller size is asked for (aspect kept, never enlarged; the answer names the original size). Other operators render a square viewer of this size, 512 when omitted."
      },
      "format": {
       "type": "string",
@@ -720,7 +723,7 @@
   },
   {
    "name": "save_td_project",
-   "description": "Save the running project, never through a dialog. Two modes.\n\nmode=\"checkpoint\" (default): a pure filesystem copy of the last-saved .toe to the project's Backup/ folder (falls back to ~/.td_builder/restore_points/). Never rebinds the project; safe to call unattended before a risky edit batch. CAPTURES LAST-MANUAL-SAVE STATE ONLY, not unsaved in-memory edits; the returned `source_mtime` tells you how stale the snapshot is.\n\nmode=\"increment\": saves the project WITH unsaved work to the next free numbered file beside it (<name>.<N>.toe, N above every number on disk), and the open project MOVES to that file. Refused for an untitled project, a missing folder, or a target that exists. TouchDesigner's Increment Filename preference is off for the save (else it writes N+1) and put back after. TouchDesigner also writes the unnumbered <name>.toe on every numbered save (it then holds this save); the reply says so. Reports the file really written (read back from the project) and warns, without blocking, about components with cooking off, large operator storage and the webserver component being saved in the project. Use this, not project.save() in a script, to save work.\n\nFRESH-CHECKPOINT RECIPE (before a risky exec batch): save with mode=\"increment\", or ask the artist to save (Ctrl+S) and call save_td_project; VERIFY that `source_mtime` advanced, else re-ask.\n\nOn timeout/recovery, poll get_mutation_status. Rolling back to a snapshot restores that saved state and loses EVERY API mutation since it — surface that (source_mtime + seq delta) before recommending it.",
+   "description": "Save the running project, never through a dialog. Two modes.\n\nmode=\"checkpoint\" (default): a pure filesystem copy of the last-saved .toe to the project's Backup/ folder (falls back to ~/.td_builder/restore_points/). Never rebinds the project; safe to call unattended before a risky edit batch. CAPTURES LAST-MANUAL-SAVE STATE ONLY, not unsaved in-memory edits; the returned `source_mtime` tells you how stale the snapshot is, and the answer how many edits made with these tools since then are not in it.\n\nmode=\"increment\": saves the project WITH unsaved work to the next free numbered file beside it (<name>.<N>.toe, N above every number on disk), and the open project MOVES to that file. Refused for an untitled project, a folder that is missing or cannot be written, or a target that exists. TouchDesigner's Increment Filename preference is off for the save (else it writes N+1) and put back after. TouchDesigner also writes the unnumbered <name>.toe on every numbered save (it then holds this save); the reply says so. Reports the file really written (read back from the project) and warns, without blocking, about components with cooking off, large operator storage and the webserver component being saved in the project. Use this, not project.save() in a script, to save work.\n\nFRESH-CHECKPOINT RECIPE (before a risky exec batch): save with mode=\"increment\", or ask the artist to save (Ctrl+S) and call save_td_project; VERIFY that `source_mtime` advanced, else re-ask.\n\nOn timeout/recovery, poll get_mutation_status. Rolling back to a snapshot restores that saved state and loses EVERY API mutation since it — surface that (source_mtime + seq delta) before recommending it.",
    "inputSchema": {
     "type": "object",
     "properties": {

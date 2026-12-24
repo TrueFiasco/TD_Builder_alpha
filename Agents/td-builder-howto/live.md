@@ -102,11 +102,11 @@ A menu takes a word from `par.<name>.menuNames`. When a script sets any other wo
 ## Debugging style: data first, eyes second
 
 Eyeballing the viewport will mislead you. When something looks wrong:
-1. Dump the data via `poptoCHOP` (centroid, bbox, std, per-point displacement, point count).
+1. Dump the data (centroid, bbox, std, per-point displacement, point count). Read a POP by its `points()`; `poptoCHOP` lags.
 2. Compute the answer in Python (compare to expected, check ranges, look for outliers).
 3. Then look at the viewport to confirm: `capture_top_output` for a TOP, `capture_op_viewer` for any other operator.
 
-This caught real bugs that visual inspection missed in the prior session: bake corruption (visible via flow magnitudes), bbox clipping mistaken for a topology hole (visible via Z-range vs bake bound), "circulation" being a bake artifact (visible via path-length analysis), scale drift (visible via culled-centroid).
+This caught real bugs that looking missed: bake corruption (visible via flow magnitudes), bbox clipping mistaken for a topology hole (visible via Z-range vs bake bound), "circulation" being a bake artifact (visible via path-length analysis), scale drift (visible via culled-centroid).
 
 ## Searching for an old name
 

@@ -1480,6 +1480,17 @@ def _component_wire_shapes():
                  "customPars": [{"name": "Size"}], "params": {"Size": 3}}]}
     out["parent form/one name twice in one parent"] = {"operators": two + [
         _null("a", parent="p"), _null("a", parent="p")]}
+    # a palette reference below the top level: a name nobody registered, and parameter
+    # values the build does not apply (ticket 217)
+    for label, value in (("an unregistered name", {"palette": "nosuchthing"}),
+                         ("parameter values", {"palette": "audioAnalysis",
+                                               "parameters": {"Gain": 2}})):
+        pal = {"name": "pal", **value}
+        out[f"palette below the top/{label}, one level down"] = {"operators": [
+            {"name": "c", "type": "base", "family": "COMP", "operators": [pal]}]}
+        out[f"palette below the top/{label}, two levels down in containers"] = {
+            "containers": [{"name": "box", "containers": [
+                {"name": "inner", "operators": [pal]}]}]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

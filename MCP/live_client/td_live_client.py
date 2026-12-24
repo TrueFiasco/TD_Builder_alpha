@@ -538,6 +538,13 @@ class LiveToolError(Exception):
     is_tool_error = True
 
 
+# Upper limits of a capture (ticket 199). The webserver component has the same two
+# (MCP/td-webserver/modules/mcp/services/capture_service.py); they are refused here too,
+# since an older component takes any number.
+MAX_CAPTURE_SIZE = 4096     # longest side in pixels; "original" is a TOP's own size
+MAX_LAYOUT_DEPTH = 10
+
+
 def _normalise_top_resolution(value):
     """capture_top_output size: a whole number (longest side) or "original".
 
@@ -548,12 +555,10 @@ def _normalise_top_resolution(value):
         return "original"
     if isinstance(value, bool):
         raise ValueError
-    if isinstance(value, int):
-        if value > 0:
-            return str(value)
-        raise ValueError
-    if isinstance(value, str) and value.isdigit() and int(value) > 0:
-        return str(int(value))
+    if isinstance(value, str) and value.isdecimal():
+        value = int(value)
+    if isinstance(value, int) and 0 < value <= MAX_CAPTURE_SIZE:
+        return str(value)
     raise ValueError
 
 
@@ -664,10 +669,41 @@ def _follow_note(data) -> str:
     return f"\nFollow agent is on, but the editor did not move: {f.get('error') or why}."
 
 
+# The project file that was open at the last call whose answer names it: an edit,
+# get_td_info or save_td_project (ticket 201, F20).
+_last_project: Optional[str] = None
+
+
+def _project_key(path: str) -> str:
+    """The same for every numbered file of one project: ``show.3.toe``, ``show.toe``."""
+    return re.sub(r"\.\d+(?=\.toe$)", "", path.replace("\\", "/").lower())
+
+
+def _remember_project(path) -> Optional[str]:
+    """Take note of the open project's file. Returns the one before when it was another
+    project's, else None."""
+    global _last_project
+    if not isinstance(path, str) or not path:
+        return None
+    before, _last_project = _last_project, path
+    if before is None or _project_key(before) == _project_key(path):
+        return None
+    return before
+
+
+def _other_project_note(data: dict) -> str:
+    before = _remember_project(data.get("openProject"))
+    if before is None:
+        return ""
+    return (f"\n\n⚠️ Another project is open than at the last call: `{data['openProject']}` "
+            f"(then: `{before}`). This edit went into the open one: check that it belongs there.")
+
+
 def _edit_notes(data) -> str:
     """What follows an edit's answer: a missing restore point, whether Ctrl+Z takes
-    it back, where the network editor moved."""
-    return _restore_point_note(data) + _undo_note(data) + _follow_note(data)
+    it back, where the network editor moved, whether another project is open."""
+    return (_restore_point_note(data) + _undo_note(data) + _follow_note(data)
+            + _other_project_note(data))
 
 
 def _wire_sources(wires) -> str:
@@ -1053,9 +1089,17 @@ def _top_resolution(value, arguments: dict):
     except ValueError:
         return bridge_contract.Refusal(
             f"Invalid resolution {arguments.get('resolution')!r}: use a whole number "
-            "(longest side in pixels, e.g. 640) or \"original\". Width-by-height such "
-            "as \"640x400\" is not accepted."
+            f"up to {MAX_CAPTURE_SIZE} (longest side in pixels, e.g. 640) or \"original\". "
+            "Width-by-height such as \"640x400\" is not accepted."
         )
+
+
+def _layout_depth(value, arguments: dict):
+    if isinstance(value, (int, float)) and value > MAX_LAYOUT_DEPTH:
+        return bridge_contract.Refusal(
+            f"Invalid depth {value!r}: use a whole number from 1 to {MAX_LAYOUT_DEPTH}. For "
+            "what lies deeper, ask for the layout of a component inside it.")
+    return value
 
 
 def _answer_capture_top_output(data: dict, arguments: dict, sent: dict):
@@ -1569,6 +1613,10 @@ def _answer_get_python_exceptions(data: dict, arguments: dict, sent: dict):
         "get_td_node_errors(node_path=...) for one component.")))]
 
 
+_VIEWER_CUT_ADVICE = ("Read the part you need in execute_python_script: some rows and columns of "
+                      "the DAT, some channels of the CHOP.")
+
+
 def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent]]:
     """Render a capture_op_viewer result dict (image / text / geometry_info / other).
     An image carries the POP numPoints/bounds sidecar (W-B) in its caption when present."""
@@ -1610,7 +1658,10 @@ def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent
                  f"Note: {result.get('note', 'Use capture_top_output on a Render TOP for visual')}"
         )]
     else:
-        return [TextContent(type="text", text=json.dumps(result, indent=2))]
+        older = bridge_contract.note_for("chop_numbers_of_all_samples", result)
+        return [TextContent(type="text", text=_cut_answer(
+            json.dumps(result, indent=2), advice=_VIEWER_CUT_ADVICE)
+            + (f"\n\n{older}" if older else ""))]
 
 
 async def _exchange_capture_op_viewer(row: LiveTool, arguments: dict
@@ -1631,6 +1682,10 @@ async def _exchange_capture_op_viewer(row: LiveTool, arguments: dict
     best-effort stability. TOP/DAT/CHOP return their full result in phase 1.
     """
     wait = bridge_contract.read_timeout(row, {})
+    size = arguments.get("resolution")
+    if isinstance(size, (int, float)) and size > MAX_CAPTURE_SIZE:
+        return _fail(f"Invalid resolution {size!r}: use a whole number up to "
+                     f"{MAX_CAPTURE_SIZE} (longest side in pixels).")
     try:
         async with TDClient(read_timeout=wait) as client:
             send = getattr(client, row.method.lower())
@@ -1908,7 +1963,10 @@ def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
 | OS | {info.get('osName', 'N/A')} {info.get('osVersion', '')} |
 | MCP API | {info.get('mcpApiVersion', 'N/A')} |
 """
-    text += _project_rows(info.get("project"))
+    project = info.get("project")
+    text += _project_rows(project)
+    if isinstance(project, dict) and project.get("folder") and project.get("name"):
+        _remember_project(f"{project['folder']}/{project['name']}")
     if bridge_contract.has("timeline", info):
         text += _timeline_rows(info["timeline"])
     text += _follow_row(info)
@@ -2664,7 +2722,7 @@ def _answer_update_td_node_parameters(data: dict, arguments: dict, sent: dict):
     result = data["data"]
     updated = result.get("updated", [])
     failed = result.get("failed", [])
-    text = f"Updated {len(updated)} parameters"
+    text = f"Updated {len(updated)} parameters on {result.get('path') or arguments['node_path']}"
     if failed:
         text = _partial_update_text(arguments["node_path"], updated, failed)
     text += _read_back_note(result, sent["properties"], partial=bool(failed))
@@ -2802,8 +2860,8 @@ def _answer_exec_node_method(data: dict, arguments: dict, sent: dict):
     note = _restore_point_note(payload)
     if note:
         payload = {k: v for k, v in payload.items() if k != "restorePoint"}
-    # `undo` is said in words only when the edit is not an undo step.
-    payload = {k: v for k, v in payload.items() if k != "undo"}
+    # `undo` and `openProject` are said in words, only when there is something to say.
+    payload = {k: v for k, v in payload.items() if k not in ("undo", "openProject")}
     text = json.dumps(payload, indent=2)
     if payload.get("resultError"):
         text += ("\nThe method ran, so what it changed is in the project: do not call it "
@@ -2997,11 +3055,14 @@ def _answer_save_td_project(data: dict, arguments: dict, sent: dict):
         older = bridge_contract.note_for("save_increment", d, path=d.get("path"))
         if older:
             return _fail(older)
+        _remember_project(d.get("path"))
         return [TextContent(type="text", text=_render_increment_save(d))]
     text = "## Checkpoint saved\n\n"
     text += f"- **Snapshot**: `{d.get('path')}`\n"
     text += f"- **Source**: `{d.get('source_path')}`\n"
     text += f"- **Captures last-saved state as of**: {d.get('source_mtime')}\n"
+    if d.get("not_in_copy"):
+        text += f"- **Not in it**: {d['not_in_copy']}\n"
     text += f"- **mutation_seq** (receipt): {d.get('mutation_seq')}\n"
     if d.get("warning"):
         text += f"\n⚠️ {d['warning']}\n"
@@ -3162,7 +3223,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                     {"type": "string", "enum": ["original", "256", "512", "1024"]}
                 ],
                 "default": "original",
-                "description": "Output size: a whole number (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
+                "description": "Output size: a whole number up to 4096 (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
             }, send="always", default="original", to_wire=_top_resolution),
             Arg("format", {
                 "type": "string",
@@ -3289,8 +3350,10 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("depth", {
                 "type": "integer",
                 "default": 1,
-                "description": "How deep to search for children"
-            }, send="always", default=1),
+                "minimum": 1,
+                "maximum": MAX_LAYOUT_DEPTH,
+                "description": f"How many levels of children to read, up to {MAX_LAYOUT_DEPTH}"
+            }, send="always", default=1, to_wire=_layout_depth),
         ),
         answer=_answer_capture_network_layout,
         failed="Failed to get layout",
@@ -3319,7 +3382,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
         name="capture_op_viewer",
         risk="READ_ONLY",
         operation="captureOpViewer", method="POST", route="/api/feedback/capture/op",
-        description="Universal operator viewer - captures any operator type (TOP, CHOP, SOP, DAT, MAT, COMP, POP). Returns a rendered image for visual ops (POP/SOP images carry a point/prim-count + bounds sidecar), text for DATs, channel data for CHOPs. POP/SOP/MAT/COMP captures take ~0.1s (two-phase render).",
+        description="Universal operator viewer - captures any operator type (TOP, CHOP, SOP, DAT, MAT, COMP, POP). Returns a rendered image for visual ops (POP/SOP images carry a point/prim-count + bounds sidecar), text for DATs (the first 100 rows, 50 columns and 5,000 characters; the answer says what was left out), channel data for CHOPs. POP/SOP/MAT/COMP captures take ~0.1s (two-phase render).",
         args=(
             Arg("operator_path", {
                 "type": "string",
@@ -3328,8 +3391,9 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("resolution", {
                 "type": "integer",
                 "minimum": 1,
+                "maximum": MAX_CAPTURE_SIZE,
                 "description": (
-                    "Longest side in pixels. A TOP comes back at its own size "
+                    f"Longest side in pixels, up to {MAX_CAPTURE_SIZE}. A TOP comes back at its own size "
                     "unless a smaller size is asked for (aspect kept, never "
                     "enlarged; the answer names the original size). Other "
                     "operators render a square viewer of this size, 512 when "
@@ -3788,12 +3852,13 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             "to the project's Backup/ folder (falls back to ~/.td_builder/restore_points/). "
             "Never rebinds the project; safe to call unattended before a risky edit batch. "
             "CAPTURES LAST-MANUAL-SAVE STATE ONLY, not unsaved in-memory edits; the "
-            "returned `source_mtime` tells you how stale the snapshot is.\n"
+            "returned `source_mtime` tells you how stale the snapshot is, and the answer how "
+            "many edits made with these tools since then are not in it.\n"
             "\n"
             "mode=\"increment\": saves the project WITH unsaved work to the next free "
             "numbered file beside it (<name>.<N>.toe, N above every number on disk), and "
-            "the open project MOVES to that file. Refused for an untitled project, a "
-            "missing folder, or a target that exists. TouchDesigner's Increment Filename "
+            "the open project MOVES to that file. Refused for an untitled project, a folder "
+            "that is missing or cannot be written, or a target that exists. TouchDesigner's Increment Filename "
             "preference is off for the save (else it writes N+1) and put back after. "
             "TouchDesigner also writes the unnumbered <name>.toe on every numbered save "
             "(it then holds this save); the reply says so. Reports the file really "

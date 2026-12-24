@@ -71,7 +71,7 @@ from output_budget import _cap as _budget_cap, sized as _sized  # noqa: E402
 from stdio_input import take_stdin  # noqa: E402
 import guide_pages  # noqa: E402  (ticket 56: the KB's wiki pages, by name; pure)
 import python_classes  # noqa: E402  (ticket 224: the KB's Python class records, by name; pure)
-import repeating_blocks  # noqa: E402  (ticket 224: block N of a repeating block; pure)
+from core import repeating_blocks  # noqa: E402  (ticket 224: block N of a repeating block; pure)
 
 # One budget for a DEFAULT answer a session must be able to read in full
 # (bytes, measured with output_budget.sized like the other budgets). In a long
@@ -2566,7 +2566,8 @@ async def list_tools() -> list[Tool]:
                 "Build a TouchDesigner project (.toe, mode='toe') or component (.tox, mode='tox') from a network design.\n"
                 "Required args: `design` (or `network_design` for containers). "
                 "Operators take `{name, type, family?, parameters?, uniforms?}`. "
-                "Connections take `{from, to}`; `to_input` picks the input (0 = first; "
+                "Connections take `{from, to}`; `to_input` picks the input (0 = first; of a "
+                "component, the first In op by `connectorder`, then by name; "
                 "wires without it take the free inputs in order). "
                 "Use `table_data` to populate Table DATs.\n"
                 "Caveats:\n"

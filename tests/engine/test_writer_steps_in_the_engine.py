@@ -370,7 +370,12 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
      ["Monochrome 0 on", "mono 0 off"], [], []),
     ({"type": "Sine", "wavetype": "ramp"}, "CHOP:lfo", "lfo",
      ["type 0 Sine", "wavetype 0 ramp"], [], []),
-    ({"group": "a", "grname": "b"}, "POP:group", "group", ["group 0 a", "grname 0 b"], [], []),
+    # Ticket 248: ``group`` is the number of blocks of the Group POP's input groups, and a
+    # text is no number of blocks, so it is left out, and said.
+    ({"group": "a", "grname": "b"}, "POP:group", "group", ["grname 0 b"],
+     ["'n1': \"group\" is the number of blocks of a sequence (Group), and \"a\" is no whole "
+      "number, so it was left out. Give the field meant its own value: block 0 has "
+      "group0combine, group0name and group0invert; block 1 is group1combine and so on."], []),
     ({"type": {"value": "Sparse"}, "period": {"value": 7, "mode": "constant"},
       "amp": {"expr": "absTime.seconds"}, "harmon": "me.digits",
       "seed": {"value": "me.digits", "mode": "constant"}}, "TOP:noise", "noise",

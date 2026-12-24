@@ -60,7 +60,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe scripts\fetch_vector_db.py
 
 # 4. Verify your install
-.\.venv\Scripts\python.exe scripts\check_deps.py        # expect all green; the first run can take a minute or two
+.\.venv\Scripts\python.exe scripts\check_deps.py        # expect all green; the first run can take some minutes
 
 # 5. Register the MCP server(s) with your client — see MCP/README.md
 #    IMPORTANT: point the client's "command" at THIS venv's python

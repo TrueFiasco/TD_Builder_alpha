@@ -198,11 +198,11 @@ def object_problem(owner, pname, v, block=()) -> Optional[str]:
     holds = expr or (value is not None and not isinstance(value, dict))
     if mode is None and (not keys or (not holds and _only_components(keys))):
         return None
-    said = ([("the key " if len(keys) == 1 else "the keys ")
-             + _and([repr(k) for k in keys[:5]] + (["more"] if len(keys) > 5 else []))]
-            if keys else []) + ([f"mode {mode!r}"] if mode is not None else [])
+    if holds and not _binds(keys, mode):
+        return None                       # written, with a warning: object_warning
+    said = _unread_said(keys, mode)
     lost = len(keys) + (mode is not None)
-    if any(word in str(x).lower() for x in keys + [mode or ""] for word in ("bind", "export")):
+    if _binds(keys, mode):
         advice = ("A design can neither bind nor export a parameter: write the value "
                   "itself, or an expression that reads the source, "
                   "{\"expr\": \"op('ctl').par.Speed\"} for a parameter or "
@@ -214,6 +214,46 @@ def object_problem(owner, pname, v, block=()) -> Optional[str]:
                   "{\"expr\": \"absTime.seconds\"}.")
     return (f"{lead} No build reads {' and '.join(said)}; the file would not hold "
             f"{'it' if lost == 1 else 'them'}. {advice}")
+
+
+def _binds(keys, mode) -> bool:
+    """Whether the keys or the mode no build reads ask for a bind or an export."""
+    return any(word in str(x).lower() for x in list(keys) + [mode or ""]
+               for word in ("bind", "export"))
+
+
+def _unread_said(keys, mode) -> list:
+    return ([("the key " if len(keys) == 1 else "the keys ")
+             + _and([repr(k) for k in keys[:5]] + (["more"] if len(keys) > 5 else []))]
+            if keys else []) + ([f"mode {mode!r}"] if mode is not None else [])
+
+
+def object_warning(owner, pname, v, block=()) -> Optional[str]:
+    """The warning td_validate and the build give a value object that holds a value or an
+    expression a build reads beside keys, or a mode, that no build reads (``{"value": 3,
+    "note": "x"}``), or None (ticket 253). The build writes the value, or the expression, as
+    before and leaves the rest out; the sentence says so, and gives the object without
+    it. What asks for a bind or an export, a block given as one, and an expression that is
+    no text stay refusals (``object_problem``); ``block`` is its argument."""
+    if not isinstance(v, dict) or RAW in v:
+        return None
+    keys, mode = unread_keys(v), _unread_mode(v)
+    if not keys and mode is None or _binds(keys, mode):
+        return None
+    if keys and (block or (str(pname)[-1:].isdigit() and "name" in keys)):
+        return None
+    expr, value = v.get("expr") or v.get("expression"), v.get("value")
+    if isinstance(expr, (list, tuple, dict)):
+        return None
+    if not (expr or (value is not None and not isinstance(value, dict))):
+        return None
+    kept = {k: x for k, x in v.items() if k not in keys and not (k == "mode" and mode)}
+    form = kept["value"] if list(kept) == ["value"] else kept
+    lost = len(keys) + (mode is not None)
+    return (f"'{owner}': parameter '{pname}' is {str(v)[:80]}. No build reads "
+            f"{' and '.join(_unread_said(keys, mode))}: the build writes the "
+            f"{'expression' if expr else 'value'} and leaves {'it' if lost == 1 else 'them'} "
+            f"out. Give {json.dumps({str(pname): form}, default=str)}.")
 
 
 def _fields_of(pname, key, block) -> tuple:

@@ -96,20 +96,23 @@
 - **A value object says no more than a build reads** (ticket 253). The build read `value`
   and `expr` out of any object and passed over the rest, and so did `td_validate`: what
   stood under another key was lost without a word.
-  - A key no build reads, a mode other than constant and expression, and an expression that
-    is no text are refused by both tools in one sentence that names them, under `params`
-    and `parameters` and at any depth. `{"value": 3, "mode": "bind", "bindExpr": ...}` wrote
-    `period 0 3`; the sentence says that a design cannot bind and gives the expression to
-    write. `language` and `td_mode`, which `td_convert` writes, stay read as before. A key
+  - A bind, an export, and an expression that is no text are refused by both tools in one
+    sentence that names them, under `params` and `parameters` and at any depth.
+    `{"value": 3, "mode": "bind", "bindExpr": ...}` wrote `period 0 3`; the sentence says
+    that a design cannot bind and gives the expression to write. `language` and `td_mode`, which `td_convert` writes, stay read as before. A key
     given alone (`{"bind": ...}`, `{"val": 3}`) is named too; an object of a vector's
     components alone (`{"x": 1}`) keeps the sentence of a value that holds nothing.
   - Two different expressions for one parameter, in one object or as the design's
     `"expressions"` beside an object with its own, are written as before, the first, and
     both tools now warn that the second is in no file. A warning, not a refusal: 22 review
     designs give them and built.
-  - A harmless key beside a value (`{"value": 3, "note": "x"}`) built before and is refused
-    now. None of the 9,164 recorded designs has one: every object there with a key no build
-    reads holds no value, and was refused before.
+  - Any other key no build reads, or a mode other than constant and expression, beside a
+    value or an expression a build reads (`{"value": 3, "note": "x"}`, `"mode": 0`) is
+    written as before, `period 0 3`, and both tools warn in one sentence
+    (`param_values.object_warning`): what is left out, and the object without it,
+    `{"period": 3}`. So it is in a list's component, a `resolution`, and an item of a list
+    operator (`pt0posx`). An object with nothing a build reads (`{"note": "x"}`) is refused
+    as before.
   - A block given as an object (`"const0": {"name": "speed", "value": 0.5}`, which wrote
     `const0 0 0.5`) is refused with the block's fields as the KB lists them,
     `"const0name": "speed", "const0value": 0.5`, and no longer with the advice to write a

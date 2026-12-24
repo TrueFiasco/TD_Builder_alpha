@@ -118,11 +118,6 @@ NOT_READ = {
                                ("'bindExpr'", "mode 'bind'")),
     "an export": ({"period": {"value": 3, "mode": "export", "exportOP": "/project1/lfo1"}},
                   "period", ("'exportOP'", "mode 'export'")),
-    "the language as the mode": ({"period": {"value": 3, "mode": "python"}}, "period",
-                                 ("mode 'python'",)),
-    "a key of its own": ({"period": {"value": 3, "unit": "seconds"}}, "period", ("'unit'",)),
-    "two keys of its own": ({"period": {"expr": "me.digits", "min": 0, "max": 9}}, "period",
-                            ("'min'", "'max'")),
     "a component of a list": ({"t": [1, {"value": 2, "mode": "bind", "bindExpr": BIND}, 0]},
                               "ty", ("'bindExpr'", "mode 'bind'")),
     "a list as the expression": ({"period": {"expr": ["me.digits", "2"]}}, "period",
@@ -172,6 +167,95 @@ def test_no_builder_writes_it(tmp_path, label, mode):
 def test_no_builder_writes_it_inside_a_component(tmp_path, mode):
     design = PLACES["inside a component"]("noise", "TOP", NOT_READ["a bind"][0])
     assert _refused_by_the_builder(tmp_path, design, mode) == _refused(design)[0]
+
+
+# A value or an expression a build reads, beside keys or a mode no build reads: the build
+# writes it as main did, and both tools warn of what is left out (ticket 253; main built
+# these, so they are no refusal). label -> (the parameters of a Noise TOP, the name said,
+# what the sentence names, the line written, the form the warning gives)
+WARNED = {
+    "a note": ({"period": {"value": 3, "note": "x"}}, "period", ("the key 'note'",),
+               "period 0 3", '{"period": 3}'),
+    "a unit": ({"period": {"value": 3, "unit": "seconds"}}, "period", ("'unit'",),
+               "period 0 3", '{"period": 3}'),
+    "a label, a default, a type, a token": (
+        {"period": {"value": 3, "label": "P", "default": 1, "type": "float", "token": "p"}},
+        "period", ("'label'", "'default'", "'type'", "'token'"), "period 0 3",
+        '{"period": 3}'),
+    "a mode of 0": ({"period": {"value": 3, "mode": 0}}, "period", ("mode '0'",),
+                    "period 0 3", '{"period": 3}'),
+    "the language as the mode": ({"period": {"value": 3, "mode": "python"}}, "period",
+                                 ("mode 'python'",), "period 0 3", '{"period": 3}'),
+    "an expression with a range": (
+        {"period": {"expr": "me.digits", "min": 0, "max": 9}}, "period", ("'min'", "'max'"),
+        "period 49 0 me.digits", '{"period": {"expr": "me.digits"}}'),
+    "a constant with a note": ({"period": {"value": 3, "mode": "constant", "note": "x"}},
+                               "period", ("'note'",), "period 0 3",
+                               '{"period": {"value": 3, "mode": "constant"}}'),
+    "a component of a list": ({"t": [{"value": 1, "note": "x"}, 0, 0]}, "tx", ("'note'",),
+                              "tx 0 1", '{"tx": 1}'),
+}
+
+
+def _warned_once(design, named):
+    said = [w for w in _warned(design) if w.startswith(f"'n1': parameter '{named}' is ")]
+    assert len(said) == 1, _warned(design)
+    return said[0]
+
+
+@pytest.mark.parametrize("place", list(PLACES))
+@pytest.mark.parametrize("label", list(WARNED))
+def test_a_key_no_build_reads_beside_a_value_is_warned(label, place):
+    params, named, names, _line, form = WARNED[label]
+    design = PLACES[place]("noise", "TOP", params)
+    said = _warned_once(design, named)
+    for part in names:
+        assert part in said, said
+    assert said.endswith(f"Give {form}."), said
+    assert said in _converted(design).left_over_findings
+
+
+@kb
+@BOTH_MODES
+@pytest.mark.parametrize("label", list(WARNED))
+def test_the_build_writes_the_value_and_says_the_same(tmp_path, label, mode):
+    params, named, _names, line, _form = WARNED[label]
+    design = PLACES["parameters"]("noise", "TOP", params)
+    said = _warned_once(design, named)
+    lines, warned = _built(tmp_path, design, mode)
+    assert line in lines, lines
+    assert said in warned, warned
+
+
+@kb
+@pytest.mark.parametrize("label", list(WARNED))
+def test_the_form_of_the_key_warning_followed_writes_the_same_and_is_said_no_more(
+        tmp_path, label):
+    params, named, _names, line, form = WARNED[label]
+    given = json.loads(form)
+    followed = dict(params) if named in params else {}
+    followed.update(given)
+    if named not in params:                 # a component of a list: the others stay
+        (listed, value), = params.items()
+        followed = {listed: [given[named]] + list(value[1:])}
+    design = PLACES["parameters"]("noise", "TOP", followed)
+    assert _warned(design) == []
+    lines, warned = _built(tmp_path, design, "toe")
+    assert line in lines, lines
+
+
+@kb
+@pytest.mark.parametrize("kind, family, params, named", [
+    ("noise", "TOP", {"resolution": [{"value": 256, "note": "x"}, 128]}, "resolutionw"),
+    ("line", "POP", {"pt0posx": {"value": 0.5, "note": "x"}}, "pt0posx"),
+])
+def test_with_the_kb_a_key_beside_a_value_is_warned_elsewhere(tmp_path, kind, family,
+                                                              params, named):
+    design = PLACES["parameters"](kind, family, params)
+    said = _warned_once(design, named)
+    assert "the key 'note'" in said, said
+    _lines, warned = _built(tmp_path, design, "toe")
+    assert said in warned, warned
 
 
 # The forms a build reads, td_convert's among them: (the value, the line written)

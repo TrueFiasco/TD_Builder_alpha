@@ -822,6 +822,9 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
             except ValueError as e:
                 said.append(str(e))
                 continue
+            unread = _values.object_warning(node.name, pname, given, block)
+            if unread:
+                left_over.append(unread)
             if not isinstance(value, (list, tuple)):
                 one = None if _values.is_raw(given) else menu_values.size_in_one(pname, token)
                 if one:
@@ -863,6 +866,10 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                     _values.value_and_expr(node.name, name, one)
                 except ValueError as e:
                     said.append(str(e))
+                    continue
+                unread = _values.object_warning(node.name, name, one)
+                if unread:
+                    left_over.append(unread)
     return said
 
 

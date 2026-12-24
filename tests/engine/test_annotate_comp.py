@@ -34,6 +34,7 @@ pytestmark = [pytest.mark.usefixtures("no_packing"), pytest.mark.requires_kb]
 
 BOTH = pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
 CLONE = {"expr": "op.TDAnnotate.op('annotate', includeUtility=True)"}
+EXT = "op('./AnnotateExt').module.AnnotateExt(me)"
 TEXTS = {"Titletext": "Audio part", "Bodytext": "Reads the microphone"}
 EMPTY = "will be empty"
 
@@ -130,10 +131,10 @@ def test_one_with_no_value_is_named_as_empty_too(tmp_path):
     _note(external_tox="C:/x/note.tox"),
     _note(parameters={"externaltox": "C:/x/note.tox"}),
     _note(parameters={"clone": "../master", "Titletext": "x"}),
-    _note(parameters={"clone": CLONE, "parentshortcut": "Annotate", **TEXTS}),
+    _note(parameters={"clone": CLONE, "parentshortcut": "Annotate", "ext0object": EXT, **TEXTS}),
     _note(operators=[{"name": "t", "type": "text", "family": "DAT", "content": "x"}])],
     ids=["loaded from a file", "a parameter loads it", "the clone of another",
-         "as TouchDesigner saves one", "a design's own inside"])
+         "with the shortcut and the extension", "a design's own inside"])
 def test_one_that_something_fills_is_not_named(tmp_path, note):
     assert _both_say(tmp_path, {"operators": [note]}) == []
 
@@ -145,10 +146,52 @@ def test_the_clone_alone_does_not_make_it_whole(tmp_path):
     assert 'Leave "clone" out' in said[0] and EMPTY not in said[0]
 
 
+@pytest.mark.parametrize("shortcut", ["Annotate", {"value": "Annotate"}], ids=["text", "object"])
+@BOTH
+def test_nor_do_the_clone_and_the_shortcut(tmp_path, shortcut, tox):
+    """Read in 2025.33550: other errors stay inside (``TitleColor``, ``Editing``). A note saved
+    by TouchDesigner has the lines of its extension as well. The texts were lost with
+    ``clone 49 ""``; the builder writes another form, so of them nothing is claimed."""
+    said = _both_say(tmp_path, {"operators": [_note(
+        parameters={"clone": CLONE, "parentshortcut": shortcut, **TEXTS})]}, tox)
+    assert len(said) == 1 and "'note1'" in said[0] and "reports errors" in said[0], said
+    assert "not checked in TouchDesigner" in said[0] and "will show no text" not in said[0]
+    assert 'Leave "clone" and "parentshortcut" out' in said[0] and EMPTY not in said[0]
+
+
+def test_an_extension_without_the_shortcut_is_not_enough(tmp_path):
+    """The inside asks for ``parent.Annotate``, and that is the shortcut."""
+    said = _both_say(tmp_path, {"operators": [_note(
+        parameters={"clone": CLONE, "ext0object": EXT})]})
+    assert len(said) == 1 and "reports errors" in said[0]
+
+
+def test_two_forms_of_the_clone_in_one_sentence(tmp_path):
+    said = _both_say(tmp_path, {"operators": [
+        _note("a1", parameters={"clone": CLONE}),
+        _note("a2", parameters={"clone": CLONE, "parentshortcut": "Annotate"})]})
+    assert len(said) == 1 and "'a1'" in said[0] and "'a2'" in said[0]
+
+
+@pytest.mark.parametrize("name, meant", [("Tittletext", "Titletext"), ("Bodytxt", "Bodytext")])
+def test_a_misspelt_name_is_not_a_lost_value(tmp_path, name, meant):
+    """TouchDesigner's inside would not bring it either: the name meant is offered."""
+    said = _both_say(tmp_path, {"operators": [_note(parameters={name: "x", "Mode": "comment"})]})
+    assert len(said) == 1 and f'"{name}" of \'note1\' (did you mean "{meant}"?)' in said[0], said
+    lost = said[0].split("Lost in the built file: ")[1]
+    assert lost.startswith('"Mode" of \'note1\'.')
+
+
+def test_a_name_like_no_other_is_not_a_lost_value(tmp_path):
+    said = _both_say(tmp_path, {"operators": [_note(parameters={"Zork": 1})]})
+    assert len(said) == 1 and '"Zork" of \'note1\'' in said[0]
+    assert "Lost in the built" not in said[0] and "did you mean" not in said[0]
+
+
 @pytest.mark.parametrize("given", [{}, TEXTS, {"clone": CLONE}, {"enablecloning": True}],
                          ids=["nothing", "texts", "clone", "enablecloning"])
 @BOTH
-def test_the_build_asks_for_no_clone_of_its_own(tmp_path, given, tox):
+def test_the_build_adds_no_line_for_the_clone(tmp_path, given, tox):
     """Until it is known what crashed TouchDesigner: only what the design gives is written."""
     _b, where = _build(tmp_path, {"operators": [_note(parameters=given)]}, tox)
     text = (where / "note1.parm").read_text(encoding="utf-8")

@@ -2364,7 +2364,9 @@
   (read in 2025.33550; only its log had a line).
   - Both tools warn in one sentence (`COMPONENT_BUILT_EMPTY`): which notes are empty, which values
     are lost, and that the words go in a Text DAT or the note is made in TouchDesigner. A note
-    with TouchDesigner's `clone` and nothing else shows no text and has errors inside: said too.
+    with TouchDesigner's `clone` and nothing else shows no text and has errors inside; with
+    `parentshortcut` as well, errors stay: said too. A name that is no parameter of a note
+    (`Tittletext`) is named as such, with the one it is a misspelling of.
   - The build does not write the lines TouchDesigner saves with a note. Seven notes with them were
     loaded and read; the next file, with nine, crashed TouchDesigner while it loaded, and the
     cause is not known.

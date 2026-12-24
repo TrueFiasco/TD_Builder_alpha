@@ -15,6 +15,9 @@ writes it with:
       another letter case (ticket 156) or by its label in one word (ticket 172) is written
       under its own name on every operator, and with the sibling rule: a name that would
       land on another name the design gives too is kept as given
+  ``records_of(token)``
+      every parameter record the KB lists for the operator, groups and the names of
+      sequences included (``core/param_groups.py`` reads them, ticket 248)
   ``codes_given(parameters, token)``
       the parameter each name of a design is written as, for whoever asks whether the
       design has set one
@@ -125,6 +128,32 @@ def _by_token() -> Tuple[Dict[str, Dict[str, tuple]], ...]:
         _codes_by_token, _labels_by_token, _codes_from = found, found_labels, kb
         _fields_by_token = found_fields
     return _codes_by_token, _labels_by_token, _fields_by_token
+
+
+# {build token: [(code, record)]} of the KB ``_records_from``: every parameter record, in
+# the KB's order (``records_of``). Apart from ``_by_token``, which only the names need.
+_records_by_token: Dict[str, list] = {}
+_records_from: Optional[dict] = None
+
+
+def records_of(td_type: str) -> list:
+    """Every parameter record the KB lists for the operator whose build token is
+    ``td_type``, as [(code, record)] in the KB's order: the parameters, the groups that
+    stand for several of them (``tuple_group``) and the names that count the blocks of a
+    sequence. The operator is found as ``codes_of`` finds it."""
+    global _records_by_token, _records_from
+    kb = load_kb()
+    if _records_from is not kb:
+        found: Dict[str, list] = {}
+        for op in sorted(kb.get('operators', []) or [], key=lambda op: not op.get('build_token')):
+            token = _menu_index.entry_key(op)
+            if token in found and not op.get('build_token'):
+                continue            # the name of a retired operator is another's token now
+            found.setdefault(token, []).extend(
+                (param.get('code'), param) for param in op.get('parameters', []) or []
+                if param.get('code'))
+        _records_by_token, _records_from = found, kb
+    return _records_by_token.get(td_type, [])
 
 
 def _build_param_map(op_name: str, family: str) -> Dict[str, str]:

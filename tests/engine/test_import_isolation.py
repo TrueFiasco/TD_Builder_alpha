@@ -34,6 +34,8 @@ import bootstrap  # noqa: E402
 
 bootstrap.setup()
 
+from paths import resolve_td_tool  # noqa: E402
+
 _EXECUTION_DIR = _REPO_ROOT / "MCP" / "server_core" / "meta_agentic" / "execution"
 _SERVER_SRC = _REPO_ROOT / "MCP" / "server_core" / "mcp_server.py"
 
@@ -287,12 +289,12 @@ def test_builders_independent_in_trio_free_ground_state(tmp_path):
     assert "builder" not in tox, tox
     assert toe.get("builder") == "ToeBuilderBridge", toe
 
-    if tox.get("status") == "SUCCESS" and toe.get("status") == "SUCCESS":
-        assert str(tox["output_file"]).endswith(".tox"), tox
-        assert str(toe["output_file"]).endswith(".toe"), toe
-        assert Path(str(toe["output_file"])).stat().st_size > 100, toe
-    else:
+    if not (resolve_td_tool("toecollapse") and resolve_td_tool("toeexpand")):
         pytest.skip(
             "toecollapse unavailable; ground-state import + routing verified without "
             f"collapsed files: tox={tox.get('message')!r} toe={toe.get('message')!r}"
         )
+    assert tox.get("status") == "SUCCESS" and toe.get("status") == "SUCCESS", (tox, toe)
+    assert str(tox["output_file"]).endswith(".tox"), tox
+    assert str(toe["output_file"]).endswith(".toe"), toe
+    assert Path(str(toe["output_file"])).stat().st_size > 100, toe

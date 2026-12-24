@@ -286,6 +286,8 @@ def test_each_widget_it_names_builds_with_the_output_it_names(tmp_path, comp, wi
 
 # ---- a wire out of it ----------------------------------------------------------------
 
+IN_CHOP = {"name": "in1", "type": "in", "family": "CHOP"}
+
 # case -> (the design, the component's path, its type, where the wire is written)
 WIRED = {
     **{f"of a {comp}": (
@@ -309,6 +311,27 @@ WIRED = {
     "of one with TouchDesigner's own clone": ({"operators": [
         _comp("slider", parameters={"clone": {"expr": "op.TDTox.op('defaultCOMPs/slider')"}}),
         _null(inputs=["c/out1"])]}, "c", "slider", "operators[1].inputs[0]"),
+    # ... into another component. Beside the wire of two panels (below) and of two objects,
+    # the parent wire (ticket 231), all of them are wires of data.
+    "into the In op of a panel": ({"operators": [_comp("slider"), _in("n", IN_CHOP)],
+                                   "connections": [{"from": "c/out1", "to": "n/in1"}]},
+                                  "c", "slider", "connections[0].from"),
+    "of the parent form, into a panel": ({"operators": [
+        _comp("container", "p"), _comp("slider", parent="p"), _in("n", IN_CHOP, parent="p")],
+        "connections": [{"from": "p/c/out1", "to": "p/n/in1"}]}, "p/c", "slider",
+        "connections[0].from"),
+    "by a name nothing has, into a panel": ({"operators": [
+        _comp("slider"), _in("n", IN_CHOP, inputs=["c/value"])]}, "c", "slider",
+        "operators[1].inputs[0]"),
+    "into a component that lists nothing": ({"operators": [
+        _comp("animation"), _comp("base", "n", inputs=["c/out1"])]}, "c", "animation",
+        "operators[1].inputs[0]"),
+    "named alone, into a component a parameter fills": ({"operators": [
+        _comp("slider"), _comp("base", "n", parameters={"externaltox": "x.tox"}, inputs=["c"])]},
+        "c", "slider", "operators[1].inputs[0]"),
+    "named alone, into the In op of one a parameter fills": ({"operators": [
+        _comp("slider"), _comp("base", "n", parameters={"externaltox": "x.tox"})],
+        "connections": [{"from": "c", "to": "n/in1"}]}, "c", "slider", "connections[0].from"),
 }
 
 
@@ -321,8 +344,30 @@ def test_a_wire_out_of_it_is_refused_with_what_works(tmp_path, case):
         _network(design)
     assert str(judged.value) == said
     with pytest.raises(ValueError) as refused:
-        _build(tmp_path, design)
+        _build(tmp_path, design, "tox" if "parent form" in case else "toe")
     assert str(refused.value) == said
+
+
+def test_into_a_component_without_an_in_op_both_ends_are_told(tmp_path):
+    """Neither has a parent (ticket 231), so data is meant: what each of them lacks."""
+    design = {"operators": [_comp("slider"), _comp("base", "n", inputs=["c"])]}
+    works = "To pass data, add an In op inside 'n'. " + NO_WIRE["slider"].split(": ", 1)[1][:-1]
+    with pytest.raises(DesignError, match="^Connection 'c' -> 'n' joins two components") as judged:
+        _network(design)
+    assert works + " (operators[1].inputs[0])." in str(judged.value)
+    with pytest.raises(ValueError) as refused:
+        _build(tmp_path, design)
+    assert str(refused.value) == str(judged.value)
+
+
+def test_wired_into_another_panel_it_is_the_parent_wire(tmp_path):
+    """A Slider COMP is a panel like the one it is wired into: that wire carries no data and
+    TouchDesigner keeps it (ticket 231)."""
+    design = {"operators": [_comp("slider"), _comp("container", "n", inputs=["c"])]}
+    _network(design)        # nothing is refused
+    builder, root = _build(tmp_path, design)
+    assert _wires_into(root) == ["c"]
+    assert builder.build_warnings == _by_build(builder) == [SAYS["slider"]]
 
 
 def test_the_name_alone_of_one_in_containers():

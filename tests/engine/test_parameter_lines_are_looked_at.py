@@ -482,6 +482,16 @@ def test_a_value_another_warning_shows_is_not_said_again(tmp_path):
 
 
 @pytest.mark.requires_kb
+def test_a_line_another_warning_calls_no_parameter_is_not_said_again(tmp_path):
+    """A DAT's "file" that nothing reads, as ticket 237 says it."""
+    word = "'op1' (DAT:script) has no parameter \"{}\", so it has no effect here."
+    given, line = _op("DAT:script", file="look.py"), {"op1": "file 0 look.py"}
+    assert _look(tmp_path, [given], line, said_already=[word.format("file")]) == []
+    for other in (word.format("sync"), word.format("file").replace("op1", "op2")):
+        assert len(_look(tmp_path, [given], line, said_already=[other])) == 1
+
+
+@pytest.mark.requires_kb
 def test_a_warning_about_a_list_hides_no_other_loss(tmp_path):
     """The list is split and given together with one of its parts. The sentence on that says
     nothing of the value that is no number."""
@@ -702,6 +712,7 @@ QUIET = {
     "what the build sets, given by its right name": _op("POP:glsladv", {"ptoutputattrs": "P"}),
     "text over two lines": _op("TOP:text", {"text": "Doors\nIt opens at 8"}),
     "a path with blanks": _op("DAT:folder", {"rootfolder": "C:/My Videos/"}),
+    "a file nothing reads, which ticket 237 names": _op("DAT:script", file="scripts/look.py"),
 }
 
 

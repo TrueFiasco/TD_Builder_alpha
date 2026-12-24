@@ -50,8 +50,9 @@ Question 3 is asked of every line. The other two are not asked
   * of a palette component, one loaded from a file and an operator the KB does not list; of
     the parameters a component declares itself; of the points and layers of a list operator
   * of ``{"raw": X}``, which is written unchecked as asked
-  * of a list the builder cannot split, of the values left over in one and of a value another
-    warning of the build shows: each is said once (``_is_said``)
+  * of a list the builder cannot split, of the values left over in one, of a value another
+    warning of the build shows and of a DAT's "file" that one of them says nothing reads:
+    each is said once (``_is_said``)
   * without a KB
 
 and question 2 neither of a value that runs on an expression nor of a menu: which words a
@@ -442,9 +443,8 @@ def _of_one(node, parts, text: str, said_already, resolve) -> List[_Fault]:
             continue
         origin = comes_from(line.name)
         given = str(origin.entry.given) if origin else None
-        if kind not in NO_END and origin is not None and (
-                origin.entry.kind == _menu.RAW or origin.entry.raw or _values.is_raw(origin.value)
-                or _is_said(node, line, origin, kind, said_already)):
+        if kind not in NO_END and (_is_raw(origin)
+                                   or _is_said(node, line, origin, kind, said_already)):
             continue
         use = instead(op, kind, line.name, given, bool(origin and origin.names)) if op else ()
         if kind == UNKNOWN and origin is None and own_words.intersection(use):
@@ -488,14 +488,23 @@ def _by_name(node, parts, token: str, resolve) -> Dict[str, _From]:
     return found
 
 
-def _is_said(node, line: Line, origin: _From, kind: str, said_already) -> bool:
+def _is_raw(origin: Optional[_From]) -> bool:
+    """The value is written unchecked, as the design asks: {"raw": X}."""
+    return origin is not None and (origin.entry.kind == _menu.RAW or origin.entry.raw
+                                   or _values.is_raw(origin.value))
+
+
+def _is_said(node, line: Line, origin: Optional[_From], kind: str, said_already) -> bool:
     """A warning of the build, under the operator's name or its place, has told it already.
     Of a list, one that names it: it could not be split and is one line; or it has more
     values than the operator has fields (``menu_values.left_over``), which says all there is
     to say of the names nobody knows and nothing of the other ones. Of one value, one that
-    names the parameter and shows the value."""
-    given = origin.entry.given
-    if isinstance(origin.entry.value if kind == UNKNOWN else origin.value, (list, tuple)):
+    names the parameter and shows the value. Of a line that comes from no parameter of the
+    design, one that says there is no such parameter (a DAT's "file", ticket 237)."""
+    given = origin.entry.given if origin else None
+    if origin is None:
+        names, shown = (f'has no parameter "{line.name}"',), ""
+    elif isinstance(origin.entry.value if kind == UNKNOWN else origin.value, (list, tuple)):
         names, shown = (f"'{given}'", f'"{given}"'), ""
     else:
         names = (f"'{line.name if origin.names else given}'",)

@@ -639,15 +639,22 @@ def test_a_project_name_in_the_design_is_not_sent_to_another_key(tmp_path, packs
 # Two builds under one name at the same moment
 # ---------------------------------------------------------------------------
 @KINDS
-def test_two_builds_under_one_name_follow_each_other(tmp_path, packs, kind):
+def test_two_builds_under_one_name_follow_each_other(tmp_path, packs, monkeypatch, kind):
     """One of the two ended with "N part(s) of the design are not in what was written", or
     both said SUCCESS and only the second design was there, without a word."""
-    first_packs, second_packs = threading.Event(), threading.Event()
-    answers = {}
+    first_packs, second_is_there, second_packs = (threading.Event() for _ in range(3))
+    answers, fresh = {}, bridge.ToeBuilderBridge._fresh_working_folder
+
+    def at_its_folder(self, artifact):
+        if first_packs.is_set():
+            second_is_there.set()
+        return fresh(self, artifact)
+    monkeypatch.setattr(bridge.ToeBuilderBridge, "_fresh_working_folder", at_its_folder)
 
     def pack(toc):
         if not first_packs.is_set():
             first_packs.set()
+            assert second_is_there.wait(60)
             second_packs.wait(1)            # it has emptied and filled the folder by now
         else:
             second_packs.set()

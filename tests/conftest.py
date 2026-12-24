@@ -28,6 +28,8 @@ sys.path.insert(0, os.path.dirname(__file__))  # make `measure` importable
 from compiled_files import keep_compiled_files  # noqa: E402
 keep_compiled_files()       # before the imports below, so that they are kept too
 
+import every_file_runs  # noqa: E402
+from every_file_runs import pytest_configure  # noqa: E402,F401
 from measure._server import load_server  # noqa: E402
 from measure.probe import Probe  # noqa: E402
 from old_runs import pytest_unconfigure  # noqa: E402,F401  their folders, four at a time
@@ -45,6 +47,7 @@ def pytest_addoption(parser):
         "--promote", action="store_true", default=False,
         help="Update the stored baseline(s) with this run's numbers.",
     )
+    every_file_runs.pytest_addoption(parser)
 
 
 # Anything driving the in-process OFFLINE server needs the fetched KB (the

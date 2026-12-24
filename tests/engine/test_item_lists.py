@@ -141,9 +141,13 @@ def test_what_nobody_can_read_fails_validate_and_build_in_the_same_words(
 ])
 def test_a_field_the_operator_lacks_is_left_out_and_said(tmp_path, parameters, words):
     b, root = _build(tmp_path, _line(pt0posx=1, **parameters))
-    assert len(b.build_warnings) == 1 and words in b.build_warnings[0]
+    # the switch of the repeats is itself switched off at this interpmethod, which is said beside
+    # it (ticket 220)
+    off = [w for w in b.build_warnings if "TouchDesigner has it switched off" in w]
+    said, = [w for w in b.build_warnings if w not in off]
+    assert words in said and len(off) == ("enablepointrepeat" in parameters)
     assert next(iter(parameters)) not in (root / "l1.parm").read_text(encoding="utf-8")
-    assert _validate(_line(pt0posx=1, **parameters)) == ([], b.build_warnings)
+    assert _validate(_line(pt0posx=1, **parameters)) == ([], [said])
 
 
 def _no_kb(**op):

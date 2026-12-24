@@ -183,6 +183,11 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="SIZE_NO_EFFECT", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # A parameter TouchDesigner has switched off (core/switched_off.py, ticket 220).
+            for note in getattr(network_json, "switched_off_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="PARAMETER_SWITCHED_OFF", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
 
         status = "PASS" if len(errors) == 0 else "FAIL"
 

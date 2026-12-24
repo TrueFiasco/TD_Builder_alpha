@@ -17,7 +17,7 @@ This file is the core. The detail for each subject is in a file beside it, in th
 | Creating or moving nodes in an open project | [layout.md](layout.md) | Rule 4 (place every node) |
 | A GLSL TOP, GLSL POP or GLSL MAT, or any shader text | [glsl.md](glsl.md) | Rule 2 (compile errors do not show in `.errors()`), the check by hand, a new operator's DATs |
 | A callback or an Execute DAT of any kind, an extension, a Script operator, time in a script | [python.md](python.md) | Rule 6 (when Execute DATs fire), extensions, time and name patterns |
-| POPs, particles, a feedback loop of points, reading point data, instancing, materials | [pops-and-rendering.md](pops-and-rendering.md) | POP to CHOP lag, feedback POPs, what draws nothing, instancing, materials |
+| POPs, particles, a feedback loop, reading point data, instancing, materials, a Texture 3D or Movie File Out TOP | [pops-and-rendering.md](pops-and-rendering.md) | POP to CHOP lag, feedback POPs, what draws nothing, instancing, materials |
 | Controls (sliders, custom parameters), a panel, a widget or a palette component | [ui.md](ui.md) | Speed controls, trying each control, loading a palette component, a Lister's column numbers |
 | Building a `.toe` or `.tox` file, or reading one from disk | [offline.md](offline.md) | The offline tools |
 | A call failed, or a result is wrong and you do not see why | [errors-and-symptoms.md](errors-and-symptoms.md) | Symptom to cause, one row each |

@@ -351,16 +351,27 @@ def _some(names: List[str]) -> str:
 
 def _bad_number(where: str, key: str, value, source=None) -> str:
     """A wire number that is no whole number. ``source``: the wire's "from", for a number
-    of an output (``OUTPUT_KEYS``): a component's other output is its Out op (ticket 251)."""
+    of an output (``OUTPUT_KEYS``). Only 0 can be built (``output_problem``), so the advice
+    is to leave the key out; a component's other output is another of its Out ops, named in
+    "from" (ticket 251). Whether the source is a component is not known here: the sentence
+    says what to do in either case."""
     if key not in OUTPUT_KEYS:
         return (f"{where}: \"{key}\" must be a whole number 0 or more (0 = the first input), "
                 f"got {value!r}. Fix the number or leave it out to take the next free input.")
-    src = str(source).rstrip("/") if isinstance(source, str) and source.strip() else "comp1"
+    src = str(source).strip().strip("/") if isinstance(source, str) else ""
     named = value.strip() if isinstance(value, str) else ""
     out = named if re.fullmatch(r"[A-Za-z_]\w*", named) else "out2"
-    return (f"{where}: \"{key}\" must be a whole number 0 or more (0 = the first output), "
-            f"got {value!r}. To take another output of a component, name its Out op in "
-            f"\"from\" and leave \"{key}\" out, e.g. \"from\": \"{src}/{out}\".")
+    head = (f"{where}: \"{key}\" must be a whole number 0 or more (0 = the first output), "
+            f"got {value!r}, and only 0 can be built: leave \"{key}\" out. ")
+    if "/" in src:
+        # "st/out1": an Out op of 'st' already; its other outputs are the other Out ops.
+        comp, _, _ = src.rpartition("/")
+        return head + (f"If '{src}' is an Out op of component '{comp}', another output of "
+                       f"'{comp}' is another of its Out ops, named in \"from\", e.g. "
+                       f"\"from\": \"{comp}/{out}\".")
+    comp = src or "comp1"
+    return head + (f"If '{comp}' is a component, its other outputs are its Out ops: name one "
+                   f"in \"from\", e.g. \"from\": \"{comp}/{out}\".")
 
 
 def output_problem(where: str, key: str, n: int) -> str:
@@ -535,19 +546,21 @@ def place(target: str, wires: List[dict]) -> Tuple[List[Tuple[int, dict]], Optio
 
 
 # More wires than a component has In ops: what to do instead (ticket 251). An In op is
-# one input, so a number on the wire does not help.
-_COMBINE = ("combine the wires into one before it (a Composite TOP, or a Merge CHOP, SOP "
-            "or POP), or give each wire an In op of its own")
+# one input, so a number on the wire does not help. The In ops of a palette or external_tox
+# component are the file's: no design gives it another.
+def _combine(loaded: bool = False) -> str:
+    return ("combine the wires into one before it (a Composite TOP, or a Merge CHOP, SOP or "
+            "POP)" + ("" if loaded else ", or give each wire an In op of its own"))
 
 
-def two_wires(target: str, which: str, wires: List[dict]) -> str:
+def two_wires(target: str, which: str, wires: List[dict], loaded: bool = False) -> str:
     """Two wires into one input of ``target``. ``which`` is that input: "input 1", or
-    "In op 'in1'" of a component."""
+    "In op 'in1'" of a component; ``loaded``: of a palette or external_tox component."""
     shown = ", ".join(w["label"] for w in wires[:3])
     head = (f"{which[:1].upper()}{which[1:]} of '{target}' is wired {len(wires)} times "
             f"({shown}); ")
     if which.startswith("In op "):
-        return head + f"an In op takes one wire: remove one, or {_COMBINE}."
+        return head + f"an In op takes one wire: remove one, or {_combine(loaded)}."
     return head + ("an input takes one wire. Give each wire its own \"to_input\" "
                    "(0 = the first input), or remove one.")
 
@@ -569,7 +582,7 @@ def component_input(comp: str, tox: str, in_names: List[str], index_authority: b
                       f"{len(in_names)} input(s): {_some(in_names)}, numbered from 0 in that order, "
                       f"one wire each. Use a number below {len(in_names)} or name the In op, "
                       f"e.g. \"to\": \"{written}/{in_names[0]}\"; when wires outnumber its In "
-                      f"ops, {_COMBINE}.")
+                      f"ops, {_combine(bool(tox))}.")
     if not index_authority and len(in_names) > 1:
         return None, (f"Connection {lbl} asks for input {n} of component {what}, but the "
                       f"order of its In ops {_some(in_names)} is not known before TouchDesigner "
@@ -625,10 +638,12 @@ def into_loaded(comp: str, tox: str, in_names: List[str], index_authority: bool,
         for n, w in zip(free, bare):
             bound[n].append(w)
     elif index_authority:
+        # Naming each In op only helps as far as they go (ticket 251).
         refused.append(("too_many", f"Cannot wire {len(bare)} bare input(s) into component "
                         f"'{comp}': '{comp}' ({tox}) has {len(free)} unclaimed in op(s) {free} "
-                        f"of {in_names}. Name each target explicitly, e.g. \"to\": "
-                        f"\"{say}/{(free or in_names)[0]}\".", bare[0], None))
+                        f"of {in_names}, one wire each. Name the In op of each wire, e.g. "
+                        f"\"to\": \"{say}/{(free or in_names)[0]}\"; when wires outnumber "
+                        f"its In ops, {_combine(True)}.", bare[0], None))
     elif len(in_names) == 1 and len(bare) == 1 and not named:
         bound[in_names[0]].append(bare[0])
     else:
@@ -718,7 +733,7 @@ def which_in_op(comp: str, in_names: List[str], lbl: str,
         return (f"Cannot wire {lbl} into component '{comp}': '{comp}' has one In op, "
                 f"'{in_names[0]}', so it takes one wire, and {wires} come. Wire one of them "
                 f"to it, e.g. \"to\": \"{written or comp}/{in_names[0]}\"; for the others, "
-                f"{_COMBINE}.")
+                f"{_combine()}.")
     return (f"Cannot wire {lbl} into component '{comp}': '{comp}' has {len(in_names)} In "
             f"ops: {_some(in_names)}. Name the target explicitly, e.g. \"to\": "
             f"\"{written or comp}/{in_names[0]}\".")
@@ -770,9 +785,18 @@ _READS_BY = {"choptoPOP": "chop", "soptoPOP": "sop", "toptoPOP": "input0top",
              "poptoSOP": "pop", "poptoTOP": "pop", "poptoDAT": "pop"}
 
 
-# Operators with no input of their own that name the operators they read in a parameter
-# (KB parameter type ``op``): the advice for a wire into one names it (ticket 251).
-_NAMES_ITS_SOURCE = {"selectTOP": "top", "selectSOP": "sops", "objectmergeSOP": "merge0sop"}
+# Operators with no input of their own that name the operator they read in a parameter
+# (KB parameter type ``op``, on the operator's own page): the advice for a wire into one
+# names it (ticket 251): every select operator of the KB with no input, but the Select MAT
+# (it names four).
+_NAMES_ITS_SOURCE = {
+    "selectTOP": "top", "selectSOP": "sops", "objectmergeSOP": "merge0sop",
+    "renderselectTOP": "top", "substanceselectTOP": "substance", "cacheselectTOP": "cachetop",
+    "cacheselectPOP": "cachepop", "glslselectPOP": "pop", "pointfileselectTOP": "pointfileintop",
+    "importselectCHOP": "parent", "importselectPOP": "parent", "importselectSOP": "parent",
+    "importselectTOP": "parent", "kinectazureselectTOP": "top", "orbbecselectTOP": "top",
+    "ousterselectTOP": "oustertop", "zedselectTOP": "zedtop", "oakselectCHOP": "chop",
+    "oakselectPOP": "chop", "oakselectTOP": "chop"}
 
 
 def two_families(source: Tuple[str, str], target: Tuple[str, str], optype: str = "") -> str:
@@ -1581,7 +1605,7 @@ def design_wire_problems(design: dict,
                 judge_families(dict(w, source=w["path"]), in_end(comp, in_op))
             if len(ws) > 1:
                 shown = comp if top else f"{scope_label}/{comp}"
-                problems.append(two_wires(shown, f"In op '{in_op}'", ws))
+                problems.append(two_wires(shown, f"In op '{in_op}'", ws, comp not in defined))
         for name in sorted(inside):
             node = nodes.get(name)
             if node is not None and node.get("palette"):

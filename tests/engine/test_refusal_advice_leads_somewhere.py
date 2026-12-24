@@ -22,6 +22,14 @@ followed each one once; these ended in a loss nobody mentioned, or in the next r
   a Feedback TOP with ``top`` set and no wire   "Fine while the network is being built".
   a second point attribute on a Line POP   only ``attr0name`` was ever named.
 
+The first reading of the repair (pull request 337) followed each new sentence once more, and
+these went wrong: ``"Noise"`` as a type was sent to the palette's noise component; a list of
+names went unjudged, and two names for a Select TOP's one were joined; the advice for
+``"from_output"`` named a path below an Out op, or below a Noise TOP; two missing Line POP
+attributes were both given attr0name; ``geo1/sphere1`` beside children of the ``"parent"``
+form was told to use the other form; ``a/b/n`` kept the underscore; the other select
+operators kept "Remove the wire"; a palette component was told to get more In ops.
+
 Each row holds the design, words of the sentence, and the design made by following that
 sentence word by word: it is valid, and built with the thing it was for in the file.
 Both tools read the operator registry from the KB; no model run, no TouchDesigner.
@@ -121,6 +129,12 @@ def _named_its_source(design_of, parameter):
             lambda root: f"{parameter} 0 a" in _text(root, "sel1.parm"))
 
 
+def _stoner(*wires):
+    return {"operators": [{"name": "st", "palette": "stoner"}, _op("noise1", "noise", "TOP"),
+                          _op("null1", "null", "TOP")],
+            "connections": [_wire("noise1", "st"), *wires]}
+
+
 def _sphere_and_null():
     return [_op("sphere1", "sphere", "SOP"), _op("null1", "null", "SOP")]
 
@@ -178,16 +192,59 @@ ROWS = {
                          "operators": _sphere_and_null()}],
          "connections": [_wire("geo1/sphere1", "geo1/null1")]},
         lambda root: _inputs(root, "geo1/null1") == ["0\tsphere1"]),
+    "a name with a slash two components down": (
+        {"operators": [_comp("a", [_op("b", "base", "COMP")]), _op("a/b/n", "noise", "TOP")]},
+        "List it as 'n' under \"operators\" of 'b' inside 'a'; a wire may still name it "
+        "'a/b/n'.", "both",
+        {"operators": [_comp("a", [_comp("b", [_op("n", "noise", "TOP")])])]},
+        lambda root: _text(root, "a/b/n.n").startswith("TOP:noise")),
+    "a wire into a Render Select TOP": _named_its_source(
+        _select("TOP", "noise", "renderselect"), "top"),
+    "a wire into a Substance Select TOP": _named_its_source(
+        _select("TOP", "noise", "substanceselect"), "substance"),
+    "two names for the one operator of a Select TOP": (
+        {"operators": [_op("a", "noise", "TOP"), _op("n2", "noise", "TOP"),
+                       _op("sel1", "select", "TOP", parameters={"top": ["a", "n2"]})]},
+        "'top' takes one operator: give it one name.", "build",
+        {"operators": [_op("a", "noise", "TOP"), _op("n2", "noise", "TOP"),
+                       _op("sel1", "select", "TOP", parameters={"top": "a"})]},
+        lambda root: "top 0 a" in _text(root, "sel1.parm").splitlines()),
+    "a type in another letter case": (
+        {"operators": [_op("x", "Noise", "TOP")]},
+        "Operator type 'TOP:Noise' does not exist. Did you mean one of: noise,", "both",
+        {"operators": [_op("x", "noise", "TOP")]},
+        lambda root: _text(root, "x.n").startswith("TOP:noise")),
+    "two wires into a palette component with one In op": (
+        {"operators": [{"name": "cc", "palette": "changeColor"}, _op("a", "noise", "TOP"),
+                       _op("b", "ramp", "TOP")],
+         "connections": [_wire("a", "cc"), _wire("b", "cc")]},
+        f"one wire each. Name the In op of each wire, e.g. \"to\": \"cc/in1\"; when wires "
+        f"outnumber its In ops, {COMBINE}", "both",
+        {"operators": [{"name": "cc", "palette": "changeColor"}, _op("a", "noise", "TOP"),
+                       _op("b", "ramp", "TOP"), _op("k", "composite", "TOP")],
+         "connections": [_wire("a", "k"), _wire("b", "k"), _wire("k", "cc/in1")]},
+        lambda root: "\tk\n\tin1\n" in _text(root, "cc.network")),
     "an output given as a word": (
-        {"operators": [{"name": "st", "palette": "stoner"}, _op("noise1", "noise", "TOP"),
-                       _op("null1", "null", "TOP")],
-         "connections": [_wire("noise1", "st"), _wire("st", "null1", from_output="out2")]},
-        "(0 = the first output), got 'out2'. To take another output of a component, name its "
-        "Out op in \"from\" and leave \"from_output\" out, e.g. \"from\": \"st/out2\".", "both",
-        {"operators": [{"name": "st", "palette": "stoner"}, _op("noise1", "noise", "TOP"),
-                       _op("null1", "null", "TOP")],
-         "connections": [_wire("noise1", "st"), _wire("st/out2", "null1")]},
+        _stoner(_wire("st", "null1", from_output="out2")),
+        "(0 = the first output), got 'out2', and only 0 can be built: leave \"from_output\" "
+        "out. If 'st' is a component, its other outputs are its Out ops: name one in "
+        "\"from\", e.g. \"from\": \"st/out2\".", "both",
+        _stoner(_wire("st/out2", "null1")),
         lambda root: _inputs(root, "null1") == ["0\tst/out2"]),
+    "an output given as a word beside an Out op": (
+        _stoner(_wire("st/out1", "null1", from_output="out2")),
+        "If 'st/out1' is an Out op of component 'st', another output of 'st' is another of "
+        "its Out ops, named in \"from\", e.g. \"from\": \"st/out2\".", "both",
+        _stoner(_wire("st/out2", "null1")),
+        lambda root: _inputs(root, "null1") == ["0\tst/out2"]),
+    "an output of an operator given as a word": (
+        {"operators": [_op("noise1", "noise", "TOP"), _op("null1", "null", "TOP")],
+         "connections": [_wire("noise1", "null1", from_output="color")]},
+        "got 'color', and only 0 can be built: leave \"from_output\" out. If 'noise1' is a "
+        "component,", "both",
+        {"operators": [_op("noise1", "noise", "TOP"), _op("null1", "null", "TOP")],
+         "connections": [_wire("noise1", "null1")]},
+        lambda root: _inputs(root, "null1") == ["0\tnoise1"]),
     "a wire with a family as its type": (
         {"operators": [_op("noise1", "noise", "TOP"), _op("null1", "null", "TOP")],
          "connections": [_wire("noise1", "null1", type="TOP")]},
@@ -247,15 +304,26 @@ ROWS = {
             "pt0color": [1, 0, 0, 1], "attr1name": "color"})]},
         lambda root: ("pt0colorr 67108928 1" in _text(root, "line1.parm")
                       and "pt0tex1 67108928 1" in _text(root, "line1.parm"))),
+    "two missing point attributes on a Line POP": (
+        {"operators": [_op("line1", "line", "POP", parameters={
+            "pt0pos": [0, 0, 0], "pt1pos": [1, 1, 0], "pt0color": [1, 0, 0, 1],
+            "pt0tex": [1, 0, 0]})]},
+        "give it an attribute: attr1name \"tex\".", "both",
+        {"operators": [_op("line1", "line", "POP", parameters={
+            "pt0pos": [0, 0, 0], "pt1pos": [1, 1, 0], "pt0color": [1, 0, 0, 1],
+            "pt0tex": [1, 0, 0], "attr0name": "color", "attr1name": "tex"})]},
+        lambda root: ("pt0colorr 67108928 1" in _text(root, "line1.parm")
+                      and "pt0tex1 67108928 1" in _text(root, "line1.parm"))),
 }
 
 
 @pytest.mark.parametrize("label", list(ROWS))
 def test_the_sentence_says_what_to_do(server, tmp_path, label):
     design, words, who, _followed, _check = ROWS[label]
-    said = _said(_validate(server, design))
-    assert any(words in s for s in said), said
-    if who == "both":
+    if who in ("both", "validate"):
+        said = _said(_validate(server, design))
+        assert any(words in s for s in said), said
+    if who in ("both", "build"):
         answer, _root = _build(server, tmp_path, design)
         assert any(words in s for s in _build_said(answer)), answer
 
@@ -354,3 +422,65 @@ def test_a_slash_name_beside_no_component_keeps_the_underscore(server):
 def test_a_palette_name_as_a_type_is_not_sent_to_another_family(server):
     said = _said(_validate(server, {"operators": [_op("glow", "bloom", "COMP")]}))
     assert not any("Did you mean 'TOP:bloom'" in s for s in said), said
+
+
+@pytest.mark.parametrize("kind", ["Noise", "Bloom", "Feedback", "Convolve"])
+def test_a_type_in_another_letter_case_is_not_sent_to_the_palette(server, kind):
+    """The palette has a component of each name, and the family a type: the type is meant."""
+    said = _said(_validate(server, {"operators": [_op("x", kind, "TOP")]}))
+    sentence = next(s for s in said if "does not exist" in s)
+    assert "palette" not in sentence, sentence
+    assert f"Did you mean one of: {kind.lower()}" in sentence, sentence
+
+
+def test_the_names_of_a_list_are_judged_one_by_one(server, tmp_path):
+    """A list is written as the names with a space between, and a name that finds no
+    operator is said as it is for a text."""
+    design = {"operators": [_comp("geo1", [_op("s1", "sphere", "SOP")], kind="geometry"),
+                            _op("cam1", "camera", "COMP"),
+                            _op("r", "render", "TOP", parameters={
+                                "geometry": ["geo1", "nosuch"], "camera": ["nocam"]})]}
+    for said in (_said(_validate(server, design)),
+                 _build_said(_build(server, tmp_path, design)[0])):
+        assert any("\"geometry\" is 'nosuch', which finds no operator" in s for s in said), said
+        assert any("\"camera\" is 'nocam', which finds no operator" in s for s in said), said
+        assert not any("'geo1', which finds" in s for s in said), said
+
+
+@pytest.mark.parametrize("wires", [
+    [_wire("a", "cc"), _wire("b", "cc")],
+    [_wire("a", "cc/in1"), _wire("b", "cc/in1")],
+    [_wire("a", "cc", to_input=0), _wire("b", "cc", to_input=1)],
+], ids=["two bare wires", "two wires on its In op", "a number past its In op"])
+def test_a_palette_component_is_never_told_to_get_more_in_ops(server, tmp_path, wires):
+    """Its In ops are the file's: no design gives it another."""
+    design = {"operators": [{"name": "cc", "palette": "changeColor"}, _op("a", "noise", "TOP"),
+                            _op("b", "ramp", "TOP")], "connections": wires}
+    said = _said(_validate(server, design))
+    answer, _root = _build(server, tmp_path, design)
+    assert answer["status"] == "ERROR", answer
+    for sentence in said + [answer["message"]]:
+        assert "In op of its own" not in sentence, sentence
+    assert any(COMBINE in s for s in said) and COMBINE in answer["message"], (said, answer)
+
+
+def test_a_slash_name_beside_children_of_the_parent_form_takes_that_form(server, tmp_path):
+    """The "parent" form puts an operator into a component of the top level (the .tox
+    build reads it); a list inside the component beside it is refused ("Use one form")."""
+    geo = _op("geo1", "geometry", "COMP")
+    design = {"operators": [geo, _op("null1", "null", "SOP", parent="geo1"),
+                            _op("geo1/sphere1", "sphere", "SOP")]}
+    words = ("Give it \"name\": \"sphere1\" and \"parent\": \"geo1\", as the other operators "
+             "of 'geo1' have it; a wire may still name it 'geo1/sphere1'.")
+    assert any(words in s for s in _said(_validate(server, design)))
+    followed = {"meta": {"mode": "tox"},
+                "operators": [geo, _op("null1", "null", "SOP", parent="geo1"),
+                              _op("sphere1", "sphere", "SOP", parent="geo1")]}
+    verdict = _validate(server, followed)
+    assert verdict["valid"] is True, verdict
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    builder = ToxBuilder(str(tmp_path), verbose=False)
+    builder._collapse_tox = lambda name: None
+    builder.build_tox(copy.deepcopy(followed), "t")
+    below = tmp_path / "t.tox.dir" / "t"
+    assert (below / "geo1" / "sphere1.n").read_text(encoding="utf-8").startswith("SOP:sphere")

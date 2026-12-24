@@ -3075,7 +3075,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 raise ValueError(_WIRES.two_wires(
                     comp_name, f"In op '{n}'",
                     [{"label": _WIRES.label(w["source"], w["key"] if w["in_op"] else comp_name)}
-                     for w in ws]))
+                     for w in ws], loaded=True))
         self._written_wires.update((w["key"], w["source"]) for w in wires)
         rows = []
         for d in in_ops:

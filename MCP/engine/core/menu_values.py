@@ -153,14 +153,17 @@ def list_left_as_text(owner: str, given, token: str, code: str, text) -> str:
     """The build's warning for a list it writes as one text (``split_list`` has no form for
     it, and it is no list of operators for a parameter that takes them): it names the
     fields to set when the KB lists them, and says that the parameter takes one value when
-    the KB knows it as one (ticket 251)."""
-    codes = _menu_index.installed().codes(token)
+    the KB knows it as one, or one operator (a Select TOP's "top"; ticket 251)."""
+    index = _menu_index.installed()
+    codes = index.codes(token)
     fields = [c for c in codes if len(c) == len(code) + 1 and c.startswith(code)
               and c[-1] in _FIELD_ENDS]
     head = (f"'{owner}': '{given}' was given a list, which the builder cannot split for this "
             f"parameter; it was written as the text {str(text)[:60]!r}.")
     if fields:
         return f"{head} Set each component by its own name: {', '.join(fields)}."
+    if _op_paths.takes_an_operator(index, token, code):
+        return f"{head} '{code}' takes one operator: give it one name."
     if code in codes:
         return f"{head} '{code}' takes one value: give it one."
     return f"{head} Set each component by its own name."

@@ -434,7 +434,7 @@ class ComponentSourceValidator:
             if len(srcs) > 1:
                 add("error", "TWO_WIRES_ON_ONE_INPUT", two_wires(
                     comp, f"In op '{suffix}'",
-                    [{"label": f"'{s}' -> '{comp}/{suffix}'"} for s in srcs]),
+                    [{"label": f"'{s}' -> '{comp}/{suffix}'"} for s in srcs], loaded=True),
                     place(list(srcs.values())[1], "to"))
         for kind, sentence, w, in_op in into_loaded(comp, tox, in_names,
                                                     bool(iface.get("index_authority")), wires)[1]:

@@ -178,8 +178,11 @@ class SemanticValidator:
             suggestion = f"Did you mean one of: {', '.join(similar[:3])}?" if similar else \
                         f"Check available {family_str} operators in registry"
             message = f"Operator type '{family_str}:{type_name}' does not exist"
+            # 'Noise' with "family": "TOP" is the Noise TOP in another letter case, not the
+            # palette's noise component: that advice only where the family has no such type.
             component = palette_name(type_name)
-            if component:
+            if component and not self.registry.validate_operator_type(
+                    family, str(type_name).lower()):
                 message += (f". '{component}' is a component of the palette: write "
                             f"\"palette\": \"{component}\" in place of \"type\" and "
                             f"\"family\"")
@@ -248,20 +251,22 @@ class SemanticValidator:
         return errors
 
     def _find_similar_operators(self, family: OperatorFamily, type_name: str) -> List[str]:
-        """Up to five types of ``family`` near ``type_name``: the ones that hold it
-        (``moviefile``: ``moviefilein``, ``moviefileout``), then the ones it holds that are
-        longer than three letters (``noisetop``: ``noise``), then the closest by spelling.
-        A short type such as ``in`` is in many words and says nothing (ticket 251)."""
+        """Up to five types of ``family`` near ``type_name``: the one it is in another letter
+        case (``Noise``: ``noise``), the ones that hold it (``moviefile``: ``moviefilein``,
+        ``moviefileout``), then the ones it holds that are longer than three letters
+        (``noisetop``: ``noise``), then the closest by spelling. A short type such as ``in``
+        is in many words and says nothing (ticket 251)."""
         known = {}
         for op in self.registry.get_operators_by_family(family):
             op_type = op.op_type.split(':', 1)[-1]
             known.setdefault(op_type.lower(), op_type)
         low = str(type_name).lower()
+        same = [low] if low in known and known[low] != type_name else []
         holds = sorted(k for k in known if low and low in k and k != low)
         held = sorted((k for k in known if len(k) > 3 and k in low and k != low),
                       key=len, reverse=True)
         close = difflib.get_close_matches(low, list(known), n=5, cutoff=0.8)
-        return [known[k] for k in dict.fromkeys(holds + held + close)][:5]
+        return [known[k] for k in dict.fromkeys(same + holds + held + close)][:5]
 
 
 def validate_semantics(network_json: Dict[str, Any], registry: OperatorRegistry = None) -> StageReport:

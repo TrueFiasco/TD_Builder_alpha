@@ -243,6 +243,11 @@ and the one whose token is not in the file refuses every call until it is restar
 that somebody saves into the empty file at that moment is lost too. Nothing in the client says
 so. Without a token file the two use one token since 1.22.0.
 
+A component older than 1.24.0 does not look at the stored values before a save. One that cannot
+be saved opens a dialog in TouchDesigner, for `save_td_project(mode="increment")` and for a
+`project.save` in a script alike, and no call is answered until someone clicks it. Nothing in
+the client says so.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -761,6 +766,11 @@ The copy made by itself before the first edit of a session goes to
   component gives them are (`<project>.<16 hex digits>.toe`, and the `.tmp` of one cut short);
   a checkpoint that was asked for stays.
 
+A program that runs this component's code outside TouchDesigner, with a stand-in for `td`, does
+all this for real: its first edit or script copies a file into that folder and removes the old
+copies there. So it sets `TD_RESTORE_DIR` to a temporary folder before it calls anything. The
+tests under `tests/` get that from `tests/conftest.py`; a program started by hand does not.
+
 ## Saving to the next numbered file
 
 `save_td_project(mode="increment")` saves the open project to `<name>.<N>.toe`,
@@ -785,6 +795,40 @@ after each save.
 Since MCP API 1.22.0 a folder in which no file can be made is found out before the save, by
 making and removing a small file there. What TouchDesigner itself does with such a save, an
 error or a dialog that stops every later request, is not measured.
+
+**A stored value that cannot be saved.** An operator's storage is saved in the file. TouchDesigner
+opens a dialog when a value in it cannot be: a lock, a thread, an open file, a function made in
+place, or an object that holds one of these. Since MCP API 1.24.0 the stored values are looked
+at before each save, by `save_td_project(mode="increment")` and by every `project.save(...)` of
+a script. When one cannot be saved nothing is, and the answer names the operator, the key and the
+type of the value, and gives a line that takes it out: `op('/project1/logger').storage.pop('held')`.
+Not `unstore`, which takes patterns: with the key `cache*` it would take `cache_a` along.
+
+- The test is Python's `pickle`, tried on each value once. The bytes are thrown away. Read on
+  2025.33550: it takes operators, parameters, `tdu.Dependency`, the `DependDict` of a
+  `StorageManager`, vectors and matrices, numpy arrays, and instances of a class in a DAT. It
+  refuses locks, events, threads, sockets, open files, generators, lambdas, modules, an instance
+  of a class made in a script, and whatever holds one of these. That TouchDesigner's own saving
+  draws the line at the same place is not tried: a wrong guess opens the dialog.
+- A startup value (`storeStartupValue`) is, by TouchDesigner's help, saved in place of the
+  stored one. Nothing on an operator tells whether an entry has one, so such an entry is refused
+  too. Then the user can save the project from the menu.
+- An operator that was deleted since is no hindrance: `pickle` takes a stored reference to it. A
+  stored parameter of such an operator it refuses (both read on 2025.33550), so the save is
+  refused until that entry is taken out. It points to nothing any more.
+- Of Python's words about a value only its own are given, which hold names of types and
+  functions. An error a class raises itself can hold a part of the value, so of that one the
+  answer has the type alone.
+- In a script the look comes at the moment of the save, so a script may take the value out
+  and save right after. A save that is refused raises a `ValueError` in the script; what the
+  script did before that line is done.
+- It is one of the checks before a save and stops with them after 2 seconds, also between the
+  values of one operator and in the middle of a large one. One value whose class takes long to
+  describe itself is waited for. What was not reached by then is not refused, and neither is an
+  operator that cannot be read: `save_td_project` says so in its warnings (with
+  `checks_complete` false), a script's save in the error output of the script.
+- Not looked at: a save called through another name, a component saved to a `.tox`, and a save
+  the user makes from the menu.
 
 A preference that reads as nothing or as a word (not a number) is left alone
 since MCP API 1.15.0: it is not switched off for the save and not written back.
@@ -910,7 +954,7 @@ on each side, and no change to this component). The answer always says what it f
 | `Gone since this edit: ...` | it was there before the edit and is not any more |
 | `Not known to be repaired until the callback runs again: ...` | the failure of a DAT's callback is not reported any more. TouchDesigner drops it whenever the DAT's text is written, also when the same broken text is, and reports the next failure when the callback runs. Let it run, then read the errors |
 | `Moved or deleted with its operator: ...` | the operator is not at its path any more, and it may be at a place the check did not read. If it moved, look there: the problem may have gone along. After `delete_td_node` it is called gone |
-| `Of the old problems, 2 were not looked up, 60 not compared one by one.` | they are not in the list any more and nothing is known about them: see the limits below. Where the room is short: `62 old problems are left out.` |
+| `Of the old problems, 2 were not looked up, 60 not compared one by one, 299 not told from one that moved.` | they are not in the list any more and nothing is known about them: see the limits below. Where the room is short: `361 old problems are left out.` |
 | `2 GLSL COMPs were not checked (...)` | their shaders were not read, so nothing is claimed about them |
 | `The timeline is paused at frame 120, ...` or `stands still ...` | only when it is so. "Stands still" needs the same frame number four times, the last two after a wait |
 | `op('/project1/a/b') does not exist.` | a script failed on `None`; the paths written as `op('...')` on the line that failed, and on the lines that called it, were looked up, ten at most. A component before 1.20.0 names no line: then those of the whole script |
@@ -924,9 +968,14 @@ A problem is called gone only when the read after the edit looked at that place 
 has no new problem: the next error of the same shader is no repair. A problem that moved with a
 renamed operator is not gone either: it is in the list of new ones, at its new path. The two are
 compared without the names that changed, wherever they stand in the text, so a failed shader and
-a failed callback are known again as well. That takes every pair of an old and a new problem
-with the same text: 20,000 pairs in all, the rarest texts first. Old problems beyond that are
-counted as "not compared one by one": they may have moved or be gone.
+a failed callback are known again as well. When the operator moved to another component, a relative
+path may have other steps too: `../noise1` and `noise1` are the same then. Where several old
+problems fit a new one equally well, nobody can tell which of them moved: the new one stands
+for one of them, and the others are counted as "not told from one that moved".
+
+The comparison takes every pair of an old and a new problem with the same text: 20,000 pairs in
+all, the rarest texts first. Old problems beyond that are counted as "not compared one by one":
+they may have moved or be gone.
 
 A problem can also have moved to a place that was not read: out of the one component the check
 covers, into a top-level component a cut list leaves out, or, for a shader, to a GLSL COMP left

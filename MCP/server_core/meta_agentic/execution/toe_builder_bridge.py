@@ -2364,6 +2364,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
         missing, misfits = [], []   # ends that name no operator, wires between two families
+        unchecked = []              # components a parameter fills, with a wire out of them
         counted = []    # numbers that reach another In op than listed there (ticket 277)
         self._reached = set()     # the design's objects with a wire on their first input
         joined = []     # the parent wires between two components (ticket 231)
@@ -2372,7 +2373,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
             docked=self._docked, misfits=misfits, reached=self._reached,
-            joined=joined, counted=counted)
+            unchecked=unchecked, joined=joined, counted=counted)
         self._parent_wires = {j["pair"] for j in joined}
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
@@ -2380,6 +2381,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
+        for found in unchecked:
+            self._warn(found["sentence"])
         for j in joined:
             if j["sentence"]:       # it may have been meant for data, or nobody checked it
                 self._warn(_WIRES.with_place(j["sentence"], (
@@ -2489,15 +2492,17 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         return children
 
     def _scope_names(self, ops, containers) -> dict:
-        """name -> 'comp' | 'plain' for the operators directly inside one scope. 'comp'
-        is anything with an inside of its own (design containers, palette and
-        external_tox components); everything else is an ordinary operator."""
+        """name -> 'comp' | 'filled' | 'plain' for the operators directly inside one scope.
+        'comp' is anything with an inside of its own (design containers, palette and
+        external_tox components); 'filled' a component one of its parameters fills
+        (core/wires.py ``filled_by``); everything else is an ordinary operator."""
         names = {}
         for o in ops or []:
             if isinstance(o, dict) and o.get("name"):
                 comp = (self._is_comp_with_children(o) or o.get("palette")
                         or o.get("external_tox") or o.get("externaltox"))
-                names[o["name"]] = "comp" if comp else "plain"
+                names[o["name"]] = "comp" if comp else "filled" if _WIRES.filled_by(
+                    o, self._design_exprs.get(id(o))) else "plain"
         for c in containers or []:
             if isinstance(c, dict):
                 names[c.get("name", "container")] = "comp"
@@ -2606,7 +2611,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             raise ValueError(_WIRES.into_itself(here, d[0]))
         if comp is None or s[0] == d[0]:
             # An ordinary wire between siblings; _write_operator writes it.
-            if names.get(d[0]) == "plain" and len(d) == 2:
+            if names.get(d[0]) in ("plain", "filled") and len(d) == 2:
                 is_in, suffix_n, problem = _WIRES.in_suffix(d[1])
                 if is_in:  # 'level1/in2' on an ordinary operator is 'level1', input 1
                     if problem:

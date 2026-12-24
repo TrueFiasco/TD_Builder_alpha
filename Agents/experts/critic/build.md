@@ -296,12 +296,12 @@ Focus on:
 Before approving a network design for building, validate with the `td_validate` MCP tool (runs the 7-stage pipeline):
 
 ```
-result = td_validate(network_json=design)
+result = td_validate(network=design)
 # result = {
 #   "valid": false,
-#   "blocking": [...],
-#   "warnings": [...],
-#   "score_cap": 0.30
+#   "total_errors": 1, "total_warnings": 0,
+#   "errors": [...],      # each with its "message"
+#   "warnings": [...]
 # }
 ```
 

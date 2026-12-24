@@ -169,11 +169,11 @@ expressions:
       use: "Deterministic random per frame"
 
     - name: "Conditional"
-      expression: "1 if op('button1')['state'] else 0"
+      expression: "1 if op('button1').panel.state else 0"
       use: "Switch based on condition"
 
     - name: "Clamp value"
-      expression: "max(0, min(1, op('slider1')['v1']))"
+      expression: "max(0, min(1, op('slider1').panel.u))"
       use: "Constrain value to range"
 
     - name: "Remap range"
@@ -396,7 +396,7 @@ exports:
     description: "Expression-based binding"
     setup:
       - "Type expression in parameter field"
-      - "e.g., op('slider1')['v1']"
+      - "e.g., op('slider1').panel.u"
     pros: ["Visible in parameter", "Easy to edit"]
     cons: ["Evaluated each cook", "Slightly less efficient"]
 

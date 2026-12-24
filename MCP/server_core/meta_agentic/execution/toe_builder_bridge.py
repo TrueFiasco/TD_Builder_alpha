@@ -1019,6 +1019,7 @@ class ToeBuilderBridge:
         self._raise_on_lost_parts()
         self._raise_on_unwritten_wires()
         self._say_what_is_given_twice()
+        self._say_which_extension_is_lost()
         self._say_what_is_unchecked()
         self._say_which_size_is_lost()
         self._say_what_the_flags_do()
@@ -2757,7 +2758,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                               toe=not as_tox)
         if parts.problems:
             raise ValueError(" ".join(parts.problems))
-        for note in parts.notes:        # a table given as null (ticket 215)
+        # a table given as null (ticket 215), a list with values left over (ticket 242)
+        for note in parts.notes + parts.left_over:
             self._warn(note)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
@@ -2777,6 +2779,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         words (core/menu_values.py, ticket 211)."""
         parts = getattr(self, "_parts", None)
         for said in _MENU.given_twice(parts.design, resolve=resolve_param_name) if parts else []:
+            self._warn(said)
+
+    def _say_which_extension_is_lost(self):
+        """A warning for each component's extension the design asks for as an expression, in
+        td_validate's words (core/menu_values.py, ticket 246)."""
+        parts = getattr(self, "_parts", None)
+        for said in _MENU.extension_findings(parts, resolve=resolve_param_name) if parts else []:
             self._warn(said)
 
     def _say_what_is_unchecked(self):

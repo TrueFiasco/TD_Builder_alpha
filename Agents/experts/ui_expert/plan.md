@@ -110,7 +110,8 @@ ui_plan:
       outputs: ["channel_name"]
       parameters:
         label: "Display Label"
-        range: [0, 1]
+        valuerange0l: 0
+        valuerange0h: 1
 
   wiring:
     - from: "widget1"

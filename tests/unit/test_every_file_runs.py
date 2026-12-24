@@ -1,8 +1,8 @@
 """No test file drops out of GitHub's lanes without a sound (ticket 178).
 
 ``--every-file-runs`` (tests/every_file_runs.py) names the files of a lane that ran nothing.
-It sees only what the lane was given, so the second half here looks at the workflows: a test
-file lies in a folder that one of them runs, under a name that pytest looks for.
+It sees only what the lane was given, so the last test here looks at the workflows: a test
+file lies in a folder that one of them runs, and is called ``test_*.py``.
 """
 from __future__ import annotations
 
@@ -50,9 +50,8 @@ def _run(pytester, files, *args):
     for name, text in files.items():
         (lane / f"test_{name}.py").write_text(text, encoding="utf-8")
     result = pytester.runpytest_inprocess("lane", "-q", "-m", "not requires_kb", *args)
-    lines = result.outlines
-    named = [line for line in lines if line.startswith("lane/test_") and ": " in line]
-    return result.ret, named
+    said = result.stdout.str().partition("(--every-file-runs) =")[2].splitlines()[1:]
+    return result.ret, said[:said.index(every_file_runs.LAST_LINE)] if said else []
 
 
 def test_the_files_that_ran_nothing_are_named(pytester, monkeypatch):
@@ -97,7 +96,8 @@ def test_every_test_file_is_run_by_a_workflow():
                          cwd=REPO, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     files, lanes = git.stdout.split(), _lanes()
     assert len(files) > 1 and {"tests/engine", "tests/unit"} <= lanes, (git.stderr, lanes)
-    lost = [f for f in files if not any(f == lane or f.startswith(lane + "/") for lane in lanes)]
-    assert not lost, f"no workflow runs these test files: {lost}"
-    unseen = [f for f in files if not Path(f).name.startswith("test_")]
-    assert not unseen, f"pytest looks for test_*.py and does not see these: {unseen}"
+    assert {
+        "no workflow runs their folder": [
+            f for f in files if not any(f == lane or f.startswith(lane + "/") for lane in lanes)],
+        "not called test_*.py": [f for f in files if not Path(f).name.startswith("test_")],
+    } == {"no workflow runs their folder": [], "not called test_*.py": []}

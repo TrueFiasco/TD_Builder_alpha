@@ -102,6 +102,7 @@ jobs:
           n=$(python -m pytest tests/engine tests/unit -m "not requires_kb" --co -q | grep -c "::" || true)
           echo "hermetic tests collected: $n (floor 1224)"
           test "$n" -ge 1224
+      # --every-file-runs names a test file that ran nothing: docs/CI.md, "Floors".
       - name: Hermetic tests (no KB, no ML deps)
         run: python -m pytest tests/engine tests/unit -m "not requires_kb" -q --every-file-runs
       # Ticket 67: the agent-eval harness's own tests (scorer, trial isolation,

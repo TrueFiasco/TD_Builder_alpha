@@ -100,6 +100,14 @@ absent. A locally-measured floor therefore reds the lane it was meant to
 protect — this is how W3's first floor bump was wrong.
 Failures are always loud regardless of floors (pytest exit codes gate first).
 
+**No test file drops out without a word.** A collection floor sees a lane that is nearly
+empty, not a lost file. So the lanes of `ci.yml` run with `--every-file-runs`: a test file
+that ran no test fails the lane, and is named with the reason pytest gave. The files that
+cannot run on GitHub stand in `tests/every_file_runs.py` with the reason; one that runs after
+all is named too, so that the list stays true. `tests/unit/test_every_file_runs.py` fails when
+a test file lies in a folder that no workflow runs, as `tests/retrieval_user` did until
+2026-07-17.
+
 ## KB caching
 
 Both KB lanes restore **exactly the fetched artifacts** (the release-zip

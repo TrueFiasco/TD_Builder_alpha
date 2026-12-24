@@ -18,6 +18,8 @@ RUN_NOTHING = {
     "tests/engine/test_td_census_live.py": "asks a running TouchDesigner",
 }
 
+LAST_LINE = "A file runs a test here, or tests/every_file_runs.py says why not."
+
 
 def pytest_addoption(parser):
     parser.addoption("--every-file-runs", action="store_true",
@@ -68,4 +70,4 @@ class EveryFileRuns:
             terminalreporter.section("test files that ran nothing (--every-file-runs)", red=True)
             for f, why in self.lost:
                 terminalreporter.line(f"{f}: {why}")
-            terminalreporter.line("A file runs a test here, or tests/every_file_runs.py says why not.")
+            terminalreporter.line(LAST_LINE)

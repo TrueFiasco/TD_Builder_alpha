@@ -119,6 +119,41 @@ def test_a_parameter_of_an_operator_the_script_deleted_is_not_named(td, noticed)
     assert noticed(P + "n = p.op('noise1')\nn.par.period = 2\nn.destroy()") is None
 
 
+REPAIRS = {
+    "another expression": "n.par.period.expr = 'absTime.seconds'",
+    "another expression, by item": "n.par['period'].expr = 'absTime.seconds'",
+    "another expression, setattr": "setattr(n.par.period, 'expr', 'absTime.seconds')",
+    "its mode": "n.par.period.mode = ParMode.CONSTANT",
+    "a bind": "n.par.period.bindExpr = 'parent().par.Speed'",
+    "a value": "n.par.period = 2",
+    "a value, on the parameter": "n.par.period.val = 2",
+}
+
+
+@pytest.mark.parametrize("line", REPAIRS.values(), ids=REPAIRS)
+def test_a_script_can_repair_an_expression_that_raises(td, noticed, line):
+    """A parameter acts as its value: to ask whether there is one evaluates it."""
+    noise = td.op("/project1").create("noiseTOP", "noise1")
+    noise.par.period.expr = "1/0"
+    with pytest.raises(ZeroDivisionError):
+        bool(noise.par.period)
+    noticed(P + "n = p.op('noise1')\n" + line)
+    noise.par.period.eval()
+
+
+@pytest.mark.parametrize("op_type", ["compositeTOP", "switchTOP"])
+@pytest.mark.parametrize("line", ["c.inputConnectors[1].connect(n)",
+                                  "c.inputConnectors[1].connect(n.outputConnectors[0])",
+                                  "n.outputConnectors[0].connect(c.inputConnectors[1])"])
+def test_a_wire_that_landed_on_another_input_is_a_wire(td, noticed, op_type, line):
+    p = td.op("/project1")
+    p.create("noiseTOP", "noise1"), p.create("noiseCHOP", "noise2"), p.create(op_type, "c1")
+    assert noticed(P + "n, c = p.op('noise1'), p.op('c1')\n" + line) is None
+    assert p.op("c1").inputConnectors[0].connections and not p.op("c1").inputConnectors[1].connections
+    assert noticed(P + "p.op('c1').inputConnectors[1].connect(p.op('noise2'))") == {
+        "noWire": [{"from": "/project1/c1", "to": "/project1/noise2"}]}
+
+
 def test_a_connect_that_makes_no_wire_is_named(td, noticed):
     p = td.op("/project1")
     p.create("noiseTOP", "noise1"), p.create("noiseCHOP", "noise2"), p.create("levelTOP", "level1")
@@ -492,6 +527,36 @@ def test_a_long_script_is_watched_to_a_limit_that_the_answer_names(td, noticed, 
     assert (noise.par.seed.val, noise.par.amp.val) == (49, 2)
 
 
+def test_reads_are_no_changes_and_use_up_none(td, noticed, monkeypatch):
+    monkeypatch.setattr(script_watch, "MOST_LOOKS", 20)
+    td.op("/project1").create("noiseTOP", "n").par.amp.expr = "1"
+    reads = "for i in range(50):\n    op('/project1/n'), op('/project1').op('n')\n"
+    assert noticed(reads) is None
+    said = noticed(reads + "op('/project1/n').par.amp = 2")
+    assert said["endedExpressions"][0]["parameter"] == "amp" and "lookedAt" not in said
+
+
+def test_as_many_changes_as_are_looked_at_were_all_looked_at(td, noticed, monkeypatch):
+    monkeypatch.setattr(script_watch, "MOST_LOOKS", 20)
+    td.op("/project1").create("noiseTOP", "n")
+    script = "n = op('/project1/n')\nfor i in range({}):\n    n.par.seed = i"
+    assert noticed(script.format(20)) is None
+    assert noticed(script.format(21)) == {"lookedAt": 20}
+
+
+def test_the_walk_over_the_project_is_given_up_among_operators_without_references(
+        td, noticed, monkeypatch):
+    """The time was looked at only at an operator with such a reference: 30,000 others
+    took 99 ms."""
+    p, asked, real = td.op("/project1"), [], script_watch.op_type_of
+    for n in range(50):
+        p.create("noiseTOP", f"n{n}")
+    monkeypatch.setattr(script_watch, "MOST_SECONDS", -1)
+    monkeypatch.setattr(script_watch, "op_type_of", lambda op: asked.append(op) or real(op))
+    assert script_watch.dead_references(td) is None
+    assert len(asked) <= 1
+
+
 def test_a_reading_that_fails_costs_a_word_and_not_the_script(td, noticed, monkeypatch):
     def broken(*_):
         raise RuntimeError("not today")
@@ -563,6 +628,25 @@ def test_each_kind_has_its_sentence(client, kind):
 @pytest.mark.parametrize("data", [{}, {"noticed": None}, {"noticed": {}}, None])
 def test_no_word_without_something_to_say(client, data):
     assert client._noticed_note(data) == ""
+
+
+ODD = [None, 7, "text", [], {}, {"from": "/a"}, {"path": "/a"}, {"path": ["/a"], "file": {}},
+       {"path": "/a", "state": ["compiled"]}, {"path": "/a", "state": "cooking_off"}]
+
+
+@pytest.mark.parametrize("kind", ONE_OF_EACH)
+def test_an_odd_entry_does_not_cost_the_answer(client, kind):
+    """A later or a damaged component: what the edit did still arrives, with what is known."""
+    for odd in ODD:
+        for noticed in ({kind: [odd]}, {kind: odd}, {kind: [odd, *ONE_OF_EACH[kind]], "more": odd},
+                        {kind: ONE_OF_EACH[kind], "more": {kind: odd}}, {"lookedAt": odd}):
+            client._said_loaded.clear()
+            answer = client._answer_execute_python_script(
+                {"data": {"result": "it ran", "noticed": noticed}}, {}, {})
+            assert "it ran" in answer[0].text, noticed
+    client._said_loaded.clear()
+    said = client._noticed_note({"noticed": {kind: [{}, *ONE_OF_EACH[kind]]}})
+    assert "/project1/" in said
 
 
 def test_every_state_the_component_sends_has_words_and_only_one_is_good(client):

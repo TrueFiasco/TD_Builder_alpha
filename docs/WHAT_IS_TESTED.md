@@ -249,9 +249,11 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     rests on was read there on 2026-12-24, in 2025.33550: a plain value over an expression makes
     the mode constant, nine references that find nothing give no warning although their operator
     is in use, a TOP that cannot cook gives a script a black picture, and one parameter's mode
-    takes 0.003 to 0.005 ms to read. Not read: what a watched script costs in TouchDesigner, and
+    takes 0.003 to 0.005 ms to read. Not read: what a watched script costs in TouchDesigner;
     whether a `connect()` between two families is silent there from a script, as it is for the
-    wiring tool. It also refuses a value that can be pickled and not copied; that such a one opens
+    wiring tool; on which input a wire stands after `connect()` on input 1 of an empty Composite
+    or Switch TOP; and that a script can repair an expression that raises (a parameter acts as
+    its value, so the watch must not ask for its truth; held by a test). It also refuses a value that can be pickled and not copied; that such a one opens
     the dialog is not tried.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with

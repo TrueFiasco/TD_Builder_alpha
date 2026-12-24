@@ -20,15 +20,23 @@ itself reads never raises into the script, and what the script raises comes out 
 After ``report`` the watch does nothing any more: a function the script leaves behind
 (``run(f, delayFrames=1)``) calls through it for ever.
 
+A parameter acts as its value: even ``if par`` evaluates it, and raises when its expression
+does. So the watch compares what it was given with None and never asks for its truth.
+
 **What it costs.** A mode takes 3 to 5 microseconds to read (2025.33550), all modes below
 400 operators 60 ms. So only what the script assigns is read, each parameter once, and
-after ``MOST_LOOKS`` looks the rest of the script runs unwatched (the report says so). The
-references of the project are read only by a script that deletes or renames, and given up
-after ``MOST_SECONDS``: then nothing is said about them.
+after ``MOST_LOOKS`` changes the rest of the script runs unwatched (the report says so). Of
+the operators it only asks for, as many are kept. The references of the project are read
+only by a script that deletes or renames, and given up after ``MOST_SECONDS``: then nothing
+is said about them.
 
-**What it does not see.** Operators a script reaches by ``children``, ``findChildren`` or
-``ops`` and only reads; an item assigned through a name (``p = X.par; p["tx"] = 5``); what a
-callback or a ``run(...)`` does later. A script that fails gets no report.
+**What it does not see.** Every change that is neither an assignment to an operator or its
+parameters nor a call of ``METHODS``: ``setInputs``, ``loadTox``, ``store``, ``appendRow`` and
+its like, ``t[0, 0] = ...`` on a table, ``appendCustomPage``. A changed DAT that a shader only
+includes, without a ``main`` of its own. Operators a script reaches by ``children``,
+``findChildren`` or ``ops`` and only reads; an item assigned through a name
+(``p = X.par; p["tx"] = 5``); what a callback or a ``run(...)`` does later. A script that fails
+gets no report.
 
 Imports nothing from ``td``: the classes come in with ``Watch(td)``.
 """
@@ -117,12 +125,9 @@ def dead_references(td: Any) -> Optional[Dict[tuple, Dict[str, str]]]:
 	found, begun = {}, time.perf_counter()
 	try:
 		for op in project_ops(getattr(td, "root", None)):
-			names = SILENT_REFERENCES.get(op_type_of(op))
-			if not names:
-				continue
 			if time.perf_counter() - begun > MOST_SECONDS:
 				return None
-			for name in names:
+			for name in SILENT_REFERENCES.get(op_type_of(op), ()):
 				try:
 					dead = _finds_nothing(op, name)
 				except Exception:  # noqa: BLE001
@@ -231,7 +236,8 @@ class Watch:
 
 	def _forget(self) -> None:
 		self._open = False
-		self._looks = 0
+		self._changes = 0        # the script's, that were looked at
+		self._unwatched = False  # there were more
 		# By the operator's id, or by that and the parameter's name.
 		self._seen: Dict[int, Any] = {}          # operators the script asked for or changed
 		self._inside: Dict[int, Any] = {}        # components with a change inside
@@ -296,7 +302,8 @@ class Watch:
 		"""What the script assigns ``name`` of: ``it``, or its stand-in."""
 		if not isinstance(it, self._assigned) or not self._may_look():
 			return it
-		return self._quietly(self._target, it, name) or it
+		given = self._quietly(self._target, it, name)
+		return it if given is None else given   # not ``or``: see the parameter that raises
 
 	def items(self, it: Any) -> Any:
 		"""The same for ``it[...] =``: only a parameter collection is looked at."""
@@ -306,9 +313,13 @@ class Watch:
 		return it
 
 	def _may_look(self) -> bool:
-		if not self._open or self._looks >= MOST_LOOKS:
+		"""Asked once for each change of the script."""
+		if not self._open:
 			return False
-		self._looks += 1
+		if self._changes >= MOST_LOOKS:
+			self._unwatched = True
+			return False
+		self._changes += 1
 		return True
 
 	def _target(self, it: Any, name: str) -> Any:
@@ -380,7 +391,7 @@ class Watch:
 		return called
 
 	def _noted(self, called: Any, of: Any, name: str) -> Optional[Callable]:
-		if name not in METHODS or not self._may_look():
+		if name not in METHODS or name != "op" and not self._may_look():
 			return None
 
 		def calls(*args, **kwargs):
@@ -413,7 +424,7 @@ class Watch:
 		return self._asked_for
 
 	def _asked_for(self, given: Any) -> None:
-		if self._op and isinstance(given, self._op):
+		if self._op and isinstance(given, self._op) and len(self._seen) < MOST_LOOKS:
 			self._seen[given.id] = given
 
 	def _changed(self, op: Any) -> None:
@@ -428,13 +439,19 @@ class Watch:
 
 	def _connected(self, connector: Any, args: tuple, before: List[str]) -> None:
 		"""Note a ``connect(target)`` after which the connector has no wire to the target, and
-		none that it did not have before."""
+		none that it did not have before. Nor may another input of the operator have it: a
+		Composite and a Switch TOP close the gap below a wire (measured when a file is
+		loaded), so one for input 1 can stand at input 0."""
 		if not args:
 			return
 		to = args[0].owner if self._connector and isinstance(args[0], self._connector) else args[0]
 		wires, target = self._wired_to(connector), str(to.path)
-		if target not in wires and (not wires or wires == before):
-			self._no_wire.append({"from": str(connector.owner.path), "to": target})
+		if target in wires or (wires and wires != before):
+			return
+		if connector.isInput and any(target in self._wired_to(other)
+									 for other in connector.owner.inputConnectors):
+			return
+		self._no_wire.append({"from": str(connector.owner.path), "to": target})
 
 	@staticmethod
 	def _quietly(look: Callable, *args) -> Any:
@@ -465,8 +482,8 @@ class Watch:
 			("deadReferences", self._dead_references),
 			("loadedFromFile", self._loaded_from_file),
 		)}))
-		if self._looks >= MOST_LOOKS:
-			said["lookedAt"] = MOST_LOOKS   # what the script did after that was not
+		if self._unwatched:
+			said["lookedAt"] = MOST_LOOKS   # the changes after that were not
 		self._forget()
 		return said or None
 

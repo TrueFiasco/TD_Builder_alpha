@@ -1019,7 +1019,7 @@ names first, then whole kinds left out and counted.
 | `noWire` | a script | a `connect()` ran without an error and made no wire, as between a CHOP and a TOP |
 | `deadReferences` | a script, `create_td_node`, `update_td_node_parameters`, and whatever deletes or renames | a reference finds no operator, and TouchDesigner gives no warning for it |
 | `cookingOff` | a script | cooking is off on a component the script worked in or asked for an operator of, unless the script switched it itself |
-| `loadedFromFile` | every edit | the edit was inside a component that is loaded from a file (`externaltox`) when the project starts, so it is gone then unless the file is saved too. The client says it once for each component in a session |
+| `loadedFromFile` | the edit tools, and a script for the changes named below | the edit was inside a component that is loaded from a file (`externaltox`) when the project starts, so it is gone then unless the file is saved too. The client says it once for each component in a session |
 
 `get_td_node_errors` has the same `cookingOff`, with a note; `get_cook_errors` and
 `get_error_summary` have it as `cooking_off` in their `notes`. It names the component the asked
@@ -1029,10 +1029,17 @@ operator is in, or those below it.
   `copyOPs`, `destroy`, `connect`, `write` and `clear` go through `utils/script_watch.py`, which
   does what the script says and looks before and after. Each part runs once and in its order, an
   error is the script's own, and what the script leaves behind (`run(...)`) runs without it.
-- **What it does not see:** operators reached through `children`, `findChildren` or `ops` that are
-  only read, an item assigned through a name (`p = n.par; p['tx'] = 5`), and what a callback or a
-  `run(...)` does later. A script that fails gets its error alone. After 1,000 looks the rest of the script runs unwatched, and the answer
-  says so.
+- **What it does not see:** every other change, so nothing in `noticed` speaks of it, by a script
+  or by `exec_node_method`: `setInputs`, `loadTox`, `store`, `appendRow` and the other calls that
+  change a table, `t[0, 0] = ...`, `appendCustomPage`. Nor a changed DAT that a shader only
+  includes, without a `main` of its own; operators reached through `children`, `findChildren` or
+  `ops` that are only read; an item assigned through a name (`p = n.par; p['tx'] = 5`); and what a
+  callback or a `run(...)` does later. A script that fails gets its error alone. After 1,000
+  changes the rest of the script runs unwatched, and the answer says so. Of the operators a script
+  only asks for, the first 1,000 count for `cookingOff`.
+- **A wire that landed elsewhere is a wire.** A Composite and a Switch TOP close the gap below a
+  wire when a file is loaded. Whether `connect()` on input 1 of an empty one does the same is not
+  read; `noWire` looks at all inputs of the operator, so it is right either way.
 - **A shader** is cooked by force and read as `get_glsl_status` reads it, at most ten in one answer
   and no further one after a second. The others are named as not read. No Info DAT is made: an
   operator without one is `no_info_dat`. A new compile failure stands with its lines in the check

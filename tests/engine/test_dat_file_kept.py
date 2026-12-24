@@ -12,7 +12,6 @@ The DATs that hold their own text in ``file`` are an explicit list in the engine
 keeps ``file`` as the design gives it, and ticket 128's rule lists the file.
 """
 import copy
-import json
 import sys
 from pathlib import Path
 
@@ -50,16 +49,14 @@ def test_every_dat_of_the_kb_with_a_file_parameter_is_on_one_side():
     """A DAT holds its own text in ``file`` exactly when TouchDesigner gives it the two
     parameters that keep the text and the file together, ``syncfile`` and
     ``loadonstart``; every other DAT with ``file`` reads or writes a file of its own."""
-    from core import starting_values
-    from paths import KB_OPERATORS
-    kb = json.loads(Path(KB_OPERATORS).read_text(encoding="utf-8"))
+    from core import kb_operators, starting_values
     own, other = set(), set()
-    for rec in kb["operators"]:
-        if rec.get("type") != "operator" or str(rec.get("family", "")).upper() != "DAT":
+    for rec in kb_operators.entries():
+        if rec.type != "operator" or rec.family.upper() != "DAT":
             continue
-        codes = {p.get("code") for p in rec.get("parameters") or []}
+        codes = {p.code for p in rec.parameters}
         if "file" in codes:
-            token = starting_values.token_of(rec)
+            token = starting_values.token_of(rec._asdict())
             (own if {"syncfile", "loadonstart"} <= codes else other).add(token)
     assert own == param_names.DATS_WITH_OWN_TEXT_FILE
     # The other side, named: none of them is taken as a text file.

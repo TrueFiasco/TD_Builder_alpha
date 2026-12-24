@@ -29,23 +29,9 @@ import pytest
 pytestmark = pytest.mark.requires_kb
 
 _REPO = Path(__file__).resolve().parents[2]
-_KB = _REPO / "KB"
 _SERVER_CORE = _REPO / "MCP" / "server_core"
 if str(_SERVER_CORE) not in sys.path:
     sys.path.insert(0, str(_SERVER_CORE))
-
-
-@pytest.fixture(scope="module")
-def kg():
-    if not (_KB / "operators.json").exists():
-        pytest.fail("KB not fetched: KB/operators.json is missing")
-    import unified_graph_query as ugq
-    with contextlib.redirect_stdout(io.StringIO()):
-        return ugq.UnifiedGraphQuery(
-            graphrag_json_path=str(_KB / "graphrag.json"),
-            enhanced_graph_path=str(_KB / "knowledge_graph_enhanced.gpickle"),
-            enriched_wiki_path=str(_KB / "operators.json"),
-        )
 
 
 def _info(kg, name):

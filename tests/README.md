@@ -24,7 +24,7 @@ py -3.11 -m pytest tests\acceptance tests\measure -q     # 54 checks
 
 ## A new test that stays fast
 `tests\engine` and `tests\unit` hold thousands of tests and run for every pull request, so a
-new test uses what they share. The first four are fixtures of `conftest.py`, which says more
+new test uses what they share. The first five are fixtures of `conftest.py`, which says more
 about each.
 
 | The test … | What to use |
@@ -33,6 +33,7 @@ about each.
 | starts a program: the command line, git, a server | `@pytest.mark.ahead(job=…)` with the fixture `ahead`. The programs of one file start before its tests need them, four at a time. |
 | checks code that waits | `clock(module)`: the waiting of that module takes no time. A test that has to wait itself waits for the event, never for a fixed time. |
 | needs the offline server | `server`, loaded once for the run |
+| asks the KB what the server would answer from it | `kg`, the server's own object with the whole KB, loaded once for the run. No test may change it. |
 | looks up operators, their tokens or their parameters in the KB | `core.kb_operators.entries()`. It reads `KB/operators.json` once for the run; each reading of the whole file takes 0.2 s on GitHub and 1 to 3 s on a busy computer. |
 
 Every file a build writes costs 0.3 ms on GitHub and about 5 ms on a computer whose virus

@@ -29,6 +29,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 import paths  # noqa: E402
+from core import kb_operators  # noqa: E402
 from meta_agentic.execution import param_name_resolver as resolver  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 
@@ -165,9 +166,8 @@ def test_not_kept_warning():
 # --- the shipped KB, both builders -----------------------------------------------------
 
 def _shipped_codes() -> dict:
-    data = json.loads(Path(paths.KB_OPERATORS).read_text(encoding="utf-8"))
-    return {o["build_token"]: {p.get("code") for p in o.get("parameters", [])}
-            for o in data["operators"] if o.get("build_token")}
+    return {o.build_token: {p.code for p in o.parameters}
+            for o in kb_operators.entries() if o.build_token}
 
 
 @pytest.mark.requires_kb

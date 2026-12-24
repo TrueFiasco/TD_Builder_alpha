@@ -146,8 +146,9 @@ _LISTS = {"DAT:oscout": "the messages it gets", "DAT:udpout": "the messages it g
 def keeps_no_text(token: str) -> bool:
     """The operator a build writes as ``token`` is a DAT that cannot hold a text of the
     design: an OSC Out, UDP Out or Art-Net DAT (ticket 296). TouchDesigner 2025.33550 drops
-    the ``.text`` or ``.table`` file of one when it loads it, a script and rows alike, and
-    only its log says so (read on the first two; the third lists devices by its help page)."""
+    the ``.text`` file of the first two when it loads them, whether it holds a script or rows,
+    and only its log says so. Not read: rows in a ``.table`` file, and the Art-Net DAT, which
+    is a list of devices by its help page."""
     return token in _LISTS
 
 
@@ -942,8 +943,11 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
             if other != field:
                 rivals.setdefault(id(node), {}).setdefault(other, field)
 
+    def own_token(node) -> str:
+        return "" if node.is_container or node.is_palette else written_token(node)
+
     def is_dat(node) -> bool:       # one that can hold a text
-        token = "" if node.is_container or node.is_palette else written_token(node)
+        token = own_token(node)
         return token.startswith("DAT:") and not keeps_no_text(token)
 
     # 1. the text an operator carries for a helper DAT the builder docks to it
@@ -1102,7 +1106,13 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     f"'{node.name}' carries {held} in \"{field}\", and no build writes it: "
                     f"\"{first}\" is read before it for the same DAT and holds no text. "
                     f"Take \"{first}\" out, or give the text there.")
-            elif is_dat(node):
+            elif keeps_no_text(own_token(node)) and field not in ("callbacks", "callback"):
+                token = own_token(node)
+                parts.problems.append(
+                    f"'{node.name}' carries {held} in \"{field}\", and a {token} "
+                    f"{_keeps_none(token)}")
+            elif is_dat(node) or (keeps_no_text(own_token(node)) and isinstance(value, str)
+                                  and _names_callbacks(own_token(node))):
                 token = written_token(node)
                 if script_in_callbacks(token, specs):
                     goes = f"a {token} keeps its script in \"callbacks\" as one string."
@@ -1125,11 +1135,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                 what = ("a component written with operators inside it"
                         if node.is_container and not node.is_palette
                         else f"a {written_token(node) or 'palette component'}")
-                if keeps_no_text(token) and field in SCRIPT_FIELDS + ROWS_FIELDS:
-                    parts.problems.append(
-                        f"'{node.name}' carries {held} in \"{field}\", and {what} "
-                        f"{_keeps_none(token)}")
-                elif kept:
+                if kept:
                     one = len(kept) == 1
                     parts.problems.append(
                         f"'{node.name}' carries {held} in \"{field}\", and no build writes it "
@@ -1159,7 +1165,8 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
         token = written_token(found[0]) if found else ""
         no_dat = (f"which is a {token}, and that keeps no text of its own (it lists "
                   f"{_LISTS[token]})" if keeps_no_text(token)
-                  else f"which is a {token or 'component'} and not a DAT" if found else "and the design has no operator of that name")
+                  else f"which is a {token or 'component'} and not a DAT" if found
+                  else "and the design has no operator of that name")
         if no_rows(rows):
             empty = [node for node in dats if id(node.raw) not in parts.given
                      and _own_text(node, table_data, specs)[1] is None]

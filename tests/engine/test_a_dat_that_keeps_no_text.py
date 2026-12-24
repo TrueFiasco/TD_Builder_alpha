@@ -3,10 +3,10 @@
 These three DATs keep a list of their own: the messages they get, the devices they find. A
 design that gave one a text (a script, a note, rows) was valid and built with SUCCESS, and
 the text lay in the operator's own ``.text`` or ``.table`` file. TouchDesigner 2025.33550
-throws that file away when it loads the component (read on an OSC Out and a UDP Out DAT, a
-script and rows alike): the DAT is empty, its ``callbacks`` names nothing, and only the log
-has a line, "Unable to load file with unrecognised extension". The Art-Net DAT was not read:
-it asks the network for devices as soon as it exists.
+throws the ``.text`` away when it loads the component (read on an OSC Out and a UDP Out DAT,
+with a script and with rows as text): the DAT is empty, its ``callbacks`` names nothing, and
+only the log has a line, "Unable to load file with unrecognised extension". Not read: a
+``.table`` file, and the Art-Net DAT, which asks the network for devices as soon as it exists.
 
 A script for the answers goes in a Text DAT that the parameter ``callbacks`` names.
 The rule is in ``core/design_parts.py`` (``keeps_no_text``); both tools read it there.
@@ -109,6 +109,25 @@ def test_what_is_no_script_is_refused_too(tmp_path, kind, given, tox):
     """It is lost in the same way, so the sentence names a place for it as well."""
     said = _one_refusal(tmp_path, _design(_op(kind, **given)), tox)
     assert "keeps no text of its own" in said and "a Table DAT" in said
+
+
+@EACH
+def test_a_field_for_another_kind_of_text_gets_the_same_sentence(kind):
+    """It was told that the text of a DAT goes in "content"."""
+    said, = parts.settle(_design(_op(kind, shader=SHADER))).problems
+    assert '"shader"' in said and "keeps no text of its own" in said
+
+
+@pytest.mark.requires_kb
+@EACH
+def test_the_field_callbacks_keeps_the_sentence_it_had(kind):
+    """Ticket 270's."""
+    said, = parts.settle(_design(_op(kind, callbacks=SCRIPT))).problems
+    assert said == (
+        f"'d1' gives \"callbacks\" as text, and no build writes it there: a DAT:{kind} has the "
+        f"parameter \"callbacks\" and no callbacks DAT of the build's. Put it in a Text DAT "
+        f"(\"content\") and name that DAT in the parameter: "
+        f"\"parameters\": {{\"callbacks\": \"<its name>\"}}.")
 
 
 @EACH

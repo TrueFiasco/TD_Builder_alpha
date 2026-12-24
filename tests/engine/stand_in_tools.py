@@ -7,7 +7,9 @@ They behave as the real programs of 2025.33550 were measured to (ticket 209):
   file with what it has, says "Warning. Unable to find file ..." on stderr and returns 0.
 - It stores a name as the disk spells it, so two entries that differ only in upper and lower
   case both come back under one spelling where the disk does not tell them apart.
-- toeexpand writes ``<file>.dir`` and ``<file>.toc`` beside the file and returns 1.
+- toeexpand writes ``<file>.dir`` and ``<file>.toc`` beside the file and returns 1. At the
+  first path that is too long for Windows it stops, says "Unable to create file '...'", lists
+  what it wrote so far and returns 0 (tickets 228 and 252).
 The packed file itself has a form of its own (MAGIC and JSON); no test may depend on it.
 
 In one process: ``install(monkeypatch)``. As programs: ``write_programs(folder)``.
@@ -21,6 +23,7 @@ import types
 from pathlib import Path
 
 MAGIC = b"STAND-IN\n"
+LONGEST_PATH, LONGEST_FOLDER = 259, 247
 
 
 def _as_on_disk(folder: Path, rel: str) -> "str | None":
@@ -64,14 +67,19 @@ def expand(packed: Path) -> "tuple[int, str]":
         return 1, f"{packed.name} is not a file toeexpand can read\r\n"
     held = json.loads(data[len(MAGIC):].splitlines()[0])
     folder = packed.with_name(packed.name + ".dir")
+    code, said = 1, f"{packed.name} expanded into directory {packed.name}.dir\r\n"
+    lines = [held["header"]] if held["header"] else []
     for rel, content in held["files"]:
         target = folder / rel
+        if len(str(target)) > LONGEST_PATH or len(str(target.parent)) > LONGEST_FOLDER:
+            code, said = 0, f"Unable to create file '{rel}'\r\n"
+            break
         os.makedirs(target.parent, exist_ok=True)
         target.write_bytes(base64.b64decode(content))
-    lines = ([held["header"]] if held["header"] else []) + [rel for rel, _c in held["files"]]
+        lines.append(rel)
     packed.with_name(packed.name + ".toc").write_text("\n".join(lines) + "\n",
                                                       encoding="utf-8", newline="\n")
-    return 1, f"{packed.name} expanded into directory {packed.name}.dir\r\n"
+    return code, said
 
 
 def install(monkeypatch, expander: bool = True):

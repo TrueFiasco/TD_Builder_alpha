@@ -227,7 +227,9 @@ every column of a captured table. It does not say which edits a checkpoint misse
 restore copy once and never removes an old one, and lets TouchDesigner find out that a folder
 cannot be written. It does not name the open project in an edit's answer, so the client cannot
 tell that another one was opened. It lets a method like `clear` through on its own nodes, which
-cuts the connection, and takes `args` given as a text letter by letter. It refuses every call
+cuts the connection, and takes `args` given as a text letter by letter. It does not name or
+record a node that was made before something failed, nor record a wire that changed in an edit
+that failed. It refuses every call
 when the token file is saved as UTF-16 or with a byte order mark, and writes a new token over a
 file it cannot read for a moment at start (see `MCP/COMM_LAYER.md`). Except for the capture
 nothing in the client says so: swap the component.
@@ -544,6 +546,11 @@ disconnects one input of a node, as one undo step named
   this component, and a wire TouchDesigner will not make (the answer names both
   families).
 - The answer lists the node's inputs as read back after the change.
+- An edit that fails and has changed the input all the same (TouchDesigner set the wire and
+  then raised, or the old wire is gone): the answer says "The input CHANGED" with what it
+  held before and holds now, and since MCP API 1.22.0 `get_mutation_status` shows the edit
+  with the outcome `error` and counts the project as edited. A disconnect that raises is
+  answered the same way.
 
 Several wires at once stay a job for one `execute_python_script`.
 
@@ -1056,6 +1063,16 @@ does not clean the name. Since MCP API 1.15.0 the tool refuses such a name befor
 TouchDesigner is asked and gives the legal form (`noise_1`), and names the node
 that already carries it when there is one. `noise/1` is refused by TouchDesigner
 too, though `tdu.legalName` leaves it alone; that answer is still TouchDesigner's.
+
+## A node that was made before something failed
+
+Since MCP API 1.22.0 a `create_td_node` that fails after TouchDesigner made the node (its
+position raises, or it cannot be read back) says "/project1/noise1 (noiseTOP) was created, but
+what came after it raised ...", with its position and the parameters set and not set by then,
+and not to create it again. `get_mutation_status` shows the edit with the outcome `error`, and
+the project counts as edited. Before, the answer held the error alone, without the path, and
+nothing was recorded. A position outside -2147483648 to 2147483647 is refused before anything
+is made: measured on 2025.33550, `nodeX = 3000000000` raises `OverflowError`.
 
 ## The node tools leave this component alone
 

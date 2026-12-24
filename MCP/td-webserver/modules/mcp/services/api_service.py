@@ -3115,6 +3115,11 @@ class TouchDesignerApiService(IApiService):
 					f"{label} must be a whole number (network-editor units), got {value!r}. "
 					"Nothing was created."
 				)
+			if not -2**31 <= whole < 2**31:
+				return error_result(
+					f"{label} must be from -2147483648 to 2147483647, got {value!r}: "
+					"TouchDesigner holds no other. Nothing was created."
+				)
 			coords[label] = whole
 
 		self._ensure_restore_point_tracked()
@@ -3162,29 +3167,48 @@ class TouchDesignerApiService(IApiService):
 					f"Failed to create node of type {node_type} under {parent_path}"
 				)
 
+			# From here on the node is there: whatever fails, the answer names it.
 			param_report = None
 			glsl_receipt = None
-			if parameters is not None:
-				# Every name not set is reported with its reason, never only logged.
-				menus = _MenuWrites(menu_hints, menu_raw)
-				set_names, failed, differs = self._write_properties(new_node, parameters, menus)
-				param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs,
-								# Ticket 09 (MCP API 1.11.0): the same read-back count
-								# as update_td_node_parameters.
-								"readBackChecked": len(set_names),
-								# Ticket 108 (MCP API 1.17.0): the same menu report.
-								**menus.report()}
-				# The same GLSL compile receipt as update_td_node_parameters.
-				if set_names and isinstance(parameters, dict):
-					glsl_receipt = _run_glsl_receipt(new_node, parameters)
+			raised = None
+			try:
+				if parameters is not None:
+					# Every name not set is reported with its reason, never only logged.
+					menus = _MenuWrites(menu_hints, menu_raw)
+					set_names, failed, differs = self._write_properties(new_node, parameters, menus)
+					param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs,
+									# Ticket 09 (MCP API 1.11.0): the same read-back count
+									# as update_td_node_parameters.
+									"readBackChecked": len(set_names),
+									# Ticket 108 (MCP API 1.17.0): the same menu report.
+									**menus.report()}
+					# The same GLSL compile receipt as update_td_node_parameters.
+					if set_names and isinstance(parameters, dict):
+						glsl_receipt = _run_glsl_receipt(new_node, parameters)
 
-			if coords:
-				place(
-					new_node,
-					coords.get("nodeX", new_node.nodeX),
-					coords.get("nodeY", new_node.nodeY),
-				)
+				if coords:
+					place(
+						new_node,
+						coords.get("nodeX", new_node.nodeX),
+						coords.get("nodeY", new_node.nodeY),
+					)
+			except Exception as e:  # noqa: BLE001 - answered below, when the undo step is closed
+				raised = e
 
+		if raised is None:
+			try:
+				result = self._created_answer(new_node, param_report, glsl_receipt, undo_report,
+											  placed=bool(coords), name_checked=node_name is not None)
+			except Exception as e:  # noqa: BLE001 - made, and cannot be read back
+				raised = e
+		if raised is not None:
+			return self._made_then_failed(new_node, f"{parent_shown}/{node_name or '?'}", raised,
+										  param_report, undo_report)
+		return self._done_edit(result, "create_td_node", new_node.path, new_node)
+
+	def _created_answer(self, new_node, param_report, glsl_receipt, undo_report,
+						placed: bool, name_checked: bool) -> dict:
+		"""What create_td_node answers: the node as it is now."""
 		node_info = self._get_node_summary(new_node)
 		# W6.3 (B36) — surface path/name/type at top-level data so existing
 		# clients (td_live_client.py:436-438 reads data['path']) get a useful
@@ -3198,10 +3222,10 @@ class TouchDesignerApiService(IApiService):
 			# Read back from the node, never echoed from the request.
 			"nodeX": new_node.nodeX,
 			"nodeY": new_node.nodeY,
-			"placed": bool(coords),
+			"placed": placed,
 			# Since MCP API 1.10.0 a taken name is refused before create(), so a name
 			# that differs from the one asked was changed for its characters only.
-			"nameChecked": node_name is not None,
+			"nameChecked": name_checked,
 		}
 		if param_report is not None:
 			result["parameters"] = param_report
@@ -3211,7 +3235,30 @@ class TouchDesignerApiService(IApiService):
 		if sidecars is not None:
 			result["glsl_sidecars"] = sidecars
 		result["undo"] = undo_report
-		return self._done_edit(result, "create_td_node", new_node.path, new_node)
+		return result
+
+	def _made_then_failed(self, node, asked_path: str, raised, param_report, undo_report) -> Result:
+		"""Ticket 194: the node was made and something after that raised. The answer names it,
+		so that nobody makes it twice, and the edit is recorded like a script that failed part
+		way (``_record_failed_mutation``)."""
+		path, details = _path_now(node, asked_path), {}
+		self._record_failed_mutation("create_td_node", path)
+		op_type = str(getattr(node, "OPType", "") or type(node).__name__)
+		text = (f"{path} ({op_type}) was created, but what came after it raised "
+				f"{exception_words(raised)}. "
+				+ ("Do not create it again: it is in the project." if getattr(node, "valid", True)
+				   else "It is not there any more."))
+		with contextlib.suppress(Exception):
+			details.update(nodeX=node.nodeX, nodeY=node.nodeY)
+			text += f" Its position is ({node.nodeX}, {node.nodeY})."
+		if param_report is not None:
+			details["parameters"] = param_report
+			text += f" Parameters set: {', '.join(param_report['set']) or 'none'}."
+			if param_report["failed"]:
+				text += " Not set: " + "; ".join(
+					f"{f['name']} ({f['reason']})" for f in param_report["failed"]) + "."
+		return error_result(text + undo_steps.failure_note(undo_report), {
+			"path": path, "type": op_type, **details, "undo": undo_report})
 
 	@staticmethod
 	def _name_taken(taken, node_name: str) -> Result:
@@ -3337,8 +3384,18 @@ class TouchDesignerApiService(IApiService):
 			if not before:
 				return success_result(self._wire_answer(
 					target, action, i_in, None, None, False, [], None))
+			raised = None
 			with undo_steps.step(td.ui, "wire_td_node", f"disconnect {target_path}[{i_in}]") as undo_report:
-				conn_in.disconnect()
+				try:
+					conn_in.disconnect()
+				except Exception as e:  # noqa: BLE001 - the wire can be gone all the same
+					raised = e
+			if raised is not None:
+				return error_result(
+					f"Disconnecting input {i_in} of {target_path} raised {exception_words(raised)}. "
+					+ self._input_after_a_failure(target_path, i_in, conn_in, before, undo_report,
+												  same="Nothing changed"),
+					{"inputs": _wired_inputs(target), "undo": undo_report})
 			return self._done_edit(self._wire_answer(
 				target, action, i_in, None, None, True, before, undo_report),
 				"wire_td_node", target_path, target)
@@ -3390,30 +3447,44 @@ class TouchDesignerApiService(IApiService):
 				raised = e
 		if raised is not None:
 			said = str(raised).split(" See help")[0].strip().rstrip(".")
-			now = _wires_on(conn_in)
-			held = ", ".join(f"{w['from']} (output {w['output']})" for w in now) or "nothing"
-			kept = "Nothing was wired" if now == before else "The input CHANGED"
-			step = ""
-			if undo_report.get("recorded"):
-				step = (f" TouchDesigner still recorded an undo step "
-						f"({undo_report.get('step')}); Ctrl+Z on it changes nothing here.")
 			return error_result(
 				f"TouchDesigner refused to connect output {i_out} of {source_shown} "
 				f"({src_family or '?'}) into input {i_in} of {target_path} "
-				f"({dst_family or '?'}): {said}. {kept}: input {i_in} holds {held}."
-				f"{step}",
+				f"({dst_family or '?'}): {said}. "
+				+ self._input_after_a_failure(target_path, i_in, conn_in, before, undo_report),
 				{"sourceFamily": src_family, "targetFamily": dst_family,
 				 "inputs": _wired_inputs(target), "undo": undo_report})
 		made = any(w["from"] == source_shown and w["output"] == i_out for w in _wires_on(conn_in))
 		if not made:
+			changed = ""
+			if _wires_on(conn_in) != before:
+				changed = " " + self._input_after_a_failure(
+					target_path, i_in, conn_in, before, undo_report)
 			return error_result(
 				f"TouchDesigner did not make the wire from output {i_out} of {source_shown} "
 				f"({src_family or '?'}) into input {i_in} of {target_path} ({dst_family or '?'}); "
-				"it raised no error. The families may not connect.",
+				f"it raised no error. The families may not connect.{changed}",
 				{"inputs": _wired_inputs(target), "undo": undo_report})
 		return self._done_edit(self._wire_answer(
 			target, action, i_in, source_shown, i_out, True, before, undo_report),
 			"wire_td_node", target_path, target)
+
+	def _input_after_a_failure(self, target_path: str, i_in: int, connector, before: list,
+							   undo_report: dict, same: str = "Nothing was wired") -> str:
+		"""What the input holds after a wire edit that failed. A wire that changed all the same
+		is recorded, like a script that failed part way (ticket 194)."""
+		def shown(wires):
+			return ", ".join(f"{w['from']} (output {w['output']})" for w in wires) or "nothing"
+		now = _wires_on(connector)
+		if now != before:
+			self._record_failed_mutation("wire_td_node", target_path)
+			return (f"The input CHANGED: input {i_in} holds {shown(now)}, before {shown(before)}."
+					+ undo_steps.failure_note(undo_report))
+		step = ""
+		if undo_report.get("recorded"):
+			step = (f" TouchDesigner still recorded an undo step "
+					f"({undo_report.get('step')}); Ctrl+Z on it changes nothing here.")
+		return f"{same}: input {i_in} holds {shown(now)}.{step}"
 
 	@staticmethod
 	def _wire_answer(target, action, i_in, source, i_out, changed, before, undo_report) -> dict:

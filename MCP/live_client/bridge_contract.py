@@ -874,6 +874,12 @@ _ROWS = (
         shows="nothing: an older component calls the method with each letter of the text",
         readme="takes `args` given as a text letter by letter"),
     Capability(
+        key="half_done_edits_recorded", since="1.22.0", kind="cannot_tell",
+        tools=("create_td_node", "wire_td_node", "get_mutation_status"),
+        shows="nothing the client says: the error of an older component names no node, and "
+              "get_mutation_status does not show the edit",
+        readme="does not name or record a node that was made before something failed"),
+    Capability(
         key="token_file_encodings", since="1.22.0", kind="cannot_tell", tools=ALL_TOOLS,
         shows="nothing that says why: with a token file in UTF-16 or with a byte order mark an "
               "older component refuses the right token like a wrong one",

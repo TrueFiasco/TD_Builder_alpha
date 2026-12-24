@@ -208,7 +208,7 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
   - MCP API 1.22.0 (the component's half of ticket 198, the token file, and the rest of tickets
     199 and 201) has not run live yet: the numbers of a long CHOP, the limits of a capture, the count of edits not
     in a checkpoint, the refused methods on the bridge's own nodes, the note about another open
-    project. The tests use stand-ins for TouchDesigner's objects. What TouchDesigner does with a
+    project, a node or a wire left by an edit that failed. The tests use stand-ins for TouchDesigner's objects. What TouchDesigner does with a
     save into a folder that cannot be written is not measured.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with

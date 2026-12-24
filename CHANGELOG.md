@@ -1795,6 +1795,13 @@
   finding 20; MCP API 1.22.0). "Updated 1 parameters, read back as asked." did not say of what. When another
   project had been opened in TouchDesigner since the last call, the edits meant for the first
   went into it and no answer showed it.
+- **An edit that fails half-way is named and recorded** (ticket 194, the component's half; MCP
+  API 1.22.0). When something failed after `create_td_node` had made the node (a position
+  TouchDesigner cannot hold), the answer was an error without the node's path, and
+  `get_mutation_status` knew of no edit. Now it names the node, its position, the parameters set
+  by then, and says not to create it again. A wire that changed although the edit failed is
+  recorded the same way, also for a disconnect. A position outside 32 bits is refused before
+  anything is made.
 - **Requests and files the component cannot use are named** (ticket 201, findings 13, 22, 23 and
   25; MCP API 1.22.0). A `.DS_Store` or `Thumbs.db` in the `modules` folder stopped the component with a decoding
   error; only `.py` and `.yaml` files are read now, and one that is not UTF-8 is named. `args`

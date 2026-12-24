@@ -116,6 +116,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="KEY_NOT_READ", stage="td_rules", severity="warning",
                     message=note, location=None, suggestion=None))
+            # A parameter whose text finds no operator of the built file (core/op_paths.py,
+            # ticket 219), in the words of the build's own warning: never an error.
+            for note in getattr(network_json, "operator_name_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="OPERATOR_NOT_FOUND", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # Operators wired below the inputs they need (core/wires.py, from the numbers
             # TouchDesigner reports): work in progress, so a warning, never an error.
             for note in getattr(network_json, "input_findings", None) or []:

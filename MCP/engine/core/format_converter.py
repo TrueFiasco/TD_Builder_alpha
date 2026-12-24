@@ -342,6 +342,9 @@ class FormatConverter:
         network.table_findings = parts.notes if parts else []
         # The keys at the top of the design that nothing reads (ticket 164): a warning.
         network.unread_key_findings = unread_keys
+        # Parameters whose text finds no operator of the built file (ticket 219,
+        # core/op_paths.py): a warning, in the words of the build's.
+        network.operator_name_findings = list(parts.warnings) if parts else []
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
         # Geometry COMPs with nothing in them to draw, flags that have no effect
@@ -400,7 +403,8 @@ class FormatConverter:
     @staticmethod
     def _as_built(builder_json: Dict[str, Any], meta: Dict[str, Any]):
         """(the design with a component it describes twice joined, the sentences for the
-        parts of it no build would write, those parts or None).
+        parts of it no build would write, those parts or None: their ``warnings`` are
+        ticket 219's, for a parameter whose text finds no operator).
 
         Ticket 78: a component the design describes twice (an operator and a
         "containers" entry of its name) is one node, here as in the build; and a part
@@ -408,13 +412,14 @@ class FormatConverter:
         (core/design_parts.py). Read as the build reads it: the "parent" form the way
         the .tox builder groups it, unless the design says it is a .toe."""
         parts = None
+        mode = str(meta.get("mode") or "").strip().lower()
         if _design.network_of(builder_json) is builder_json:
             try:
                 builder_json = _design.joined(builder_json)[0]
                 parts = _design_parts.settle(
                     builder_json,
-                    as_tox=(str(meta.get("mode") or "").strip().lower() != "toe"
-                            and _design.uses_parent_form(builder_json)))
+                    as_tox=mode != "toe" and _design.uses_parent_form(builder_json),
+                    toe={"toe": True, "tox": False}.get(mode))
             except Exception:  # noqa: BLE001 -- a design no reader can walk; named below
                 parts = None
         return builder_json, parts.problems if parts else [], parts

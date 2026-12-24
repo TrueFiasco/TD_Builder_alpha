@@ -1312,6 +1312,33 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **An operator named in a parameter that finds nothing is named** (ticket 219; a warning in
+  `td_validate` and in every build, no design refused). `"material": "../mat1"` on a Geometry
+  COMP beside `mat1` finds nothing in TouchDesigner, which gives no error and no warning, and
+  the object draws in the default grey. Read on 2025.33550 with 25 texts: a name is looked up
+  in the network the operator stands in, `../` goes one network up from there and `./` is the
+  operator itself (`mat1`, not `../mat1`; `./instdata` for a Geometry COMP's own child).
+  - `MCP/engine/core/op_paths.py` is that rule (`finds`, and `text_for` for the text that finds
+    a given operator) and the warning: for each parameter the KB gives the type `op`, the
+    operator, the parameter and the text, and the text that finds the one operator of that
+    name when the design has exactly one. `design_parts.settle` asks it, so td_validate
+    (`OPERATOR_NOT_FOUND`, stage `td_rules`) and both builders say the same sentence.
+  - Nothing is said where the design cannot tell: an expression, or a text the build writes as
+    one; a pattern or several names; a text that leaves a `.tox`, or the top level when the
+    kind of file is not known (in a `.toe`, TouchDesigner's `local`, `sys`, `ui` and the
+    `perform` window are there); the inside of a palette component, an `external_tox`, a
+    clone or a component that lists no children; the helper DATs the build docks (they count
+    as there); the two `op` parameters that take a file or a name as well (L-System SOP
+    `colormap`, Texture SOP `camera`); and everything without a KB. A parameter given twice
+    is judged by the value the build writes.
+  - Over 8,775 recorded designs: 258 warnings in 231 designs as a `.toe`, 241 in 218 as a
+    `.tox`. Of those designs, 115 are fuzz, 73 Track A (made-up names), 34 review designs,
+    4 from real sessions, 3 test designs, 1 hand-written and 1 other. 36 were read by hand and
+    3 built: no false warning. Two kinds found while counting are quiet now: a text the build
+    writes as an expression, and the same parameter in two letter cases.
+  - `td_parameters.yaml` says the rule in one line. `td_python.yaml` reached a child
+    container with `op('./container1/noise1')`, which looks inside the operator itself; it
+    is `op('container1/noise1')` now.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or

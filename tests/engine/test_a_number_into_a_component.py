@@ -259,13 +259,15 @@ def test_a_component_with_many_in_ops_gets_a_short_sentence():
     assert len(said) < 1100
 
 
-def test_a_wire_that_is_refused_is_told_that_alone(tmp_path):
-    """A picture on what turns out to be the sound's In op: the refusal names the In op."""
+def test_a_build_that_stops_on_the_wire_names_the_in_op_itself(tmp_path):
+    """A picture on what turns out to be the sound's In op. td_validate, which reports all it
+    finds, has the refusal and the reason."""
     design = {"operators": [*SOURCES, _monitor(_in("pic"), _in("level", family="CHOP"))],
               "connections": [_wire("program", "monitor", 0)]}
     with pytest.raises(ValueError, match="In op 'level' is CHOP") as stopped:
         _write(tmp_path, design, "toe")
     assert "connectorder" not in str(stopped.value)
+    assert "input 0 is In op 'level' ('program' -> 'monitor')" in _said(design)[0][0]
 
 
 # ---------------------------------------------------------------------------

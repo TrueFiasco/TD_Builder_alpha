@@ -69,7 +69,7 @@ def _start(folder, env, design, output, *options, collapse=stand_in_tools.write_
     ``collapse`` puts a program in toecollapse's place there, in a folder with a space in its
     name, as TouchDesigner's own can have."""
     if collapse:
-        programs = folder / "stand in"
+        programs = folder / "own stand in"          # beside the one of the fixture stand_in
         programs.mkdir(exist_ok=True)               # a job may start the launcher twice
         collapse = collapse(programs)
     return _run(design, folder / output, *options, collapse=collapse, env=env)

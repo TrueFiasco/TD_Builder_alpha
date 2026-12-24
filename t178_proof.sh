@@ -67,9 +67,34 @@ case "$LANE" in
     for i in $(seq 1 $N); do
       for which in before after; do
         [ $which = before ] && D="$RUNNER_TEMP/base" || D="$PWD"
+        rm -rf "$(cygpath -u "$OLDTMP")"/pytest-of-*
         ( cd "$D" && python -m pytest $ALL -m "$M" -q -p t178_sums > "$OUT/$which-$i.txt" 2>&1 ) || { bad=1; tail -60 "$OUT/$which-$i.txt"; }
         grep -E "^SUMS| in [0-9.]+s" "$OUT/$which-$i.txt" | sed "s/^/PAIR $which $i: /"
       done
+    done ;;
+  hermcommonpair*|commonpair*)   # the commit to compare with as its lane ran then (temp folders on the drive of the user),
+    # the commit to test as the lane runs now (on the drive of the checkout); the tests both have
+    case "$LANE" in hermcommonpair*) M="$NOKB"; N=2 ;; *) M="requires_kb or not requires_kb"; N=2 ;; esac
+    A=""; B=""
+    for i in $(seq 1 $N); do
+      for which in before after; do
+        rm -rf "$RUNNER_TEMP/tt" "$(cygpath -u "$OLDTMP")"/pytest-of-* ; mkdir -p "$RUNNER_TEMP/tt"
+        if [ $which = before ]; then D="$RUNNER_TEMP/base"; export TMP="$OLDTMP" TEMP="$OLDTMP"; else D="$PWD"; export TMP="$RUNNER_TEMP\\tt" TEMP="$RUNNER_TEMP\\tt"; fi
+        ( cd "$D" && T178_EACH="$OUT/$which-$i.json" python -m pytest $ALL -m "$M" -q -p t178_each > "$OUT/$which-$i.txt" 2>&1 ) || { bad=1; tail -60 "$OUT/$which-$i.txt"; }
+        grep -E " in [0-9.]+s" "$OUT/$which-$i.txt" | tail -1 | sed "s/^/PAIR $which $i: /"
+        [ $which = before ] && A="$A $OUT/$which-$i.json" || B="$B $OUT/$which-$i.json"
+      done
+    done
+    python "$T/t178/t178_common.py" $A -- $B ;;
+  hermxdist*|xdist*)   # the same lane in one process, then in several at a time (pytest-xdist)
+    case "$LANE" in hermxdist*) M="$NOKB" ;; *) M="requires_kb or not requires_kb" ;; esac
+    pip install -q pytest-xdist
+    export TMP="$RUNNER_TEMP\\tt" TEMP="$RUNNER_TEMP\\tt"
+    for how in one several one several; do
+      rm -rf "$RUNNER_TEMP/tt"; mkdir -p "$RUNNER_TEMP/tt"
+      [ $how = one ] && X="-p no:xdist" || X="-n ${LANE#*-} --dist loadfile"
+      python -m pytest $ALL -m "$M" -q $X > "$OUT/x-$how.txt" 2>&1 || { bad=1; tail -80 "$OUT/x-$how.txt"; }
+      grep -E " in [0-9.]+s" "$OUT/x-$how.txt" | tail -1 | sed "s/^/PAIR $how: /"
     done ;;
   hermmeasure*) T178_OUT="$OUT/t178-$LANE.json" python -m pytest $ALL -m "$NOKB" -q -p t178_measure --durations=60 ; bad=$? ;;
   files)

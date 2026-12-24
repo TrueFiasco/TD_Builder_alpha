@@ -17,7 +17,6 @@ import errno
 import os
 import stat
 import sys
-import threading
 from pathlib import Path
 
 import pytest
@@ -109,8 +108,9 @@ def test_a_read_only_working_folder_does_not_stop_the_rebuild(tmp_path, collapse
 @WINDOWS
 @KINDS
 def test_a_held_file_stops_the_rebuild_with_the_path_and_what_to_do(
-        tmp_path, collapse, monkeypatch, kind):
+        tmp_path, collapse, monkeypatch, clock, kind):
     monkeypatch.setattr(wf, "WAIT_S", 0.3)
+    clock(wf)
     d = _first_build(tmp_path, kind, collapse)
     before = _snapshot(tmp_path, kind)
     held = sorted(d.rglob("*.n"))[0]
@@ -128,10 +128,10 @@ def test_a_held_file_stops_the_rebuild_with_the_path_and_what_to_do(
 
 @WINDOWS
 @KINDS
-def test_a_brief_hold_is_waited_out(tmp_path, collapse, kind):
+def test_a_brief_hold_is_waited_out(tmp_path, collapse, clock, kind):
     d = _first_build(tmp_path, kind, collapse)
     fh = open(sorted(d.rglob("*.n"))[0], "rb")
-    threading.Timer(0.3, fh.close).start()  # a sync tool letting go after a moment
+    clock(wf).after(0.3, fh.close)          # a sync tool letting go after a moment
     try:
         out = _build(tmp_path, kind)
     finally:
@@ -157,7 +157,8 @@ def _refuse(monkeypatch, times):
 
 
 @KINDS
-def test_a_refusal_is_tried_again(tmp_path, collapse, monkeypatch, kind):
+def test_a_refusal_is_tried_again(tmp_path, collapse, monkeypatch, clock, kind):
+    clock(wf)
     d = _first_build(tmp_path, kind, collapse)
     calls = _refuse(monkeypatch, times=2)
     assert _build(tmp_path, kind).read_bytes().endswith(SECOND)
@@ -166,8 +167,9 @@ def test_a_refusal_is_tried_again(tmp_path, collapse, monkeypatch, kind):
 
 @KINDS
 def test_a_failed_second_build_leaves_the_first_build_intact(
-        tmp_path, collapse, monkeypatch, kind):
+        tmp_path, collapse, monkeypatch, clock, kind):
     monkeypatch.setattr(wf, "WAIT_S", 0.2)
+    clock(wf)
     d = _first_build(tmp_path, kind, collapse)
     before = _snapshot(tmp_path, kind)
     _refuse(monkeypatch, times=None)

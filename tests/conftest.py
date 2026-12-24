@@ -11,6 +11,7 @@ import os
 import re
 import socket
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -203,3 +204,40 @@ def td_live() -> bool:
 @pytest.fixture(scope="session")
 def has_api_key() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY"))
+
+
+class _Clock:
+    """The module ``time`` for code that waits: ``sleep`` comes back at once and moves
+    ``monotonic`` on by what was asked for. Everything else is the real module's."""
+
+    def __init__(self):
+        self.now, self._asked, self._due = 0.0, 0, []
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def monotonic(self):
+        self._asked += 1
+        assert self._asked < 100, "asks for the time again and again and does not sleep"
+        return self.now
+
+    def sleep(self, seconds):
+        self.now, self._asked = self.now + seconds, 0
+        while self._due and self._due[0][0] <= self.now:
+            self._due.pop(0)[1]()
+
+    def after(self, seconds, call):
+        """``call()`` once ``seconds`` have been slept from now on."""
+        self._due.append((self.now + seconds, call))
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """``clock(module)``: the module's own waiting takes no time (ticket 178). It goes by a
+    clock that only its ``sleep`` moves: a limit in seconds is reached after the same tries
+    as ever, at once and however busy the computer is."""
+    def of(module):
+        own = _Clock()
+        monkeypatch.setattr(module, "time", own)
+        return own
+    return of

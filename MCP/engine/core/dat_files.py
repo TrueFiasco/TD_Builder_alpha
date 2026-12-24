@@ -43,7 +43,8 @@ def text_given(node, given, table_data):
     """The text or the rows the design gives the DAT ``node`` to hold, or None: the text of
     the operator that links it (``given``, ``Parts.given``), else its own, as the builder
     reads it (``design_parts``)."""
-    if given is None and _parts.is_table(node):
+    if given is None and _parts.holds_rows(node.raw, _parts.written_token(node), table_data,
+                                           node.name):
         given = next((v for _, v in _parts.table_places(node.raw, table_data, node.name)), None)
     elif given is None:
         given = _parts.dat_script(node.raw)[1]

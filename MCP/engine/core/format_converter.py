@@ -411,6 +411,8 @@ class FormatConverter:
         # A parameter that names a helper DAT and holds a space or a bracket (ticket 270):
         # the same, a warning in the build's own words.
         network.link_text_findings = parts.link_texts
+        # A text on a DAT that may not keep it: nobody has read it (ticket 296): the same.
+        network.unread_text_findings = parts.unread_texts
         # A list with more values than its operator has fields (ticket 242): the same.
         network.left_over_findings = parts.left_over
         # The keys at the top of the design that nothing reads (ticket 164): a warning.

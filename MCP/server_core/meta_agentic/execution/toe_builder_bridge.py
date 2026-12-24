@@ -1678,8 +1678,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 
         # Ticket 17: the DAT's file text, and in a linked build its relative link.
         # The fields are read in core/design_parts.py, where td_validate reads them too.
-        is_table = td_type.startswith("DAT:") and "table" in td_type.lower()
         table_data = getattr(self, "table_data_map", {})
+        is_table = _PARTS.holds_rows(op, td_type, table_data, name)
         # Ticket 270: a DAT that keeps its script in a callbacks DAT has none of its own in
         # "content", "text" or "textContent" (_write_docked_dats wrote it there).
         script, rows_given = _PARTS.dat_script(
@@ -2783,7 +2783,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # a table given as null (ticket 215), a list with values left over (ticket 242)
         for note in parts.notes + parts.left_over:
             self._warn(note)
-        for note in parts.link_texts:   # a text where a DAT is named (ticket 270)
+        # a text where a DAT is named (ticket 270), one that may be lost (ticket 296)
+        for note in parts.link_texts + parts.unread_texts:
             self._warn(note)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's

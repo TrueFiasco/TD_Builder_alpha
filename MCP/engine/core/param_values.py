@@ -83,12 +83,22 @@ def is_expression(value: str, *param_names: str) -> bool:
     return bool(_EXPR_TOKEN_RE.search(value))
 
 
+def no_value(owner, pname, given) -> str:
+    """The sentence for a parameter that gives no value: an object nothing reads, or
+    ``null``, which says the same as ``{"value": null}``."""
+    return (f"'{owner}': parameter '{pname}' is {given}. Write the value itself, "
+            f"or {{\"expr\": \"absTime.seconds\"}} for an expression; give each "
+            f"component of a vector its own parameter or write a list.")
+
+
 def value_and_expr(owner, pname, v) -> tuple:
     """One parameter value of a design -> (value, expression or None, may be promoted).
     A value is written plainly, as {"expr": ...} / {"expression": ...}, or the way
     td_convert gives it ({"value": ..., "mode": "constant"|"expression"}). {"raw": X} is X,
     never an expression. Any other object would land in the file as its own Python text,
-    so it fails the build."""
+    and ``null`` as the word None (ticket 207), so it fails the build."""
+    if v is None:
+        raise ValueError(no_value(owner, pname, "null"))
     if not isinstance(v, dict):
         return v, None, True
     if is_raw(v):
@@ -103,8 +113,5 @@ def value_and_expr(owner, pname, v) -> tuple:
     if expr:
         return (0 if value is None else value), expr, False
     if value is None or isinstance(value, dict):
-        raise ValueError(
-            f"'{owner}': parameter '{pname}' is {str(v)[:80]}. Write the value itself, "
-            f"or {{\"expr\": \"absTime.seconds\"}} for an expression; give each "
-            f"component of a vector its own parameter or write a list.")
+        raise ValueError(no_value(owner, pname, str(v)[:80]))
     return value, None, mode != "constant"

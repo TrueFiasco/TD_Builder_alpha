@@ -82,6 +82,20 @@
     split is refused with a sentence that says how to write it.
   - Unchanged: an unknown parameter name is reported under `params` at the top level only
     (the owner's ruling of 23 December 2026).
+- **`null` and short lists in a design get one answer from `td_validate` and the build**
+  (ticket 207). `td_validate` called these designs valid; the build ended on them with an
+  internal error, or wrote the word `None` into the file.
+  - `null` for a parameter is refused in the sentence `{"value": null}` has, since both say
+    that no value was given: under `parameters` and `params`, at any depth, for a file, a
+    menu or a toggle, and for one entry of a list (`"t": [1, null, 0]` names `ty`). A
+    component's own parameters refused it already, in their own words.
+  - A `resolution` list with fewer than two numbers is refused with a sentence that asks
+    for the width and the height.
+  - `"operators"`, `"containers"` or `"connections"` given as `null` is a list the design
+    does not give: beside another list it is nothing, and the design is built. A design
+    that gives no list at all is refused as before, and the sentence shows the `null`.
+  - A `palette` key at the top of a design is refused by `td_validate` in the build's
+    sentence; also when it stands inside or beside `network_design`.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -3150,6 +3164,23 @@
   RGB as RGBA, XY and XYZ as XYZW, UV as UVW). The skill gained rows on fresh POP
   reads, checking a uniform, the reference search, Script operator state,
   binding to a menu and callback errors.
+- **A Line POP's points take the colour set on its attribute** (ticket 163). A design with
+  `attr0name: "color"`, a colour in `attr0value0` to `attr0value3` and points named by their
+  position was built with white points: the builder wrote 1, 1, 1, 1 for each point without a
+  colour of its own. TouchDesigner 2025.33550 gives a new point the attribute's value, for
+  `color`, `tex`, `n`, `pointscale` and `linewidth` as for a custom attribute (Derivative lists
+  it as a fix of that build), and the built file now does the same, in the value and in the
+  field's definition.
+  - *Without a value on the attribute* such a point is now black, 0, 0, 0, 1, as in
+    2025.33550, no longer white; `n` is 0, 0, 0, and `pointscale` and `linewidth` are 0. Give
+    the attribute or the points a value to see them. The file says so itself, so it looks the
+    same in an older TouchDesigner, where a line made by hand would be white.
+  - *A colour is multiplied by its alpha*, as TouchDesigner does, with `premultcolor` on or
+    off: the switch decides what the geometry gets, not the point's value.
+  - *The fourth component of a custom attribute* starts at 1, as `attr0value3` does; it was
+    written as 0 (Line and Primitive POP).
+  - *Unchanged:* the points of a Point and a Primitive POP keep their fixed values for the
+    five names, and a value the design gives a point is written as given.
 - **The points of a Line, Point or Primitive POP and the layers of a Layer Mix TOP
   arrive.** TouchDesigner keeps these lists like custom parameters: a `.cparm` file
   beside the operator defines the fields. The builder never wrote it, so

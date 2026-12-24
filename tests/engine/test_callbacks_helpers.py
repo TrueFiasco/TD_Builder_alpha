@@ -26,6 +26,8 @@ from core import node_layout  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from paths import KB_DOCKED_DATS, KB_ROOT  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("no_packing")
+
 BOTH = [pytest.param("POP", "script", id="Script POP"),
         pytest.param("COMP", "gltfin", id="glTF In COMP")]
 # (characters, md5) of the text a new operator gets, read live in TouchDesigner 2025.33550

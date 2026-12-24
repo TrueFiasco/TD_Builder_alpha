@@ -579,8 +579,16 @@ def _parm_line(code: str, mode, value, expr=None) -> str:
     return f"{code} {mode} {token}"
 
 
+def _last_of_each(lines: list) -> list:
+    """The .parm lines with only the last one of each parameter; every "?" stays."""
+    last = {line.split(" ", 1)[0]: i for i, line in enumerate(lines)}
+    return [line for i, line in enumerate(lines)
+            if line == "?" or last[line.split(" ", 1)[0]] == i]
+
+
 def _twice_warning(name: str, code: str, dropped: list, kept) -> str:
-    """The warning for a parameter a design gives more than once (ticket 156)."""
+    """The warning for a parameter the builder sets itself (a uniform, a link) and the
+    design gives as well. What a design gives twice: core/menu_values.given_twice."""
     shown = ", ".join(str(v)[:40] for v in dropped + [kept])
     return (f"'{name}': the parameter {code} is given more than once ({shown}); only the "
             f"last, {str(kept)[:40]}, was written.")
@@ -788,23 +796,19 @@ class ToeBuilderBridge:
 
     def _write_parm(self, path: str, lines: list, name: str):
         """Write a node's .parm file (`lines` from "?" to "?") with one line for each
-        parameter, however many of the builder's steps gave it one (ticket 156): a vector
-        and one of its components, or an empty link and the helper DAT docked for it.
+        parameter, however many of the builder's steps gave it one (ticket 156): an empty
+        link and the helper DAT docked for it, or a uniform and the parameter that holds it.
         The last line stays (the builder's own links come last); a value of the design that
         goes with another line is named in a warning."""
-        given, last = {}, {}
-        for i, line in enumerate(lines):
+        given = {}
+        for line in lines:
             if line != "?":
-                code = line.split(" ", 1)[0]
-                given.setdefault(code, []).append(line.split(" ", 2)[2])
-                last[code] = i
+                given.setdefault(line.split(" ", 1)[0], []).append(line.split(" ", 2)[2])
         for code, values in given.items():
             dropped = [v for v in values[:-1] if v not in ('""', values[-1])]
             if dropped:
                 self._warn(_twice_warning(name, code, dropped, values[-1]))
-        once = [line for i, line in enumerate(lines)
-                if line == "?" or last[line.split(" ", 1)[0]] == i]
-        self._write_file(path, "\n".join(once) + "\n")
+        self._write_file(path, "\n".join(_last_of_each(lines)) + "\n")
 
     def _writer_params(self, op: dict, worked_out: dict, own=None, linked=None) -> dict:
         """The dictionary the parameter writer (_param_lines) gets for ``op``:
@@ -1001,6 +1005,7 @@ class ToeBuilderBridge:
         # the wires it takes with it.
         self._raise_on_lost_parts()
         self._raise_on_unwritten_wires()
+        self._say_what_is_given_twice()
         self._say_what_is_unchecked()
         comps = getattr(self, "external_components", None)
         if not comps:
@@ -1261,7 +1266,6 @@ end
         core/menu_values.py, which a check of a design's menu values walks too (ticket
         104). What is written for each is decided here."""
         lines = []
-        twice = {}      # {name written: the values given for it before the last one}
 
         # resolve_param_name is looked up here, at call time: the KB-derived resolver
         # (param_name_resolver, which asks core/param_names.py).
@@ -1318,8 +1322,7 @@ end
                            f"(get_operator_info lists them).")
                 continue
 
-            if entry.kind == _MENU.TWICE:
-                twice.setdefault(entry.written, []).append(entry.expression or param_value)
+            if entry.kind == _MENU.TWICE:       # named by _say_what_is_given_twice
                 continue
 
             # The name the parameter is written under (BUG-001: the KB-derived resolver,
@@ -1348,9 +1351,6 @@ end
                 self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
                            f"split for this parameter; it was written as the text "
                            f"{str(td_value)[:60]!r}. Set each component by its own name.")
-            if td_param_name in twice:
-                self._warn(_twice_warning(name, td_param_name, twice[td_param_name],
-                                          expression or param_value))
             # another name, or the parameter's own in another letter case (ticket 156)
             renamed = str(td_param_name) != str(param_name)
             revalued = (not expression and not isinstance(param_value, bool)
@@ -1362,7 +1362,7 @@ end
                     + (f"{' with' if renamed else ''} value {str(param_value)[:40]!r} "
                        f"written as {str(td_value)[:40]!r}" if revalued else "")] = True
 
-        return lines
+        return _last_of_each(lines)     # a list (t) and one of its components (tx)
 
     def _write_operator(self, op: dict, container_path: str, idx: int):
         """Write a single operator."""
@@ -2685,6 +2685,13 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         carries none of its own: it is written here (core/design_parts.py)."""
         parts = getattr(self, "_parts", None)
         return parts.given.get(id(op)) if parts is not None else None
+
+    def _say_what_is_given_twice(self):
+        """A warning for each parameter the design gives more than once, in td_validate's
+        words (core/menu_values.py, ticket 211)."""
+        parts = getattr(self, "_parts", None)
+        for said in _MENU.given_twice(parts.design, resolve=resolve_param_name) if parts else []:
+            self._warn(said)
 
     def _say_what_is_unchecked(self):
         """One warning that names every parameter the design gave as {"raw": ...}, written

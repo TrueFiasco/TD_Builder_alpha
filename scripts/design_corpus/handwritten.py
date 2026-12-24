@@ -1020,6 +1020,7 @@ def designs() -> dict:
     out.update(_component_wire_shapes())
     out.update(_raw_values())
     out.update(_object_values())
+    out.update(_two_spellings())
     return out
 
 
@@ -1040,6 +1041,34 @@ def _object_values():
                 ("in a list that is not split", ("noise", "TOP"), {"period": [1, expr]})):
             out[f"object/{label}, under {key}"] = {"operators": [
                 {"name": "n1", "type": kind[0], "family": kind[1], key: params}]}
+    return out
+
+
+def _two_spellings():
+    """Ticket 211: one parameter given twice, as a conversion operator's source beside a
+    wire and as any other parameter."""
+    expr, out = {"expr": "me.digits"}, {}
+    for label, given in (("the wire's own last", {"SOP": "s2", "sop": "s"}),
+                         ("another last", {"SOP": "s", "sop": "s2"}),
+                         ("another last, an expression", {"SOP": "s", "sop": {"expr": "op('s2')"}}),
+                         ("an empty one last", {"SOP": "s2", "sop": ""})):
+        out[f"two spellings/a source, {label}"] = {
+            "operators": [{"name": "s", "type": "box", "family": "SOP"},
+                          {"name": "s2", "type": "box", "family": "SOP"},
+                          {"name": "x", "type": "sopto", "family": "CHOP", "parameters": given}],
+            "connections": [{"from": "s", "to": "x"}]}
+    for label, given in (("a number", {"Period": 5, "period": 3}),
+                         ("a menu", {"type": "sparse", "Type": "random"}),
+                         ("a toggle", {"Mono": True, "mono": False}),
+                         ("a value, then an expression", {"Period": 5, "period": expr}),
+                         ("an expression, then a value", {"Period": expr, "period": 5}),
+                         ("two lists", {"T": [1, 2, 3], "t": [4, 5, 6]}),
+                         ("a list and a component of it", {"t": [1, 2, 3], "tx": expr})):
+        out[f"two spellings/{label}"] = {"operators": [
+            {"name": "n1", "type": "noise", "family": "TOP", "parameters": given}]}
+    out["two spellings/a value, and its expression apart"] = {"operators": [
+        {"name": "n1", "type": "noise", "family": "TOP", "parameters": {"Period": 5},
+         "expressions": {"period": "me.digits"}}]}
     return out
 
 

@@ -854,8 +854,8 @@ def design_wire_problems(design: dict,
                 params = _design.merged_params(node, listed.get(id(node)))
             except ValueError:      # a parameter key that is not an object: the build refuses it
                 return None
-            named = next((source_named(v) for k, v in params.items()
-                          if str(k).lower() == lim[3].lower()), None)
+            # of two spellings the one the build writes (ticket 211)
+            named = source_named(_design.value_of(params, lim[3]))
             if not named:
                 return None
 

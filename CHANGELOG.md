@@ -3079,6 +3079,20 @@
   - A palette or `external_tox` component wired into a CHOP to SOP that sets its `chop` is no
     longer refused for two sources. The rules do not know what its Out op gives, and took
     it for a CHOP.
+- **A parameter given in two spellings gets one answer** (ticket 211). `td_validate` and
+  both builds go by the last one, the one that is written, and name every spelling in the
+  same words: `'x': the parameter sop is given more than once: "SOP": "s2", "sop": "s". Only
+  the last, "sop", counts.`
+  - The wire of a conversion operator was compared with the first of the two. A design was
+    refused for a source the build would not write, and one whose wire would do nothing
+    was built.
+  - A value and an expression from two spellings are no longer written into one line:
+    `{"Period": 3, "period": {"expr": "absTime.seconds"}}` gave `period 49 3
+    absTime.seconds` without a word (a rule of ticket 156). The value beside an expression
+    is now only the one its own spelling gives, else 0.
+  - `td_validate` said nothing of a parameter given twice. It is a warning now
+    (`PARAMETER_GIVEN_TWICE`), also for a list and one of its components (`t` and `tx`)
+    and for a parameter the build writes another way (a DAT's `file`, a helper's link).
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

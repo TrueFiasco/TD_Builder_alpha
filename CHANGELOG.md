@@ -1733,7 +1733,10 @@
     same broken text is, and reports it again only when the callback runs. The answer now says
     "Not known to be repaired until the callback runs again". The how-to skill says it too,
     and no longer that a failed `onCook` of a Script CHOP or Script DAT leaves `errors()`
-    empty: on 2025.33550 the traceback stands there.
+    empty: on 2025.33550 the traceback stands there. What a write does was read on the
+    Parameter, CHOP and DAT Execute DAT and the Execute DAT, and the skill names all four. Two facts beside it are
+    new there: a syntax error is reported only when the callback should run, and the failure
+    of an `onStart` that a script pulses is not on the DAT.
   - The timeline is read with the check, and a sentence says when it is paused or stands
     still. The frame number runs in a loop, so four equal numbers are needed, the last two after
     a wait of a third of a second in all. A component older than 1.7.0 does not send the

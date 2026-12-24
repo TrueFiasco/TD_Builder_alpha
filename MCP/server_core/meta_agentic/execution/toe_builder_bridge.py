@@ -2675,6 +2675,19 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         src_comp = node.get(s[0])
         if src_comp is not None and len(s) > 1 and (len(s) > 2 or s[1] not in src_comp["out_names"]):
             raise ValueError(_WIRES.not_an_out_op(here, s[0], src_comp["out_names"]))
+        # The Out op and the In op of a loaded component, before a file is written and
+        # whatever stands at the other end. In the "parent" form the shared rules have
+        # judged them, by the component's parent.
+        if home is None and s[0] != "..":
+            for end, check in (
+                    ("from", lambda: self._check_explicit_component_output(
+                        self._scoped(scope, s), d[0])),
+                    ("to", lambda: number is None and self._check_explicit_component_input(
+                        self._scoped(scope, d), self._scoped(scope, s)))):
+                try:
+                    check()
+                except ValueError as e:
+                    raise ValueError(_WIRES.with_place(str(e), entry, end)) from e
 
         comp = node.get(d[0])
         if comp is not None and s[0] == d[0] and len(s) == 1:
@@ -3350,18 +3363,35 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         return "/".join(source.split("/")[-2:])
 
     def _check_explicit_component_output(self, source: str, consumer: str = None):
-        """'<comp>/<op>' must name one of the component's Out ops: TouchDesigner drops any
-        other wire at load, so the build would succeed and the connection be missing. Only a
-        palette/external component at exactly that path with a known interface is judged."""
-        comp, _, inner = source.rpartition("/")
+        """What follows a palette or external component's name must be one of its Out ops:
+        TouchDesigner drops any other wire at load, so the build would succeed and the
+        connection be missing. Only a component with a known interface is judged. Where its
+        name ends is the rule td_validate shares (core/wires.py ``loaded_end``). A path
+        deeper into an external .tox was judged by the shared rules already: what is left of
+        those sets a conversion operator's source parameter."""
+        comp, inner = _WIRES.loaded_end(source, self.palette_io_map)
         entry = self.palette_io_map.get(comp)
-        if entry is None or entry.get("outputs") is None:
+        if not inner or entry.get("outputs") is None or (
+                "/" in inner and entry.get("origin") == "external_tox"):
             return
         problem = _WIRES.out_of_loaded(
             comp, entry.get("tox") or "", [d["name"] for d in entry["outputs"]],
             entry.get("index_authority", True), inner, consumer, self._to_write(comp))[1]
         if problem:
             raise ValueError(problem)
+
+    def _check_explicit_component_input(self, target: str, source: str):
+        """... and what follows it in a wire's target one of its In ops, by the rule its
+        wires are bound with (core/wires.py ``into_loaded``)."""
+        comp, inner = _WIRES.loaded_end(target, self.palette_io_map)
+        entry = self.palette_io_map.get(comp)
+        if not inner or entry.get("inputs") is None:
+            return
+        for _kind, sentence, _wire, _in_op in _WIRES.into_loaded(
+                comp, entry.get("tox") or "", [d["name"] for d in entry["inputs"]],
+                entry.get("index_authority", True), [{"in_op": inner, "source": source}],
+                self._to_write(comp))[1]:
+            raise ValueError(sentence)
 
     def _design_single_output(self, entry: dict, source: str, consumer: str = None) -> str:
         """The one Out op a bare reference to a design-defined component binds to, or a

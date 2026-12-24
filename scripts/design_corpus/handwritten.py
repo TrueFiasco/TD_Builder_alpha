@@ -1846,4 +1846,29 @@ def _scripts_for_a_callbacks_dat():
         op("cb", "text", "DAT", content=script),
         op("u1", "udpout", "DAT", parameters={"callbacks": "cb"}),
         op("m1", "moviefilein", "TOP", parameters={"callbacks": "cb"})]}
+
+    # an end that names more than an In or Out op of a palette or external_tox component
+    # (ticket 294), and the ends beside it that are right
+    loads = {"palette": {"name": "st", "palette": "stoner"},
+             "external_tox": op("st", "base", "COMP", external_tox="missing/a.tox")}
+    for kind, st in loads.items():
+        for src, dst in (("st/out1/out2", "x"), ("st/sub/out1", "x"), ("st/out2", "x"),
+                         ("st/out1/out2", "c"), ("st/nope", "c"), ("st/out2", "c/in1"),
+                         ("n", "st/in1/in2")):
+            held = {"operators": [st, op("n", "noise", "TOP"), op("x", "null", "TOP"),
+                                  op("c", "base", "COMP", operators=[op("in1", "in", "TOP")])],
+                    "connections": [{"from": src, "to": dst}]}
+            ends = f"{src} to {dst}".replace("/", ".")     # a label is a file name too
+            out[f"loaded end/{kind} {ends}"] = held
+            out[f"loaded end/{kind} {ends}, in a component"] = {
+                "operators": [op("box", "base", "COMP", **held)]}
+            out[f"loaded end/{kind} {ends}, in containers"] = {
+                "containers": [{"name": "box", "type": "base", **held}]}
+    # ... and into a conversion operator, which reads it by its parameter
+    for up, where in (("", "beside it"), ("../", "below it")):
+        for named in (None, "noise1", "noise2"):
+            x = op("x", "topto", "CHOP", inputs=[f"{up}st/sub/noise1"],
+                   **({"parameters": {"top": f"{up}st/sub/{named}"}} if named else {}))
+            out[f"loaded end/a conversion operator {where}, top {named}"] = {"operators": [
+                loads["external_tox"], op("k", "base", "COMP", operators=[x]) if up else x]}
     return out

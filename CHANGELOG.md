@@ -394,6 +394,10 @@
     calls, 127 without, on build two's inputs; no entry the server rewrites), and on
     today's KB the `COMP` hit no longer points at a page of 10 characters. Build code
     takes effect at the next KB rebuild; no KB was built here.
+- **KB build: the four example files are unpacked and read side by side** (ticket 178).
+  `kb_build/opsnippets.recaptured` took them one after another. Each now has a temporary
+  folder of its own, and the largest of the four sets the time: 100 and 98 s before, 64 and
+  67 s now, measured in turn on a computer in full use. The examples are the same.
 - **KB build: a stub file with no stub in it stops the build** (ticket 125; review finding 44
   of pull request 163; build code only, no KB built). The changelog of ticket 85 says the
   KB build stops on a `KB/guide_stubs.json` of the wrong shape. On 12 of the 41 shapes the

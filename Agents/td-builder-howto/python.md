@@ -49,13 +49,14 @@ not build.
 
 ### Script operators
 
-A failed Python callback (Script CHOP/DAT `onCook`, an Execute DAT) leaves `errors()`
-and `warnings()` empty; its traceback is only in `scriptErrors()` of the DAT holding
-it. `get_error_summary`, `get_cook_errors` and `get_td_node_errors` list it once, with
-that DAT and the op it is docked to; `get_td_node_errors` on the Script CHOP reads its
-callbacks DAT too. A Script operator that cooks once and never again, cooks every frame
-or needs state between cooks: see the Script operator rows of
-[errors-and-symptoms.md](errors-and-symptoms.md).
+A failed `onCook` of a Script CHOP or Script DAT is in `errors()` of that operator until its
+next cook (2025.33550). A failed callback of an Execute DAT leaves `errors()` and
+`warnings()` empty; its traceback is only in `scriptErrors()` of that DAT. **Any write to
+the DAT's text clears it**, the same broken text too: let the callback run before you call
+it repaired (read on a Parameter Execute DAT, 2025.33550). `get_error_summary`,
+`get_cook_errors` and `get_td_node_errors` find both. A Script operator that cooks once and
+never again, cooks every frame or needs state between cooks: see the Script operator rows
+of [errors-and-symptoms.md](errors-and-symptoms.md).
 
 What `onCook` reads makes the operator cook again when it changes: a TOP's `.width`, a
 channel, a parameter's value, a DAT's `.text`, `fetch()`. `passive(op(...))` did not

@@ -1819,7 +1819,14 @@ case("check.create_nothing_new", "create_td_node", _IN_COMP, D(CREATED),
      check={"errors": [_problems(_OLD_PROBLEM), _problems(_OLD_PROBLEM)]})
 case("check.create_clean", "create_td_node", _IN_COMP, D(CREATED), check={"errors": [_CLEAN]})
 case("check.create_problems_gone", "create_td_node", _IN_COMP, D(CREATED),
-     check={"errors": [_problems(_OLD_PROBLEM, _NEW_ERROR), _problems(_OLD_PROBLEM)]})
+     check={"listing": D({"nodes": [{"name": "math1", "path": "/project1/comp/math1"}]}),
+            "errors": [_problems(_OLD_PROBLEM, _NEW_ERROR), _problems(_OLD_PROBLEM)]})
+case("check.script_moved_it_out_of_the_component", "execute_python_script",
+     {"script": "op('/project1/other').copy(op('/project1/comp/math1'))\n"
+                "op('/project1/comp/math1').destroy()", "check_path": "/project1/comp"},
+     D({"result": None, "stdout": "", "stderr": ""}),
+     check={"listing": D({"nodes": [{"name": "old1", "path": "/project1/comp/old1"}]}),
+            "errors": [_problems(_OLD_PROBLEM, _NEW_ERROR), _problems(_OLD_PROBLEM)]})
 case("check.timeline_paused", "create_td_node", _IN_COMP, D(CREATED),
      check={"errors": [_CLEAN], "timeline": [{"frame": 120.0, "rate": 60.0, "playing": False}]})
 case("check.timeline_stands_still", "create_td_node", _IN_COMP, D(CREATED),

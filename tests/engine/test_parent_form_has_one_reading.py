@@ -149,6 +149,14 @@ PAIRS = {
         {"operators": [EXTRA, *({**_op(name, "COMP:base"), "operators": [TO_CHOP],
                                  "connections": [{"from": "../extra", "to": "s"}]}
                                 for name in "gh")]}),
+    "a source above, and two components of the name the target is given in": (
+        {"operators": [_op("x", "COMP:base"), _op("y", "COMP:base"),
+                       *(node for name in "xy" for node in (
+                           *_in(name, EXTRA, BASE), *_in(f"{name}/g", TO_CHOP)))],
+         "connections": [{"from": "../extra", "to": "g/s"}]},
+        {"operators": [{**_op(name, "COMP:base"), "operators": [EXTRA, {
+            **BASE, "operators": [TO_CHOP], "connections": [{"from": "../extra", "to": "s"}]}]}
+                       for name in "xy"]}),
     "a shader operator and its helper DAT": (
         {"operators": [BASE, *_in("g", _op("glsl1", "TOP:glsl", pixel_shader=SHADER),
                                   _op("log", "DAT:null"))],
@@ -173,7 +181,8 @@ PAIRS = {
 }
 EACH_PAIR = pytest.mark.parametrize("pair", with_kb(
     PAIRS, "a component with parameters", "an expression listed apart",
-    "a palette component and its wires", "a source above two conversion operators of one name"))
+    "a palette component and its wires", "a source above two conversion operators of one name",
+    "a source above, and two components of the name the target is given in"))
 MADE_UP = "the design describes no component"      # said of a parent nobody describes
 # what is built of each, below the top level (without the helper DATs)
 TREES = {

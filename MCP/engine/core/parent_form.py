@@ -404,14 +404,14 @@ class _Fold:
     def _beside(self, value, others) -> List[Tuple[tuple, tuple]]:
         """``_ends`` of an end no node of the top level has: it is looked for in the
         component the other end is in, and ``../x`` from inside that one."""
-        parts, places = self._wire_parts(value), [at for at, _path in others]
+        parts, places = self._wire_parts(value), [(at, at) for at, _path in others]
         up = _wires.ups(parts)
         if up:      # an end given by its path is in the component that path goes down to
-            places = [path[:-1] if path in self.homes.get(path[-1], ()) else at
+            places = [(at, path[:-1] if path in self.homes.get(path[-1], ()) else at)
                       for at, path in others]
-            places = [at for at in places if len(at) >= up] or places
-        return [(at, at + tuple(_wires.own_level(parts, "/".join(at)))) for at in places] \
-            if parts and (up or len(places) == 1) else []
+            places = [p for p in places if len(p[1]) >= up] or places
+        return [(at, home + tuple(_wires.own_level(parts, "/".join(home))))
+                for at, home in places] if parts and (up or len(places) == 1) else []
 
     def _rewired(self, wire) -> list:
         """The wire where its two ends are now: itself, one with their paths, or one for

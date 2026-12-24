@@ -343,6 +343,12 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
     return cparm_text(base, fields), rest, values, errors, warnings
 
 
+def given_both_ways(owner: str, twice) -> str:
+    """The sentence that refuses a field given by its label and by its name, ``twice``
+    (``param_names.item_list_names``): the build and td_validate say it in these words."""
+    return f"'{owner}': '{twice[0]}' and '{twice[1]}' are the same parameter; give it once."
+
+
 def cparm_text(base: str, fields: Dict[str, Field]) -> str:
     lines = ["?"] + _HEADS[base] + [f"{spec.line(name)} {n}" for n, (name, spec)
                                     in enumerate(fields.items(), 1)] + ["?"]
@@ -357,12 +363,17 @@ def design_item_list_findings(builder_json,
     writes, each with the parameters it merges and the token it writes (core/design.py;
     ``as_tox`` reads the ``"parent"`` form as the .tox builder does). ``token_of(node)``
     -> "POP:line" or None, when given, stands in for the token."""
+    from . import param_names as _names     # which reads this module
     findings = []
     for node in _design.read(builder_json, as_tox=as_tox).in_design_order():
         params = node.params_or_none()     # None: the build refuses the node itself
         if params and not node.is_palette:
             name = str(node.raw.get("name") or node.raw.get("path") or "?")
             token = token_of(node.raw) if token_of else node.token
+            params, twice = _names.item_list_names(token or "", params)
+            if twice:
+                findings.append(("error", given_both_ways(name, twice)))
+                continue
             _c, _r, _v, errors, warnings = take(token or "", params, name)
             findings.extend([("error", e) for e in errors]
                             + [("warning", w) for w in warnings])

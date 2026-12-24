@@ -1323,19 +1323,15 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                         lines.append(_parm_line(indexed_name, 0, td_value))
                 continue
 
-            if entry.kind == _MENU.NO_LABEL:
-                # no parameter of TouchDesigner has a space in its name: the line would be junk
-                self._warn(f"'{name}': no parameter with the label '{param_name}' was found, so "
-                           f"it was left out. Use the parameter's own name "
-                           f"(get_operator_info lists them).")
-                continue
-
             if entry.kind == _MENU.TWICE:       # named by _say_what_is_given_twice
                 continue
 
-            if entry.kind == _MENU.NO_PLACE:
+            if entry.kind in (_MENU.NO_PLACE, _MENU.NO_LABEL):
                 # A value under a name that stands for several parameters, where it has no
-                # one meaning for them (core/param_groups.py, ticket 248): left out, in the
+                # one meaning for them (core/param_groups.py, ticket 248), under a word or a
+                # label that leads to no one parameter for it (core/param_names.py, tickets
+                # 261 and 273), or under a name with a space that is no label, which no
+                # parameter of TouchDesigner has: left out, in the
                 # words td_validate uses, by the place below the root (``c/n1``): the path
                 # this build writes it at, without the root in front.
                 self._warn(_MENU.left_out_sentence(full_path.split("/", 1)[-1], td_type, entry))
@@ -1757,8 +1753,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # (core/param_names.item_list_names, which core/design_parts.writer_params asks too)
         params, twice = _NAMES.item_list_names(td_type, params, resolve_param_name)
         if twice:
-            raise ValueError(f"'{name}': '{twice[0]}' and '{twice[1]}' are the same "
-                             f"parameter; give it once.")
+            raise ValueError(_ITEM_LISTS.given_both_ways(name, twice))
         cparm, rest, values, errors, warnings = _ITEM_LISTS.take(td_type, params, name)
         if errors:
             raise ValueError(" ".join(errors))

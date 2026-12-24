@@ -7,14 +7,14 @@ other, moved here as it is from ``param_name_resolver.py`` and ``toe_builder_bri
 (ticket 104), so that a check of a design names a parameter with the code the build
 writes it with:
 
-  ``resolve_param_name(type, family, name)``
-      the alias table, then the KB's parameter names and labels of that operator, else
-      the name as given
-  ``written_name(type, token, name, given names)``
-      the same with the operator found by its build token, so that a parameter named in
-      another letter case (ticket 156) or by its label in one word (ticket 172) is written
-      under its own name on every operator, and with the sibling rule: a name that would
-      land on another name the design gives too is kept as given
+  ``name_step(type, token, name, given names)``
+      where a name leads, as a ``Lead``: the parameter it is written as, or why its value is
+      left out. The one place both tools ask (tickets 261 and 273)
+  ``lead(token, name, value)``
+      the same for one name by itself: the table of words, then the KB's names and labels of
+      the operator with that build token, else the name as given
+  ``written_name(type, token, name, given names)``, ``resolve_param_name(type, family, name)``
+      the name alone, as text
   ``records_of(token)``
       every parameter record the KB lists for the operator, groups and the names of
       sequences included (``core/param_groups.py`` reads them, ticket 248)
@@ -34,14 +34,17 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Dict, Optional, Tuple
+from typing import Dict, NamedTuple, Optional, Tuple
 
 from . import item_lists as _item_lists
 from . import menu_index as _menu_index
+from . import menu_rule as _menu_rule
+from . import op_types as _op_types
+from . import param_values as _param_values
 
-# The parsed KB by the path it was read from, and the name map of each operator asked for.
+# The parsed KB by the path it was read from, and what ``_words_of`` made of it.
 _kb_cache: Dict[str, dict] = {}
-_param_cache: Dict[str, Dict[str, str]] = {}
+_param_cache: Dict[str, tuple] = {}
 # {build token: {lower-case name: the codes spelled so}} of the KB ``_codes_from``, the
 # same with the labels in one word, and with the fields of each parameter (``fields_of``).
 _codes_by_token: Dict[str, Dict[str, tuple]] = {}
@@ -115,7 +118,7 @@ def fields_of(td_type: str) -> Dict[str, tuple]:
 
 def _one_word(label) -> str:
     """"Callbacks DAT" -> "callbacksdat": a label as a design gives it for a name."""
-    return str(label or "").lower().replace(' ', '').replace('-', '').replace('_', '')
+    return re.sub(r"[\s_-]+", "", str(label or "").lower())
 
 
 def _by_token() -> Tuple[Dict[str, Dict[str, tuple]], ...]:
@@ -174,327 +177,317 @@ def records_of(td_type: str) -> list:
     return _records_by_token.get(td_type, [])
 
 
-def _build_param_map(op_name: str, family: str) -> Dict[str, str]:
-    """Build parameter mapping for a specific operator."""
-    kb = load_kb()
-
-    param_map = {}
-
-    for operator in kb.get('operators', []):
-        if operator.get('name', '').lower() == op_name.lower():
-            params = operator.get('parameters', [])
-
-            # PASS 1 — code IDENTITIES (code -> code). These WIN: a real TD param code
-            # must always resolve to itself, never be shadowed by another param's
-            # display-name. (Several ops carry multiple params whose display normalizes
-            # to the same token, e.g. Camera COMP has codes s / scale / ps / pscale all
-            # labelled "Scale"/"Uniform Scale"; without identity precedence the user's
-            # real `scale` was remapped to `ps` and dropped.)
-            for param in params:
-                code = param.get('code', '')
-                if code:
-                    param_map[code.lower()] = code
-
-            # PASS 2 — display-name aliases, only where they don't shadow a real code.
-            for param in params:
-                code = param.get('code', '')
-                display_name = param.get('display_name', '')
-                if not code or not display_name:
-                    continue
-                norm = _one_word(display_name)
-                if norm and norm not in param_map:
-                    param_map[norm] = code
-                # Also add without trailing numbers for user convenience (gap-fill only).
-                norm_no_num = re.sub(r'\d+$', '', norm)
-                if norm_no_num and norm_no_num not in param_map:
-                    param_map[norm_no_num] = code
-
-            break
-
-    return param_map
-
-
-def _get_op_key(op_type: str, family: str) -> str:
-    """Get cache key for operator."""
-    return f"{op_type.lower()}_{family.lower()}"
-
-
-def _kb_op_name(op_type: str, op_family: str) -> str:
-    """Build the KB operator-name lookup key from a td_create-style op_type.
-
-    Strips a trailing family suffix so "renameCHOP" yields "Rename Chop" (matched
-    case-insensitively against the KB's "Rename CHOP") and not the title()-mangled
-    "Renamechop Chop". A bare-family op_type ("CHOP") names no specific operator;
-    return the family alone so the KB lookup misses cleanly instead of on a
-    nonsense "Chop Chop" key. Both resolve_param_name and get_all_aliases MUST
-    build their _param_cache entries through this helper: they share the cache,
-    so a divergent key construction lets whichever runs first poison the other.
-    """
-    _ot = op_type
-    for _fam in ("CHOP", "TOP", "SOP", "COMP", "DAT", "MAT", "POP"):
-        if _ot.lower().endswith(_fam.lower()) and len(_ot) > len(_fam):
-            _ot = _ot[:-len(_fam)]
-            break
-    if _ot.lower() == op_family.lower():
-        return op_family
-    return f"{_ot} {op_family}".replace('_', ' ').strip().title()
-
-
 # ============================================================================
-# USER-FRIENDLY ALIASES
-# These are explicit overrides for common user inputs that don't match
-# display names exactly. Manually curated based on common usage patterns.
+# THE TABLE OF WORDS
+# Words people write for a parameter that are neither its name nor its label, by the
+# operator's build token, so that every spelling of a type ("lfo" with a family, "CHOP:lfo",
+# "lfoCHOP") finds them (ticket 261). Asked before the knowledge base, so they hold without
+# one too.
 #
-# INVARIANT: an alias TARGET must be a real TD parameter code. An alias whose
-# target does not exist silently DROPS the parameter (the builder emits a bogus
-# code TD ignores on load). W3a removed three stale blocks that violated this —
-# each remapped a real code onto a non-existent one, proven against the live-TD
-# capture (build gate Track A):
-#   trim_chop  start/end/source -> t0start/t0end/t0source  (Trim CHOP uses start/end)
-#   blur_top   size/filtersize  -> filterwidth             (Blur TOP uses size)
-#   hsvadjust  hueoffset        -> hueoff                   (HSV Adjust uses hueoffset)
-# When adding an alias, verify the target against operator_ground_truth params.
+# RULE: a word leads to a parameter of that operator, or to a row of several that
+# ``core/param_groups.py`` has a place or a sentence for. A word that is a parameter's own
+# label needs no row where the knowledge base is there. A line under a name the operator does
+# not have is dropped by TouchDesigner without a word; 19 of 53 rows led to one until ticket
+# 261. ``tests/engine/test_words_for_a_parameter.py`` holds each row against the knowledge
+# base. The one angle of an operator that turns in one plane is ``core/one_plane.py``'s.
 # ============================================================================
 
+_NOISE = {"amplitude": "amp", "harmonics": "harmon", "roughness": "rough", "exponent": "exp"}
 USER_FRIENDLY_ALIASES = {
-    # LFO CHOP - common abbreviations
-    "lfo_chop": {
-        "freq": "frequency",
-        "amp": "amp",  # already correct
-        "type": "wavetype",
-    },
+    "CHOP:lfo": {"freq": "frequency", "type": "wavetype"},
+    "TOP:level": {"brightness": "brightness1", "gamma": "gamma1"},      # those of the Pre page
+    "TOP:noise": _NOISE,
+    "CHOP:noise": _NOISE,
+    "TOP:transform": {"scalex": "sx", "scaley": "sy", "translatex": "tx", "translatey": "ty"},
+    "TOP:comp": {"operation": "operand", "op": "operand"},
+    "CHOP:constant": {f"{field}{n}": f"const{n}{field}"
+                      for n in range(4) for field in ("name", "value")},
+    "CHOP:audiodevin": {"numchans": "numchan", "numchannels": "numchan"},
+    "CHOP:select": {"input": "chops"},
+    "TOP:feedback": {"target": "top", "targetop": "top"},
+    "TOP:displace": {"amplitude": "displaceweight", "displaceamplitude": "displaceweight"},
+    "TOP:bloom": {"strength": "bloomintensity", "threshold": "bloomthreshold"},
+}
 
-    # Level TOP - users say "brightness" meaning brightness1 (Pre page)
-    "level_top": {
-        "brightness": "brightness1",  # Primary brightness (Pre page)
-        "gamma": "gamma1",  # Primary gamma (Pre page)
-        # brightness2/gamma2 are on Post page, less commonly used
-    },
-
-    # Noise TOP/CHOP - common abbreviations
-    "noise_top": {
-        "amp": "amp",
-        "amplitude": "amp",
-        "harmonics": "harmon",
-        "roughness": "rough",
-        "exponent": "exp",
-    },
-    "noise_chop": {
-        "amp": "amp",
-        "amplitude": "amp",
-        "harmonics": "harmon",
-        "roughness": "rough",
-        "exponent": "exp",
-    },
-
-    # Transform TOP
-    "transform_top": {
-        "scale": "sx",  # When user says "scale", they usually mean uniform scale
-        "scalex": "sx",
-        "scaley": "sy",
-        "translatex": "tx",
-        "translatey": "ty",
-        # no row for a turn: its one angle is core/one_plane.py's (ticket 291)
-    },
-
-    # Composite TOP
-    "composite_top": {
-        "operation": "operand",
-        "op": "operand",
-    },
-
-    # Constant CHOP
-    "constant_chop": {
-        "name0": "const0name",
-        "value0": "const0value",
-        "name1": "const1name",
-        "value1": "const1value",
-        "name2": "const2name",
-        "value2": "const2value",
-        "name3": "const3name",
-        "value3": "const3value",
-    },
-
-    # Audio Device In CHOP
-    "audio_device_in_chop": {
-        "numchans": "channels",
-        "numchannels": "channels",
-    },
-    "audiodevin_chop": {
-        "numchans": "channels",
-        "numchannels": "channels",
-    },
-
-    # Math CHOP
-    "math_chop": {
-        "combine": "combine",
-        "matchby": "matchby",
-    },
-
-    # Circle TOP
-    "circle_top": {
-        "radius": "radius1",
-    },
-
-    # CHOP To TOP
-    "chopto_top": {
-        "colormap": "colormap",
-    },
-
-    # Null TOP - reference parameter
-    "null_top": {
-        "top": "top",
-        "input": "top",
-    },
-
-    # Select CHOP - reference parameter
-    "select_chop": {
-        "chop": "chop",
-        "input": "chop",
-    },
-
-    # Feedback TOP
-    "feedback_top": {
-        "targetop": "top",
-        "target": "top",
-    },
-
-    # Kaleidoscope TOP
-    "kaleidoscope_top": {
-        "numcopies": "copies",
-        "copies": "copies",
-    },
-
-    # Displace TOP
-    "displace_top": {
-        "displaceamplitude": "displaceweight",
-        "amplitude": "displaceweight",
-    },
-
-    # Bloom TOP
-    "bloom_top": {
-        "strength": "bloomstrength",
-        "threshold": "bloomthresh",
-    },
+# Words that lead nowhere on their operator, with what does what they ask for: the value is
+# left out, and both tools say this behind the word and the value.
+_WIRE_IT = ("A Null TOP takes its picture from a wire: name the operator in \"connections\", "
+            "{\"from\": \"<its name>\", \"to\": \"<this one>\"}.")
+LEADS_NOWHERE = {
+    "TOP:null": {"top": _WIRE_IT, "input": _WIRE_IT},
+    "CHOP:math": {"combine": "chanop combines the channels of each CHOP, chopop the CHOPs with "
+                             "each other: give the value to the one meant."},
+    "TOP:chopto": {"colormap": "Its colours are the channels of the CHOP (dataformat). A Lookup "
+                               "TOP wired behind it gives them the colours of another picture."},
 }
 
 
-def resolve_param_name(op_type: str, op_family: str, user_param: str) -> str:
+class Lead(NamedTuple):
+    """Where a name given in a design leads on its operator.
+
+    ``code``    the parameter, row or counter it is written as; None: its value is left out
+    ``why``     for a value left out: the end of the sentence both tools say, behind the
+                operator's place
+    ``names``   for a value left out: the parameters of the operator the sentence names
     """
-    Resolve a user-provided parameter name to TD internal name.
+    code: Optional[str]
+    why: str = ""
+    names: tuple = ()
 
-    This function uses multiple strategies:
-    1. Check user-friendly aliases (explicit overrides)
-    2. Check KB-derived mappings (display_name -> code)
-    3. Return original if no mapping found
 
-    Args:
-        op_type: Operator type (e.g., "lfo", "level", "noise")
-        op_family: Operator family (e.g., "CHOP", "TOP", "SOP")
-        user_param: User-provided parameter name
+class Unjudged(NamedTuple):
+    """A value nobody can judge before TouchDesigner has it, so it fits every parameter: an
+    expression, ``{"raw": X}``. ``shown`` is what a sentence calls it."""
+    shown: str
 
-    Returns:
-        TD internal parameter name
+
+ANY = Unjudged("its value")     # for a caller that asks about a name alone
+
+_words_from: Optional[dict] = None      # the KB ``_param_cache`` was made of
+
+
+def _words_of(td_type: str) -> tuple:
+    """({name: its first record}, {old name: the current one}, {label without its number: the
+    first parameter with it}) of the operator with build token ``td_type``."""
+    global _param_cache, _words_from
+    kb = load_kb()
+    if _words_from is not kb:
+        _param_cache, _words_from = {}, kb
+    if td_type not in _param_cache:
+        records, former, numbered = {}, {}, {}
+        for code, record in records_of(td_type):
+            records.setdefault(code, record)
+            for old in record.get("former_names") or ():
+                former.setdefault(str(old).lower(), code)
+            label = _one_word(record.get("display_name"))
+            short = re.sub(r"\d+$", "", label)
+            if short and short != label:
+                numbered.setdefault(short, code)
+        _param_cache[td_type] = (records, former, numbered)
+    return _param_cache[td_type]
+
+
+_SWITCH = ("on", "off", "true", "false", "0", "1")
+_NUMBERS, _TEXTS = ("int", "float"), ("string", "op")
+
+
+def _fits(record: dict, value) -> bool:
+    """Whether ``value`` can belong to the parameter of ``record``, as far as the KB says."""
+    kind = record.get("type")
+    if isinstance(value, Unjudged) or record.get("tuple_group") or kind not in (
+            "toggle", "menu", *_NUMBERS, *_TEXTS):
+        return True
+    if kind == "toggle":
+        return isinstance(value, bool) or (isinstance(value, (int, float)) and value in (0, 1)) \
+            or str(value).strip().lower() in _SWITCH
+    if kind == "menu":
+        if isinstance(value, bool):                 # written as on or off
+            value = "on" if value else "off"
+        verdict = _menu_rule.judge(record, value)
+        if verdict.kind == _menu_rule.NOTHING:      # no list to ask, or no text and no number
+            return verdict.why != _menu_rule.NO_VALUE
+        return verdict.kind in (_menu_rule.ACCEPT, _menu_rule.REPAIR) \
+            and verdict.why != _menu_rule.POSITION
+    if kind in _NUMBERS:
+        try:
+            return not isinstance(value, bool) and float(value) == float(value)
+        except (TypeError, ValueError):
+            return False
+    return isinstance(value, str)
+
+
+def _label_codes(td_type: str, word: str) -> tuple:
+    """The parameters with the label ``word`` (in one word), each row of several in place of
+    its parts: ``s`` for Scale of a Transform TOP, not ``sx`` and ``sy``."""
+    codes = labels_of(td_type).get(word, ())
+    if len(codes) < 2:
+        return codes
+    records = _words_of(td_type)[0]
+    rows = [(code, set(r.get("tuple_components") or ())) for code, r in records.items()
+            if r.get("tuple_group")]
+    for code, parts in rows:        # a row whose own label is spelled another way
+        if parts and set(codes) <= parts:
+            return (code,)
+    inside = {part for code, parts in rows if code in codes for part in parts}
+    return tuple(code for code in codes if code not in inside)
+
+
+def _all_parts(records: dict, codes) -> tuple:
+    """``codes`` with the parameters of each row of several in its place."""
+    return tuple(dict.fromkeys(part for code in codes for part in (
+        records[code].get("tuple_components") or (code,)
+        if records[code].get("tuple_group") else (code,))))
+
+
+def _listed(names, most: int = 12) -> str:
+    names = list(names)
+    if len(names) > most:
+        return f"{', '.join(names[:most])} and {len(names) - most} more"
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _shown(value) -> str:
+    if isinstance(value, Unjudged):
+        return value.shown
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
+def _shared(given, value, records: dict, codes) -> Lead:
+    names = _all_parts(records, codes)
+    return Lead(None, f"\"{given}\" is the label of several parameters, {_listed(names)}, so "
+                      f"{_shown(value)} was left out. Give the value to the one meant, under its "
+                      f"own name.", names)
+
+
+def _does_not_fit(td_type: str, given, value, records: dict, code: str) -> Lead:
+    """The label ``given`` of a switch or a menu, with a value that is none of its own: the
+    sentence names the parameters that carry the word and can take the value."""
+    word, record = _one_word(given), records[code]
+    if record.get("type") == "toggle":
+        what, own = f"the switch {code}, which is on or off", f"Give {code} true or false."
+    else:
+        words = [str(w) for w in record.get("menuNames") or ()]
+        what = f"the menu {code}, which has no such word"
+        own = f"The words of {code} are {_listed(words)}."
+    carry = [c for c, r in records.items()
+             if len(word) > 2 and r.get("type") in _NUMBERS + _TEXTS and _fits(r, value)
+             and (word in c.lower() or word in _one_word(r.get("display_name")))]
+    advice = (f"With that word in the name {td_type} has {_listed(carry, 6)}: give the value to "
+              f"the one meant, under its own name." if len(carry) > 1 else
+              f"With that word in the name {td_type} has {carry[0]}: give the value under that "
+              f"name if it is the one meant." if carry else own)
+    return Lead(None, f"\"{given}\" is the label of {what}, so {_shown(value)} was left out. "
+                      f"{advice}", tuple(carry) or (code,))
+
+
+def lead(td_type: str, given, value=ANY) -> Lead:
+    """Where the name ``given`` leads on the operator with build token ``td_type``.
+
+    In this order: the table of words; a parameter's own name, in any letter case (ticket
+    156: TouchDesigner does not read it under another), an old name it still takes, one the
+    KB is known to lack; the same without spaces, hyphens and underscores; a label, in one
+    word or as the dialog shows it ("Filter Size"); a label without its number ("Texture" for
+    the first of four). A name found nowhere comes back as given.
+
+    ``value`` decides about a label (ticket 273). It leads to a switch or a menu only when the
+    value is one of theirs: ``folder`` with a path is not the switch ``foldercol`` of a Folder
+    DAT. Of several parameters with one label it leads to the one the value fits, else the
+    value is left out and all are named. An ``Unjudged`` value fits everywhere.
+
+    Raises what ``load_kb`` raises when there is no KB and the table does not know the word."""
+    name, word = str(given).strip().lower(), _one_word(given)
+    code = USER_FRIENDLY_ALIASES.get(td_type, {}).get(word)
+    if code:
+        return Lead(code)
+    if word in LEADS_NOWHERE.get(td_type, {}):
+        return Lead(None, f"\"{given}\" is no parameter of {td_type}, so {_shown(value)} was left "
+                          f"out. {LEADS_NOWHERE[td_type][word]}")
+    codes = codes_of(td_type)
+    records, former, numbered = _words_of(td_type)
+    known = (*MEASURED_CODES.get(td_type, ()), *TAKEN_BUT_NOT_LISTED.get(td_type, ()))
+    for spelled in (name, word):
+        if spelled in codes:        # one that fits two parameters is not guessed
+            return Lead(codes[spelled][0] if len(codes[spelled]) == 1 else given)
+        if spelled in known or (
+                spelled in former and former[spelled] not in labels_of(td_type).get(word, ())):
+            return Lead(spelled)
+    found = _label_codes(td_type, word)
+    if len(found) > 1:              # a button beside another parameter is no place for a value
+        found = tuple(c for c in found if records[c].get("type") != "pulse") or found
+        found = tuple(c for c in found if _fits(records[c], value)) or found
+        if len(found) > 1:
+            return _shared(given, value, records, found)
+    code = found[0] if found else numbered.get(word)
+    if code is None:
+        return Lead(given)
+    if records[code].get("type") in ("toggle", "menu") and not _fits(records[code], value):
+        return _does_not_fit(td_type, given, value, records, code)
+    return Lead(code)
+
+
+def _token_of(op_type: str, op_family: str) -> str:
+    """The build token of a design's type word and family ("lfoCHOP", "CHOP" -> "CHOP:lfo")."""
+    return _op_types.resolve(op_type, explicit_family=str(op_family).upper())
+
+
+def resolve_param_name(op_type: str, op_family: str, user_param: str) -> str:
+    """The name of TouchDesigner's own that ``user_param`` leads to on an operator, whatever
+    the value (``lead``); as given where it leads to none, or to several.
 
     Examples:
         >>> resolve_param_name("lfo", "CHOP", "freq")
         'frequency'
         >>> resolve_param_name("level", "TOP", "brightness")
         'brightness1'
-        >>> resolve_param_name("noise", "TOP", "amplitude")
+        >>> resolve_param_name("noiseTOP", "TOP", "amplitude")
         'amp'
     """
-    op_key = _get_op_key(op_type, op_family)
-    param_lower = user_param.lower().strip()
-
-    # 1. Check user-friendly aliases first (highest priority)
-    if op_key in USER_FRIENDLY_ALIASES:
-        aliases = USER_FRIENDLY_ALIASES[op_key]
-        if param_lower in aliases:
-            return aliases[param_lower]
-
-    # 2. Check if it's already a valid TD param name (identity)
-    # Build KB param map if not cached
-    if op_key not in _param_cache:
-        _param_cache[op_key] = _build_param_map(_kb_op_name(op_type, op_family), op_family)
-
-    kb_map = _param_cache.get(op_key, {})
-
-    # Check if param is in KB mappings
-    if param_lower in kb_map:
-        return kb_map[param_lower]
-
-    # 3. Return original if no mapping found
-    return user_param
+    return lead(_token_of(op_type, op_family), user_param).code or user_param
 
 
 def get_all_aliases(op_type: str, op_family: str) -> Dict[str, str]:
-    """
-    Get all parameter aliases for an operator.
-
-    Returns combined dict of user-friendly aliases and KB-derived mappings.
-    """
-    op_key = _get_op_key(op_type, op_family)
-
-    result = {}
-
-    # Add KB mappings
-    if op_key not in _param_cache:
-        _param_cache[op_key] = _build_param_map(_kb_op_name(op_type, op_family), op_family)
-
-    result.update(_param_cache.get(op_key, {}))
-
-    # Add user-friendly aliases (override KB)
-    if op_key in USER_FRIENDLY_ALIASES:
-        result.update(USER_FRIENDLY_ALIASES[op_key])
-
-    return result
+    """{word: the parameter} for every word that leads to one on an operator: its parameters'
+    names, their labels in one word, the words of the table."""
+    token = _token_of(op_type, op_family)
+    words = (*codes_of(token), *labels_of(token), *_words_of(token)[2],
+             *USER_FRIENDLY_ALIASES.get(token, {}))
+    return {word: found.code for word in words for found in [lead(token, word)] if found.code}
 
 
-def written_name(op_type: str, td_type: str, given: str, given_lower, resolve=None) -> str:
-    """The name the writer writes parameter ``given`` under, on an operator whose design
-    type is ``op_type`` and whose token is ``td_type`` ("CHOP:lfo").
+def name_step(op_type: str, td_type: str, given: str, given_lower, resolve=None,
+              value=ANY) -> Lead:
+    """``lead`` for one name among those a design gives an operator (``given_lower``, all in
+    lower case), whose design type is ``op_type`` and whose token is ``td_type`` ("CHOP:lfo").
 
-    A name that is a parameter of the operator but for its letter case is written as that
-    parameter: TouchDesigner does not read a built-in parameter under another case (seen
-    on 2025.33550). The operator is found by its token, since the name made from its type
-    word misses every KB name of another make ("Web Server DAT"). A name spelled exactly
-    is never changed, and one that fits two parameters is not guessed (ticket 156). A name
-    that is no parameter of the operator but the label of exactly one, in one word, is
-    written as that parameter, for the same reason: "callbacksdat" on an Ableton Link CHOP
-    (ticket 172). A label with its spaces stays as given, and the build names it.
+    A word or a label beside the parameter's own name (``amplitude`` and ``amp``) is left out,
+    and said: the own name counts, and a second line for it would be the one TouchDesigner
+    reads.
 
-    ``given_lower`` are all the names the design gives for the operator, in lower case.
-    The sibling rule: a name whose alias lands on ANOTHER name the design gives too
-    (Group POP ``group`` -> ``grname``, both given) is kept as given. Writing both would
-    put the same line in the file twice, and TouchDesigner reads the last one only.
-
-    ``resolve`` stands in for ``resolve_param_name`` (the builder hands over its own)."""
-    # Extract family from TD type (e.g., "CHOP:analyze" -> "CHOP")
-    family = td_type.split(":")[0] if ":" in td_type else None
-    op_type_short = op_type.split(':')[-1] if ':' in op_type else op_type
-    name = (resolve or resolve_param_name)(op_type_short, family or "", given)
-    if str(name).lower() == str(given).lower():
+    ``resolve`` stands in for ``resolve_param_name`` (a test hands its own over): what it
+    changes is its answer. The builder's own (``asks_the_engine``) is this step."""
+    found = None
+    if resolve is not None and not getattr(resolve, "asks_the_engine", False):
+        family = td_type.split(":")[0] if ":" in td_type else ""
+        name = resolve(op_type.split(":")[-1], family, given)
+        if name != given:
+            found = Lead(name)
+    if found is None:
         try:
-            spelled = codes_of(td_type).get(str(given).lower(), ())
-        except (OSError, ValueError):       # no KB to ask: the resolver's answer stands
-            spelled = ()
-        if not spelled and str(given).lower() in MEASURED_CODES.get(td_type, ()):
-            spelled = (str(given).lower(),)
-        if not spelled:
-            try:
-                spelled = labels_of(td_type).get(str(given).lower(), ())
-            except (OSError, ValueError):
-                spelled = ()
-        if len(spelled) == 1:
-            name = spelled[0]
-        elif spelled:
-            name = given
-    if (name != given
-            and str(name).lower() in given_lower
-            and str(name).lower() != str(given).lower()):
-        name = given
-    return name
+            found = lead(td_type, given, value)
+        except (OSError, ValueError):
+            if resolve is None or getattr(resolve, "asks_the_engine", False):
+                raise
+            found = Lead(given)     # no KB, and the stand-in knows no better
+    code = str(found.code).lower()
+    if found.code and code in given_lower and code != str(given).lower():
+        return Lead(None, f"\"{given}\" is another word for {found.code}, which the design gives "
+                          f"too, so {_shown(value)} was left out: {found.code} counts.",
+                    (found.code,))
+    return found
+
+
+def written_name(op_type: str, td_type: str, given: str, given_lower, resolve=None,
+                 value=ANY) -> str:
+    """The name the writer writes parameter ``given`` under (``name_step``), ``given`` itself
+    where the value is left out."""
+    return name_step(op_type, td_type, given, given_lower, resolve, value).code or given
+
+
+def value_to_judge(value):
+    """``value`` as a design gives it, as ``lead`` takes it: the constant, or an ``Unjudged``
+    for one that runs on an expression, for ``{"raw": X}`` and for what is no value."""
+    raw = _param_values.is_raw(value)
+    try:
+        value, expression, promote = _param_values.value_and_expr("", "", value)
+    except ValueError:
+        return ANY
+    if not expression and promote and isinstance(value, str) \
+            and _param_values.is_expression(value):
+        expression = value
+    if expression:
+        return Unjudged(f"the expression {json.dumps(str(expression), ensure_ascii=False)}")
+    return Unjudged(_shown(value)) if raw or value is None else value
 
 
 def codes_given(params: dict, td_type: str) -> Dict[str, str]:
@@ -504,11 +497,12 @@ def codes_given(params: dict, td_type: str) -> Dict[str, str]:
     layout, and the engine's reading of what a build writes (``design.value_of``)."""
     given_lower = {str(name).lower() for name in params}
     codes = {}
-    for name in params:
+    for name, value in params.items():
         code = name
         if isinstance(name, str):
             try:
-                code = written_name(td_type, td_type, name, given_lower)
+                code = written_name(td_type, td_type, name, given_lower,
+                                    value=value_to_judge(value))
             except (OSError, ValueError, ImportError):      # no KB to ask
                 pass
         codes[name] = str(code).lower()
@@ -575,12 +569,23 @@ def item_list_names(td_type: str, params: dict, resolve=None) -> Tuple[dict, Opt
     if not _item_lists.is_item(td_type, "pt" if td_type.startswith("POP:") else "lay"):
         return params, None
     # a field may be given by its label ("Position"), like any other parameter
-    fam, _, kind = td_type.partition(":")
-    resolve = resolve or resolve_param_name
-    found = {c: resolve(kind, fam, c) for c in params
-             if isinstance(c, str) and re.search(r"[A-Z /]", c)
-             and not _item_lists.is_item(td_type, c)}
-    found = {c: code for c, code in found.items() if _item_lists.is_item(td_type, code)}
+    found = {}
+    for c in params:
+        if not isinstance(c, str) or _item_lists.is_item(td_type, c):
+            continue
+        if resolve is None or getattr(resolve, "asks_the_engine", False):
+            try:
+                own = _one_word(c) in codes_of(td_type) or c.lower() in codes_of(td_type)
+                labelled = () if own else _label_codes(td_type, _one_word(c))
+            except (OSError, ValueError):       # no KB to ask
+                continue
+            # a label names the first item: Position of a Line POP is pt0pos, not pt1pos
+            code = labelled[0] if labelled and all(
+                _item_lists.is_item(td_type, one) for one in labelled) else c
+        else:
+            code = resolve(td_type.partition(":")[2], td_type.partition(":")[0], c)
+        if _item_lists.is_item(td_type, code):
+            found[c] = code
     for c, code in found.items():
         if code in params:
             return params, (c, code)

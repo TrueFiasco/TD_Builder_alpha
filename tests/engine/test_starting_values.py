@@ -503,9 +503,7 @@ def kb_with_the_data(tmp_path_factory):
 def test_a_design_holding_every_operator_of_the_kb_half(tmp_path, monkeypatch,
                                                         kb_with_the_data, tox):
     """One design that holds all 135 operators and sets nothing: 182 values are written,
-    the same by both builders, each once. The eight of the Annotate COMP, also the five
-    left out here, come from ``core/annotate.py``, which writes them as TouchDesigner does
-    (read in 2025.33550, ticket 282)."""
+    the same by both builders, each once."""
     path, nodes, operator_of = kb_with_the_data
     data = _the_data()["operators"]
     assert len(nodes) == len(data) == 135
@@ -517,17 +515,17 @@ def test_a_design_holding_every_operator_of_the_kb_half(tmp_path, monkeypatch,
         left_out = set(LEFT_OUT_OF_THE_DATA.get(operator, ()))
         got = set(_parm(top, name))            # (fails on a name written twice)
         assert set(data[operator]) - left_out <= got, operator
-        assert left_out & got == (left_out if operator == "Annotate COMP" else set()), operator
+        assert not left_out & got, operator
         family = operator.rsplit(" ", 1)[1]
         per_family[family] = per_family.get(family, 0) + len(set(data[operator]) - left_out)
     assert {family: n for family, n in per_family.items() if n} == WRITTEN_PER_FAMILY
-    assert b.starting_values == 182 - 3       # the three of the Annotate COMP were there
-    # among the 135, with nothing inside: a Geometry COMP, and the six TouchDesigner fills
+    assert b.starting_values == 182
+    # among the 135, with nothing inside: a Geometry COMP, and the seven TouchDesigner fills
     bare = [w for w in b.build_warnings if " COMP) will be empty" in w]
     [empty] = [w for w in b.build_warnings if w not in bare]
     assert "(Geometry COMP) will draw nothing" in empty
     assert sorted(w.partition(" COMP) will be empty")[0].partition("(")[2] for w in bare) == [
-        "Animation", "Button", "Field", "Slider", "Table", "Time"]
+        "Animation", "Annotate", "Button", "Field", "Slider", "Table", "Time"]
 
 
 # --------------------------------------------------------------------------------------

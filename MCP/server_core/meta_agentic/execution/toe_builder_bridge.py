@@ -277,8 +277,6 @@ _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 _PARTS = _import_engine_core("design_parts", "settle")
 # The components TouchDesigner fills and a build leaves empty (ticket 249).
 _BUILT_EMPTY = _import_engine_core("built_empty", "findings")
-# The lines that make an Annotate COMP whole (ticket 282).
-_ANNOTATE = _import_engine_core("annotate", "write")
 # The names TouchDesigner takes for an operator (ticket 209).
 _OP_NAMES = _import_engine_core("op_names", "legal_name")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
@@ -1005,9 +1003,6 @@ class ToeBuilderBridge:
         place a component manifest (inputs/outputs/params) is surfaced (extended in #1b)."""
         # Every operator is written: from here on the files are read (ticket 178).
         working_folder.open_ahead(self.project_dir, self.toc_entries)
-        # Ticket 282: a note gets the lines TouchDesigner saves with one. Before the starting
-        # values, which leave alone what has a line.
-        _ANNOTATE.write(getattr(self, "_parts", None), self.project_dir)
         # Ticket 101, the one call for both builders: a parameter the design leaves out
         # starts where a new operator starts, when the KB in use says where.
         self.starting_values = _STARTS.write(getattr(self, "_parts", None), self.project_dir,

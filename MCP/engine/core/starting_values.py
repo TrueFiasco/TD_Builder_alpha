@@ -43,8 +43,7 @@ Never written, each for the reason ``Starts.left_out`` gives:
                   the design lists, so the reference would point at nothing.
   ``BUILT_IN``    a value that points at a component of TouchDesigner's own
                   (``op.TDTox``, ``/sys/local/time``) or reads an extension that comes
-                  from one (``me.EncloseOPs``). Those of an Annotate COMP are written after
-                  all, as TouchDesigner saves them: ``core/annotate.py`` (ticket 282).
+                  from one (``me.EncloseOPs``).
   ``POINTS_AT``   marked ``points_at`` in the KB with a word this module does not know.
   ``SAME``        a value equal to the declared default: a left-out parameter gets it
                   anyway.

@@ -12,8 +12,8 @@ and saved. The palette widgets come from the palette list (``component_registry`
 is a Geometry, Camera or Light COMP: a new one holds something too, but is there to be filled.
 A Bone COMP is built empty as well, which neither tool says yet.
 
-The Annotate COMP is a case of its own (ticket 282): its clone does fill it, so a build writes
-the lines that ask for it, and ``core/annotate.py`` says when one is empty all the same.
+The Annotate COMP is a case of its own (ticket 282): with its inside it loses the values given
+to it as well. What is said of one is in ``core/annotate.py``.
 
   ``left_empty(node)``
       which of these types a component is, when nothing is inside it and nothing fills it.

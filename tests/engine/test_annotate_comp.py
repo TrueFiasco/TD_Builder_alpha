@@ -1,17 +1,17 @@
-"""An Annotate COMP is built whole, and in the size of the design (ticket 282).
+"""An Annotate COMP: what a build of one loses is said, its size is written (ticket 282).
 
 The knowledge base lists ``Titletext``, ``Bodytext``, ``Backcolorr`` ... as parameters of the
-Annotate COMP. In TouchDesigner they come with a clone of its own component, and a build wrote
-no line that asks for it. So a title was written for a parameter the component did not have:
+Annotate COMP. In TouchDesigner they come with a clone of its own component, and a build writes
+no line that asks for it. So a title was written for a parameter the component does not have:
 valid, SUCCESS, and the note was empty (read in 2025.33550: "Skipping unrecognized parameter",
-in the log alone). With TouchDesigner's nine lines and ``enablecloning`` everything arrives,
-read there too; what is not built whole is said by both tools.
+in the log alone). A build does not write the lines TouchDesigner saves with a note: a file with
+nine notes that held them crashed it while it loaded, cause unknown.
 
 The third and fourth number of a ``position`` were dropped: the tile was 130 x 90 whatever the
 design said. And a note laid round a node was reported as an overlap, with the advice to move
 it, though lying round nodes is what it is for.
 
-The lines and the sentences are in ``core/annotate.py``, the size in ``core/node_layout.py``.
+The sentences are in ``core/annotate.py``, the size in ``core/node_layout.py``.
 """
 import copy
 import functools
@@ -89,161 +89,97 @@ def _tile(where, name):
                 if line.startswith("tile "))
 
 
-# -- the lines ------------------------------------------------------------------------------
-# What stands at the head of the .parm file. This text was read in TouchDesigner 2025.33550,
-# with the values of BOX after it: title, text, mode, colours and sizes arrived, without an
-# error. The nine without the last one lost every value.
-HEAD = """?
-opviewer 288 ./annotation
-encloseops 273 on "me.EncloseOPs if hasattr(me, 'EncloseOPs') else True"
-includeinorder 0 on
-layerzone 49 belowgrid "0 if hasattr(me, 'EncloseOPs') and me.EncloseOPs else 1"
-ext0object 256 op.TDAnnotate.mod.AnnotateExt.AnnotateExt(me)
-ext0name 256 ""
-ext0promote 256 on
-parentshortcut 256 Annotate
-clone 49 "" "op.TDAnnotate.op('annotate', includeUtility=True)"
-enablecloning 0 on
-"""
-BOX = {"Mode": "networkbox", "Backcolorr": 0.2, "Backcolorg": 0.6, "Backcolorb": 0.4,
-       "Bodyfontsize": 14, "Titleheight": 40}
-
-
-def _parm(where, name):
-    return (where / f"{name}.parm").read_text(encoding="utf-8")
-
-
+# -- the names that come with the clone -------------------------------------------------
 @BOTH
 @pytest.mark.parametrize("key", ["parameters", "params"])
-def test_a_note_is_built_with_the_lines_that_were_read(tmp_path, key, tox):
-    design = {"operators": [_note(**{key: {**TEXTS, **BOX}})]}
-    assert _both_say(tmp_path, design, tox) == []
-    _b, where = _build(tmp_path / "x", design, tox)
-    assert _parm(where, "note1") == HEAD + """Titletext 0 "Audio part"
-Bodytext 0 "Reads the microphone"
-Mode 0 networkbox
-Backcolorr 0 0.2
-Backcolorg 0 0.6
-Backcolorb 0 0.4
-Bodyfontsize 0 14
-Titleheight 0 40
-?
-"""
+def test_a_title_and_a_text_are_named_by_both_tools(tmp_path, key, tox):
+    said = _both_say(tmp_path, {"operators": [_note(**{key: TEXTS})]}, tox)
+    assert len(said) == 1, said
+    for word in ("'note1'", EMPTY, '"Titletext"', '"Bodytext"', "Text DAT"):
+        assert word in said[0], (word, said[0])
+
+
+@pytest.mark.parametrize("given", [
+    {"Backcolorr": 0.2}, {"Mode": "networkbox"}, {"Bodyfontsize": 14}, {"titletext": "x"},
+    {"Titletext": {"expr": "me.name"}}, {"Titletext": {"value": "x"}}],
+    ids=["colour", "mode", "size", "other letter case", "expression", "value object"])
+def test_every_name_of_the_clone_counts(tmp_path, given):
+    said = _both_say(tmp_path, {"operators": [_note(parameters=given)]})
+    assert len(said) == 1 and EMPTY in said[0]
+    assert next(iter(given)).lower() in said[0].lower()
 
 
 @BOTH
-def test_one_with_no_value_and_one_inside_a_component_too(tmp_path, tox):
+def test_inside_a_component_and_several_at_once(tmp_path, tox):
+    """One sentence, each note by its path."""
     design = {"operators": [
-        _note(), {"name": "box", "type": "base", "family": "COMP",
-                  "operators": [_note("deep", parameters=TEXTS)]}],
-        "containers": [{"name": "c", "operators": [_note("third")]}]}
-    assert _both_say(tmp_path, design, tox) == []
-    _b, where = _build(tmp_path / "x", design, tox)
-    assert _parm(where, "note1") == HEAD + "?\n"
-    assert _parm(where / "box", "deep").startswith(HEAD + "Titletext ")
-    assert _parm(where / "c", "third").startswith(HEAD)
+        _note("a1", parameters=TEXTS),
+        {"name": "box", "type": "base", "family": "COMP",
+         "operators": [_note("a2", parameters={"Mode": "comment"})]}]}
+    said = _both_say(tmp_path, design, tox)
+    assert len(said) == 1 and "'a1'" in said[0] and "'box/a2'" in said[0]
 
 
-@pytest.mark.parametrize("name, value, line", [
-    ("layerzone", "belownetwork", "layerzone 0 belownetwork"),
-    ("clone", CLONE, "clone 49 "), ("enablecloning", True, "enablecloning 0 on"),
-    ("Clone", CLONE, "clone 49 "), ("opviewer", "./mine", "opviewer 0 ./mine")])
-def test_a_line_the_design_gives_is_kept_and_written_once(tmp_path, name, value, line):
-    """Also TouchDesigner's own clone: alone it gave a note with errors inside."""
-    design = {"operators": [_note(parameters={**TEXTS, name: value})]}
-    assert _both_say(tmp_path, design) == []
-    _b, where = _build(tmp_path / "x", design)
-    lines = _parm(where, "note1").split("\n")
-    codes = [x.split(" ")[0] for x in lines[1:-2]]
-    assert codes == [x.split(" ")[0] for x in HEAD.split("\n")[1:-1]] + list(TEXTS)
-    assert lines[1 + codes.index(name.lower())].startswith(line)
-
-
-def test_a_text_of_several_lines_stays_below_the_head(tmp_path):
-    _b, where = _build(tmp_path, {"operators": [_note(parameters={
-        "Bodytext": "clone 0 a\nenablecloning 0 off", "Titletext": 'a "b"'})]})
-    text = _parm(where, "note1")
-    assert text.startswith(HEAD + "Bodytext ") and text.count("\nTitletext ") == 1
+def test_one_with_no_value_is_named_as_empty_too(tmp_path):
+    """It shows nothing either: a new one holds a title, "Annotate"."""
+    said = _both_say(tmp_path, {"operators": [_note()]})
+    assert len(said) == 1 and EMPTY in said[0] and "Titletext" not in said[0]
 
 
 @pytest.mark.parametrize("note", [
     _note(external_tox="C:/x/note.tox"),
     _note(parameters={"externaltox": "C:/x/note.tox"}),
     _note(parameters={"clone": "../master", "Titletext": "x"}),
-    _note(parameters={"clone": CLONE, **TEXTS}, operators=[_noise("t")])],
-    ids=["loaded from a file", "a parameter loads it", "the clone of another", "both"])
-def test_one_that_something_else_fills_is_left_as_it_is(tmp_path, note):
-    design = {"operators": [note, _note("master")]}
-    assert _both_say(tmp_path, design) == []
-    _b, where = _build(tmp_path / "x", design)
-    assert "AnnotateExt" not in _parm(where, "note1")
-    assert _parm(where, "master") == HEAD + "?\n"
+    _note(parameters={"clone": CLONE, "parentshortcut": "Annotate", **TEXTS}),
+    _note(operators=[{"name": "t", "type": "text", "family": "DAT", "content": "x"}])],
+    ids=["loaded from a file", "a parameter loads it", "the clone of another",
+         "as TouchDesigner saves one", "a design's own inside"])
+def test_one_that_something_fills_is_not_named(tmp_path, note):
+    assert _both_say(tmp_path, {"operators": [note]}) == []
 
 
+def test_the_clone_alone_does_not_make_it_whole(tmp_path):
+    """Read in 2025.33550: the inside is there and reports errors, no text is shown."""
+    said = _both_say(tmp_path, {"operators": [_note(parameters={"clone": CLONE, **TEXTS})]})
+    assert len(said) == 1 and "'note1'" in said[0] and "reports errors" in said[0]
+    assert 'Leave "clone" out' in said[0] and EMPTY not in said[0]
+
+
+@pytest.mark.parametrize("given", [{}, TEXTS, {"clone": CLONE}, {"enablecloning": True}],
+                         ids=["nothing", "texts", "clone", "enablecloning"])
 @BOTH
-def test_another_component_gets_none_of_it(tmp_path, tox):
-    design = {"operators": [{"name": "b", "type": "base", "family": "COMP"},
-                            {"name": "t", "type": "text", "family": "COMP"}]}
-    _b, where = _build(tmp_path, design, tox)
-    for name in "bt":
-        assert "clone" not in _parm(where, name) and "Annotate" not in _parm(where, name)
+def test_the_build_asks_for_no_clone_of_its_own(tmp_path, given, tox):
+    """Until it is known what crashed TouchDesigner: only what the design gives is written."""
+    _b, where = _build(tmp_path, {"operators": [_note(parameters=given)]}, tox)
+    text = (where / "note1.parm").read_text(encoding="utf-8")
+    assert [line.split(" ")[0] for line in text.split("\n")[1:-2]] == list(given)
 
 
-# -- what is not built whole --------------------------------------------------------------
 @BOTH
 def test_values_beside_operators_inside_are_lost_and_named(tmp_path, tox):
-    inside = [{"name": "t", "type": "text", "family": "DAT", "content": "x"}]
-    design = {"operators": [_note(parameters=TEXTS, operators=inside),
-                            _note("quiet", operators=inside)]}
-    said = _both_say(tmp_path, design, tox)
-    assert len(said) == 1 and "quiet" not in said[0], said
-    for word in ("'note1'", '"Titletext"', '"Bodytext"', "beside it", '"position"'):
-        assert word in said[0], (word, said[0])
-    _b, where = _build(tmp_path / "x", design, tox)
-    assert "clone" not in _parm(where, "note1")
+    said = _both_say(tmp_path, {"operators": [_note(parameters=TEXTS, operators=[_noise("t")])]},
+                     tox)
+    assert len(said) == 1 and '"Titletext"' in said[0] and EMPTY not in said[0]
 
 
-def test_a_parent_of_the_parent_form_has_operators_inside(tmp_path):
-    design = {"operators": [_note(parameters=TEXTS), _noise("t", parent="note1")]}
-    said = _both_say(tmp_path, design, tox=True)
-    assert len(said) == 1 and '"Titletext"' in said[0]
+def test_a_name_the_design_declares_is_its_own(tmp_path):
+    """The value is in the component then, and only the sentence about its inside is left."""
+    said = _both_say(tmp_path, {"operators": [_note(
+        customPars=[{"name": "Titletext", "style": "Str"}], parameters={"Titletext": "x"})]})
+    assert len(said) == 1 and "Titletext" not in said[0]
 
 
-@pytest.mark.parametrize("given", [
-    {"Backcolorr": 0.2}, {"titletext": "x"}, {"Titletext": {"expr": "me.name"}},
-    {"Titletext": {"value": "x"}}], ids=["colour", "letter case", "expression", "object"])
-def test_every_name_of_the_clone_counts_as_lost(tmp_path, given):
-    said = _both_say(tmp_path, {"operators": [_note(parameters=given,
-                                                    operators=[_noise("t")])]})
-    assert len(said) == 1 and next(iter(given)).lower() in said[0].lower()
-    assert _both_say(tmp_path / "x", {"operators": [_note(
-        parameters={"display": True}, operators=[_noise("t")])]}) == []
-
-
-@BOTH
-def test_declared_parameters_take_the_place_of_its_own(tmp_path, tox):
-    """Read in 2025.33550, with the lines and without: nothing is shown."""
-    design = {"operators": [_note(parameters=TEXTS, customPars=[
-        {"name": "Titletext", "style": "Str"}, {"name": "Bodytext", "style": "Str"}])]}
-    said = _both_say(tmp_path, design, tox)
-    assert len(said) == 1 and EMPTY in said[0] and '"customPars"' in said[0]
-    _b, where = _build(tmp_path / "x", design, tox)
-    assert "clone" not in _parm(where, "note1")
-    # followed: without them the note is whole
-    del design["operators"][0]["customPars"]
-    assert _both_say(tmp_path / "y", design, tox) == []
-
-
-@pytest.mark.parametrize("off", [
-    {"enablecloning": False}, {"enablecloning": 0}, {"enablecloning": "off"},
-    {"enablecloning": {"value": False}}, {"clone": ""}], ids=str)
-def test_one_whose_clone_is_switched_off_is_empty(tmp_path, off):
-    design = {"operators": [_note("a1", parameters={**TEXTS, **off}),
-                            _note("a2", parameters=off)]}
-    said = _both_say(tmp_path, design)
-    assert len(said) == 1 and EMPTY in said[0] and "'a1', 'a2'" in said[0], said
+def test_followed_the_words_are_in_a_text_dat(tmp_path):
+    design = {"operators": [{"name": "about", "type": "text", "family": "DAT",
+                             "content": "Audio part\nReads the microphone"}]}
+    assert _both_say(tmp_path, design) == []
     _b, where = _build(tmp_path / "x", design)
-    assert "AnnotateExt" not in _parm(where, "a1")
+    assert (where / "about.text").exists()
+
+
+def test_another_component_is_not_meant(tmp_path):
+    assert _both_say(tmp_path, {"operators": [
+        {"name": "b", "type": "base", "family": "COMP"}]}) == []
 
 
 # -- the size ---------------------------------------------------------------------------

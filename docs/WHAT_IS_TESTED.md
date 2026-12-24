@@ -232,7 +232,10 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     has not run in TouchDesigner. Two and five separate Python processes that started its token
     code at the same moment, on Windows, ended with one token each time.
   - MCP API 1.24.0 (ticket 230, a stored value that cannot be saved is found before the save) was
-    rebuilt offline and has not run in TouchDesigner.
+    rebuilt offline and has not run in TouchDesigner. What it rests on was read there on
+    2026-12-24, in 2025.33550 with MCP API 1.22.0: which of 39 kinds of values Python's `pickle`
+    takes. Not tried: whether TouchDesigner's own saving refuses the same ones, because that
+    opens the dialog, and what it does with a startup value.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

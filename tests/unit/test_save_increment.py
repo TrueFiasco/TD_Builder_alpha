@@ -1533,6 +1533,17 @@ def test_a_script_nested_too_deep_for_the_guard_is_refused_with_a_reason(
 # save, which stops every later request until someone clicks it. So the save looks first,
 # at the moment it runs, names the operator and the key, and does not save.
 
+class _ReadAgain:
+    """An instance of a class whose DAT was edited since: the name leads to a new class."""
+
+
+_old = _ReadAgain()
+
+
+class _ReadAgain:  # noqa: F811
+    pass
+
+
 class _NeverSaved:
     def __reduce_ex__(self, protocol):
         raise RuntimeError("a word of its own")
@@ -1544,6 +1555,7 @@ _NOT_SAVED = {
     "a generator": lambda: (n for n in "ab"),
     "a module": lambda: os,
     "deep inside a good one": lambda: {"rows": [1, 2, {"held": threading.Lock()}]},
+    "of a class that was edited since": lambda: _old,
     "an error of its own": _NeverSaved,
 }
 
@@ -1570,6 +1582,7 @@ def test_the_refusal_says_what_the_value_is_and_what_python_says(setup):
     said = svc.save_project(mode="increment")["error"]
     assert ("/project1/logger, key 'held' (_thread.lock, TypeError: cannot pickle "
             "'_thread.lock' object). Take it out") in said
+    assert "storeStartupValue" in said and "ask the user to save" in said
 
 
 def test_a_long_word_of_python_is_cut(setup):

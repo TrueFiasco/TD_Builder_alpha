@@ -798,7 +798,15 @@ at before each save, by `save_td_project(mode="increment")` and by every `projec
 a script. When one cannot be saved nothing is, and the answer names the operator, the key, what
 the value is and what Python says about it.
 
-- The test is Python's `pickle`, tried on each value. The bytes are thrown away.
+- The test is Python's `pickle`, tried on each value. The bytes are thrown away. Read on
+  2025.33550: it takes operators, parameters, `tdu.Dependency`, the `DependDict` of a
+  `StorageManager`, vectors and matrices, numpy arrays, and instances of a class in a DAT. It
+  refuses locks, events, threads, sockets, open files, generators, lambdas, modules, an instance
+  of a class made in a script, and whatever holds one of these. That TouchDesigner's own saving
+  draws the line at the same place is not tried: a wrong guess opens the dialog.
+- A startup value (`storeStartupValue`) is, by TouchDesigner's help, saved in place of the
+  stored one. Nothing on an operator tells whether an entry has one, so such an entry is refused
+  too. Then the user can save the project from the menu.
 - In a script the look comes at the moment of the save, so a script may take the value out
   and save right after. A save that is refused raises a `ValueError` in the script; what the
   script did before that line is done.

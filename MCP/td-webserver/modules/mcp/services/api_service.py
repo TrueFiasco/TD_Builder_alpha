@@ -909,8 +909,14 @@ def _pickled_bytes(value) -> int:
 
 
 def _read_storage(storage) -> tuple:
-	"""About how much an operator's storage adds to the file (pickled, as TouchDesigner
-	saves it), and the entries that cannot be saved: ``(key, what it is and why)``."""
+	"""About how much an operator's storage adds to the file, and the entries that cannot be
+	saved: ``(key, what it is and why)``. Both by Python's ``pickle``.
+
+	Read on TouchDesigner 2025.33550 (ticket 230): pickle takes operators, parameters,
+	``tdu.Dependency``, the ``DependDict`` a StorageManager keeps, numpy arrays and instances
+	of a class in a DAT. It refuses locks, threads, sockets, open files, generators, lambdas,
+	modules, and whatever holds one. Whether an entry has a startup value, which the help says
+	is saved in its place, nothing on an operator tells."""
 	values = dict(storage)
 	try:
 		return _pickled_bytes(values), []
@@ -947,7 +953,8 @@ def _stored_value_refusal(cannot: list) -> Optional[str]:
 		f"{'them' if many else 'it'} that stops every later request until someone clicks it: "
 		f"{shown}. Take {'each' if many else 'it'} out of the operator's storage, for example "
 		f"op({path!r}).unstore({key!r}), then save again. Keep such an object in a variable of "
-		"an extension or a module, not in storage."
+		"an extension or a module, not in storage. If it has a startup value "
+		"(storeStartupValue), which cannot be seen from here, ask the user to save the project."
 	)
 
 

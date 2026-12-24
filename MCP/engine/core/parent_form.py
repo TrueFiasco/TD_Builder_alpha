@@ -334,12 +334,13 @@ class _Fold:
                     f"operators that name it as \"parent\" would not be built inside it: "
                     f"{names}. Take their \"parent\" out, or name a component of the design.")
                 continue
-            token = _design.token(holder)
+            name, one = self.names[id(holder)], len(inside) == 1    # (ticket 241's words)
             self.out.problems.append(
-                f"{self._label(holder)} is a {token}, not a component, and the operators "
-                f"that name it as \"parent\" go inside it: {names}. Make it a component "
-                f"(e.g. \"type\": \"base\", \"family\": \"COMP\"), or take their "
-                f"\"parent\" out.")
+                f"'{name}' is a {_design.token(holder)}, not a component, so what it lists "
+                f"inside it would not be built: {names}, which "
+                f"{'names it as its' if one else 'name it as their'} \"parent\". Make "
+                f"'{name}' a component (e.g. \"type\": \"base\", \"family\": \"COMP\") or "
+                f"take \"parent\" off {'it' if one else 'them'}.")
 
     def _can_hold(self, node) -> bool:
         """An operator that gives no type and no family is a Base COMP when it is a

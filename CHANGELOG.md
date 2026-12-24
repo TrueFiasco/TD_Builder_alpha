@@ -394,6 +394,10 @@
     calls, 127 without, on build two's inputs; no entry the server rewrites), and on
     today's KB the `COMP` hit no longer points at a page of 10 characters. Build code
     takes effect at the next KB rebuild; no KB was built here.
+- **KB build: the four example files are unpacked and read side by side** (ticket 178).
+  `kb_build/opsnippets.recaptured` took them one after another. Each now has a temporary
+  folder of its own, and the largest of the four sets the time: 100 and 98 s before, 64 and
+  67 s now, measured in turn on a computer in full use. The examples are the same.
 - **KB build: a stub file with no stub in it stops the build** (ticket 125; review finding 44
   of pull request 163; build code only, no KB built). The changelog of ticket 85 says the
   KB build stops on a `KB/guide_stubs.json` of the wrong shape. On 12 of the 41 shapes the
@@ -1934,6 +1938,28 @@
     tools now say so and give the bare name. Over 8,775 recorded designs no text leaves the
     design that way: the five that leave it are four bare `..` (the parent, a default of
     several parameters, still quiet) and one `../src` with no `src` in the design.
+- **A `"parent"` the `.tox` build cannot follow is refused** (ticket 241). The build kept
+  only the last part of what `"parent"` names and never asked what it is, so three kinds of
+  design were valid and SUCCESS and gave a wrong file: `"parent": "p/q"`, with `p` holding a
+  component `q`, wrote a second `q` at the top level with the operator in it; `"parent":
+  "a/b"` wrote a `b` at the top level and no `a`; and `"parent": "x"`, with `x` a Noise TOP,
+  a Wave CHOP or a Text DAT, wrote an operator inside an operator. Both tools now refuse a
+  path of two parts or more, with the way to list the operator inside that component, and a
+  parent that is an operator but no component, in the words they give when such an
+  operator lists its own `"operators"` ("'x' is a TOP:noise, not a component, so what it
+  lists inside it would not be built"). `geo1`, `/project1/geo1`, `project1/geo1`, `/p/geo1`
+  (a path from `/` begins with the top level, whatever its name) and `geo1/` all still mean
+  `geo1`, and a parent the design does not have is still a Base COMP the build makes for it.
+  A `.toe` build did not read `"parent"`; its answers did not change. *Since ticket 97* (its
+  entry has the rule, `core/parent_form.py`) both builds read the form alike and follow a
+  path to its end: `p/q` is the `q` in `p`, and `a/b` two Base COMPs, which both tools say.
+  Proof: 836 designs of the form through `td_validate` and both builds, before and after.
+  The `.toe` build differs for none. 113 differ, every one by the new sentences, except one
+  that now builds right: `"parent": "geo1/"` had written an operator named "" at the top
+  level, and now writes the operator inside `geo1`. Of the rest, 17 move from valid or
+  invalid to refused by both tools, 3 that only the build took are now refused by it too,
+  and 92 were refused already. Over all 9,056 designs `td_validate` answers differently
+  for one more, a design of the form inside `"network_design"`, refused before and after.
 - **`td_validate` names a palette name nobody registered at every depth, as the build does**
   (ticket 217). `{"name": "pal", "palette": "nosuchthing"}` was refused by both tools at the
   top level, and inside a component (in `operators` or `containers`, at any depth) only by
@@ -3284,6 +3310,9 @@
     shortened: its start, how many characters it had, and its end. The end stays because the
     reason stands there: this message is the 900 rows and then "is not valid under any of
     the given schemas".
+  - The same for the place of a finding (`location`), which holds the design's own names: a
+    shader written as the key of a parameter still answered `total_errors: 1` and an empty
+    list (ticket 243).
   - A finding that does not fit no longer stops the ones after it. An error that is not listed
     still keeps the warnings out.
   - When every finding is listed once the long ones are shortened, there is no `not_listed`.

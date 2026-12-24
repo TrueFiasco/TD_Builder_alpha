@@ -1575,6 +1575,20 @@ def _component_wire_shapes():
         out[f"palette below the top/{label}, two levels down in containers"] = {
             "containers": [{"name": "box", "containers": [
                 {"name": "inner", "operators": [pal]}]}]}
+    # a "parent" the .tox build cannot follow: a path, an operator that is no component
+    # (ticket 241); and the spellings of a parent of the top level it still follows
+    nested = {"name": "p", "type": "base", "family": "COMP", "operators": [
+        {"name": "q", "type": "base", "family": "COMP", "operators": [_null("k")]}]}
+    for value in ("p/q", "/project1/p/q"):
+        out[f"parent given as/a path to a component inside another, {value}"] = {
+            "operators": [nested, _null("m", parent=value)]}
+    out["parent given as/a path to nothing"] = {"operators": [_null("n", parent="a/b")]}
+    for kind, family in (("noise", "TOP"), ("wave", "CHOP"), ("text", "DAT")):
+        out[f"parent given as/a {kind} {family}"] = {"operators": [
+            {"name": "x", "type": kind, "family": family}, _null("n", parent="x")]}
+    for value in ("/project1/geo1", "project1/geo1", "/p/geo1", "geo1/"):
+        out[f"parent given as/the top level's geo1 as {value}"] = {"operators": [
+            {"name": "geo1", "type": "geo", "family": "COMP"}, _null("n", parent=value)]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

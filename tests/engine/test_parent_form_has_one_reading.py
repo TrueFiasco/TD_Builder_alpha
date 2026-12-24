@@ -548,7 +548,8 @@ REFUSED = {
         {"operators": [BASE, *_in("g", B)], "connections": [{"from": "g", "to": "b"}]},
         ["'g' -> 'g/b'", "'g' into itself"]),
     "a parent that is no component": (
-        {"operators": [C, *_in("c", A)]}, ["operators[0] ('c')", "TOP:noise, not a component", "'a'"]),
+        {"operators": [C, *_in("c", A)]},
+        ["'c' is a TOP:noise, not a component", "not be built: 'a', which names it"]),
     "a parent that is a file": (
         {"operators": [{"name": "e", "external_tox": "x.tox"}, *_in("e", A)]},
         ["operators[0] ('e')", "'x.tox'", "'a'"]),

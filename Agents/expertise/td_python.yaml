@@ -26,8 +26,8 @@ referencing:
         description: "Reference sibling operator"
       - code: "op('../noise1')"
         description: "Reference operator in parent"
-      - code: "op('./container1/noise1')"
-        description: "Reference operator in child container"
+      - code: "op('container1/noise1')"
+        description: "Reference operator in child container ('./' is the operator itself)"
       - code: "op('/project1/base1/noise1')"
         description: "Absolute path from root"
 

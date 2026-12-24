@@ -68,8 +68,9 @@ message rather than failing.
 | `get_td_classes` / `get_td_class_details` / `get_td_module_help` | TD Python API introspection | class/module name |
 
 The six tools that change the project (create, delete, update, wire, method, script) check for new
-errors after the edit and add only those to the answer: in the edited component, or in the whole
-project without TouchDesigner's own `/ui` and `/sys` after a rename or delete. A script is
+errors after the edit and say which are new, still there from before and gone: in the edited
+component, or in the whole project without TouchDesigner's own `/ui` and `/sys` after a rename
+or delete. A script is
 checked where `check_path` says, else in the whole project. `TD_LIVE_ERROR_CHECK=0` switches it off.
 
 ### Live tools — diagnostics

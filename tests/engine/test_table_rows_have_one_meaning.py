@@ -56,12 +56,22 @@ SHAPES = {
 }
 # where a design gives them: (what goes on the operator, what goes beside the operators)
 PLACES = {
+    "text": lambda value: ({"text": value}, {}),
     "rows": lambda value: ({"rows": value}, {}),
     "content": lambda value: ({"content": value}, {}),
     "data": lambda value: ({"data": value}, {}),
     "tableData": lambda value: ({"tableData": value}, {}),
     "the design's table_data": lambda value: ({}, {"table_data": {"table1": value}}),
 }
+
+
+def _shapes(place):
+    """{a shape the place takes: its number}: a text stands in the field of a text; the
+    fields of rows, and ``table_data``, take a list."""
+    return {shape: i for i, (shape, (value, _rows)) in enumerate(SHAPES.items())
+            if place in ("text", "content") or not isinstance(value, str)}
+
+
 # the two arguments a design comes in, one with each mode: they are one path in the tool
 ROUTES = pytest.mark.parametrize("route, mode", [("network_design", "toe"), ("design", "tox")])
 
@@ -106,7 +116,7 @@ def test_one_set_of_rows_in_two_shapes_is_the_same():
 # Every shape in one design, a table (or a ramp) a shape: one build for each place and mode.
 def _every_shape(place):
     ops, beside = [], {}
-    for i, shape in enumerate(SHAPES):
+    for shape, i in _shapes(place).items():
         on_the_operator, data = PLACES[place](copy.deepcopy(SHAPES[shape][0]))
         ops.append({"name": f"t{i}", "type": "table", "family": "DAT", **on_the_operator})
         if data:
@@ -125,7 +135,7 @@ def _ramps(shapes):
 @pytest.mark.parametrize("place", list(PLACES))
 def test_the_builder_writes_those_rows_and_its_check_passes(tmp_path, place, tox):
     top, _b = run(tmp_path, _every_shape(place), tox)
-    for i, shape in enumerate(SHAPES):
+    for shape, i in _shapes(place).items():
         assert cells(top / f"t{i}.table") == _padded(SHAPES[shape][1]), shape
 
 
@@ -202,7 +212,7 @@ def test_the_scorer_of_the_model_trials_reads_those_files(tmp_path, monkeypatch)
     which had the writer's narrow numbers."""
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "eval" / "agent_eval"))
     import score
-    top, _b = run(tmp_path, _every_shape("rows"), False)
+    top, _b = run(tmp_path, _every_shape("content"), False)
     for i, shape in enumerate(SHAPES):
         want = "".join("\t".join(row) + "\n" for row in _padded(SHAPES[shape][1]))
         assert score._decode_dat_text(top / f"t{i}.table") == want, shape
@@ -218,7 +228,7 @@ SAME_TWICE = {
     "text in content, rows in rows": ({"content": TEXT, "rows": GRID}, None),
     "text in content, rows in table_data": ({"content": TEXT}, GRID),
     "rows in rows, rows in table_data": ({"rows": GRID}, GRID),
-    "rows in rows, text in table_data": ({"rows": GRID}, TEXT),
+    "text in content, the same text in rows": ({"content": TEXT, "rows": TEXT}, None),
     "Windows text in text, rows in data": ({"text": TEXT.replace("\n", "\r\n"), "data": GRID}, None),
     "a flat list and its one row": ({"rows": ["x", "y"]}, OTHER),
     "two fields and table_data": ({"content": TEXT, "rows": GRID}, GRID),
@@ -260,6 +270,20 @@ def test_two_sets_of_rows_are_refused_and_both_places_named(tmp_path, case, tox)
     assert "'table1' gets its rows twice" in said and "differ" in said, said
     assert all(place in said for place in named), said
     assert "not a DAT" not in said and "no build writes" not in said, said
+
+
+@BOTH
+@pytest.mark.parametrize("field", ["rows", "data", "tableData"])
+@pytest.mark.parametrize("text", [TEXT, "name,value\na,1"], ids=["tabs", "commas"])
+def test_a_text_in_a_field_of_rows_is_told_where_it_goes(tmp_path, field, text, tox):
+    """A Table DAT reads a text by its tabs: commas there would be built as one column and
+    called a success. ``table_data`` says the same (ticket 215)."""
+    table = {"name": "table1", "type": "table", "family": "DAT"}
+    said = refusal(tmp_path / "refused", {"operators": [{**table, field: text}]}, tox)
+    assert f"'table1' gives \"{field}\" as text" in said, said
+    assert 'a DAT goes in "content" as one string' in said and "list of rows" in said, said
+    top, _b = run(tmp_path / "built", {"operators": [{**table, "content": text}]}, tox)
+    assert cells(top / "table1.table") == [line.split("\t") for line in text.split("\n")]
 
 
 def test_rows_for_a_table_the_build_docks_reach_it(tmp_path):
@@ -311,7 +335,8 @@ def _every_table():
     """({table: its rows}, the design with a table for every shape in every place)."""
     rows, ops, data = {}, [], {}
     for p, place in enumerate(PLACES):
-        for s, (value, stands_for) in enumerate(SHAPES.values()):
+        for shape, s in _shapes(place).items():
+            value, stands_for = SHAPES[shape]
             name = f"t{p}_{s}"
             on_the_operator, beside = PLACES[place](copy.deepcopy(value))
             ops.append({"name": name, "type": "table", "family": "DAT", **on_the_operator})
@@ -352,17 +377,18 @@ def _top(folder, mode):
 def test_the_rows_of_the_table_data_argument_are_built(server, tmp_path, route, mode):
     """The tool's own ``table_data``: every shape, a helper DAT's name, and rows the design
     gives too, which may be the same rows in another shape."""
+    shapes = _shapes("table_data")
     design = {"operators": [{"name": f"t{i}", "type": "table", "family": "DAT"}
-                            for i in range(len(SHAPES))]
+                            for i in shapes.values()]
               + [{"name": "ramp1", "type": "ramp", "family": "TOP"}]
               + [{"name": n, "type": "table", "family": "DAT"} for n in ("same1", "same2")],
-              "table_data": {"same1": ["a", "b"], "same2": TEXT}}
+              "table_data": {"same1": ["a", "b"], "same2": [GRID[0], ["a", 1], ["b", 2]]}}
     answer = build(server, tmp_path, design, mode, route, table_data={
         "ramp1_keys": KEYS, "same1": [["a", "b"]], "same2": GRID,
-        **{f"t{i}": SHAPES[shape][0] for i, shape in enumerate(SHAPES)}})
+        **{f"t{i}": SHAPES[shape][0] for shape, i in shapes.items()}})
     assert answer["status"] == "SUCCESS", answer
     top = _top(tmp_path, mode)
-    for i, shape in enumerate(SHAPES):
+    for shape, i in shapes.items():
         assert cells(top / f"t{i}.table") == _padded(SHAPES[shape][1]), shape
     assert cells(top / "ramp1_keys.table") == KEYS
     assert cells(top / "same1.table") == [["a", "b"]] and cells(top / "same2.table") == GRID

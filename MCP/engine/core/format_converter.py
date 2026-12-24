@@ -25,6 +25,7 @@ from . import input_limits as _input_limits
 from . import menu_values as _menu_values
 from . import wires as _wires
 from . import node_layout as _node_layout
+from . import operator_flags as _operator_flags
 from .component_registry import (
     connectors as _registry_connectors,
     load_registry as _load_component_registry,
@@ -32,8 +33,10 @@ from .component_registry import (
 )
 
 _FAMILIES = tuple(f.value for f in OperatorFamily)
-# The flags read from a design's operator.
+# The flags to_builder always names. The others it names only when they are off and a new
+# operator has them on, so a design made from a file switches nothing on (ticket 212).
 _FLAGS_READ = ("display", "render", "bypass", "lock")
+_FLAGS_KEPT_OFF = ("viewer", "activate", "pickable", "expose")
 # What of a design the canonical form carries (``FormatConverter.not_carried``): the keys of
 # the design, of its "meta" and of a top-level operator that from_builder and to_canonical
 # keep. Whatever else a design holds is refused by name, so a key that is not here is never
@@ -216,7 +219,9 @@ class FormatConverter:
         # The design read once, as both builds read it (core/design_parts.py): ``tree`` is
         # what is built of it, and ``problems`` has a sentence for each part no build would
         # write (ticket 78).
-        parts = _design_parts.settle(builder_json, root=metadata.root_comp)
+        parts = _design_parts.settle(
+            builder_json, root=metadata.root_comp,
+            toe={"toe": True, "tox": False}.get(str(meta.get("mode") or "").strip().lower()))
         tree = parts.design
         written_at = _wires.inputs_at(builder_json, tree.copies)
 
@@ -323,10 +328,19 @@ class FormatConverter:
         # Parameters given more than once: the build writes the last one, and says so in
         # the same words (core/menu_values.py, ticket 211).
         network.twice_findings = _menu_values.given_twice(tree)
+        # A table "table_data" gives null (core/design_parts.py, ticket 215): the build
+        # writes an empty one, with the same warning.
+        network.table_findings = parts.notes
         # The keys at the top of the design that nothing reads (ticket 164): a warning.
         network.unread_key_findings = unread_keys
+        # Parameters whose text finds no operator of the built file (ticket 219,
+        # core/op_paths.py): a warning, in the words of the build's.
+        network.operator_name_findings = parts.warnings
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
+        # Geometry COMPs with nothing in them to draw, flags that have no effect
+        # (core/operator_flags.py, ticket 212).
+        network.flag_findings = _operator_flags.design_flag_findings(tree)
         # Nodes the builder would put on top of each other, docked helper DATs included,
         # placed by the builder's own numbers and read by its own rules (core/node_layout.py:
         # the token the builder writes, the helpers it docks): advice, never an error.
@@ -409,7 +423,8 @@ class FormatConverter:
         no name, or it names its component with something that is not text."""
         if not isinstance(node, dict):
             return _design_parts.not_an_object(where, node)
-        name = node.get("path") or node.get("name")
+        entry = where.startswith("containers[")     # called "container" when it leaves it out
+        name = node.get("path") or node.get("name", "container" if entry else None)
         if not isinstance(name, str) or not name.strip("/").strip():
             return _design_parts.no_name(where)
         return _design_parts.no_component(f"{where} ('{name}')", node)
@@ -651,7 +666,7 @@ class FormatConverter:
         # td_validate/td_convert callers actually send). Without this,
         # name-only operators collapse to path "/" and fail schema with
         # "'' does not match ..." (cascading to duplicate-path errors).
-        path = node.get("path") or node.get("name") or ""
+        path = node.get("path") or node.get("name", "container") or ""
         if scope and not node.get("path"):
             path = "/" + "/".join((root_comp, *scope, path.strip("/")))
 
@@ -675,9 +690,11 @@ class FormatConverter:
 
         type_name = type_str
 
-        # Get flags (with defaults)
-        flags_data = node.get("flags") or {}    # no object: design_parts.settle refused it
-        flags = Flags(**{flag: flags_data.get(flag, False) for flag in _FLAGS_READ})
+        # The flags the build gives it: a new operator's, with the design's in their place
+        # (ticket 212; ``"flags"`` that is no object: design_parts.settle refused it)
+        on = _operator_flags.settled(
+            _design.token(dict(node, family=family_str, type=type_str)), node.get("flags"))
+        flags = Flags(**{flag: on.get(flag, False) for flag in _FLAGS_READ + _FLAGS_KEPT_OFF})
 
         # Get parameters
         # A palette placeholder takes no parameter values (the builder drops them with a
@@ -766,6 +783,11 @@ class FormatConverter:
                 "lock": operator.flags.lock
             }
         }
+
+        starts = _operator_flags.starting(
+            _design.token({"type": operator.type, "family": operator.family.value}))
+        node["flags"].update((flag, False) for flag in _FLAGS_KEPT_OFF
+                             if starts.get(flag) and not getattr(operator.flags, flag))
 
         # Preserve layout if present (optional in builder format)
         if operator.position and (operator.position.tile or operator.position.viewport):
@@ -919,7 +941,7 @@ class FormatConverter:
                 wires.append(dict(w, op=None, home=[],
                                   entry=written_at(conn) or f"connections[{i}]"))
         for path, node, op in zip(paths, nodes, operators):
-            got, _ = _wires.read_op_inputs(node, "")
+            got, _ = _wires.read_op_inputs(node, "", None if "name" in node else op.name)
             wires.extend(dict(w, op=op, to=path, home=path.split("/")[:-1],
                               entry=written_at(node, w["at"])) for w in got)
         groups: Dict[str, List[dict]] = {}
@@ -1186,6 +1208,12 @@ class FormatConverter:
             bitmask |= 16  # bit 4
         if flags.current:
             bitmask |= 32  # bit 5
+        if flags.pickable:
+            bitmask |= 64  # bit 6
+        if flags.activate:
+            bitmask |= 128  # bit 7
+        if not flags.expose:
+            bitmask |= 256  # bit 8: hidden
         return bitmask
 
     def _bitmask_to_flags(self, bitmask: int) -> Flags:
@@ -1196,7 +1224,10 @@ class FormatConverter:
             bypass=bool(bitmask & 4),
             lock=bool(bitmask & 8),
             viewer=bool(bitmask & 16),
-            current=bool(bitmask & 32)
+            current=bool(bitmask & 32),
+            pickable=bool(bitmask & 64),
+            activate=bool(bitmask & 128),
+            expose=not bitmask & 256
         )
 
     # =========================================================================
@@ -1280,8 +1311,9 @@ class FormatConverter:
             if not _is_component_node(raw) and node.token != _design.token(
                     dict(raw, family=family, type=kind), node.container_path, node.is_container):
                 lose('the type', node.name, f'"type": "{node.token}"')   # e.g. none is given
-            for flag, on in (raw.get("flags") or {}).items():
-                if on and flag not in _FLAGS_READ:
+            starts = _operator_flags.starting(node.token)
+            for flag, on in _operator_flags.given(raw.get("flags")).items():
+                if on and flag not in _FLAGS_READ and not starts.get(flag):
                     lose(f'"flags" {flag}', node.name)
             at = raw.get("position")
             if at is not None and not (isinstance(at, dict) and set(at) <= {"tile", "viewport"}):

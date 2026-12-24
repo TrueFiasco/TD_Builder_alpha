@@ -169,14 +169,15 @@ or changes (after a script, to the node it created last); nothing is selected.
 
 ## The error check after each live edit
 
-After `create_td_node`, `update_td_node_parameters`, `delete_td_node`, `wire_td_node`, `exec_node_method` and `execute_python_script`, the answer lists the errors and warnings that were not there before the edit: in the edited component, or in the whole project (without TouchDesigner's own `/ui` and `/sys`) after a rename or delete. Nothing is added when there is nothing new; one line says so when the check could not run. When TouchDesigner does not answer the read before the edit within 5 s, the edit is not sent, and the answer says so. Give a script `check_path="/project1/your_piece"` when you know where it works; without it the whole project is read. The check cannot see two things: a node that nothing uses shows its errors only once it cooks, and an expression that still names a renamed or deleted operator shows only once its node cooks. That is what the check in *How to build* (`SKILL.md`) is for.
+After `create_td_node`, `update_td_node_parameters`, `delete_td_node`, `wire_td_node`, `exec_node_method` and `execute_python_script`, the answer lists the errors and warnings that were not there before the edit: in the edited component, or in the whole project (without TouchDesigner's own `/ui` and `/sys`) after a rename or delete. It also says what is still there from before and what is gone, so a fix that changed nothing does not read like a success; when all is well it says "nothing new". One line says so when the check could not run. When TouchDesigner does not answer the read before the edit within 5 s, the edit is not sent, and the answer says so. Give a script `check_path="/project1/your_piece"` when you know where it works; without it the whole project is read. The check cannot see two things: a node that nothing uses shows its errors only once it cooks, and an expression that still names a renamed or deleted operator shows only once its node cooks. That is what the check in *How to build* (`SKILL.md`) is for.
 
 What it reads: the edited component (`get_td_node_errors` on it, everything inside, warnings
 included) just before the edit and again after it, as two separate requests, because results
 land a frame later. After a rename (`update_td_node_parameters` with `name`), a delete or a
 `destroy`, it reads every top-level operator except `/ui` and `/sys`, and adds one line on
 what it cannot see. A failed script is checked too: what it did before the error may have
-broken something. Cost, measured on 2025.33550: about 30 ms more for a component edit, about
+broken something. When it failed on `None`, the answer names the paths written as `op('...')`
+on the line that failed that do not exist; for a path kept in a variable, look yourself. A timeline that is paused or stands still is said as well. Cost, measured on 2025.33550: about 30 ms more for a component edit, about
 90 ms when the whole project is read. `TD_LIVE_ERROR_CHECK=0` in the live server's
 environment switches it off.
 

@@ -1249,6 +1249,33 @@
   now speak of the declared default and name what else is in a file: the value a new operator
   starts with, where that is another one (a Camera COMP at `tz` 5), and the unchanged parts of
   a vector, which TouchDesigner writes together with the changed one.
+- **A Geometry COMP is built with its render flag on, and an operator starts with the flags a
+  new one has** (ticket 212). A design that gave its Geometry COMP no `flags` got one with
+  render and display off, so the Render TOP that named it drew nothing: a black, empty
+  picture, with SUCCESS, "valid" and no warning anywhere (seen in TouchDesigner 2025.33550).
+  - *The flags a design leaves out* are now the ones an operator made in TouchDesigner starts
+    with, from one list read there (`MCP/engine/core/starting_flags.json`, 494 types; the
+    types that reach a device, a window or the network were not read and get none, as
+    before). 19 components start with a flag on: render, display and pickable on a Geometry,
+    Geo Text, FBX, USD, glTF, Actor and Bullet Solver COMP; display and pickable on cameras,
+    lights, Null, Blend, Bone and Handle COMP; the viewer on Button and Slider COMP; display
+    and the active viewer on an Annotate COMP.
+  - *A flag the design gives wins*, also `false`, and leaves the others at their start.
+    `"render": "off"` is off (`td_validate` refused it, a build wrote it as on), `pickable`,
+    `activate` and `"expose": false` are written (they were dropped without a word), and `null`
+    is not given. A value that says neither on nor off (`"render": "banana"`, `2`, a list) is
+    refused by both tools with the operator's place; a build wrote it as on.
+  - *Both tools warn about a Geometry COMP that draws nothing*, in the same words
+    (`GEOMETRY_DRAWS_NOTHING` in `td_validate`): a SOP or POP starts with its render flag off,
+    also in TouchDesigner, so one inside must be given `"flags": {"render": true, "display":
+    true}`. It is not switched on for the design, which alone knows the one of a chain to draw.
+    Of 108 designs models sent in recorded runs, 32 hold a Geometry COMP and 30 of them get this
+    warning: 18 have nothing switched on inside, 12 have nothing inside.
+  - *Flags on a palette component or an `external_tox`* have no effect: TouchDesigner takes the
+    ones saved in the component's own file. Both tools say so now (`FLAGS_NO_EFFECT`).
+  - *A file that is read keeps its flags*: written back they are the same bytes, and a design
+    that `td_convert` makes from the canonical form names a flag that is off where a new
+    operator has it on.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a
@@ -1285,6 +1312,33 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **An operator named in a parameter that finds nothing is named** (ticket 219; a warning in
+  `td_validate` and in every build, no design refused). `"material": "../mat1"` on a Geometry
+  COMP beside `mat1` finds nothing in TouchDesigner, which gives no error and no warning, and
+  the object draws in the default grey. Read on 2025.33550 with 25 texts: a name is looked up
+  in the network the operator stands in, `../` goes one network up from there and `./` is the
+  operator itself (`mat1`, not `../mat1`; `./instdata` for a Geometry COMP's own child).
+  - `MCP/engine/core/op_paths.py` is that rule (`finds`, and `text_for` for the text that finds
+    a given operator) and the warning: for each parameter the KB gives the type `op`, the
+    operator, the parameter and the text, and the text that finds the one operator of that
+    name when the design has exactly one. `design_parts.settle` asks it, so td_validate
+    (`OPERATOR_NOT_FOUND`, stage `td_rules`) and both builders say the same sentence.
+  - Nothing is said where the design cannot tell: an expression, or a text the build writes as
+    one; a pattern or several names; a text that leaves a `.tox`, or the top level when the
+    kind of file is not known (in a `.toe`, TouchDesigner's `local`, `sys`, `ui` and the
+    `perform` window are there); the inside of a palette component, an `external_tox`, a
+    clone or a component that lists no children; the helper DATs the build docks (they count
+    as there); the two `op` parameters that take a file or a name as well (L-System SOP
+    `colormap`, Texture SOP `camera`); and everything without a KB. A parameter given twice
+    is judged by the value the build writes.
+  - Over 8,775 recorded designs: 258 warnings in 231 designs as a `.toe`, 241 in 218 as a
+    `.tox`. Of those designs, 115 are fuzz, 73 Track A (made-up names), 34 review designs,
+    4 from real sessions, 3 test designs, 1 hand-written and 1 other. 36 were read by hand and
+    3 built: no false warning. Two kinds found while counting are quiet now: a text the build
+    writes as an expression, and the same parameter in two letter cases.
+  - `td_parameters.yaml` says the rule in one line. `td_python.yaml` reached a child
+    container with `op('./container1/noise1')`, which looks inside the operator itself; it
+    is `op('container1/noise1')` now.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or
@@ -1332,8 +1386,8 @@
 - **The live edit tools check for new errors themselves.** After `create_td_node`,
   `update_td_node_parameters`, `delete_td_node`, `wire_td_node`, `exec_node_method` and
   `execute_python_script`, the client reads the errors and warnings of the edited
-  component just before and just after the edit and adds to the answer only the new
-  ones; nothing is added when there is nothing new, and one line says so when the
+  component just before and just after the edit and adds to the answer the new
+  ones (and, since ticket 222, what became of the old ones), and one line says so when the
   check could not run. A rename or delete reads the whole project, leaving out
   TouchDesigner's own `/ui` and `/sys`, and says what it cannot see (an expression
   that still uses the old name shows only once its node cooks). A script is checked
@@ -1344,6 +1398,26 @@
   requests per edit, measured as about 30 ms more for a component edit and about
   90 ms for a project-wide one; client only, no new component. `TD_LIVE_ERROR_CHECK=0`
   switches it off.
+- **The check after a live edit always says what it found** (ticket 222; the live client only,
+  no new component). It said nothing when nothing was new, and three situations read the
+  same: clean before and after, broken and still broken, broken and repaired. A shader fix
+  that changed nothing looked like a success.
+  - Now one line in each case: "nothing new in /project1/comp", "Still there from before (as
+    of the last cook): ..." with operator and message, "Gone since this edit: ...". Three at
+    most are named and the rest counted. Not called gone: a problem in a place the second read
+    did not reach, one on an operator that has a new problem, and one that moved with a
+    renamed operator. GLSL COMPs whose shader was not read are counted with the reason.
+  - The timeline is read with the check, and a sentence says when it is paused or stands
+    still. The frame number runs in a loop, so four equal numbers are needed, the last two after
+    a wait of a third of a second in all. A component older than 1.7.0 does not send the
+    timeline; then nothing is said.
+  - A script that failed on `None` gets the paths written as `op('...')`,
+    `op('...').op('...')` or `root.op('...')` on the line that failed looked up, ten at most:
+    "op('/project1/a/b') does not exist." The answer names that line, and the lines that called
+    it, since 1.20.0; with an older component the whole script is read, and an operator it only
+    asks for or destroys is named only when no other one is missing.
+  - All of it together adds 400 characters at most to an answer. `TD_LIVE_ERROR_CHECK=0` switches
+    it off with the check.
 - **`wire_td_node`** (ticket 39; MCP API 1.12.0): connects or disconnects one input of
   a node as one undo step, a component at either end included, and refuses mismatched
   families and missing connectors before anything changes. Live tools 22 → 23. In the
@@ -2608,9 +2682,6 @@
     `td_validate` called nearly all of these valid (a list as `"params"` ended it in a
     Python error) and the build ended in a Python error or left the part out.
     `"callbacks": true` builds: it asks for the DAT the build makes anyway.
-  - *`inputs` on a node that gives no name* (finding 76) ended `td_validate` in a Python
-    error. A `containers` entry with no name is `container`, and the wires go there; an
-    operator with none is refused with its place, as the build does.
   - *An external component under `containers`* is built from its file. It became an empty
     Container COMP without a word. `td_validate` no longer says that the custom parameters
     of an external component have no effect; the build writes them.
@@ -2899,6 +2970,53 @@
   no type, 6 for a type on an operator with no name, 1 for a `containers` entry with an
   empty type, 1 for the parent. Of 116 different designs that models sent in stored runs,
   none. The built files differ only for the words the alias table lost or corrected.
+- **A node without a name gets its sentence when it lists `inputs`, and a word of the alias
+  table is known with its family beside it** (ticket 215; findings 76 and 77 of the review
+  of range 15).
+  - *No name.* `{"type": "level", "family": "TOP", "inputs": ["s"]}` ended `td_validate` in
+    "AttributeError: 'NoneType' object has no attribute 'split'", and so did an empty name,
+    `null` or a number, at any depth. Both tools now say `operators[1] has no "name"`, as
+    they do without `inputs`. A list or an object as the name of a top-level operator
+    ended the `.tox` build in "unhashable type", with `inputs` and without.
+  - *A `containers` entry that leaves `"name"` out* is called `container`, as before, and
+    can now list `inputs`: both tools ended in the same Python error. So is one that is a
+    palette component, which `td_validate` refused at the top level and the build took.
+  - *The family beside the word.* `"audioosc"` in a component was the Audio Oscillator
+    CHOP, and with `"family": "CHOP"` it was refused by both tools: the type check judged
+    the word as written. The same held for 110 of the 189 words of the alias table
+    (`dattochop`, `glsl_top`, `createtable`, `hsvAdjust`, ...). `"CHOP:audioosc"` and
+    `"audiooscCHOP"` work too; the builder had no token for them. The family has to be the
+    word's own: `audioosc` as a TOP is refused, by the name the design wrote, and so is a
+    word that is not in the table (`glslMulti`).
+
+  Measured on 6,747 designs through `td_validate` and the type check, before and after:
+  121 answers move, 118 of them of designs written for this. The other three are valid now:
+  a design a model sent in a stored run (`dattochop`, "family": "CHOP"), its copy in the
+  tests, and a hand-written `null_chop`. The 121 and 300 others were built as `.toe` and
+  `.tox`: the 300 are the same in every part, and no older design has another built file.
+- **Rows in `table_data` that are text or `null` are named for what they are** (ticket
+  215; finding 79 of the review of pushed changes).
+  - `"table_data": {"t": "a\tb"}` was refused because `'t'` "is a DAT:table and not a DAT".
+    The sentence now says that `"table_data"` gives `'t'` text and no rows, and shows a
+    list of rows, as it does for a number.
+  - `"table_data": {"t": null}` built an empty table without a word. `null` is an empty
+    cell and an empty row, so for the whole table it is an empty table, and both tools name
+    it in `warnings`; so for an empty text, and for a name no DAT of the design has. An
+    empty list is an empty table that is meant, with no warning.
+  - `null` gives no rows, so rows given for that table in another place stand. `null` in
+    the design beside rows in the tool's `table_data` argument, or the other way round, was
+    refused as "gets its rows twice".
+
+  Of 6,843 designs 11 get another warning or sentence, 9 of them written for this. None
+  moves between valid and refused. The 96 designs with `table_data` and 200 others were
+  built as `.toe` and `.tox`, and no built file changes.
+- **`td_build_project` refuses an empty design with the operators beside it** (ticket 215,
+  from ticket 164). `design={"operators": []}, operators=[...]` answered SUCCESS with
+  0 operators and a warning: nothing that was sent was built. It is refused before a file
+  is written or a background build starts, and the sentence says that the lists stand
+  beside the design and belong in it. Beside a design that has operators or containers they
+  are still a warning, and an empty design alone is still built. None of 280 recorded calls
+  of the tool gives lists beside a design.
 - **`td_validate`'s answer for a design that cannot be read stops at the answer budget and
   says so** (ticket 169; finding 60 of the review of pull requests 210 and 213). That
   answer had a stop of its own: 50 sentences, whatever their size, and no word about the
@@ -3266,6 +3384,12 @@
   the previous `.toe` / `.tox` and its `.toc` are as they were. The old `.toc` is now
   removed with the old folder at the start of a build, rather than written over at the
   end.
+- **TouchDesigner's tools open no terminal window** (ticket 178). `toecollapse` and
+  `toeexpand` are console programs. When the server runs without a console, for example under
+  `pythonw.exe`, Windows opened a terminal for each of them: 5 to 12 s on a computer in full
+  use for a program that takes 0.65 s, twice for each build and once for `expand_toe_file`
+  and for reading a component of your own. Now it opens none. A server started by the desktop
+  app has a hidden console, which its tools share; nothing changes there.
 - **A build opens its new files side by side** (ticket 178; no built file changes). On
   Windows the first program to open a new file waits until the virus scanner has looked at
   it. The build's own check read the files back one after another, then TouchDesigner's

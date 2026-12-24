@@ -133,6 +133,7 @@ except Exception as e:
 # and is not coupled to any other module's importability.
 from design_build import (
     EXPERT_WORKFLOW_ENABLED,
+    lists_beside_an_empty_design as _lists_beside_an_empty_design,
     lists_beside_the_design as _lists_beside_the_design,
     no_design_given as _no_design_given,
     run_build as _run_build,
@@ -2377,7 +2378,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "table_data": {
                         "type": "object",
-                        "description": "{Table DAT name: rows}. Rows are a list of rows, each a list of cells, or text with one row a line and tabs between the cells. A flat list of cells is ONE row; null is an empty cell."
+                        "description": "{Table DAT name: rows}. Rows are a list of rows, each a list of cells. A flat list of cells is ONE row; null is an empty cell."
                     },
                     "project_name": {
                         "type": "string",
@@ -3965,6 +3966,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # before its types are judged and before a background build starts.
             refusal = (_no_design_given(arguments)
                        or _the_design_itself(network_design or design)[1]
+                       or _lists_beside_an_empty_design(arguments)
                        or _with_table_data({}, table_data)[1])
             if refusal:
                 return [TextContent(type="text", text=json.dumps(refusal))]
@@ -4248,7 +4250,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             if src.is_dir() and src.name.endswith(".dir"):
                 toe_dir = src
             elif src.is_file() and src.suffix.lower() in (".toe", ".tox"):
-                from paths import resolve_td_tool
+                from paths import resolve_td_tool, td_tool_flags
                 exe = resolve_td_tool("toeexpand")
                 if not exe:
                     return _expand_err(
@@ -4262,7 +4264,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 # toeexpand returns rc 1 even on success on some builds.
                 try:
                     proc = _subprocess.run([str(exe), str(work_proj)], cwd=str(work),
-                                           capture_output=True, text=True, timeout=EXPAND_TIMEOUT_S)
+                                           capture_output=True, text=True, timeout=EXPAND_TIMEOUT_S,
+                                           creationflags=td_tool_flags())
                 except _subprocess.TimeoutExpired:
                     _shutil.rmtree(work, ignore_errors=True)
                     return _expand_err(

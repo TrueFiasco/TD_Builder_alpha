@@ -333,7 +333,8 @@ def read_op_inputs(op: dict, where: str, name: Optional[str] = None) \
         -> Tuple[List[dict], List[str]]:
     """An operator's own ``inputs`` list -> (wires into it, problems). ``"at"`` is a wire's
     place in that list. ``name`` is what the caller calls the operator, for one that gives
-    no name of its own (a ``containers`` entry is then ``container``)."""
+    no name of its own (a ``containers`` entry is then ``container``; ticket 215: its wires
+    had no target, and the checks after this ended in a Python error)."""
     items = op.get("inputs")
     if items is None or items == []:
         return [], []

@@ -33,7 +33,8 @@ What ``settle`` refuses:
       an operator inside a component with no type, any node with a family that is none or
       with an empty type. (An operator of the top level has its sentence from
       td_validate's own check of a type, which td_build_project asks too.)
-  ``"flags"`` that is no object; ``"table_data"`` that is no object of rows.
+  ``"flags"`` that is no object, or a flag whose value says neither on nor off;
+  ``"table_data"`` that is no object of rows.
   an operator with no name
       The build wrote it as ``op0``, a name no wire of the design can know. A
       ``containers`` entry that leaves the name out is named ``container``.
@@ -70,6 +71,7 @@ of the writer is a lost part and not a fault both have.
 from __future__ import annotations
 
 import itertools
+import json
 import posixpath
 import re
 import struct
@@ -79,7 +81,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import design as _design
 from . import node_layout as _layout
 from . import op_names as _op_names
+from . import op_paths as _op_paths
 from . import op_types as _op_types
+from . import operator_flags as _operator_flags
 from . import param_names as _param_names
 from . import param_values as _values
 
@@ -102,7 +106,8 @@ GENERIC_FIELDS = ["shader", "content", "text"]
 SCRIPT_FIELDS = ("script", "text", "textContent", "content")
 ROWS_FIELDS = ("content", "rows", "data", "tableData")
 # The places a Table DAT is given its rows in on the operator itself: any of the fields
-# above, as rows or as text with one row a line.
+# above as a list of rows, and the script fields also as text with one row a line. A text
+# in a field of rows is refused: it may be tabs or commas, and a Table DAT knows only tabs.
 TABLE_FIELDS = tuple(dict.fromkeys(SCRIPT_FIELDS + ROWS_FIELDS))
 # Every field a design may carry text or rows in.
 TEXT_FIELDS = tuple(sorted({f for fields in ROLE_FIELDS.values() for f in fields}
@@ -179,11 +184,12 @@ def table_places(op: dict, table_data, name) -> List[Tuple[str, Any]]:
     """Every place the design gives the rows of the Table DAT ``op``, called ``name``, in
     the order they are read: [(field, value)], the design's own ``table_data`` last. The
     build writes the first; ``settle`` refuses a design in which they are not all the same
-    rows."""
+    rows, and a text in a field of rows."""
     found = [(field, op.get(field)) for field in TABLE_FIELDS]
     if isinstance(table_data, dict):
         found.append(("table_data", table_data.get(name)))
-    return [(field, value) for field, value in found if is_text(value)]
+    return [(field, value) for field, value in found
+            if is_text(value) and (field in SCRIPT_FIELDS or isinstance(value, list))]
 
 
 def dat_rows(op: dict, table_data, name) -> Tuple[Optional[str], Any]:
@@ -229,7 +235,9 @@ def table_rows(value) -> List[List[str]]:
                                     wrote for it)
       a list that mixes the two     one row each; an item that is no list is a row of one
                                     cell, ``null`` an empty row
-      text                          one row a line, its cells between tabs
+      text                          one row a line, its cells between tabs, as TouchDesigner
+                                    reads the text of a Table DAT (``content``, ``keys``;
+                                    ``rows`` and ``table_data`` take a list)
       anything else, and nothing    no rows"""
     if isinstance(value, str):
         return tsv_rows(value) if value.strip() else []
@@ -342,6 +350,8 @@ class Parts:
                    the design with them, a build stops on them
     ``remarks``    one sentence for each thing the build does otherwise than the design
                    says, though nothing is lost: both tools give them as warnings
+    ``notes``      one sentence for each entry of ``table_data`` that is ``null`` or an
+                   empty text and leaves a table empty: a warning in both tools
     ``texts``      every text and every set of rows, with the DAT that holds it
     ``given``      {id(a DAT of the design): text or rows}: the text of the operator that
                    links this DAT, which carries none of its own; or the helper's default
@@ -353,17 +363,22 @@ class Parts:
     ``linked_as``  {(id(an operator), suffix): path}: the file of a helper DAT whose usual
                    file (``linked_name``) holds another text, one of this design or of
                    another project in the output folder
+    ``warnings``   one sentence for each parameter whose text finds no operator of the
+                   built file (core/op_paths.py, ticket 219): td_validate and both builds
+                   say them, and build the design
     """
 
     def __init__(self, design):
         self.design = design
         self.problems: List[str] = []
         self.remarks: List[str] = []
+        self.notes: List[str] = []
         self.texts: List[Text] = []
         self.given: Dict[int, Any] = {}
         self.defaulted: Dict[int, str] = {}
         self.docked_as: Dict[Tuple[int, str], str] = {}
         self.linked_as: Dict[Tuple[int, str], str] = {}
+        self.warnings: List[str] = []
         self._beside: Dict[int, dict] = {}
         try:
             for nodes in design.scopes().values():
@@ -473,16 +488,24 @@ def no_component(label: str, node: dict) -> Optional[str]:
     return None
 
 
+def no_rows(value) -> bool:
+    """``value``, the rows of a table, is ``null`` or a text with nothing in it: it gives no
+    rows, so rows given in another place stand (ticket 215). An empty list is a table that
+    is meant to be empty."""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def table_data_problem(value) -> Optional[str]:
     """What is wrong with a ``"table_data"``, in the design or as the tools' argument, or
     None. Its rows were left out without a word when it was no object, and those of a table
-    that gives no list and no text (ticket 153)."""
+    that gives no list (ticket 153). Rows given as text are named here as well: the refusal
+    they got said that the Table DAT is no DAT (ticket 215)."""
     if value and not isinstance(value, dict):
         return (f"\"table_data\" is {_design.kind_of(value)}. Write it as an object of "
                 f"{{table name: rows}}, e.g. \"table_data\": {{\"table1\": "
                 f"[[\"name\", \"value\"], [\"a\", 1]]}}.")
     for name, rows in (value or {}).items():
-        if not (rows is None or rows == {} or isinstance(rows, (list, str))):
+        if not (no_rows(rows) or rows == {} or isinstance(rows, list)):
             return (f"\"table_data\" gives '{name}' {_design.kind_of(rows)} and no rows. "
                     f"Write them as a list of rows, e.g. \"{name}\": "
                     f"[[\"name\", \"value\"], [\"a\", 1]].")
@@ -527,6 +550,10 @@ def _form_problems(tree) -> List[str]:
         if flags is not None and not isinstance(flags, dict):
             out.append(f"{label}: \"flags\" is {_design.kind_of(flags)}. Write it as an "
                        f"object, \"flags\": {{\"viewer\": true}}.")
+        for flag, value in _operator_flags.unreadable(flags):
+            said = (json.dumps(value, ensure_ascii=False) if isinstance(value, (str, int, float))
+                    else _design.kind_of(value))
+            out.append(f"{label}: the flag \"{flag}\" is {said}. Write true or false.")
         if node.is_palette or node.is_external:
             wrong = no_component(label, raw)
             out.extend([wrong] if wrong else [])
@@ -564,7 +591,8 @@ def _names_not_taken(tree) -> List[str]:
     taken = {scope: {n.name.lower() for n in nodes} for scope, nodes in tree.scopes().items()}
     out: List[str] = []
     for node in tree.in_design_order():
-        if not _design.usable_name(node.name) or _op_names.is_legal(node.name):
+        if not _design.usable_name(node.raw.get("name", node.name)) \
+                or _op_names.is_legal(node.name):       # 5 or ["x"] is no name: ``no_name``
             continue                     # no name: _form_problems says so
         better = _op_names.free_name(node.name, taken[node.scope])
         taken[node.scope].add(better.lower())
@@ -877,13 +905,15 @@ def _adapted(tree, specs: dict) -> list:
 
 
 def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
-           roots=None, specs: Optional[dict] = None, place=None) -> Parts:
+           roots=None, specs: Optional[dict] = None, place=None,
+           toe: Optional[bool] = None) -> Parts:
     """Read ``design`` (``design.read``, same arguments) and work out what a build of it
     writes: ``Parts``. ``specs`` is the docked-DAT table, keyed by token
     (``node_layout.load_docked_specs()`` when left out). ``place`` is what a build asks its
-    output folder for a file name (``OutputGuard.place``); td_validate has none. Quiet: a
-    design that cannot be walked gives no parts and no problems, and the other checks name
-    what is wrong.
+    output folder for a file name (``OutputGuard.place``); td_validate has none. ``toe``:
+    the built file is a .toe (True), a .tox (False) or not known (None), for the warnings of
+    ``op_paths``, which a design with problems does not get. Quiet: a design that cannot be
+    walked gives no parts and no problems, and the other checks name what is wrong.
 
     The checks walk the design in the order it lists its nodes (``in_design_order``), so a
     ``.toe`` and a ``.tox`` are refused in the same words in the same order."""
@@ -910,6 +940,11 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
             _settle_files(parts, specs, place, parts.problems if linked else [])
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
         pass
+    if not parts.problems:
+        try:
+            parts.warnings = _op_paths.findings(tree, toe=toe)
+        except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
+            parts.warnings = []
     return parts
 
 
@@ -1141,7 +1176,7 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
             chose(node, ROWS_FIELDS, rows_field)
             parts.texts.append(Text(node, rows_field, rows, node.path, "table"))
             also = table_data.get(node.name)
-            if also is not None:
+            if isinstance(also, list) and also:     # null and [] give none; text: refused
                 rows_used.add(node.name)
                 if not same_rows(also, rows):
                     parts.problems.append(
@@ -1178,7 +1213,8 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                     f"for it: no build writes it. Put it in a Text DAT (\"content\"); if "
                     f"it is the value of a parameter, give it under \"parameters\".")
 
-    # 4. rows in table_data for a name no Table DAT has, the design's or a helper's
+    # 4. rows in table_data for a name no Table DAT has, the design's or a helper's; and no
+    #    rows for a name
     by_name: Dict[str, list] = {}
     for node in tree.in_design_order():
         by_name.setdefault(node.name, []).append(node)
@@ -1186,8 +1222,23 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
     for (_scope, name), hosts in made.items():
         tables.setdefault(name, []).extend(h for h in hosts if h[1]["dat"] == "table")
     for name, rows in table_data.items():
-        if not is_text(rows) or name in rows_used:
+        found = by_name.get(name) or []
+        no_dat = (f"which is a {written_token(found[0]) or 'component'} and not a DAT"
+                  if found else "and the design has no operator of that name")
+        if no_rows(rows):
+            dats = [node for node in found if is_dat(node)]
+            empty = [node for node in dats if id(node.raw) not in parts.given
+                     and _own_text(node, table_data)[1] is None]
+            if empty or not (dats or tables.get(name)):
+                given = "null" if rows is None else "an empty text"
+                parts.notes.append(
+                    f"\"table_data\" gives '{name}' {given} and no rows, "
+                    + (f"so '{name}' is built empty" if empty else no_dat)
+                    + f". Give the rows as a list, e.g. \"{name}\": "
+                    f"[[\"name\", \"value\"], [\"a\", 1]], or leave the entry out.")
             continue
+        if not isinstance(rows, list) or not is_text(rows) or name in rows_used:
+            continue        # (rows that are no list: table_data_problem)
         if tables.get(name):
             for host, _spec, field, text in tables[name]:
                 if not same_rows(text, rows):
@@ -1195,15 +1246,12 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                         f"'{name}' gets its rows twice, from \"{field}\" of '{host.name}' and "
                         f"from \"table_data\", and they differ. Give the rows once.")
             continue
-        found = by_name.get(name) or []
         a_dat = next((n for n in found if is_dat(n)), None)
         parts.problems.append(
             f"\"table_data\" gives rows for '{name}', "
             + (f"which is a {written_token(a_dat)} and holds a text, not rows. Give it in "
                f"\"content\", or make '{name}' a Table DAT, e.g. " if a_dat else
-               (f"which is a {written_token(found[0]) or 'component'} and not a DAT"
-                if found else "and the design has no operator of that name")
-               + ": no build writes them. Name a Table DAT of the design, e.g. ")
+               f"{no_dat}: no build writes them. Name a Table DAT of the design, e.g. ")
             + f"{{\"name\": \"{'table1' if found and not a_dat else name}\", "
               f"\"type\": \"table\", \"family\": \"DAT\"}}.")
     return [(scope, name, hosts[0][0].name) for (scope, name), hosts in made.items()]

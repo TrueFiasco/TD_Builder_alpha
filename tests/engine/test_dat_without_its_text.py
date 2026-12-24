@@ -19,10 +19,12 @@ bootstrap.setup()
 
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
+from core import dat_files, design as design_reader, design_parts  # noqa: E402
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
 from validation.td_rules_validator import TDRulesValidator  # noqa: E402
 
 KINDS = pytest.mark.parametrize("kind", ["toe", "tox"])
+needs_kb = pytest.mark.requires_kb       # td_validate, and a build that writes a parameter
 FILE = "shaders/a.glsl"
 
 
@@ -74,6 +76,14 @@ def _said(b):
     return [w for w in b.build_warnings if re.search(r"\bfile\b|embedded|empty", w)]
 
 
+def _by_the_rule(design):
+    """What td_validate is given to say, read without a knowledge base: {code: [sentences]}."""
+    found = {}
+    for code, said in dat_files.findings(design_parts.settle(copy.deepcopy(design))):
+        found.setdefault(code, []).append(said)
+    return found
+
+
 def _validate(design):
     """{code: [the sentences]} of td_validate's warnings, or its refusal."""
     try:
@@ -106,7 +116,8 @@ EMPTY = {
 
 
 @KINDS
-@pytest.mark.parametrize("case", EMPTY)
+@pytest.mark.parametrize("case", [
+    pytest.param(case, marks=[needs_kb] * ("GLSL TOP" in case)) for case in EMPTY])
 def test_a_dat_that_comes_out_empty_is_said(tmp_path, case, kind):
     design, dat, file, word = EMPTY[case]
     b = _build(tmp_path, design, kind)
@@ -122,13 +133,20 @@ def test_a_dat_that_comes_out_empty_is_said(tmp_path, case, kind):
 
 
 @pytest.mark.parametrize("case", EMPTY)
-def test_td_validate_says_that_the_text_is_left_to_a_file(case):
+def test_the_text_that_is_left_to_a_file_is_named(case):
     design, dat, file, word = EMPTY[case]
-    assert _validate(design)["TEXT_LEFT_TO_A_FILE"] == [
+    assert _by_the_rule(design)["TEXT_LEFT_TO_A_FILE"] == [
         f"'{dat}': the design gives it no {word}, only the file '{file}'. The build takes the "
         f"{word} from that file in the output folder, where td_validate does not look; "
         f"without the file '{dat}' comes out empty. Put the {word} in the design, or the file "
         f"in that folder before the build."]
+
+
+@needs_kb
+@pytest.mark.parametrize("case", EMPTY)
+def test_td_validate_says_it_as_a_warning(case):
+    design = EMPTY[case][0]
+    assert _validate(design)["TEXT_LEFT_TO_A_FILE"] == _by_the_rule(design)["TEXT_LEFT_TO_A_FILE"]
 
 
 @KINDS
@@ -153,6 +171,7 @@ def test_only_the_empty_one_of_two_is_named(tmp_path, kind):
                                 "put in the output folder before the next build")
 
 
+@needs_kb
 @KINDS
 def test_what_else_the_file_needs_is_still_listed(tmp_path, kind):
     b = _build(tmp_path, _design(_dat(file=FILE), _dat("i", "filein", file="media/a.txt")), kind)
@@ -211,7 +230,8 @@ FULL = {
 
 
 @KINDS
-@pytest.mark.parametrize("case", FULL)
+@pytest.mark.parametrize("case", [
+    pytest.param(case, marks=[needs_kb] * ("links" in case)) for case in FULL])
 def test_a_dat_with_a_text_is_answered_as_before(tmp_path, case, kind):
     design, there = FULL[case]
     for name, text in there.items():
@@ -223,14 +243,14 @@ def test_a_dat_with_a_text_is_answered_as_before(tmp_path, case, kind):
                                 f"text embedded, no file linked)")
     assert list(_root(tmp_path, kind).glob("f.t*"))
     if not there:
-        assert "TEXT_LEFT_TO_A_FILE" not in _validate(design)
+        assert _by_the_rule(design) == {}
 
 
 @KINDS
 def test_a_dat_without_a_file_may_be_empty(tmp_path, kind):
     b = _build(tmp_path, _design(_dat()), kind)
     assert _said(b) == [] and b.files_needed().startswith("none: ")
-    assert "TEXT_LEFT_TO_A_FILE" not in _validate(_design(_dat()))
+    assert _by_the_rule(_design(_dat())) == {}
 
 
 # ---- "file" beside "name", as an object -----------------------------------------------
@@ -250,6 +270,18 @@ def _whole_answer(folder, design, kind):
     return _files(folder), b.build_warnings, b.adjusted(), b.files_needed()
 
 
+@pytest.mark.parametrize("form", FORMS)
+def test_it_is_the_dats_parameter(form):
+    value = FORMS[form]
+    read = design_reader.merged_params
+    assert read(_dat(file=value, params={"x": 1})) == {"x": 1, "file": value}
+    assert read(_dat(type="filein", file=value, expressions={"x": "y"}))["file"] == value
+    # one given under "parameters" stays, and an operator that is no DAT has no such field
+    assert read(_dat(file=value, parameters={"File": "b.txt"})) == {"File": "b.txt"}
+    assert read(_glsl(file=value)) == {}
+
+
+@needs_kb
 @KINDS
 @pytest.mark.parametrize("type", ["text", "table", "filein", "null"])
 @pytest.mark.parametrize("form", FORMS)
@@ -291,14 +323,21 @@ def test_a_file_on_an_operator_that_is_no_dat_is_named(tmp_path, case, kind):
             f"If it is the value of a parameter, give it under \"parameters\"."]
     b = _build(tmp_path, _design(op), kind)
     assert _said(b) == said
-    assert _validate(_design(op))["FILE_NOT_READ"] == said
+    assert _by_the_rule(_design(op)) == {"FILE_NOT_READ": said}
+
+
+@needs_kb
+@pytest.mark.parametrize("case", NOT_READ)
+def test_td_validate_names_it_too(case):
+    design = _design(NOT_READ[case][0])
+    assert _validate(design)["FILE_NOT_READ"] == _by_the_rule(design)["FILE_NOT_READ"]
 
 
 @KINDS
 @pytest.mark.parametrize("type, beside, under, used, lost", [
     ("text", "a.txt", "b.txt", '"a.txt"', '"b.txt"'),        # the DAT's own link goes first
     ("text", {"expr": "app.name"}, "b.txt", '"b.txt"', '{"expr": "app.name"}'),
-    ("filein", "a.txt", "b.txt", '"b.txt"', '"a.txt"'),
+    pytest.param("filein", "a.txt", "b.txt", '"b.txt"', '"a.txt"', marks=needs_kb),
 ])
 def test_a_file_given_twice_is_named(tmp_path, type, beside, under, used, lost, kind):
     design = _design(_dat("d1", type, file=beside, text="x" if type == "text" else None,
@@ -307,7 +346,7 @@ def test_a_file_given_twice_is_named(tmp_path, type, beside, under, used, lost, 
             f"used, {lost} is not read. Give it once.")
     b = _build(tmp_path, design, kind)
     assert [w for w in b.build_warnings if "twice" in w] == [said]
-    assert _validate(design)["FILE_NOT_READ"] == [said]
+    assert _by_the_rule(design)["FILE_NOT_READ"] == [said]
     if type == "text":
         assert [w for w in b.build_warnings if f"file {used[1:-1]!r} is not linked" in w]
     else:
@@ -317,4 +356,4 @@ def test_a_file_given_twice_is_named(tmp_path, type, beside, under, used, lost, 
 def test_the_same_file_in_both_places_is_no_fault(tmp_path):
     design = _design(_dat(file="a.txt", text="x", parameters={"file": "a.txt"}))
     assert not [w for w in _build(tmp_path, design).build_warnings if "twice" in w]
-    assert "FILE_NOT_READ" not in _validate(design)
+    assert _by_the_rule(design) == {}

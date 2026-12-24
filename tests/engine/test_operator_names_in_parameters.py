@@ -197,6 +197,17 @@ def test_a_parameter_given_twice_is_judged_by_the_value_the_build_writes():
     assert said == op_paths.not_found("a1", "Opviewer", "b")
 
 
+def test_two_spellings_one_an_expression_the_last_one_counts():
+    # ticket 211: the value of one spelling is never written beside the expression of the
+    # other; the build writes the last one whole
+    design = {"operators": [geo(Material={"expr": "op('mat1')"}), mat()]}
+    design["operators"][0]["params"]["material"] = "../mat1"
+    said, = warnings(design)
+    assert said == op_paths.not_found("geo1", "material", "../mat1", fix="mat1")
+    design["operators"][0]["params"] = {"material": "../mat1", "Material": {"expr": "op('mat1')"}}
+    assert warnings(design) == []
+
+
 def test_a_constant_given_as_raw_is_judged_like_any_text():
     said, = warnings({"operators": [geo(material={"raw": "../mat1"}), mat()]})
     assert "'../mat1'" in said

@@ -33,6 +33,9 @@ may point at something the user adds later. Nothing is said where the design can
   - a parameter the KB does not give the type ``op``, and every parameter when there is no
     KB (``menu_index.installed`` is empty then).
 
+A parameter given in two spellings is judged by the one a build writes, the last
+(``design.value_of``, ticket 211).
+
 The helper DATs the build docks are operators of the built file (``node_layout.docked_paths``,
 which knows the name a link parameter gives one).
 """
@@ -188,12 +191,13 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
             continue
         codes = _param_names.codes_given(params, node.token)
         here = top + node.scope + (node.name,)
-        written = {}                  # a parameter given twice: the build writes the last one
-        for given, value in params.items():
-            written[codes.get(given, str(given).lower())] = (given, value)
-        for code, (given, value) in written.items():
+        last = {}         # given in two spellings: the last counts (design.value_of, ticket 211)
+        for given in params:
+            last[codes.get(given, str(given).lower())] = given
+        for code, given in last.items():
             if not takes_an_operator(index, node.token, code):
                 continue
+            value = _design.value_of(params, code, codes)
             text = _judged_text(node.rel_path, code, value)
             if text is None:
                 continue

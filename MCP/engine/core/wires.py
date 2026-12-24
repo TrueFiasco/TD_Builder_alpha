@@ -953,11 +953,11 @@ def design_wire_problems(design: dict,
     {"entry", "nested"} as in ``missing``, "families": (source's, target's), "sentence":
     ``two_families``}. The build stops on them too; td_validate's logical stage reports
     them (ticket 216).
-    ``reached``, when given, receives the ``id`` of each ordinary operator's object with a wire
-    on its first input; a wire that only sets a source parameter (CHOP to TOP) is on none.
     ``unchecked``, when given, receives one entry per component a parameter fills that has a
     wire from one of its outputs: {"component": its path below the top level, "nested",
-    "sentence": ``not_checked``}. Both tools warn (ticket 236)."""
+    "sentence": ``not_checked``}. Both tools warn (ticket 236).
+    ``reached``, when given, receives the ``id`` of each ordinary operator's object with a wire
+    on its first input; a wire that only sets a source parameter (CHOP to TOP) is on none."""
     problems: List[str] = []
     not_seen: Dict[Tuple[str, str], List[str]] = {}   # (component, what fills it) -> its wires
     if not isinstance(design, dict):

@@ -2,7 +2,6 @@
 TOX Builder - Build TouchDesigner .tox component files from design specs.
 """
 
-import subprocess
 from pathlib import Path
 from typing import Optional
 import logging
@@ -11,14 +10,9 @@ logger = logging.getLogger(__name__)
 
 from paths import resolve_td_tool, td_tool_missing_error
 
+from . import packing
 from .toe_builder_bridge import (ToeBuilderBridge, _truthy, _DESIGN, _LAYOUT, COMP_TILE_W,
                                  COMP_TILE_H, build_file_text)
-
-# Hang-guard for the toecollapse subprocess. Generous (toecollapse is normally fast);
-# this only catches a genuinely stuck process so the build can't block forever. NOTE:
-# the MCP *client* may impose a much shorter tool-call timeout (~45s) that the server
-# cannot override — on a client timeout the .tox usually still completes on disk.
-COLLAPSE_TIMEOUT_S = 300
 
 
 class ToxBuilder(ToeBuilderBridge):
@@ -235,34 +229,10 @@ end
         return made
 
     def _run_tox_collapse(self, toecollapse, component_name: str, tox_path: Path) -> Optional[Path]:
-        # Pass the .toc file path, not the .dir directory
-        toc_path = self.output_dir / f"{component_name}.tox.toc"
-        try:
-            result = subprocess.run(
-                [str(toecollapse), str(toc_path)],
-                capture_output=True, text=True, timeout=COLLAPSE_TIMEOUT_S,
-            )
-        except subprocess.TimeoutExpired:
-            # A genuinely stuck toecollapse — fail cleanly instead of blocking forever.
-            self.log(
-                f"[ERROR] toecollapse exceeded {COLLAPSE_TIMEOUT_S}s and was aborted. "
-                f"If your MCP client also reported a timeout (~45s) the build may still have "
-                f"completed on disk at {tox_path} — check there before rebuilding."
-            )
-            return None
-
-        # Check for subprocess errors
-        if result.returncode != 0:
-            self.log(f"[ERROR] toecollapse failed with return code {result.returncode}")
-            if result.stderr:
-                self.log(f"  stderr: {result.stderr}")
-            return None
-
-        if tox_path.exists() and tox_path.stat().st_size > 50:
-            return tox_path
-        else:
-            self.log(f"[ERROR] Collapse failed: {result.stderr}")
-            return None
+        """Pack and check the .tox: None when toecollapse failed; a file that lacks an entry
+        of its .toc is removed and raises packing.PackedFileIncomplete."""
+        return packing.pack(toecollapse, self.output_dir / f"{component_name}.tox.toc",
+                            self.log, self._warn)
 
 
 def build_tox_from_design(design: dict, output_dir: Path, component_name: str = None) -> Optional[Path]:

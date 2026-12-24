@@ -42,7 +42,8 @@ could not start (arguments, a file that is missing or not JSON, no knowledge bas
 
 Packing needs TouchDesigner's `toecollapse` program (found in its default folder, or through
 `TD_BIN_DIR` or `TD_TOECOLLAPSE`). Without it the unpacked project is still written, the exit code is 1,
-and the command names the step to do by hand.
+and the command names the step to do by hand. The packed file is read back with `toeexpand`, which
+comes with it: a file that lacks a part of the project is removed, and the answer names the part.
 
 The older shape with `"nodes"` is refused with a message that shows the one to write.
 

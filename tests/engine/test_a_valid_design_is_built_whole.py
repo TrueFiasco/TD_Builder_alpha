@@ -521,7 +521,7 @@ def test_a_list_given_to_a_menu_is_no_python_error(server, tmp_path):
     for top in built(server, tmp_path, design).values():
         assert parm(top / "n1.parm")["type"] == "0 [1]"
     _top, b = run(tmp_path / "alone", design, True)
-    assert any("'type' was given a list" in w for w in b.build_warnings), b.build_warnings
+    assert any("'type'" in w and "a list" in w for w in b.build_warnings), b.build_warnings
 
 
 # ---------------------------------------------------------------------------

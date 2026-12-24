@@ -96,6 +96,22 @@
     that gives no list at all is refused as before, and the sentence shows the `null`.
   - A `palette` key at the top of a design is refused by `td_validate` in the build's
     sentence; also when it stands inside or beside `network_design`.
+- **Four more values in a design that passed as something else** (ticket 213).
+  `td_validate` called these designs valid; the build wrote something they did not say, or
+  ended with an internal error. Both tools now give one answer, at any depth.
+  - `null` or an empty text given as an expression (`"expressions": {"period": null}`, or
+    an entry of a list of expressions) wrote `period 0`. It says that no expression is
+    given: a value the design gives for that parameter stands, and with none the parameter
+    is refused by name.
+  - A list with fewer than two values for a parameter of several fields (`"t": [5]`,
+    `"t": []`) was written as text under the group's name. It is refused with the number of
+    values it needs and the names of the fields; so is an empty list for `fromrange` and
+    the other numbered parameters. Two values stay valid: `t` of a Transform TOP has two.
+  - An entry among the operators or containers that is no object (`"operators": [null]`)
+    is refused by its place, `operators[0].operators[1]`, in one sentence, before a file is
+    written.
+  - A Table DAT cell given as `null` is an empty cell; it was written as the word `None`.
+    `null` in the place of a row is an empty row.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -1736,6 +1752,14 @@
   set while you used the live tools, make a new token: delete `~/.td_builder/api_token`
   (and clear `TD_API_TOKEN` if you set it), then restart TouchDesigner and the client.
   A TouchDesigner that was reached only through a proxy needs an SSH tunnel now.
+- **The live client reads a token file in the encodings people save it in, and names one it
+  cannot use** (ticket 198, the client's half; no component change). Saved by hand with `>` in
+  Windows PowerShell 5.1 (UTF-16) or in Notepad as "UTF-8 with BOM", the file with the right
+  token gave "UnicodeDecodeError" or "'ascii' codec can't encode character", without a word
+  about the file. The client now reads UTF-8 with and without a byte order mark and UTF-16.
+  Anything else is not sent as a token; the answer names the file (or `TD_API_TOKEN`), says
+  what is wrong and what to do, and never shows what is in it. The same for a file that is
+  empty or cannot be read. `get_td_info`, which needs no token, says it in a row of its own.
 - **The skill lint sees every file of a skill folder, and installs nothing it did not see**
   (ticket 147, code review of 23 December 2026, finding 52; lint, installer and tests, no
   guidance text). The folder rules of ticket 114 read `.md` files only, so a `.txt`,
@@ -2576,6 +2600,16 @@
   text), which both tools refused. So is what a COMP gets from its `externaltox` or `clone`
   parameter, which nobody can see in the design (`td_validate` refused that at the top
   level).
+- **The wires of the `"parent"` form of a `.tox` get one answer** (ticket 204). An
+  operator of the design's own list may name the component it goes into, `"parent": "p"`.
+  The build wrote a wire from such an operator to one outside `p`, and one into `p`, and
+  TouchDesigner drops both. `p/pal` for a palette component in `p` was written without its
+  Out op, `p/a` to `p/b` was valid and stopped the build, and `p/x` with no `x` in `p` was
+  written. Now two operators of one parent are joined whether the wire says `a` or `p/a`,
+  a wire leaves `p` as `p/out1`, and both tools refuse any other wire across its border in
+  one sentence, before a file is written. No wire can enter `p` in this form; the sentence
+  says to list the operators inside `p` instead. A `.toe` build does not read `"parent"`,
+  so there `p/a` names nothing and is refused.
 - **The root in front of a name makes no second wire** (ticket 205). `project1/c/out1` in
   the list and `c/out1` in an operator's `inputs` were two sources to `td_validate`, which
   refused the palette component they go into; the build wrote one wire. `project1/pal/out9`

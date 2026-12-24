@@ -208,9 +208,9 @@
             "tile": {
               "type": "array",
               "items": {"type": "integer"},
-              "minItems": 4,
+              "minItems": 2,
               "maxItems": 4,
-              "description": "Tile position [x, y, width, height]"
+              "description": "Tile position [x, y, width, height]; a design may leave out the size"
             }
           }
         },

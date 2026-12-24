@@ -161,6 +161,20 @@ def script_in_callbacks(token: str, specs: Optional[dict]) -> bool:
         for spec in (specs or {}).get(token) or ())
 
 
+def is_text_among_parameters(key, value) -> bool:
+    """``value``, given under ``key`` among the parameters, is a text for a DAT when no
+    parameter is called ``key``: a string under the name of a field of a text, not of rows."""
+    return key in TEXT_FIELDS and key not in ("rows", "data", "tableData") \
+        and isinstance(value, str) and is_text(value)
+
+
+def is_rows(key, value) -> bool:
+    """``value``, given under ``key`` among the parameters, is the rows of a table: a list of
+    lists under the name of a field of rows. No parameter holds such a value."""
+    return key in TEXT_FIELDS and isinstance(value, list) and any(
+        isinstance(row, list) for row in value)
+
+
 def is_no_text(value) -> bool:
     """``value`` is given and can be neither text nor rows: a number (also 0), true, an
     object. No build writes it as a text, so ``settle`` refuses it (ticket 242). ``false``
@@ -760,6 +774,40 @@ def _wires_problem(node) -> Optional[str]:
             f"'{name}' go in the \"connections\" of the place they stand in.")
 
 
+# Words a design may list the operators, or the wires, inside a component under (squeezed).
+_OPERATORS_MEANT = ("nodes", "node", "ops", "op", "components", "comps", "child", "childs",
+                    "subnetwork", "contents", "inside", "nestedoperators", "innernetwork")
+_WIRES_MEANT = ("wires", "links", "edges", "wiring", "wire")
+
+
+def listed_unread(raw: dict) -> List[tuple]:
+    """[(key, entries, whether they are wires)]: operators or wires a node lists under a key
+    no build reads, ``"nodes"`` or, inside ``"network"``, ``"children"`` (ticket 250). Told by
+    the key, one of a few words or a misspelling of the right one, and by the entries: a
+    list of custom parameters has names and types as well."""
+    out = []
+    network = raw.get("network")
+    for via, holder in (("", raw), ("network.", network if isinstance(network, dict) else {})):
+        for key, got in holder.items():
+            if not isinstance(key, str) or not isinstance(got, list) or \
+                    key in _design.INSIDE_KEYS and not (via and key == "children"):
+                continue
+            word = key.replace("_", "").lower()
+            near = "children" if via and key == "children" else \
+                _design.near_key(key, ("operators", "containers", "children", "connections"))
+            entries = [e for e in got if isinstance(e, dict)]
+            wires = [e for e in entries if any(k in e for k in _design.WIRE_SOURCE_KEYS)
+                     and any(k in e for k in _design.WIRE_TARGET_KEYS)]
+            nodes = [e for e in entries if e not in wires and e.get("name") and any(
+                e.get(k) for k in ("type", "palette", "external_tox", "externaltox",
+                                   *_design.CHILD_KEYS))]
+            if wires and (word in _WIRES_MEANT or near == "connections"):
+                out.append((via + key, wires, True))
+            elif nodes and (word in _OPERATORS_MEANT or near not in (None, "connections")):
+                out.append((via + key, nodes, False))
+    return out
+
+
 def _unread_problems(tree) -> List[str]:
     """Operators and wires a design lists where no build reads them. A list that is given
     twice is one list."""
@@ -787,9 +835,9 @@ def _unread_problems(tree) -> List[str]:
     def lists(raw):
         net = raw.get("network") if isinstance(raw.get("network"), dict) else {}
         return [(key, got) for key, got in (
-            ("operators", raw.get("operators")), ("network", net.get("operators")),
+            ("operators", raw.get("operators")), ("network.operators", net.get("operators")),
             ("children", raw.get("children")), ("containers", raw.get("containers")),
-            ("network", net.get("containers"))) if isinstance(got, list) and got]
+            ("network.containers", net.get("containers"))) if isinstance(got, list) and got]
 
     for node in tree.in_design_order():
         raw = node.raw
@@ -798,6 +846,19 @@ def _unread_problems(tree) -> List[str]:
         if node.holds and node.children() and another_type(node):
             out.append(not_a_component(node, [child.given for child in node.children()]))
             continue
+        for key, got, wires in listed_unread(raw):
+            read_here = node.connections if wires else [c.given for c in node.children()]
+            unread = [c for c in got if not any(c == read for read in read_here)]
+            loads = raw.get("palette") or raw.get("external_tox") or raw.get("externaltox")
+            if unread and not wires and not loads \
+                    and not (node.is_container or _design.is_comp_type(raw)):
+                out.append(not_a_component(node, unread))
+            elif unread:
+                goes = "Remove the list" if loads else "List them under its \"" + (
+                    "connections" if wires else "operators") + "\""
+                out.append(f"'{node.name}' lists {'wires' if wires else 'operators'} under "
+                           f"\"{key}\", a key no build reads, so "
+                           f"{'they' if wires else _names(unread)} would not be built. {goes}.")
         for key, got in lists(raw):
             read_here = [child.given for child in node.children()]
             unread = [c for c in got if isinstance(c, dict) and tree.node_of(c) is None
@@ -814,9 +875,11 @@ def _unread_problems(tree) -> List[str]:
             elif not node.is_container:
                 out.append(not_a_component(node, unread))
             else:
-                read = next((k for k, g in lists(raw) if any(
-                    isinstance(c, dict) and tree.node_of(c) is not None for c in g)), None)
-                out.append(f"'{name}' lists its inside under both \"{read or 'operators'}\" "
+                nested = key.endswith("containers")
+                read = next((k for k, g in lists(raw) if k.endswith("containers") == nested
+                             and any(isinstance(c, dict) and tree.node_of(c) is not None
+                                     for c in g)), "containers" if nested else "operators")
+                out.append(f"'{name}' lists its inside under both \"{read}\" "
                            f"and \"{key}\": only one of them is read, so {names} would "
                            f"not be built. Put them in one list.")
     return out
@@ -879,6 +942,56 @@ def helper_fields(node, specs: dict) -> set:
         field for spec in _helper_specs(node, specs)
         for field in role_fields(spec.get("role", ""), _generic(node, specs),
                                  script_in_callbacks(written_token(node), specs))}
+
+
+def _texts_of(node, specs: dict) -> List[tuple]:
+    """[(role, "text" or "table", the fields it is read from)] for every text or table the
+    operator has a DAT for: its helper DATs, the pixel shader first, then a DAT's own."""
+    if node.is_container or node.is_palette or node.is_external:
+        return []
+    token, generic = written_token(node), _generic(node, specs)
+    in_callbacks = script_in_callbacks(token, specs)
+    found = [(spec.get("role", ""), spec["dat"],
+              role_fields(spec.get("role", ""), generic, in_callbacks))
+             for spec in _helper_specs(node, specs)]
+    found.sort(key=lambda one: one[0] != "pixel")
+    if is_table(node):
+        found.append(("", "table", list(TABLE_FIELDS)))
+    elif is_dat(node) and not in_callbacks:
+        found.append(("", "text", list(SCRIPT_FIELDS)))
+    return found
+
+
+def text_field(node, key: str, value, specs: dict) -> Optional[str]:
+    """The field beside its name ``node`` may give ``value``, a text or a list of rows, in:
+    ``key`` itself where that is one, else the first that takes such a value; None for an
+    operator with no DAT to hold it (ticket 250)."""
+    rows, texts = isinstance(value, list), _texts_of(node, specs)
+    for role, kind, fields in texts:
+        if key in fields and not (rows and kind == "text"):
+            if not role and kind == "table" and not rows and key not in SCRIPT_FIELDS:
+                return "content"
+            return key
+    for role, kind, _fields in texts:
+        if rows == (kind == "table") or not role and not rows:
+            return named_field(role) if role else "rows" if rows else "content"
+    return None
+
+
+def text_beside(node, field: str, specs: dict) -> Optional[str]:
+    """The field in which ``node`` gives a text already for the DAT that ``field``
+    (``text_field``) is read for, or None."""
+    fields = next((f for _role, _kind, f in _texts_of(node, specs) if field in f), ())
+    return next((f for f in fields if is_text(node.raw.get(f))), None)
+
+
+def link_parameter(node, word: str, specs: dict) -> Optional[str]:
+    """The parameter that names the helper DAT ``word`` means ("shader": the pixel shader of
+    a GLSL TOP, the compute shader of a GLSL POP), or None."""
+    generic = _generic(node, specs)
+    helpers = [] if node.is_external else _helper_specs(node, specs)
+    return next((spec["host_param"] for spec in helpers if spec.get("host_param") and word in
+                 [f.replace("_", "") for f in role_fields(spec.get("role", ""), generic)]), None)
 
 
 def _generic(node, specs: dict) -> bool:

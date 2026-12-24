@@ -249,6 +249,12 @@ def _way(parts, node, token: str, file) -> str:
     return said and f" {said[0].upper()}{said[1:]}"
 
 
+def instead_of_file(parts, node, file) -> str:
+    """What does what a path given to ``node`` under a key nobody reads may have meant, on an
+    operator without a parameter ``file`` (``_way``); core/node_keys.py asks."""
+    return _way(parts, node, _parts.written_token(node), file)
+
+
 def not_read(parts) -> List[str]:
     """One sentence for each ``file`` beside the name of an operator that no build reads: on
     an operator that has no such parameter or is no DAT, and one of two that differ

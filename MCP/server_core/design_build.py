@@ -271,6 +271,22 @@ def operator_count(design, as_tox: bool) -> int:
         return len(ops) if isinstance(ops, list) else 0
 
 
+def features_used(design, as_tox: bool) -> dict:
+    """The ``features_used`` of a build's answer: whether the design lists ``containers`` at
+    its top, and whether a palette component or an external .tox is in it, at any depth and
+    in any spelling (ticket 281: two levels were read, and a ``containers`` entry with
+    ``"operators": null`` ended the build in an error with its file written)."""
+    try:
+        from core import design as design_reader
+        tree = design_reader.read(design, as_tox=as_tox)
+        nodes = list(tree.walk())
+        return {"containers": bool(tree.given_design.get("containers")),
+                "palette": any(node.is_palette for node in nodes),
+                "external_tox": any(node.is_external for node in nodes)}
+    except Exception:  # noqa: BLE001 -- a receipt never fails a build that wrote its file
+        return {}
+
+
 def the_design_itself(design_like):
     """(the design out of its ``{"network_design": {...}}`` wrapper, None), or (None, an
     ERROR envelope) for a wrapper no build would read whole.
@@ -522,24 +538,7 @@ async def _built(network_design, design, project_name, output_dir, mode) -> dict
                     **({"warnings": list(bridge.build_warnings)}
                        if bridge.build_warnings else {}),
                     **({"adjusted": bridge.adjusted()} if bridge.adjusted() else {}),
-                    "features_used": {
-                        "containers": len(network_design.get("containers", [])) > 0,
-                        "palette": any(
-                            item.get("palette")
-                            for item in (network_design.get("operators", [])
-                                         + network_design.get("containers", []))
-                        ) or any(
-                            op.get("palette")
-                            for container in network_design.get("containers", [])
-                            for op in container.get("operators", [])
-                        ),
-                        "external_tox": any(
-                            op.get("external_tox") or op.get("externaltox")
-                            for op in (network_design.get("operators", [])
-                                       + [op for container in network_design.get("containers", [])
-                                          for op in container.get("operators", [])])
-                        ),
-                    },
+                    "features_used": features_used(network_design, mode == "tox"),
                     # Ticket 101: how many parameters the design left out were written
                     # with the value a new operator starts with (said only when the KB
                     # in use holds such values, so every other answer keeps its text)

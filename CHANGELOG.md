@@ -3217,6 +3217,40 @@
   did), no build ends in a Python error (50 did), and no SUCCESS leaves a part out (11 did).
   The 669 operator test designs, and the 68 recorded from trials, evaluations and the builds
   of two tickets, keep every answer and every file.
+- **Both tools say which keys of an operator do nothing, and name the way that works**
+  (ticket 250). The build compared the keys of all operators with one list, `td_validate`
+  with none, and a hint could lead to a key that does nothing either. The rule is in
+  `core/node_keys.py`; both tools ask it and give the same sentences.
+  - *What an operator reads depends on it.* `sync` only a DAT, `keys` only an operator with
+    that helper table. One sentence for each operator, with its path, names every key that
+    does nothing.
+  - *The hint can be followed word by word.* A parameter beside the name: `Write "period": 2
+    under "parameters"`. A flag: under `"flags"`. `shader_dat`: `"pixeldat"` under
+    `"parameters"`. A `tile`: `"position": [200, -300]`. No hint names a remark (`notes`) or
+    a key this operator does not read.
+  - *A text under `parameters`* (`shader`, `content`, `script`, `code`) is said to belong
+    beside the name, unless the operator has a parameter of that name.
+  - *Refused now:* operators or wires under a key no build reads (`"nodes"`, `"ops"`,
+    `"network": {"children": [...]}`, `"wires"`). The component was built without them
+    behind SUCCESS.
+  - `nodeX` and `nodeY` beside the name, two numbers and no `position`, are the position.
+  - A flag no build writes (`export`, `cooking`, `locked`) is named once for the design.
+- **Small points about the shape of a design** (ticket 281).
+  - A component loaded with `external_tox` keeps the type the design gives without `"family":
+    "COMP"`; it was written as a Base COMP. (It counts while the file is missing.)
+  - A `containers` entry with `"operators": null` ended a build in an error with its file
+    written, and `features_used` missed a palette component or a `.tox` below the second level.
+  - Both tools say it now: an entry of `expressions` for an operator that is not there (only
+    the build did), `uniforms` on a component with operators inside (only `td_validate` did).
+  - `"position": {"tile": [x, y]}` without the size is valid. A third number of `position`
+    gets a sentence that names `tx`, `ty` and `tz` where the operator has them.
+  - A value on a pulse has no line in the file any more, and both tools say that a pulse is
+    pulsed from a script. An expression on one is written as before. A parameter without a
+    name has no line either; it was ` 0 1`.
+  - The text of a Table DAT with commas and no tab gets a sentence with its rows as lists.
+  - Two lists of what is inside a component are named by their places (`"containers"` and
+    `"network.containers"`), a component described three times by the two descriptions that
+    differ, and an `adjusted` line by the path of the operator where its name stands twice.
 - **`td_validate` and the build give one answer for a component's wires, a conversion
   operator's first wire, the operator count and `table_data`** (ticket 88). Five places
   where the two tools still answered differently:

@@ -447,9 +447,11 @@ def _tells_the_inside(entry: dict, op: dict) -> bool:
                      or op.get("externaltox")))
 
 
-def _one_component(op: dict, entry: dict, at_op: str, at_entry: str):
+def _one_component(op: dict, entry: dict, at_op: str, at_entry: str,
+                   at_inside: Optional[str] = None):
     """(the operator ``op`` with the inside of the ``containers`` entry ``entry``, None),
-    or (None, the sentence that says why the two cannot be one node)."""
+    or (None, the sentence that says why the two cannot be one node). ``at_inside``: the
+    entry ``op`` has its inside from, when it was joined with one already."""
     name = op.get("name")
     twice = f"'{name}' is described twice"
     loads = op.get("palette") or op.get("external_tox") or op.get("externaltox")
@@ -478,7 +480,8 @@ def _one_component(op: dict, entry: dict, at_op: str, at_entry: str):
         return None, (f"{twice} with two families: {at_op} says {tok}, {at_entry} says "
                       f"family {entry['family']}. Give the type once, in {at_op}.")
     if _lists_inside(op) and _lists_inside(entry):
-        return None, (f"{twice} and both descriptions list what is inside it ({at_op} "
+        return None, (f"{twice} and both descriptions list what is inside it "
+                      f"({at_inside or at_op} "
                       f"and {at_entry}). List the inside once, in either of them.")
     one = dict(op)
     for key, value in entry.items():
@@ -569,7 +572,7 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
         for i, op in enumerate(ops):
             if isinstance(op, dict) and isinstance(op.get("name"), str):
                 by_name.setdefault(op["name"], []).append(i)
-        kept = []
+        kept, inside_at = [], {}      # {place in ops: the entry its inside is from}
         for j, entry in enumerate(nested):
             found = by_name.get(entry.get("name"), []) \
                 if isinstance(entry, dict) and isinstance(entry.get("name"), str) else []
@@ -579,7 +582,7 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
                 continue
             ats = [place(ops[i]) or f"{ops_where}{ops_key}[{i}]",
                    place(entry) or f"{nested_where}containers[{j}]"]
-            one, why = _one_component(ops[i], entry, *ats)
+            one, why = _one_component(ops[i], entry, *ats, inside_at.get(i))
             if why:
                 problems.append(why)
                 kept.append((j, entry))
@@ -592,6 +595,8 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
                         f"component, in '{one['parent']}'. If two are meant, give {other} "
                         f"\"parent\": \"/{PROJECT_ROOT}\", the top level.")
                 copies[id(one)] = (one, ops[i])
+                if _lists_inside(entry):
+                    inside_at[i] = ats[1]
                 ops[i], changed = one, True
         for i, op in enumerate(ops):
             new = level(op, f"{ops_where}{ops_key}[{i}].")
@@ -696,7 +701,8 @@ def value_of(params: dict, code: str, codes: Optional[dict] = None):
     return got
 
 
-def listed_expressions(network: dict, roots=(PROJECT_ROOT,)) -> Tuple[Dict[int, dict], List[str]]:
+def listed_expressions(network: dict, roots=(PROJECT_ROOT,),
+                       any_root: bool = False) -> Tuple[Dict[int, dict], List[str]]:
     """Every expression listed apart from its operator, handed to that operator:
     ({id(node): {parameter: expression}}, [one sentence per entry that had no effect]).
 
@@ -706,8 +712,9 @@ def listed_expressions(network: dict, roots=(PROJECT_ROOT,)) -> Tuple[Dict[int, 
     {"viz/level1/opacity": "..."} is read the same. ``roots`` are the names the top level
     may be called in a path (``project1``, the name of the built file). A node the design
     lists at the top level with a ``"parent"`` is found by its name alone too, when only
-    one has it. ``merged_params`` merges a node's share like the node's own
-    ``expressions``."""
+    one has it. ``any_root``: a path may begin with any name, for td_validate's warnings,
+    since it does not know what the file will be called. ``merged_params`` merges a node's
+    share like the node's own ``expressions``."""
     by_node: Dict[int, dict] = {}
     problems: List[str] = []
     at: Dict[str, dict] = {}
@@ -736,7 +743,8 @@ def listed_expressions(network: dict, roots=(PROJECT_ROOT,)) -> Tuple[Dict[int, 
             return at[f"{scope}/{whole}"]
         # the full path, with or without the project's own root in front; a list on a
         # container speaks of that container only
-        for full in (whole, "/".join(segs[1:]) if segs and segs[0] in roots else ""):
+        for full in (whole, "/".join(segs[1:]) if segs and (
+                any_root or segs[0] in roots) else ""):
             if full in at and (not scope or f"{full}/".startswith(f"{scope}/")):
                 return at[full]
         named = by_name.get(whole, []) if not scope else []
@@ -782,6 +790,14 @@ def token(node: dict, container_path: str = PROJECT_ROOT, as_container: bool = F
     not text); ``Node.token`` gives "" for such a node."""
     return _op_types.resolve(node.get("type", "container" if as_container else "null"),
                              container_path, node.get("family"))
+
+
+def loading_token(worked_out: str) -> str:
+    """The token of an operator that loads an external .tox: the one its type gives
+    (``token``) when that is a component, however the design spells it, else a Base COMP. The
+    file decides what it becomes once it is loaded; this is what stands there while the file
+    is missing (ticket 281)."""
+    return worked_out if worked_out.startswith("COMP:") else "COMP:base"
 
 
 def base_type(node: dict, container_path: str = PROJECT_ROOT) -> str:
@@ -977,14 +993,10 @@ class Node:
     def written_token(self) -> str:
         """The first line of the ``.n`` file the builder writes for it, or "" when the
         design does not decide it (a palette component is written with the type its
-        registry entry gives). An external .tox is loaded into a Base COMP unless the
-        design names the family COMP."""
+        registry entry gives)."""
         if self.is_palette:
             return ""
-        if self.is_external and not self.is_container and \
-                str(self.raw.get("family") or "").upper() != "COMP":
-            return "COMP:base"
-        return self.token
+        return loading_token(self.token) if self.is_external else self.token
 
     @property
     def family(self) -> str:

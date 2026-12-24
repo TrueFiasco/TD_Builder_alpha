@@ -23,6 +23,7 @@ from . import design as _design
 from . import design_parts as _design_parts
 from . import input_limits as _input_limits
 from . import menu_values as _menu_values
+from . import node_keys as _node_keys
 from . import switched_off as _switched_off
 from . import wires as _wires
 from . import node_layout as _node_layout
@@ -418,6 +419,14 @@ class FormatConverter:
         # DATs whose text the design leaves to a file, a "file" nothing reads
         # (core/dat_files.py, ticket 237).
         network.dat_file_findings = _dat_files.findings(parts)
+        # Keys of an operator that nothing reads, a text or a place given where it does
+        # nothing (core/node_keys.py, tickets 250 and 281).
+        network.node_key_findings = _node_keys.findings(parts)
+        # A pulse with a value, a parameter without a name (core/menu_values.py, ticket 281).
+        network.left_out_findings = _menu_values.left_out_findings(parts)
+        # Entries of an "expressions" list no operator gets (core/design.py).
+        network.expression_findings = _design.listed_expressions(
+            tree.network, _design.own_roots(tree.network), any_root=True)[1]
         # Nodes the builder would put on top of each other, docked helper DATs included,
         # placed by the builder's own numbers and read by its own rules (core/node_layout.py:
         # the token the builder writes, the helpers it docks): advice, never an error.
@@ -785,12 +794,9 @@ class FormatConverter:
         if isinstance(pos_data, dict):
             viewport = pos_data.get("viewport")
             tile = pos_data.get("tile")
-            if viewport is not None or tile is not None:
-                position = Position(viewport=viewport, tile=tile)
-        else:
-            # Back-compat/alternate keys
-            viewport = node.get("viewport")
-            tile = node.get("tile")
+            if isinstance(tile, list) and 2 <= len(tile) < 4:   # without the size of its tile
+                size = _node_layout.tile_size(_is_component_node(node))
+                tile = [*tile[:2], *size]
             if viewport is not None or tile is not None:
                 position = Position(viewport=viewport, tile=tile)
 
@@ -1397,7 +1403,7 @@ class FormatConverter:
             for flag, on in _operator_flags.given(raw.get("flags")).items():
                 if on and flag not in _FLAGS_READ and not starts.get(flag):
                     lose(f'"flags" {flag}', node.name)
-            at = raw.get("position")
+            at = _node_layout.stated_position(raw)
             if at is not None and not (isinstance(at, dict) and set(at) <= {"tile", "viewport"}):
                 got = _node_layout.given_position(raw)
                 lose('"position"', node.name,

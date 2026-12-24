@@ -13,6 +13,7 @@ import posixpath
 import re
 import sys
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 import yaml
@@ -291,6 +292,8 @@ _VALUES = _import_engine_core("param_values", "value_and_expr")
 _NAMES = _import_engine_core("param_names", "written_name")
 _MENU = _import_engine_core("menu_values", "menu_step")
 _OFF = _import_engine_core("switched_off", "findings")
+# The keys of an operator that nothing reads (tickets 250 and 281).
+_KEYS = _import_engine_core("node_keys", "findings")
 TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
 COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
 
@@ -632,19 +635,6 @@ _is_expression = _VALUES.is_expression
 # Which design fields carry the text of an op's docked DAT, by the DAT's role
 # (core/design_parts.py, which td_validate reads too).
 _ROLE_FIELDS = _PARTS.ROLE_FIELDS
-# Every key of an operator or container that the builder reads, plus the ones a design
-# may carry as remarks or that td_convert writes. Anything else is named in a warning,
-# so a misspelled key is never dropped without a word.
-_NODE_KEYS = frozenset((
-    "name", "type", "family", "path", "parent", "position", "tile", "viewport", "flags",
-    "parameters", "params", "expressions", "uniforms", "inputs",
-    "operators", "children", "containers", "connections", "network",
-    "palette", "external_tox", "externaltox", "embed_tox", "palette_runtime",
-    "customPars", "custom_pars", "customPages",
-    "content", "text", "textContent", "script", "rows", "data", "tableData", "file", "sync",
-    "shader_dat", "python_class", "build_token", "td", "extra_files",
-    "id", "role", "purpose", "reason", "comment", "comments", "note", "notes",
-    "description", "label", "why")) | frozenset(f for fs in _ROLE_FIELDS.values() for f in fs)
 # The files are written as UTF-8 without a byte order mark. A DAT that has the Default
 # Read Encoding menu is told so: left to a guess, or on the cp1252 many projects carry, a
 # non-ASCII character is garbled on load and, with sync on, written back garbled.
@@ -706,6 +696,7 @@ class ToeBuilderBridge:
         # "comp1: operand 'multiply' written as 'mult'" -- parameters stored under another
         # name or value than the design gave; a dict as an ordered set. See adjusted().
         self._adjusted = {}
+        self._names_counted = None      # (the parts of the design, how often each name is there)
         # Components the design defines itself (containers with children). Primed by
         # _prepass_design_comps; see _write_design_comp_network for the wiring policy.
         self.design_comp_io = {}       # id(container dict) -> interface entry
@@ -787,6 +778,17 @@ class ToeBuilderBridge:
     # an object that is no value fails the build. core/param_values.py (ticket 104).
     _value_and_expr = staticmethod(_VALUES.value_and_expr)
 
+    def _called(self, name, container_path: str) -> str:
+        """What an `adjusted` line calls an operator: its name, or its path below the root
+        when the design has another of that name, so each has its own line (ticket 281)."""
+        parts = getattr(self, "_parts", None)
+        if parts is None:
+            return name
+        if self._names_counted is None or self._names_counted[0] is not parts:
+            self._names_counted = parts, Counter(node.name for node in parts.design.walk())
+        below = container_path.partition("/")[2]
+        return f"{below}/{name}" if below and self._names_counted[1][str(name)] > 1 else name
+
     def _say_name(self, owner: str, given, written: str):
         """One `adjusted` line: the design's name for a parameter was read as `written`."""
         self._adjusted[f"{owner}: {given} written as {written}"] = True
@@ -823,30 +825,6 @@ class ToeBuilderBridge:
             return worked_out
         return _PARTS.writer_params(node, parts, own=own, linked=linked)
 
-    def _warn_unread_keys(self, nodes):
-        """Name every key of an operator or container the builder does not read. The field
-        that carries the text of a helper DAT ("keys" of a Ramp TOP) is read on an operator
-        that has this helper; a "network" that is no object is read on none."""
-        parts = getattr(self, "_parts", None)
-        for node in nodes or []:
-            if not isinstance(node, dict):
-                continue
-            of = parts.design.node_of(node) if parts is not None else None
-            known = _NODE_KEYS | _PARTS.helper_fields(of, _load_docked_dats())
-            unread = [k for k in node if isinstance(k, str) and not k.startswith("_") and
-                      (k not in known or
-                       k == "network" and node[k] and not isinstance(node[k], dict))]
-            if unread:
-                shown = []
-                for k in unread[:8]:
-                    near = "customPars" if "custom" in k.lower() else _DESIGN.near_key(k, known)
-                    near = None if near == k else near
-                    shown.append(f"'{k}'" + (f" (did you mean '{near}'?)" if near else ""))
-                self._warn(f"'{node.get('name')}': the builder does not read "
-                           f"{', '.join(shown)}, so it had no effect.")
-            ops, _, nested = _DESIGN.children(node)
-            self._warn_unread_keys(list(ops) + list(nested))
-
     def _plan_layout(self, network: dict, root: str):
         """Where every node with no position goes (core/node_layout.py, ticket 19): the
         same places td_validate predicts. ``root`` is the path the top level is written
@@ -877,7 +855,7 @@ class ToeBuilderBridge:
         got, readable = _LAYOUT.read_position(op, default)
         if readable:
             return got
-        pos = op.get("position")
+        pos = _LAYOUT.stated_position(op)
         self._warn(f"'{op.get('name')}': position {str(pos)[:60]!r} is not [x, y], so the node "
                    f"was placed at {list(default)}. Write \"position\": [0, 0].")
         return list(default)
@@ -1008,6 +986,7 @@ class ToeBuilderBridge:
         self._say_what_is_switched_off()
         self._say_what_the_flags_do()
         self._say_what_the_dat_files_do()
+        self._say_what_nothing_reads()
         comps = getattr(self, "external_components", None)
         if not comps:
             return
@@ -1174,6 +1153,8 @@ class ToeBuilderBridge:
                 self._warn_palette_param_drop(palette_name, name, dropped)
             if _CUSTOM_PARS.has_custom_pars(container):
                 self._warn(_CUSTOM_PARS.no_effect_message(name, f"palette '{palette_name}'"))
+            if _GLSL_UNIFORMS.has_uniforms(container.get("uniforms")):
+                self._warn(_GLSL_UNIFORMS.no_effect_message(name, f"palette '{palette_name}'"))
             self.log(f"  Palette component '{palette_name}' as '{name}'")
             self._embed_palette_v2(palette_name, name, parent_path, position)
             return
@@ -1186,6 +1167,8 @@ class ToeBuilderBridge:
                                     parent_path, container.get("family"))
 
         self.log(f"  Creating container: {name} ({td_type}, {len(operators)} operators)")
+        if _GLSL_UNIFORMS.has_uniforms(container.get("uniforms")):
+            self._warn(_GLSL_UNIFORMS.no_effect_message(name, td_type))
 
         # Write container .n file (honor the container's render/display/... flags — BUG-2)
         self._write_file(f"{container_path}.n", f"""{td_type}
@@ -1269,6 +1252,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         core/menu_values.py, which a check of a design's menu values walks too (ticket
         104). What is written for each is decided here."""
         lines = []
+        called = self._called(name, container_path)
 
         # resolve_param_name is looked up here, at call time: the KB-derived resolver
         # (param_name_resolver, which asks core/param_names.py).
@@ -1328,6 +1312,9 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             if entry.kind == _MENU.TWICE:       # named by _say_what_is_given_twice
                 continue
 
+            if entry.kind == _MENU.LEFT_OUT:    # named by _say_what_nothing_reads
+                continue
+
             if entry.kind == _MENU.NO_PLACE:
                 # A value under a name that stands for several parameters, where it has no
                 # one meaning for them (core/param_groups.py, ticket 248): left out, in the
@@ -1350,7 +1337,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 revalued = (not entry.expression and not isinstance(param_value, bool)
                             and str(td_value).lower() != str(param_value).lower())
                 self._adjusted[
-                    f"{name}: {param_name} written as {', '.join(entry.names)}"
+                    f"{called}: {param_name} written as {', '.join(entry.names)}"
                     + (f" with value {str(param_value)[:40]!r} written as "
                        f"{str(td_value)[:40]!r}" if revalued else "")] = True
                 continue
@@ -1377,7 +1364,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
                 self._note_named_file(name, td_type, td_param_name, td_value)
-            if isinstance(param_value, (list, tuple)) and not expression:
+            if isinstance(param_value, (list, tuple)) and not expression \
+                    and not _PARTS.is_rows(param_name, param_value):    # core/node_keys.py's
                 self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
                            f"split for this parameter; it was written as the text "
                            f"{str(td_value)[:60]!r}. Set each component by its own name.")
@@ -1387,7 +1375,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                         and str(td_value).lower() != str(param_value).lower())
             if renamed or revalued:
                 self._adjusted[
-                    f"{name}: {param_name}"
+                    f"{called}: {param_name}"
                     + (f" written as {td_param_name}" if renamed else "")
                     + (f"{' with' if renamed else ''} value {str(param_value)[:40]!r} "
                        f"written as {str(td_value)[:40]!r}" if revalued else "")] = True
@@ -1450,7 +1438,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         # Round-4 #1 — external-tox component reference. The op points at an external .tox
         # file instead of embedding it: write a COMP whose externaltox/enableexternaltox
         # params load that file's contents on open (a compartmentalised, reusable, file-backed
-        # component). Defaults to a base COMP unless the design gives an explicit COMP type.
+        # component), of the type the design gives, else a base COMP (core/design.py).
         # Recorded for the per-project build-log component summary.
         # The path is emitted RAW (mode 0, quoted), NOT through _param_lines: its expression
         # auto-detection false-positives on substrings like 'ext.' in 'text.tox' and would
@@ -1458,8 +1446,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         external_raw_lines = []
         external_tox = op.get("external_tox") or op.get("externaltox")
         if external_tox:
-            if not (op_family and op_family.upper() == "COMP"):
-                td_type = "COMP:base"
+            td_type = _DESIGN.loading_token(td_type)
             tox_ref = str(external_tox).replace("\\", "/")
             external_raw_lines.append(_parm_line("externaltox", 0, tox_ref))
             external_raw_lines.append(_parm_line("enableexternaltox", 0, "on"))
@@ -1518,7 +1505,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         # Custom parameters (.cparm) and their values in `parameters`: checked by the rule
         # set td_validate shares; values leave `params` and are written below.
         custom, params, custom_lines = self._custom_pars(op, name, td_type, params)
-        list_cparm, params, list_lines = self._item_list(name, td_type, params)
+        list_cparm, params, list_lines = self._item_list(
+            name, td_type, params, self._called(name, container_path))
 
         # Live create() auto-docks an op's helper DATs (GLSL shader/info DATs, callback
         # script DATs, table DATs, ...); the offline builder must replicate it. Driven by
@@ -1695,8 +1683,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 script = given
             of = self._parts.defaulted.get(id(op))
             if of is not None:
-                self._adjusted[f"{name}: given without text, so it holds the default text "
-                               f"of the helper DAT of '{of}'"] = True
+                self._adjusted[f"{self._called(name, container_path)}: given without text, so "
+                               f"it holds the default text of the helper DAT of '{of}'"] = True
         if file_link:
             held = self._apply_file_link(op, name, file_link, script or rows_given,
                                          parm_lines, td_type)
@@ -1740,7 +1728,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if list_cparm:
             self._write_file(f"{full_path}.cparm", list_cparm)
 
-    def _item_list(self, name, td_type, params):
+    def _item_list(self, name, td_type, params, called=None):
         """The points of a Line/Point/Primitive POP and the layers of a Layer Mix TOP:
         -> (.cparm text or None, the other parameters, .parm lines). The rules are
         engine/core/item_lists.py's, which td_validate shares."""
@@ -1756,7 +1744,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             self._warn(w)
         for given in params:
             if _ITEM_LISTS.is_item(td_type, given) and given != given.lower():
-                self._say_name(name, given, given.lower())
+                self._say_name(called or name, given, given.lower())
         lines = []
         for code, value in values:
             value, expr, promote = self._value_and_expr(name, code, value)
@@ -2214,12 +2202,14 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 
         self.log(f"    Building GLSL parm with {len(uniforms)} uniforms")
 
-        # Shader DAT reference (pixeldat or shader_dat)
+        # Shader DAT reference (pixeldat; "shader_dat" beside the name is read nowhere,
+        # core/node_keys.py names it)
         shader_dat = (_DESIGN.value_of(params, "pixeldat", codes)
-                      or _DESIGN.value_of(params, "shader_dat") or op.get("shader_dat"))
+                      or _DESIGN.value_of(params, "shader_dat"))
         for given in params:
             if codes[given] == "pixeldat" and given != "pixeldat":
-                self._say_name(op.get("name", ""), given, "pixeldat")
+                self._say_name(self._called(op.get("name", ""), container_path), given,
+                               "pixeldat")
         if shader_dat:
             value, expr, _ = self._value_and_expr(op.get("name"), "pixeldat", shader_dat)
             lines.append(_parm_line("pixeldat", 49, value, expr) if expr
@@ -2397,7 +2387,6 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         for found in counted:
             self._warn(found["sentence"])
         top_ops = network.get("operators", []) or []
-        self._warn_unread_keys(list(top_ops) + list(network.get("containers", []) or []))
         self._sort_expressions(network)
         top = self._design_tree(None, top_ops, network.get("containers", []) or [])
         top_names = self._scope_names(top_ops, network.get("containers", []) or [])
@@ -2838,6 +2827,18 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         that have no effect, in td_validate's words (core/operator_flags.py, ticket 212)."""
         parts = getattr(self, "_parts", None)
         for _code, sentence in _FLAGS.findings(parts.design) if parts is not None else []:
+            self._warn(sentence)
+
+    def _say_what_nothing_reads(self):
+        """A warning for the keys of each operator that do nothing, for a text or a place
+        given where it does nothing, and for each value without a line in its file, in
+        td_validate's words (core/node_keys.py, core/menu_values.py, tickets 250 and 281)."""
+        parts = getattr(self, "_parts", None)
+        if parts is None:
+            return
+        for _code, sentence in _KEYS.findings(parts):
+            self._warn(sentence)
+        for sentence in _MENU.left_out_findings(parts, resolve=resolve_param_name):
             self._warn(sentence)
 
     def _say_what_the_dat_files_do(self):

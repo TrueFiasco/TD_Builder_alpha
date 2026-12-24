@@ -9,6 +9,7 @@ Uses ground truth for parameter validation.
 import importlib
 import importlib.util
 import math
+import posixpath
 import re
 import sys
 import json
@@ -278,6 +279,8 @@ _PARTS = _import_engine_core("design_parts", "settle")
 _OP_NAMES = _import_engine_core("op_names", "legal_name")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
+# The flags a new operator has on, and the ones a design gives (ticket 212).
+_FLAGS = _import_engine_core("operator_flags", "settled")
 # Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
 _FILES = _import_engine_core("file_parameters", "style")
 # The parameter writer's steps (ticket 104): how a value is read, the name a parameter is
@@ -1017,6 +1020,7 @@ class ToeBuilderBridge:
         self._raise_on_unwritten_wires()
         self._say_what_is_given_twice()
         self._say_what_is_unchecked()
+        self._say_what_the_flags_do()
         comps = getattr(self, "external_components", None)
         if not comps:
             return
@@ -1136,10 +1140,12 @@ class ToeBuilderBridge:
         (self.project_dir / "perform").mkdir(exist_ok=True)
         self.log("  Created /perform window COMP")
 
-    def _flags_tokens(self, flags: dict) -> str:
-        """A design operator/container `flags` dict -> the TD `.n` `flags` tokens, returned
-        trailing-space-terminated so a call site writes `flags =  {tokens}parlanguage 0` and
-        collapses to the historical `flags =  parlanguage 0` byte-for-byte when no flags are set.
+    def _flags_tokens(self, node: dict, td_type: str) -> str:
+        """The TD `.n` `flags` tokens of a design's node, written with the token `td_type`:
+        the flags a new operator of that type has on, with the ones the design gives in their
+        place (core/operator_flags.py, ticket 212: a Geometry COMP starts with render,
+        display and pickable on). Returned trailing-space-terminated so a call site writes
+        `flags =  {tokens}parlanguage 0`, which is `flags =  parlanguage 0` when none is on.
 
         Ground-truthed from a real TD 2025.32820 save (NewProject.toe expanded via toeexpand):
         node flags serialize as `<name> on` EXCEPT `viewer`, which is numeric `viewer 1`
@@ -1149,13 +1155,7 @@ class ToeBuilderBridge:
         the call site. `bypass`/`lock` were not present in that sample and use the boolean `on`
         convention shared by every other boolean flag (they are not exercised by the release path).
         """
-        if not flags:
-            return ""
-        parts = []
-        for key in ("current", "viewer", "render", "display", "bypass", "lock"):
-            if flags.get(key):
-                parts.append(f"{key} 1" if key == "viewer" else f"{key} on")
-        return (" ".join(parts) + " ") if parts else ""
+        return "".join(f"{word} " for word in _FLAGS.tokens(td_type, node.get("flags")))
 
     def _write_container(self, container: dict, parent_path: str):
         """Write a container and its operators."""
@@ -1198,7 +1198,7 @@ class ToeBuilderBridge:
         # Write container .n file (honor the container's render/display/... flags — BUG-2)
         self._write_file(f"{container_path}.n", f"""{td_type}
 tile {position[0]} {position[1]} {COMP_TILE_W} {COMP_TILE_H}
-flags =  {self._flags_tokens(container.get("flags", {}) or {})}parlanguage 0
+flags =  {self._flags_tokens(container, td_type)}parlanguage 0
 end
 """)
 
@@ -1619,7 +1619,7 @@ end
         # Build .n file content (honor the operator's render/display/... flags — BUG-2)
         n_content = f"""{td_type}
 tile {position[0]} {position[1]} {TILE_W} {TILE_H}
-flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
+flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 """
 
         if rows:
@@ -2269,7 +2269,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                                     self._scoped(scope, [node.get("name", "container")]))
 
         for op, scope in walk(network.get("operators", []), network.get("containers", [])):
-            name = op.get("name")
+            name = op.get("name", "container")      # an operator without one is refused before
             if not name:
                 continue
             palette_component = op.get("palette")
@@ -2328,16 +2328,16 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             listed = _DESIGN.listed_expressions(network, self._listed_roots())[0]
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
-        missing = []    # the ends that name no operator, in td_validate's words too
+        missing, misfits = [], []   # ends that name no operator, wires between two families
         self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
         self._homes = _WIRES.parent_homes(network, self._docked) if self._as_tox else {}
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
-            docked=self._docked, as_tox=self._as_tox)
+            docked=self._docked, as_tox=self._as_tox, misfits=misfits)
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
-            m["end"]) for m in missing]
+            m.get("end")) for m in missing + misfits]
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
@@ -2385,7 +2385,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             if e is None or e.get("origin") != "external_tox" or e.get("inputs") is None:
                 return None
         return ([d["name"] for d in e["inputs"]], bool(e["index_authority"]), e["tox"],
-                [d["name"] for d in e["outputs"]])
+                [d["name"] for d in e["outputs"]],
+                *({d["name"]: d["family"] for d in e[side]} for side in ("inputs", "outputs")))
 
     def _scope_of(self, container_path: str) -> str:
         """The path below the project a written container has in the design, "" for the
@@ -2497,10 +2498,12 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             wires.append(dict(w, entry=f"{lists}[{i}]"))
         for o in carriers or ():
             if isinstance(o, dict):
-                got, problems = _WIRES.read_op_inputs(o, f"operator '{o.get('name')}'")
+                # only a "containers" entry comes here without a name (_design_tree)
+                name = o.get("name", "container")
+                got, problems = _WIRES.read_op_inputs(o, f"operator '{name}'", name)
                 if problems:
                     raise ValueError(problems[0])
-                wires.extend(dict(w, entry=(f"{path}/{o.get('name')}.inputs[{w['at']}]" if path
+                wires.extend(dict(w, entry=(f"{path}/{name}.inputs[{w['at']}]" if path
                                             else self._inputs_at(o, w["at"]))) for w in got)
         for w in wires:
             key, key_src, number = self._settle_wire(scope_name, children, names, w["from"],
@@ -2715,10 +2718,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._place_root = str((meta if isinstance(meta, dict) else {}).get("root_comp")
                                or "project1")     # the root td_validate names a path from
         parts = _PARTS.settle(network, as_tox=as_tox, root=root,
-                              roots=self._listed_roots(), specs=_load_docked_dats())
+                              roots=self._listed_roots(), specs=_load_docked_dats(),
+                              toe=not as_tox)
         if parts.problems:
             raise ValueError(" ".join(parts.problems))
+        for note in parts.notes:        # a table given as null (ticket 215)
+            self._warn(note)
         self._parts = parts
+        # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
+        # warning too); the build goes ahead.
+        for w in parts.warnings:
+            self._warn(w)
         return parts.design.network
 
     def _given(self, op: dict):
@@ -2742,6 +2752,13 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             _MENU.written_unchecked(parts, resolve=resolve_param_name))
         if said:
             self._warn(said)
+
+    def _say_what_the_flags_do(self):
+        """A warning for every Geometry COMP with nothing in it to draw, and one for flags
+        that have no effect, in td_validate's words (core/operator_flags.py, ticket 212)."""
+        parts = getattr(self, "_parts", None)
+        for _code, sentence in _FLAGS.findings(parts.design) if parts is not None else []:
+            self._warn(sentence)
 
     def _raise_on_lost_parts(self):
         """The build's own check (ticket 78), after the last file is written and before
@@ -3104,7 +3121,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         ``source`` is a path below the project, and so are the keys of both maps: a plain
         op of a component's name on another level is never rewritten (G3/G4).
         """
-        entry = self.palette_io_map.get(source)
+        # A conversion operator's source above it, "a/../shape": looked up where it is, and
+        # named the way the operator sees it.
+        at = posixpath.normpath(source) if ".." in source.split("/") else source
+        entry = self.palette_io_map.get(at)
         if entry is not None:
             outputs = entry.get("outputs")
             if outputs is None:  # manifest unavailable / wrapper unresolved
@@ -3123,11 +3143,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # design (primed before any op is written), but connector order is TD's
         # alphanumeric sort of the Out op names, so a bare source binds only a
         # single-output component — the same rule as the external_tox fix.
-        design = self.design_comp_by_rel.get(source)
+        design = self.design_comp_by_rel.get(at)
         if design is not None:
             return f"{source}/{self._design_single_output(design, source, consumer)}"
 
-        self._check_explicit_component_output(source, consumer)
+        self._check_explicit_component_output(at, consumer)
         return source
 
     @staticmethod

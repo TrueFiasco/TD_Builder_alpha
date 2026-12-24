@@ -207,6 +207,13 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     that DAT. In pixel mode both answers say that this shader was not compiled and name the Mode
     that runs it; in compute mode both give the compiler's error.
   - MCP API 1.21.0 (ticket 184) has not run live yet.
+  - MCP API 1.22.0 (the component's half of tickets 198, the token file, and 194, the rest of
+    199 and 201, and 221) has not run live yet: the numbers of a long CHOP, the limits of a
+    capture, the count of edits not in a checkpoint, the refused methods on the bridge's own
+    nodes, the note about another open project, a node or a wire left by an edit that failed,
+    and a script the save guard refuses because the project can be in more than 32 folders. The
+    tests use stand-ins for TouchDesigner's objects. What TouchDesigner does with a save into a
+    folder that cannot be written is not measured.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved
@@ -335,18 +342,32 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     the component's (`B_hne/n1`). A `.toe` with such a name was not opened.
   - A word a component's own menu lacks (`{"raw": "zz"}`, ticket 105): the file holds it, TouchDesigner
     shows the menu's first entry, and the component carries the warning "Unexpected menu entry".
-  - The render and display flags (ticket 212), only what TouchDesigner does:
+  - The flags of an operator (ticket 212):
     - A Geometry COMP built from a design that gives it no flags came up with both flags off. The
       Render TOP that names it drew nothing, every value 0, with no error or warning. With both
       flags on its sphere was drawn; with render off and display left on, nothing again.
     - Made by script, a Geometry COMP starts with both on; a Camera, Light, Environment Light, Null
       and Blend COMP with display only; a Base, Container and Ambient Light COMP with neither, and
-      so do a Sphere SOP and a Sphere POP made inside a Geometry COMP.
+      so do a Sphere SOP and a Sphere POP made inside a Geometry COMP. Twelve flags were then
+      read on one new operator of 494 of the KB's types, with cooking off: 19 component types
+      start with one on beside `expose`, and one other type, the Model SOP, with `lock`. The types
+      that reach a device, a window or the network and the Notch TOP were not made.
+    - Files built by pull request 299: a scene whose design gives its Geometry COMP no flags is
+      drawn (814 of 64 x 64 pixels; none with its `render` switched off), and those 19 types, and
+      three that start with none, have the same flags as ones made beside them.
     - A palette component and a component with an `externaltox` take the flags their own file holds:
       those a design gives them had no effect (tried: render off, and render, display and pickable
       off, on a palette component; viewer, display and bypass on with an `externaltox`).
     - Not tried: `lock` beside an `externaltox`, and a flag the design switches off that the loaded
       file has on.
+  - Which operator a text in a parameter finds (ticket 219): 25 texts set on a Geometry COMP's
+    `material` and on a Select TOP's `top`, beside each other and one level down, each read back
+    with `par.eval()`. A name is looked up in the network the operator stands in, `../` goes one
+    network up from there and `./` is the operator itself, for a component as for a TOP: `../mat1`
+    on a Geometry COMP beside `mat1` finds nothing, `mat1` finds it. `op('...')` in an expression
+    followed the same rule in the seven texts tried. A text that finds nothing gave no error and no
+    warning; the object drew in the default grey. Each row is a test of
+    `MCP/engine/core/op_paths.py`. Not read on 2025.33070.
 
 Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
 tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);
@@ -357,7 +378,7 @@ tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-
 compile test); the descriptions of pull requests 104, 106, 107, 113, 114, 117, 119, 122, 125,
 126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175, 182, 198
 (its "Measurements" section), 218 (ticket 132's table), 221 (ticket 102; closed, not merged),
-226 ("Compiled in TouchDesigner"), 237 (ticket 156) and 259 (ticket 163), and the comment on pull request 192 that records ticket 101's live
+226 ("Compiled in TouchDesigner"), 237 (ticket 156), 259 (ticket 163) and 299 (ticket 212), and the comment on pull request 192 that records ticket 101's live
 proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", "Texture Map POP
 `outsidenearfaru/v/w` from a built file"). Kept
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with
@@ -366,7 +387,7 @@ outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written 
 (the ten calls), and of 2026-12-24 `live-wires-24-dec.md`,
 `live-acceptance-24-dec.md` and `live-acceptance-round-2.md` (the 37 built files),
 `live-flags-24-dec.md` and `t212-starting-flags` (ticket 212), `ticket189-197-live-results.md` and
-`swap-1-20-0.md` (MCP API 1.20.0).
+`swap-1-20-0.md` (MCP API 1.20.0), and `live-names-in-parameters-24-dec.md` (ticket 219).
 
 ## Clients
 

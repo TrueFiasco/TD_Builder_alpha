@@ -35,7 +35,7 @@ Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 | `create_td_node`: name already exists | Use that node or pick another name |
 | Re-imported `.tox` has all-broken references | Export wrote absolute paths — should have built with relative refs from the start (see rule 5, `SKILL.md`) |
 | Project breaks when moved/zipped/opened elsewhere | Asset referenced by absolute path — copy assets into project folder, reference relatively |
-| Phase / uniform value won't change | Check `.expr` not just `.val` — an expression binding will override fixed values; clear the expr |
+| Phase / uniform value won't change | Read `.mode`: in expression mode `.expr` decides, not the constant value. In a script `par.x = value` ends the expression: it sets the constant value and puts the parameter in constant mode. |
 | Need to know what a uniform holds on the GPU | No call reads it back (a GLSL TOP offers only `compileResult`). Write it into a pixel (`fragColor = vec4(uMyValue);`) and read the first three values of `op.sample(x=0, y=0)` (on 2025.33550 the fourth is red again, not alpha: read alpha with `op.numpyArray()`); on a GLSL POP write it into an attribute and read `points()`. |
 | Script operator needs state between cooks | `me.store()` / `me.fetch()` in the callbacks (`me` is the callbacks DAT). `scriptOp.store()` on the Script CHOP itself gives "Cook dependency loop detected". |
 | Bind a parameter to a menu | Bind to the parameter itself: `par.index.bindExpr = "op('ctl').par.Mode"` (an integer parameter gets the menu's index). `.par.Mode.menuIndex` is a plain number: use it in an expression; binding it fails ("Unsupported bind type"). |

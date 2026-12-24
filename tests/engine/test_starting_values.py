@@ -520,7 +520,8 @@ def test_a_design_holding_every_operator_of_the_kb_half(tmp_path, monkeypatch,
         per_family[family] = per_family.get(family, 0) + len(set(data[operator]) - left_out)
     assert {family: n for family, n in per_family.items() if n} == WRITTEN_PER_FAMILY
     assert b.starting_values == 182
-    assert b.build_warnings == []
+    [empty] = b.build_warnings           # one of the 135 is a Geometry COMP with nothing inside
+    assert "(Geometry COMP) will draw nothing" in empty
 
 
 # --------------------------------------------------------------------------------------

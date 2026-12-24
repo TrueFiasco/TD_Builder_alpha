@@ -175,7 +175,8 @@ def test_a_wrong_path_never_lands_on_another_operator_of_the_same_name(tmp_path)
 def test_the_flat_parent_form_is_found_by_name_or_path(tmp_path, path):
     b = ToxBuilder(str(tmp_path), verbose=False)
     b.build_tox({"operators": [{"name": "g1", "type": "geometry", "family": "COMP"},
-                               {"name": "s1", "type": "sphere", "family": "SOP", "parent": "g1"}],
+                               {"name": "s1", "type": "sphere", "family": "SOP", "parent": "g1",
+                                "flags": {"render": True}}],
                  "expressions": [{"operator": path, "param": "freq", "expression": "me.digits"}]}, "p")
     assert "freq 49 0 me.digits" in (
         tmp_path / "p.tox.dir/p/g1/s1.parm").read_text(encoding="utf-8")
@@ -265,11 +266,13 @@ def test_a_component_with_no_in_operator_is_still_refused():
         "it has no inputs. Add an In op inside 'c1' and wire to it."]
 
 
-def test_an_empty_component_is_left_alone():
+def test_an_empty_component_takes_no_wire_of_another_family():
+    """It was left alone, and TouchDesigner drops the wire (ticket 216)."""
     comp = _comp("operators")
     design = {"operators": [comp, {"name": "c2", "type": "base", "family": "COMP"}],
               "connections": [{"from": "c1", "to": "c2"}]}
-    assert LogicalValidator().validate(FormatConverter().from_builder(design)).errors == []
+    said, = LogicalValidator().validate(FormatConverter().from_builder(design)).errors
+    assert said.message.startswith("Cannot connect TOP to COMP: 'c1' (Out op ")
 
 
 # ---------------------------------------------------------------------------

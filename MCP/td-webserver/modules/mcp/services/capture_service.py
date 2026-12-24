@@ -57,35 +57,58 @@ _PULL_MAX_ATTEMPTS = 6
 # settled one), from a different COMP than the source.
 _TEMP_SCALER_PREFIX = "temp_capture_scale_"
 
+# Upper limits of what one capture asks TouchDesigner for (ticket 199). The live client
+# names them in its tool texts and has the first two as well (live_client/td_live_client.py).
+MAX_CAPTURE_SIZE = 4096     # longest side asked for; "original" is a TOP's own size
+MAX_LAYOUT_DEPTH = 10       # levels of a network layout
+MAX_TABLE_ROWS = 100
+MAX_TABLE_COLUMNS = 50
+MAX_DAT_TEXT = 5000         # characters
+# Samples of a channel read one by one where all of them cannot be had at once.
+SINGLE_SAMPLES = 1000
+
 _SIZE_ERROR = (
-    "Invalid resolution {value!r}: use a whole number above 0 (the longest side in "
-    "pixels, e.g. 512) or \"original\"."
+    "Invalid resolution {value!r}: use a whole number up to %d (the longest side in "
+    "pixels, e.g. 512) or \"original\"." % MAX_CAPTURE_SIZE
 )
+
+
+def _whole_from_one(value, most: int) -> Optional[int]:
+    """A whole number from 1 to ``most``, given as one, as a numeric string ("512",
+    " 512 ") or as a whole float (512.0, as JSON may send); else None."""
+    if isinstance(value, str) and value.strip().isdecimal():
+        value = int(value.strip())
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= most:
+        return value
+    return None
 
 
 def _parse_capture_size(value) -> Optional[int]:
     """The longest side asked for, or None for "original".
 
-    Accepts a whole number, a numeric string ("512", " 512 ") or a whole float
-    (512.0, as JSON may send). None, "" and "original" mean the TOP's own size.
-    Anything else raises ValueError with a sentence naming what is accepted.
+    None, "" and "original" mean the TOP's own size. Anything else than a whole number
+    up to MAX_CAPTURE_SIZE raises ValueError with a sentence naming what is accepted.
     """
-    if value is None:
+    if value is None or (isinstance(value, str) and value.strip() in ("", "original")):
         return None
-    if isinstance(value, str):
-        text = value.strip()
-        if text in ("", "original"):
-            return None
-        if text.isdigit() and int(text) > 0:
-            return int(text)
+    size = _whole_from_one(value, MAX_CAPTURE_SIZE)
+    if size is None:
         raise ValueError(_SIZE_ERROR.format(value=value))
-    if isinstance(value, bool):
-        raise ValueError(_SIZE_ERROR.format(value=value))
-    if isinstance(value, int) and value > 0:
-        return value
-    if isinstance(value, float) and value.is_integer() and value > 0:
-        return int(value)
-    raise ValueError(_SIZE_ERROR.format(value=value))
+    return size
+
+
+def _channel_values(chan, num_samples: int) -> tuple:
+    """``(array or None, list or None)``: every sample of a channel at once, or its first
+    SINGLE_SAMPLES one by one where TouchDesigner does not give them at once."""
+    try:
+        values = chan.numpyArray()
+        if len(values) == num_samples:
+            return values, None
+    except Exception:  # noqa: BLE001 - the numbers then say which samples they are of
+        pass
+    return None, [chan[s] for s in range(min(num_samples, SINGLE_SAMPLES))]
 
 
 def _scaled_size(width: int, height: int, longest: int) -> tuple:
@@ -757,7 +780,8 @@ class CaptureService:
 
         Args:
             comp_path: Path to the COMP (e.g., "/project1")
-            depth: How deep to search for children (default 1 = direct children)
+            depth: How deep to search for children (default 1 = direct children, up to
+                MAX_LAYOUT_DEPTH; anything else is refused)
 
         Returns:
             Result containing:
@@ -770,6 +794,15 @@ class CaptureService:
         """
         try:
             log_message(f"Capturing network layout: {comp_path}", LogLevel.INFO)
+
+            levels = _whole_from_one(depth, MAX_LAYOUT_DEPTH)
+            if levels is None:
+                return {
+                    'success': False,
+                    'error': f"Invalid depth {depth!r}: use a whole number from 1 to "
+                             f"{MAX_LAYOUT_DEPTH} (levels below {comp_path}). For what lies "
+                             "deeper, ask for the layout of a component inside it."
+                }
 
             comp = td.op(comp_path)
             if comp is None:
@@ -791,7 +824,7 @@ class CaptureService:
             # Collect all child nodes.
             # B14 — `depth=N` is exact-depth in TD (only nodes at level N);
             # `maxDepth=N` is inclusive (levels 1..N). The tool's contract is inclusive.
-            children = comp.findChildren(maxDepth=depth)
+            children = comp.findChildren(maxDepth=levels)
             for child in children:
                 node_info = {
                     'name': child.name,
@@ -987,17 +1020,21 @@ class CaptureService:
             table_data = None
             if rows > 0 and cols > 0:
                 table_data = []
-                max_rows = min(rows, 100)  # Limit to 100 rows
-                for r in range(max_rows):
+                for r in range(min(rows, MAX_TABLE_ROWS)):
                     row_data = []
-                    for c in range(cols):
+                    for c in range(min(cols, MAX_TABLE_COLUMNS)):
                         try:
                             cell = dat_op[r, c].val if dat_op[r, c] else ''
                             row_data.append(str(cell))
                         except:
                             row_data.append('')
                     table_data.append(row_data)
-            
+
+            cut = [f"the first {most:,} of {there:,} {what}" for there, most, what in (
+                (rows, MAX_TABLE_ROWS, "rows"),
+                (cols, MAX_TABLE_COLUMNS, "columns"),
+                (len(text_content), MAX_DAT_TEXT, "characters of the text"),
+            ) if there > most]
             return {
                 'success': True,
                 'data': {
@@ -1007,9 +1044,10 @@ class CaptureService:
                     'dat_type': dat_op.OPType if hasattr(dat_op, 'OPType') else 'unknown',
                     'rows': rows,
                     'cols': cols,
-                    'text': text_content[:5000] if len(text_content) > 5000 else text_content,
+                    'text': text_content[:MAX_DAT_TEXT],
                     'table': table_data,
-                    'truncated': len(text_content) > 5000 or rows > 100
+                    'truncated': bool(cut),
+                    **({'cut': "; ".join(cut)} if cut else {}),
                 }
             }
         except Exception as e:
@@ -1024,6 +1062,7 @@ class CaptureService:
             
             # Build channel info
             channels = []
+            whole = False   # the numbers of some channel are those of all its samples
             for i in range(num_chans):
                 try:
                     chan = chop_op[i]
@@ -1034,13 +1073,23 @@ class CaptureService:
                     }
                     # Get min/max if we have samples
                     if num_samples > 0:
-                        vals = [chan[s] for s in range(min(num_samples, 1000))]
-                        chan_info['min'] = min(vals)
-                        chan_info['max'] = max(vals)
-                        chan_info['avg'] = sum(vals) / len(vals)
+                        array, vals = _channel_values(chan, num_samples)
+                        if array is not None:
+                            chan_info['min'] = float(array.min())
+                            chan_info['max'] = float(array.max())
+                            chan_info['avg'] = float(array.mean(dtype='float64'))
+                        else:
+                            chan_info['min'] = min(vals)
+                            chan_info['max'] = max(vals)
+                            chan_info['avg'] = sum(vals) / len(vals)
+                        if array is not None or len(vals) == num_samples:
+                            whole = True
+                        else:
+                            chan_info['min_max_avg_of'] = (
+                                f"the first {len(vals):,} of {num_samples:,} samples")
                         # Include sample data for small CHOPs
                         if num_samples <= 100:
-                            chan_info['samples'] = vals
+                            chan_info['samples'] = array.tolist() if array is not None else vals
                     channels.append(chan_info)
                 except Exception as e:
                     channels.append({'name': f'chan{i}', 'error': str(e)})
@@ -1055,6 +1104,8 @@ class CaptureService:
                     'num_channels': num_chans,
                     'num_samples': num_samples,
                     'sample_rate': sample_rate,
+                    # A channel these are not true of has a line of its own.
+                    **({'min_max_avg_of': f"all {num_samples:,} samples"} if whole else {}),
                     'channels': channels
                 }
             }

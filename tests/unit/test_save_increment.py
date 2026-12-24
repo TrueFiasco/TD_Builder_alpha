@@ -1381,3 +1381,146 @@ def test_the_readme_s_list_of_what_is_not_seen_matches_the_guard(td_like, tmp_pa
                   "after a save that stands below it", "project's folder", "`<base>.toe`",
                   "a path that is computed", "a save called through another name"):
         assert words in listed, words
+
+
+# ---- ticket 221: the guard does not hold TouchDesigner up -----------------------------
+#
+# It runs on TouchDesigner's main thread, before every script. Each save that may not have
+# run can double the folders a relative path is read in, and each reading asks the disk:
+# twelve such saves asked it 4,095 times (twice that with the preference on), twenty would
+# have asked it a million times. The tests count, they take no times.
+
+def _asked_of_the_guard(td_like, tmp_path, monkeypatch, script, pref=0):
+    """``(refusal, disk checks, paths worked out, walks over the script)``."""
+    svc, _proj = td_like(name="other.toe", files={"other.toe": b"open"}, prefs=_Prefs(value=pref))
+    tree = ast.parse(script.replace("<dir>", str(tmp_path).replace("\\", "/")))
+    counts = {"exists": 0, "abspath": 0, "walk": 0}
+
+    def counted(holder, name):
+        real = getattr(holder, name)
+
+        def call(*args):
+            counts[name] += 1
+            return real(*args)
+        monkeypatch.setattr(holder, name, call)
+
+    counted(os.path, "exists")
+    counted(os.path, "abspath")
+    counted(ast, "walk")
+    try:
+        refusal = svc._script_save_refusal(tree)
+    finally:
+        monkeypatch.undo()
+    return refusal, counts["exists"], counts["abspath"], counts["walk"]
+
+
+_MAY_NOT_RUN_INTO_ITS_OWN_FOLDER = {
+    "if": "if k:\n    project.save('r{i}/b.7.toe')\n",
+    "try": "try:\n    project.save('r{i}/b.7.toe')\nexcept Exception:\n    pass\n",
+    "suppress": "with contextlib.suppress(Exception):\n    project.save('r{i}/b.7.toe')\n",
+    "loop": "for _ in k:\n    project.save('r{i}/b.7.toe')\n",
+}
+
+
+@pytest.mark.parametrize("pref", [0, 2])
+@pytest.mark.parametrize("form", _MAY_NOT_RUN_INTO_ITS_OWN_FOLDER)
+def test_folders_that_double_are_refused_after_a_few_checks(
+        td_like, tmp_path, monkeypatch, form, pref):
+    script = "".join(_MAY_NOT_RUN_INTO_ITS_OWN_FOLDER[form].format(i=i) for i in range(10))
+    refusal, exists, _, _ = _asked_of_the_guard(td_like, tmp_path, monkeypatch, script, pref)
+    assert exists <= 2 * 63, f"asked the disk {exists} times"  # 1 + 2 + 4 + ... + 32 folders
+    assert refusal and "Give the full path" in refusal and "32 folders" in refusal
+
+
+def test_functions_are_not_read_in_more_folders_than_that(td_like, tmp_path, monkeypatch):
+    """1.21.0 reads a function's relative path in every folder the script moves to."""
+    script = "".join(f"def f{i}():\n    project.save('r{i}/b.7.toe')\n"
+                     f"project.save('<dir>/d{i}/a.7.toe')\n" for i in range(15))
+    refusal, exists, _, _ = _asked_of_the_guard(td_like, tmp_path, monkeypatch, script)
+    assert exists <= 2 * 32, f"asked the disk {exists} times"
+    assert refusal and "Give the full path" in refusal
+
+
+@pytest.mark.parametrize("moves,goes_through", [(31, True), (32, False)])
+def test_a_relative_path_is_read_in_32_folders_and_not_in_33(
+        td_like, tmp_path, monkeypatch, moves, goes_through):
+    """With the folder the project was in before, ``moves`` saves that may have run make
+    ``moves + 1`` folders."""
+    script = ("".join(f"if k:\n    project.save('<dir>/d{i}/a.1.toe')\n" for i in range(moves))
+              + "project.save('b.1.toe')\n")
+    refusal, exists, _, _ = _asked_of_the_guard(td_like, tmp_path, monkeypatch, script)
+    assert (refusal is None) is goes_through, refusal
+    assert exists == moves + (moves + 1 if goes_through else 0)
+
+
+def test_a_file_in_the_last_of_32_folders_still_refuses_the_save(td_like, tmp_path, monkeypatch):
+    (tmp_path / "d30").mkdir()
+    (tmp_path / "d30" / "b.1.toe").write_bytes(b"the user's b.1")
+    script = ("".join(f"if k:\n    project.save('<dir>/d{i}/a.1.toe')\n" for i in range(31))
+              + "project.save('b.1.toe')\n")
+    refusal, *_ = _asked_of_the_guard(td_like, tmp_path, monkeypatch, script)
+    assert refusal and os.path.join("d30", "b.1.toe") in refusal and "already exists" in refusal
+
+
+def test_full_paths_go_through_however_many_there_are(td_like, tmp_path, monkeypatch):
+    """What the refusal asks for. Afterwards one save that surely runs settles the folder,
+    and a relative path is read in that one again."""
+    script = ("".join(f"if k:\n    project.save('<dir>/r{i}/b.7.toe')\n" for i in range(60))
+              + "project.save('<dir>/end/c.1.toe')\nproject.save('d.1.toe')\n")
+    refusal, exists, abspath, _ = _asked_of_the_guard(td_like, tmp_path, monkeypatch, script)
+    assert refusal is None
+    assert exists == 62
+    assert abspath < 62 * 150, f"{abspath} paths worked out"  # not 60 folders again for each save
+    (tmp_path / "end").mkdir()
+    (tmp_path / "end" / "d.1.toe").write_bytes(b"the user's d.1")
+    refusal, *_ = _asked_of_the_guard(td_like, tmp_path, monkeypatch, script)
+    assert refusal and "d.1.toe" in refusal
+
+
+def test_the_folders_for_functions_are_worked_out_once(td_like, tmp_path, monkeypatch):
+    def paths_for(functions):
+        script = "".join(f"def f{i}():\n    project.save('<dir>/d{i}/a.7.toe')\n"
+                         for i in range(functions))
+        refusal, exists, abspath, _ = _asked_of_the_guard(td_like, tmp_path, monkeypatch, script)
+        assert refusal is None and exists == functions
+        return abspath
+    few, many = paths_for(40), paths_for(80)
+    assert many < 2.5 * few, f"40 functions: {few} paths worked out, 80: {many}"
+
+
+def test_a_script_without_a_save_is_walked_once(td_like, tmp_path, monkeypatch):
+    """Most scripts hold none, and every script passes the guard."""
+    script = "x = 1\n" + "for i in (1, 2):\n    x += i\n" * 100
+    refusal, exists, _, walks = _asked_of_the_guard(td_like, tmp_path, monkeypatch, script)
+    assert refusal is None and exists == 0
+    assert walks == 1, f"{walks} walks over a script that saves nothing"
+
+
+def test_the_preference_is_not_looked_for_again_in_a_script_that_leaves_it_alone(
+        td_like, tmp_path, monkeypatch):
+    lines = "try:\n    x = 1\nexcept Exception:\n    x = 2\nx += 1\n"
+    few = _asked_of_the_guard(td_like, tmp_path, monkeypatch,
+                              lines * 5 + "project.save('<dir>/a.1.toe')\n")
+    many = _asked_of_the_guard(td_like, tmp_path, monkeypatch,
+                               lines * 100 + "project.save('<dir>/a.1.toe')\n")
+    assert few[0] is None and many[0] is None
+    assert few[3] == many[3], f"{few[3]} walks for 10 statements, {many[3]} for 200"
+
+
+@pytest.mark.parametrize("script", [
+    "if k == 0:\n    pass\n" + "".join(
+        f"elif k == {i}:\n    project.save('<dir>/a{i}.1.toe')\n" for i in range(1, 400)),
+    "match k:\n" + "".join(
+        f"    case {i}:\n        project.save('<dir>/a{i}.1.toe')\n" for i in range(400)),
+], ids=["elif", "match"])
+def test_a_script_nested_too_deep_for_the_guard_is_refused_with_a_reason(
+        td_like, tmp_path, monkeypatch, script):
+    """1.21.0 walks such a chain one inside the other, and Python's recursion limit ended the
+    call before the script ran, without a word about saves."""
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(1000)
+    try:
+        refusal, *_ = _asked_of_the_guard(td_like, tmp_path, monkeypatch, script)
+    finally:
+        sys.setrecursionlimit(limit)
+    assert refusal and "too deeply" in refusal and "Nothing was run" in refusal

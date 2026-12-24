@@ -97,13 +97,13 @@ design_patterns:
       format: string  # BUG-013: Use STRING values for noise type
       values:
         sparse: {description: "Sparse convolution noise"}
-        perlin: {description: "Perlin noise (classic)"}
-        simplex: {description: "Simplex noise (faster, less artifacts)"}
+        perlin2d: {description: "Perlin noise (classic); also perlin3d, perlin4d"}
+        simplex3d: {description: "Simplex noise (faster, less artifacts), the default; also simplex2d, simplex4d"}
         random: {description: "Random values per pixel"}
         alligator: {description: "Alligator noise"}
       common_uses:
-        organic_textures: "perlin"
-        fast_smooth: "simplex"
+        organic_textures: "perlin2d"
+        fast_smooth: "simplex3d"
         static_noise: "random"
 
   # BUG-013: Math CHOP operations
@@ -113,32 +113,30 @@ design_patterns:
     families: ["CHOP"]
     confidence: 0.9
     canonical_type: "CHOP:math"
-    # Math CHOP has multiple operation parameters per page
     chanop_parameter:
-      description: "Channel operation (Mult-Add page)"
-      format: integer  # BUG-013: Integer values for channel operations
+      description: "Combine the channels of an input into one (OP page)"
+      format: string  # a menu token
       values:
-        0: {name: "off", description: "No operation"}
-        1: {name: "add", description: "Add channels"}
-        2: {name: "subtract", description: "Subtract channels"}
-        3: {name: "multiply", description: "Multiply channels"}
-        4: {name: "divide", description: "Divide channels"}
-        5: {name: "average", description: "Average channels"}
-        6: {name: "length", description: "Vector length"}
-        7: {name: "normalize", description: "Normalize vector"}
+        "off": "Channels stay apart (the default)"
+        add: "Add channels"
+        sub: "Subtract all the channels from the first"
+        mul: "Multiply channels"
+        div: "Divide channels"
+        avg: "Average channels"
+        min: "Minimum of the channels"
+        max: "Maximum of the channels"
+        len: "Vector length"
     match_parameter:
-      description: "How to match channels from multiple inputs"
-      format: integer  # BUG-013: Integer values for match
+      description: "How to match channels from multiple inputs (OP page)"
+      format: string  # a menu token
       values:
-        0: {name: "byname", description: "Match channels by name"}
-        1: {name: "byindex", description: "Match channels by index"}
+        index: "Match channels by number (the default)"
+        name: "Match channels by name"
     common_uses:
       remap_range: "Use Range page: fromrange1/2, torange1/2"
-      clamp_values: "Use Range page: clamp on"
-      normalize_values: "chanop=7 (normalize)"
+      clamp_values: "Not here: Limit CHOP, type='clamp' with min and max"
 
   # BUG-011 FIX: Complete Composite TOP operand values
-  # BUG-013 FIX: Added format field to specify string requirement
   composite_top:
     description: "Blend two or more TOPs using various compositing operations"
     complexity: "easy"
@@ -148,57 +146,56 @@ design_patterns:
     aliases: ["compositeTOP", "composite_top", "compTOP"]
     operand_parameter:
       description: "Blending operation between input images"
-      format: string  # BUG-013: Specifies this menu requires STRING values (integers are corrupted)
+      format: string  # a menu token
       parm_format: "operand 0 add"
-      note: ".parm file uses: index followed by string name"
-      CRITICAL_NOTE: "Use STRING values, not integers! operand='add' not operand=0"
+      note: "In a .parm line the 0 is the parameter's mode (constant), not the menu's number"
       values:
-        0: {name: "add", description: "input1.rgba + input2.rgba"}
-        1: {name: "atop", description: "Alpha composite atop"}
-        2: {name: "average", description: "(input1 + input2) / 2"}
-        3: {name: "brightest", description: "Max per channel (brighten)"}
-        4: {name: "burncolor", description: "Color burn blend mode"}
-        5: {name: "burnlinear", description: "Linear burn blend mode"}
-        6: {name: "chromadifference", description: "Difference based on chroma"}
-        7: {name: "color", description: "Color blend mode"}
-        8: {name: "darkercolor", description: "Darker color selection"}
-        9: {name: "difference", description: "abs(input1 - input2)"}
-        10: {name: "dimmest", description: "Min per channel (darken)"}
-        11: {name: "divide", description: "input1 / input2"}
-        12: {name: "dodge", description: "Color dodge blend mode"}
-        13: {name: "exclude", description: "Exclusion blend mode"}
-        14: {name: "freeze", description: "Freeze blend mode"}
-        15: {name: "glow", description: "Glow blend mode"}
-        16: {name: "hardlight", description: "Hard light blend mode"}
-        17: {name: "hardmix", description: "Hard mix blend mode"}
-        18: {name: "heat", description: "Heat blend mode"}
-        19: {name: "hue", description: "Hue blend mode"}
-        20: {name: "inside", description: "input1 * clamp(input2.a) - mask by alpha"}
-        21: {name: "insideluminance", description: "Inside by luminance"}
-        22: {name: "inverse", description: "Inverse blend"}
-        23: {name: "lightercolor", description: "Lighter color selection"}
-        24: {name: "luminancedifference", description: "Difference based on luminance"}
-        25: {name: "maximum", description: "max per channel (synonym for brightest)"}
-        26: {name: "minimum", description: "min per channel (synonym for dimmest)"}
-        27: {name: "multiply", description: "input1 * input2 (darkening blend)"}
-        28: {name: "negate", description: "Negate blend"}
-        29: {name: "outside", description: "input1 * (1 - input2.a) - inverse mask"}
-        30: {name: "outsideluminance", description: "Outside by luminance"}
-        31: {name: "over", description: "Standard alpha over compositing"}
-        32: {name: "overlay", description: "Overlay blend mode"}
-        33: {name: "pinlight", description: "Pin light blend mode"}
-        34: {name: "reflect", description: "Reflect blend mode"}
-        35: {name: "screen", description: "1 - ((1-a) * (1-b)) - lightening blend"}
-        36: {name: "softlight", description: "Soft light blend mode"}
-        37: {name: "linearlight", description: "Linear light blend mode"}
-        38: {name: "stencilluminance", description: "Stencil by luminance"}
-        39: {name: "subtract", description: "input1 - input2"}
-        40: {name: "subtractive", description: "Subtractive blend"}
-        41: {name: "under", description: "Alpha under compositing"}
-        42: {name: "vividlight", description: "Vivid light blend mode"}
-        43: {name: "xor", description: "Alpha XOR compositing"}
-        44: {name: "yfilm", description: "Y film blend"}
-        45: {name: "zfilm", description: "Z film blend"}
+        add: "input1.rgba + input2.rgba"
+        atop: "Alpha composite atop"
+        average: "(input1 + input2) / 2"
+        brightest: "Max per channel (brighten)"
+        burncolor: "Color burn blend mode"
+        burnlinear: "Linear burn blend mode"
+        chromadifference: "Difference based on chroma"
+        color: "Color blend mode"
+        darkercolor: "Darker color selection"
+        difference: "abs(input1 - input2)"
+        dimmest: "Min per channel (darken)"
+        divide: "input1 / input2"
+        dodge: "Color dodge blend mode"
+        exclude: "Exclusion blend mode"
+        freeze: "Freeze blend mode"
+        glow: "Glow blend mode"
+        hardlight: "Hard light blend mode"
+        hardmix: "Hard mix blend mode"
+        heat: "Heat blend mode"
+        hue: "Hue blend mode"
+        inside: "input1 * clamp(input2.a) - mask by alpha"
+        insideluminance: "Inside by luminance"
+        inverse: "Inverse blend"
+        lightercolor: "Lighter color selection"
+        luminancedifference: "Difference based on luminance"
+        maximum: "max per channel (synonym for brightest)"
+        minimum: "min per channel (synonym for dimmest)"
+        multiply: "input1 * input2 (darkening blend)"
+        negate: "Negate blend"
+        outside: "input1 * (1 - input2.a) - inverse mask"
+        outsideluminance: "Outside by luminance"
+        over: "Standard alpha over compositing"
+        overlay: "Overlay blend mode"
+        pinlight: "Pin light blend mode"
+        reflect: "Reflect blend mode"
+        screen: "1 - ((1-a) * (1-b)) - lightening blend"
+        softlight: "Soft light blend mode"
+        linearlight: "Linear light blend mode"
+        stencilluminance: "Stencil by luminance"
+        subtract: "input1 - input2"
+        subtractive: "Subtractive blend"
+        under: "Alpha under compositing"
+        vividlight: "Vivid light blend mode"
+        xor: "Alpha XOR compositing"
+        yfilm: "Y film blend"
+        zfilm: "Z film blend"
       common_uses:
         additive_glow: "add"
         alpha_compositing: "over"

@@ -58,7 +58,9 @@ NOT_IMPORTED = ("mcp_webserver_script.py",)
 CONTROLLER_MODULE = "mcp.controllers.api_controller"
 
 _SKIP_DIRS = ("__pycache__",)
-_SKIP_SUFFIXES = (".pyc", ".pyo")
+# The kinds of files the modules folder is made of. Anything else in it (Thumbs.db, an
+# editor's backup) is somebody else's, and so is a hidden file (.DS_Store, ._name.py).
+_MODULE_SUFFIXES = (".py", ".yaml")
 
 _boot_result = None
 
@@ -104,18 +106,22 @@ def find_disk_modules(candidates):
 
 
 def read_folder(folder):
-	"""``{relpath: text}`` for every file under ``folder`` (``/`` separators,
-	sorted, CRLF folded to LF), skipping caches. Shared with the generator."""
+	"""``{relpath: text}`` for every module file under ``folder`` (``/`` separators,
+	sorted, CRLF folded to LF), skipping caches and files of any other kind. One that
+	cannot be read is named in the error. Shared with the generator."""
 	files = {}
 	for dirpath, dirnames, filenames in os.walk(folder):
 		dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
 		for name in sorted(filenames):
-			if name.endswith(_SKIP_SUFFIXES):
+			if name.startswith(".") or not name.endswith(_MODULE_SUFFIXES):
 				continue
 			full = os.path.join(dirpath, name)
 			rel = os.path.relpath(full, folder).replace(os.sep, "/")
-			with open(full, "r", encoding="utf-8") as f:
-				files[rel] = f.read().replace("\r\n", "\n")
+			try:
+				with open(full, "r", encoding="utf-8") as f:
+					files[rel] = f.read().replace("\r\n", "\n")
+			except UnicodeDecodeError as e:
+				raise ValueError(f"{full} is not UTF-8 text ({e.reason} at byte {e.start})") from e
 	return dict(sorted(files.items()))
 
 

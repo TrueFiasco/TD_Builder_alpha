@@ -1,0 +1,35 @@
+{
+ "td_build": "099.2025.33550",
+ "note": "per build token: the flags an operator has on right after create() in a script, read 24 December 2026 (ticket 212). expose is on for every type and not listed; current is the selection and not a starting value. none_on: read, and none of these is on. A type in no list was not read: a device, a window, a network connection, a licence.",
+ "starts_on": {
+  "COMP:actor": ["render", "display", "pickable"],
+  "COMP:annotate": ["activate", "display"],
+  "COMP:blend": ["display", "pickable"],
+  "COMP:bone": ["display", "pickable"],
+  "COMP:bsolver": ["render", "display", "pickable"],
+  "COMP:button": ["viewer"],
+  "COMP:cam": ["display", "pickable"],
+  "COMP:camblend": ["display", "pickable"],
+  "COMP:environment": ["display", "pickable"],
+  "COMP:fbx": ["render", "display", "pickable"],
+  "COMP:geo": ["render", "display", "pickable"],
+  "COMP:geotext": ["render", "display", "pickable"],
+  "COMP:gltfin": ["render", "display", "pickable"],
+  "COMP:gltfout": ["render", "display", "pickable"],
+  "COMP:handle": ["display", "pickable"],
+  "COMP:light": ["display", "pickable"],
+  "COMP:null": ["display", "pickable"],
+  "COMP:slider": ["viewer"],
+  "COMP:usd": ["render", "display", "pickable"]
+ },
+ "held_back": {"SOP:model": "lock: a locked operator keeps its content in a file of its own, which a build does not have"},
+ "none_on": {
+  "CHOP": ["analyze", "angle", "attribute", "audioband", "audiobinaural", "audiodyna", "audiofilein", "audiofileout", "audiofilter", "audiomovie", "audioosci", "audiopara", "audiorender", "audiospect", "beat", "bind", "blend", "blobtrack", "bsolver", "clip", "clipblender", "clock", "comp", "constant", "copy", "count", "cross", "cycle", "datto", "delay", "delete", "envelope", "event", "express", "extend", "fan", "feedback", "filein", "fileout", "filter", "function", "gesture", "handle", "hog", "hold", "importselect", "in", "info", "interp", "inversecurve", "inversekin", "join", "keyframe", "lag", "laser", "lfo", "limit", "logic", "lookup", "ltcin", "ltcout", "math", "merge", "noise", "null", "object", "out", "override", "panel", "par", "pattern", "perform", "phaser", "popto", "pulse", "record", "rename", "renderpick", "reorder", "replace", "resample", "script", "scurve", "select", "sequencer", "shift", "shuffle", "slope", "sopto", "sort", "speed", "splice", "spring", "stretch", "switch", "timecode", "timeline", "timer", "timeslice", "topto", "trail", "transform", "transformxyz", "trigger", "trim", "warp", "wave"],
+  "COMP": ["ambient", "animation", "base", "constraint", "container", "field", "force", "glsl", "list", "opviewer", "parameter", "replicator", "select", "table", "text", "time", "widget"],
+  "DAT": ["chopexec", "chopto", "clip", "convert", "datexec", "error", "eval", "examine", "execute", "fifo", "filein", "fileout", "folder", "in", "info", "insert", "json", "lookup", "mediafileinfo", "merge", "null", "opexec", "opfind", "out", "panelexec", "parameter", "parexec", "pargroupexec", "perform", "popto", "renderpick", "reorder", "script", "select", "sopto", "sort", "substitute", "switch", "table", "text", "transpose", "xml"],
+  "MAT": ["constant", "depth", "glsl", "in", "line", "null", "out", "pbr", "phong", "pointsprite", "select", "switch", "wireframe"],
+  "POP": ["accumulate", "alembicin", "alembicout", "analyze", "attcombine", "attconvert", "attribute", "blend", "box", "cache", "cacheblend", "cacheselect", "chopto", "circle", "connectivity", "convert", "copy", "curve", "datto", "delete", "dimension", "dmxfixture", "extrude", "facet", "feedback", "field", "filein", "fileout", "forceradial", "glsl", "glsladv", "glslcopy", "glslselect", "grid", "group", "histogram", "importselect", "in", "limit", "line", "linebreak", "linedivide", "linemetrics", "lineresample", "linesmooth", "lookupatt", "lookupchan", "lookuptex", "math", "mathcombine", "mathmix", "merge", "neighbor", "noise", "normal", "normalize", "null", "out", "particle", "pattern", "phaser", "plane", "point", "pointfilein", "pointgen", "polygonize", "primitive", "projection", "proximity", "quantize", "random", "ray", "rectangle", "rerange", "revolve", "script", "select", "skin", "skindeform", "sopto", "sort", "sphere", "sprinkle", "subdivide", "switch", "text", "texturemap", "topology", "topto", "torus", "trace", "trail", "transform", "triangulate", "trig", "tube", "twist"],
+  "SOP": ["add", "alembic", "align", "arm", "attribcreate", "attribute", "basis", "blend", "bonegroup", "boolean", "box", "bridge", "cache", "cap", "capture", "carve", "chopto", "circle", "clay", "clip", "convert", "copy", "creep", "cregion", "curveclay", "curvesect", "datto", "deform", "delete", "divide", "extrude", "facet", "filein", "fillet", "fit", "force", "fractal", "grid", "group", "hole", "importselect", "in", "inversecurve", "iso", "join", "joint", "lattice", "limit", "line", "linethick", "lod", "lsystem", "magnet", "material", "merge", "metaball", "noise", "null", "objectmerge", "out", "particle", "point", "polyloft", "polypatch", "polyreduce", "polyspline", "polystitch", "popto", "primitive", "profile", "project", "rails", "raster", "ray", "rectangle", "refine", "resample", "revolve", "sblend", "script", "select", "skin", "sort", "sphere", "spring", "sprinkle", "sprite", "stitch", "subdivide", "superquad", "surfsect", "sweep", "switch", "text", "texture", "torus", "trace", "trail", "transform", "trim", "tristrip", "tube", "twist", "vertex", "wire"],
+  "TOP": ["add", "analyze", "antialias", "blobtrack", "bloom", "blur", "cache", "cacheselect", "chanmix", "chopto", "chroma", "circle", "comp", "constant", "convolve", "corner", "crop", "cross", "cubemap", "depth", "diff", "displace", "edge", "emboss", "feedback", "fit", "flip", "function", "glsl", "glslmulti", "hsvadj", "hsvrgb", "importselect", "in", "inside", "layermix", "layout", "lensdistort", "level", "limit", "lookup", "lumablur", "lumalevel", "math", "matte", "mirror", "mono", "moviefilein", "moviefileout", "multiply", "noise", "normal", "null", "ocio", "opticalflow", "opview", "out", "outside", "over", "pack", "pointfilein", "pointfileselect", "pointtransform", "popto", "prefiltermap", "projection", "ramp", "rectangle", "remap", "render", "renderpass", "renderselect", "rendersimple", "reorder", "res", "rgbhsv", "rgbkey", "screen", "script", "select", "slope", "spectrum", "ssao", "sub", "switch", "tex3d", "text", "thresh", "tile", "tima", "tonemap", "transform", "under"]
+ }
+}

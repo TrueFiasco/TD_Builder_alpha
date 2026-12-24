@@ -16,7 +16,8 @@ The order of the rules, first hit wins:
   3. a name that exists in several families (``AMBIGUOUS_OPERATORS``), or any POP: the
      family the design gives;
   4. the alias table (``OP_TYPE_MAP``): as written, in lower case, without spaces and
-     underscores;
+     underscores. A word of it with its own family beside it is that word, however the
+     family is given (``in_family``);
   5. any other name with a family the design gives;
   6. the ``noiseCHOP`` form;
   7. a family guessed from the name of the container the node is in, else TOP.
@@ -421,6 +422,35 @@ def resolve(op_type: str, container_path: str = "", explicit_family: str = None,
     return placed
 
 
+def in_family(word: str, family: str) -> str:
+    """The token of a type the design gives with its family: a word of the alias table,
+    given with the family the table has for it, is the operator the table says. Any other
+    word is written as given.
+
+    Ticket 215: ``"audioosc"`` alone was the Audio Oscillator CHOP, and
+    ``"CHOP:audioosc"`` or ``"audiooscCHOP"`` a type TouchDesigner does not have."""
+    family = str(family).upper()
+    token = OP_TYPE_MAP.get(word)
+    return token if token and token.partition(":")[0] == family else f"{family}:{word}"
+
+
+def type_judged(word: str, family: str) -> str:
+    """The type the type check judges for a word the design gives with its family: the word
+    itself, or for a word of the alias table that is no name of the KB (``audioosc``,
+    ``glsl_top``, ``dattochop``) the type of the token the builder writes for it.
+
+    Only such a word, and only with the table's family: ``audioosc`` as a TOP is refused by
+    the name the design wrote, as every type is that no operator has. Without the KB's
+    tokens nothing says which words are names, and each stays as it is written."""
+    token = in_family(word, family)
+    if token == f"{family}:{word}":
+        return word
+    known = load_build_token_index()
+    if not known or (word == alnum(word) and (family, word) in known):
+        return word
+    return resolve(token).partition(":")[2]
+
+
 def family_suffix(op_type: str):
     """(FAMILY, the rest) of a type that carries its family as a suffix, in any case:
     TouchDesigner's own type names do (``geometryCOMP``, ``audiospectrumCHOP``). (None,
@@ -504,7 +534,8 @@ def resolve_raw(op_type: str, container_path: str, explicit_family: str = None,
             # Already formatted, just normalize case: "chop:noise" -> "CHOP:noise"
             rest = op_type[len(family)+1:]
             # "COMP:buttonCOMP" names its family twice: the type is "button"
-            result = f"{family}:{named_twice(rest, family) or rest}"
+            word = rest if rest in OP_TYPE_MAP else named_twice(rest, family) or rest
+            result = in_family(word, family)
             log(f"  _map_op_type: already formatted -> {result}")
             return result
 
@@ -519,7 +550,7 @@ def resolve_raw(op_type: str, container_path: str, explicit_family: str = None,
     if explicit_family and not ({op_type, op_lower, op_normalized_lower} & OP_TYPE_MAP.keys()):
         stem = named_twice(op_type, explicit_family)
         if stem:
-            result = f"{explicit_family.upper()}:{stem}"
+            result = in_family(stem, explicit_family)
             log(f"  _map_op_type: family named twice -> {result}")
             return result
 
@@ -588,12 +619,12 @@ def resolve_raw(op_type: str, container_path: str, explicit_family: str = None,
         if op_type.upper().endswith(family):
             base_type = op_type[:-len(family)].rstrip(" _")
             if base_type:
-                return f"{family}:{base_type}"
+                return in_family(base_type, family)
         # Also check lowercase suffix (e.g., "noiseChop")
         if op_lower.endswith(family.lower()):
             base_type = op_type[:-len(family)].rstrip(" _")
             if base_type:
-                return f"{family}:{base_type}"
+                return in_family(base_type, family)
 
     # Infer family from container name
     container_name = container_path.split("/")[-1].lower()

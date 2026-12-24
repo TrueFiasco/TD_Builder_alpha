@@ -1,6 +1,6 @@
 """Ticket 74, the smaller gaps: places where td_validate and the build read a component
 differently. Two are one reading now; one turned out to be no gap between the tools and is
-pinned here; one is left as it is and pinned, with the reason in docs/KNOWN_ISSUES.md.
+pinned here; the last one was settled later.
 
   a wire into a component that has no In ops
       The build refuses it when it writes the component. td_validate judged such a wire
@@ -14,7 +14,8 @@ pinned here; one is left as it is and pinned, with the reason in docs/KNOWN_ISSU
       td_validate refuses it. The builder class builds it, but no tool call gets that
       far: td_build_project checks every type first and refuses it too.
   a wire between two families
-      td_validate refuses it; the build writes it. Not changed: see the known issue.
+      td_validate refused it at the top level; the build wrote it. Both refuse it at every
+      level now (ticket 216, ``test_a_wire_between_two_families.py``).
 
 KB-free but for the tests marked ``requires_kb``: no other build here writes a parameter,
 and td_validate's half of each wire test is a test of its own because td_validate reads
@@ -140,10 +141,7 @@ def test_it_is_said_once_for_a_component_however_many_wires_reach_it():
     # children under "network", the In op among them
     {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP",
                                "network": {"operators": [_in()]}}], "connections": _WIRE},
-    # a component with nothing inside is an ordinary operator: the wire is written as given
-    {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP"}],
-     "connections": _WIRE},
-], ids=["an In op", "an In op under network", "an empty component operator"])
+], ids=["an In op", "an In op under network"])
 def test_a_wire_the_build_writes_is_not_refused(tmp_path, design):
     assert wires.design_wire_problems(design) == []
     for tox in (False, True):
@@ -299,11 +297,9 @@ def test_the_first_wire_into_a_conversion_operator_is_valid_and_written(tmp_path
 
 
 @pytest.mark.requires_kb
-def test_a_wire_that_repeats_a_reference_is_refused_by_td_validate_and_written_by_the_build(
-        tmp_path):
-    """Pinned, not wanted: docs/KNOWN_ISSUES.md, "A wire between two families". The
-    Render TOP wired from its Geometry COMP stays refused by td_validate until the built
-    file has been tried in TouchDesigner (ticket 88)."""
+def test_a_wire_that_repeats_a_reference_is_refused_by_both(tmp_path):
+    """A Render TOP wired from the Geometry COMP its parameter names already. td_validate
+    refused it and the build wrote it (ticket 88); both refuse it now (ticket 216)."""
     design = {"operators": [{"name": "geo1", "type": "geo", "family": "COMP"},
                             {"name": "cam1", "type": "camera", "family": "COMP"},
                             {"name": "r", "type": "render", "family": "TOP",
@@ -311,8 +307,6 @@ def test_a_wire_that_repeats_a_reference_is_refused_by_td_validate_and_written_b
               "connections": [{"from": "geo1", "to": "r"}]}
     assert wires.design_wire_problems(design) == []
     assert _validate_refusal(design) == []
-    assert any("Cannot connect COMP to TOP" in message for message in _stage_errors(design))
-    built = _build(tmp_path, design)
-    root = Path(built.output_dir) / "p.toe.dir" / "project1"
-    assert built.wires_written == 1 and built.build_warnings == []
-    assert "geo1" in (root / "r.parm").read_text(encoding="utf-8")
+    said, = [m for m in _stage_errors(design) if "Cannot connect COMP to TOP" in m]
+    assert "goes into a parameter, without a wire" in said
+    assert _build_refusal(tmp_path, design).startswith(said[:-1])

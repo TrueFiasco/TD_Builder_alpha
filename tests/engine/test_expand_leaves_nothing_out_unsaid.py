@@ -129,6 +129,7 @@ def test_a_wire_from_inside_another_component_keeps_its_whole_path(tmp_path):
     assert [(c["from"], c["in_op"]) for c in into] == [("/p/fx/out1", "in2")]
 
 
+@pytest.mark.requires_kb
 def test_the_way_back_to_a_design_names_the_in_op(wired):
     from core.format_converter import FormatConverter
     back = FormatConverter().to_builder(parse_toe_lossless(wired, verbose=False))
@@ -246,6 +247,7 @@ def test_a_component_with_two_such_out_ops_offers_both(twins):
 
 # --- a value of two lines --------------------------------------------------------------------
 
+@pytest.mark.requires_kb
 def test_a_value_of_two_lines_is_read_to_its_closing_quote(tmp_path):
     folder = _built(tmp_path, {"name": "title", "type": "text", "family": "TOP",
                                "parameters": {"text": "x", "fontsizex": 40}})
@@ -279,6 +281,7 @@ def test_an_expression_beside_a_constant_of_two_lines(tmp_path):
     assert (full["value"], full["expression"]) == ('"a b\nc"', "me.time.frame")
 
 
+@pytest.mark.requires_kb
 def test_other_marks_that_look_like_a_line_end_are_text(tmp_path):
     folder = _built(tmp_path, {"name": "title", "type": "text", "family": "TOP",
                                "parameters": {"text": "x"}})
@@ -345,6 +348,7 @@ def _files(folder):
             for f in folder.rglob("*") if f.is_file()}
 
 
+@pytest.mark.requires_kb
 def test_the_way_there_and_back_gives_the_same_bytes(tmp_path, monkeypatch):
     folder = _built(tmp_path, *THIRTEEN)
     stand_in_tools.collapse(folder.with_suffix(".toc"))
@@ -431,6 +435,7 @@ def test_opening_the_component_lists_them_with_type_and_page(tmp_path):
     assert "custom_params" not in _data(folder, component="/p/noise1")
 
 
+@pytest.mark.requires_kb
 def test_a_changed_custom_parameter_does_not_look_like_a_built_in_one(tmp_path):
     folder = _built(tmp_path, {**CTL, "parameters": {"Speed": 2.5, "Tint": [0, 1, 0], "w": 300}})
     marked = {p["name"]: p.get("custom", False) for p in _op(folder, "/p/ctl")["params"]}

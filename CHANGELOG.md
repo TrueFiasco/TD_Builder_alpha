@@ -3697,6 +3697,35 @@
     The tool's own text explains `incomplete` and `in_op`, for clients without the skill.
   - Proof on two of TouchDesigner's own components (1,219 and 95 operators): every operator of
     their lists is there, every file has its bytes, and 12,404 values read as before.
+- **A text comes out of a built file as the design gave it** (ticket 260). Read in
+  TouchDesigner 2025.33550 from built files: a folder path that ends in a backslash ran on
+  into the texts of the next operators, a title in quotation marks lost them,
+  `10 °C, Größe` came out garbled, and of the expression `"clip"+str(7)` only `clip` was
+  left, without the parameter behind it.
+  - The build writes a text the way TouchDesigner saves it. A component it saved with such
+    texts is in the tests, line by line: a backslash before every double quote and every
+    backslash, quotes around a field that is empty or holds white space, and the mark U+FEFF
+    before a field with a letter outside ASCII. A field that begins with a double quote
+    stands in quotes too; no saved file shows one without a blank. The definitions of custom
+    parameters are written the same way; a text in them may hold a backslash now, and a
+    value under `parameters` a line break.
+  - The rule stands in one module, `engine/core/parm_text.py`, which writes a field and reads
+    it. Both builders use it, and so does everything that reads such a file.
+  - The answers of `expand_toe_file` and the examples of the knowledge base show the text
+    itself, `Play Sound` where they showed `"Play Sound"`; `register_component` shows a
+    backslash once. 567 values of the example graph stood there as in a file; the server
+    makes texts of them when it loads the graph, and the next KB build writes them so.
+  - A value in quotation marks keeps them. The build took `"\"Play Sound\""` for a text
+    that was in the file's form already, because a design may have copied it from such an
+    answer. `td_validate` and `td_build_project` name these values once, each with the text to
+    give instead. It is a warning; a title may well stand in quotation marks.
+  - Proof: 90,739 fields of 3,541 parameter files TouchDesigner saved are read and written
+    again byte for byte. Fourteen of its components, taken apart by `expand_toe_file` and
+    built again, keep the text of each of their 3,914 parameters. Of 9,330 designs built
+    with and without the change, 15 write other lines (46), each one the same text in
+    TouchDesigner's form. The build gate compares Convert DAT and Merge DAT with
+    TouchDesigner's own save (`delimiters`, a backslash and a `t`); both failed, both pass,
+    and the gate no longer lists them as known failures.
 - **Names TouchDesigner does not take** (ticket 209, second half). A project may have any
   name a file can have: `My Show.tox` and `Bühne.tox` keep it, and the component inside gets
   a name TouchDesigner takes, with an underscore for every other character (`My_Show`,

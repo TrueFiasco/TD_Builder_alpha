@@ -974,12 +974,12 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     The checks walk the design in the order it lists its nodes (``in_design_order``), so a
     ``.toe`` and a ``.tox`` are refused in the same words in the same order."""
     specs = _layout.load_docked_specs() if specs is None else specs
-    from . import table_data                         # it reads this module
+    from .table_data import reach as tables_reached    # it reads this module
     reached = []
 
     def adapt(tree):
         try:
-            reached.append(table_data.reach(tree, specs))
+            reached.append(tables_reached(tree, specs))
         except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
             return _adapted(tree, specs, {})
         return _adapted(tree, specs, reached[0].rows)
@@ -999,7 +999,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_unread_problems(tree))
         parts.problems.extend(_value_problems(tree, parts.left_over))
-        reach = reached[0] if reached else table_data.reach(tree, specs)
+        reach = reached[0] if reached else tables_reached(tree, specs)
         parts.from_data = {id(node.raw): reach.rows[node.scope + (node.name,)]
                            for node in tree.walk() if is_table(node)
                            and node.scope + (node.name,) in reach.rows}

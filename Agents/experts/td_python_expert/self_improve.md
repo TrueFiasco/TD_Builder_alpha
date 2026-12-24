@@ -118,11 +118,11 @@ op('noise1')['chan1']
 ### None Reference Errors
 ```python
 # BAD: Will error if path doesn't exist
-val = op('slider1')['v1']
+val = op('noise1')['chan1']
 
 # BETTER: Check for None
-slider = op('slider1')
-val = slider['v1'] if slider else 0.0
+noise = op('noise1')
+val = noise['chan1'] if noise else 0.0
 ```
 
 ### Circular References

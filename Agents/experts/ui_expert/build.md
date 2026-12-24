@@ -28,9 +28,10 @@ operators:
     parameters:
       w: 1200
       h: 400
-      bgr: 0.08
-      bgg: 0.08
-      bgb: 0.1
+      bgcolorr: 0.08
+      bgcolorg: 0.08
+      bgcolorb: 0.1
+      bgalpha: 1
 ```
 
 ### 2. Generate Widget Operators
@@ -41,26 +42,24 @@ Derivative widget from the user's TD install on open, with its designed custom p
 pages. Find one with `hybrid_search("palette <what it does>")`, for example "palette vertical
 slider", and use the component name it gives (75 widgets are registered, listed in
 `KB/palette_components.json`; most are par-driven with no connectors). Otherwise build the widget from TD's native panel gadget
-COMPs, verified via `get_operator_info` before use:
+COMPs, verified via `get_operator_info` before use. They stand inside the panel: list them in
+the `operators` of `ui_panel` itself (see Output Format):
 
 ```yaml
 operators:
   # Sliders
   - name: "brightness"
     type: "sliderCOMP"
-    parent: "ui_panel"
     position: [50, 50]
 
   - name: "fx1"
     type: "sliderCOMP"
-    parent: "ui_panel"
-    position: [150, 50]
+    position: [200, 50]
 
   # Buttons
   - name: "scene1"
     type: "buttonCOMP"        # set button type param for toggle behavior
-    parent: "ui_panel"
-    position: [300, 50]
+    position: [350, 50]
 ```
 
 **Reading Widget Values**: gadget COMPs output their panel values as CHOP channels —
@@ -68,16 +67,15 @@ a Slider COMP outputs 1-2 channels; a Panel CHOP (`type: "panel"`, family CHOP) 
 panel component's values by path. Confirm exact channel names via `get_operator_info` /
 `get_parameter_detail` — never guess them.
 
-### 3. Generate Wiring Operators
+### 3. Generate Wiring Operators and Connections
 
-Standard wiring chain to combine widget outputs:
+Standard wiring chain to combine widget outputs, inside the panel too:
 
 ```yaml
 operators:
   # Select all widget outputs
   - name: "select1"
     type: "selectCHOP"
-    parent: "ui_panel"
     position: [400, 200]
     parameters:
       channames: "*"
@@ -85,8 +83,7 @@ operators:
   # Rename channels if needed
   - name: "rename1"
     type: "renameCHOP"
-    parent: "ui_panel"
-    position: [500, 200]
+    position: [550, 200]
     parameters:
       renamefrom: "v1 v1 v1"
       renameto: "master fx1 fx2"
@@ -94,21 +91,14 @@ operators:
   # Merge all channels
   - name: "merge1"
     type: "mergeCHOP"
-    parent: "ui_panel"
-    position: [600, 200]
+    position: [700, 200]
 
   # Output
   - name: "out1"
     type: "outCHOP"
-    parent: "ui_panel"
-    position: [700, 200]
-```
+    position: [850, 200]
 
-### 4. Generate Connections
-
-Wire the CHOP chain:
-
-```yaml
+# Wire the CHOP chain, in the panel's own `connections`
 connections:
   - from: "select1"
     to: "rename1"
@@ -160,36 +150,34 @@ design:
       parameters:
         w: 800
         h: 600
-        bgr: 0.1
-        bgg: 0.1
-        bgb: 0.12
+        bgcolorr: 0.1
+        bgcolorg: 0.1
+        bgcolorb: 0.12
+        bgalpha: 1
 
-    # Widgets (native gadget COMPs)
-    - name: "brightness"
-      type: "sliderCOMP"
-      parent: "ui_panel"
-      position: [50, 100]
+      operators:
+        # Widgets (native gadget COMPs)
+        - name: "brightness"
+          type: "sliderCOMP"
+          position: [50, 100]
 
-    - name: "contrast"
-      type: "sliderCOMP"
-      parent: "ui_panel"
-      position: [150, 100]
+        - name: "contrast"
+          type: "sliderCOMP"
+          position: [200, 100]
 
-    # Wiring
-    - name: "merge1"
-      type: "mergeCHOP"
-      parent: "ui_panel"
-      position: [300, 200]
+        # Wiring
+        - name: "merge1"
+          type: "mergeCHOP"
+          position: [300, 200]
 
-    - name: "out1"
-      type: "outCHOP"
-      parent: "ui_panel"
-      position: [400, 200]
+        - name: "out1"
+          type: "outCHOP"
+          position: [450, 200]
 
-  connections:
-    - from: "merge1"
-      to: "out1"
-      type: "wire"
+      connections:
+        - from: "merge1"
+          to: "out1"
+          type: "wire"
 
   ui_metadata:
     widget_manifest:
@@ -219,18 +207,20 @@ design:
 ### Dark VJ Theme (Default)
 ```yaml
 parameters:
-  bgr: 0.08
-  bgg: 0.08
-  bgb: 0.1
+  bgcolorr: 0.08
+  bgcolorg: 0.08
+  bgcolorb: 0.1
+  bgalpha: 1
   # Accent: cyan [0, 0.8, 1.0]
 ```
 
 ### Light Installation Theme
 ```yaml
 parameters:
-  bgr: 0.95
-  bgg: 0.95
-  bgb: 0.95
+  bgcolorr: 0.95
+  bgcolorg: 0.95
+  bgcolorb: 0.95
+  bgalpha: 1
   # Accent: blue [0.2, 0.4, 0.8]
 ```
 
@@ -241,7 +231,7 @@ parameters:
 Before outputting design:
 
 - [ ] Every widget is either a `palette` name verified in `KB/palette_components.json` or a verified native operator type
-- [ ] All widgets have `parent` set to container
+- [ ] All widgets are listed in the container's own `operators`
 - [ ] All positions specified for layout
 - [ ] Wiring chain complete (widget → merge → out)
 - [ ] output_channels list matches widget outputs

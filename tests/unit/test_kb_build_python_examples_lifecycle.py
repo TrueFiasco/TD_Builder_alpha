@@ -19,6 +19,7 @@ import json
 import re
 import struct
 import sys
+import threading
 import types
 from pathlib import Path
 
@@ -338,6 +339,47 @@ def test_install_root_comes_from_the_census(tmp_path):
 def test_a_missing_snippet_stops_the_build(tmp_path):
     with pytest.raises(RuntimeError, match="OPSnippet missing"):
         opsnippets.capture("glslPOP", tmp_path, tmp_path)
+
+
+@pytest.fixture
+def read_with(monkeypatch):
+    """``read_with(capture)`` -> what recaptured() makes of the four snippets with
+    ``capture`` in the place of the real one."""
+    monkeypatch.setattr(opsnippets, "_CACHE", {})
+    monkeypatch.setattr(opsnippets, "td_install_root", lambda _census: Path("X:/TD"))
+
+    def read(capture):
+        monkeypatch.setattr(opsnippets, "capture", capture)
+        return opsnippets.recaptured()
+    return read
+
+
+def test_the_snippets_are_read_side_by_side(read_with):
+    """Each in an empty folder of its own, which is gone afterwards (ticket 178)."""
+    all_at_once, folders = threading.Barrier(len(opsnippets.RECAPTURE), timeout=60), []
+
+    def capture(optype, root, work):
+        assert root == Path("X:/TD") and list(work.iterdir()) == []
+        folders.append(work)
+        (work / optype).write_text("unpacked", encoding="utf-8")
+        all_at_once.wait()          # one after another, the first would wait for good
+        return [optype]
+
+    got = read_with(capture)
+    assert list(got.items()) == [(t, [t]) for t in ("feedbackPOP", "glslPOP", "neighborPOP",
+                                                    "textDAT")]
+    assert len(set(folders)) == 4 and not [f for f in folders if f.exists()]
+    assert opsnippets.recaptured() == got and len(folders) == 4, "read once per process"
+
+
+def test_one_snippet_that_cannot_be_read_stops_the_build(read_with):
+    def capture(optype, _root, _work):
+        if optype == "neighborPOP":
+            raise RuntimeError("OPSnippet missing: neighborPOP.tox")
+        return [optype]
+    with pytest.raises(RuntimeError, match="neighborPOP.tox"):
+        read_with(capture)
+    assert opsnippets._CACHE == {}, "the next call reads all four again"
 
 
 _FRESH = {"glslPOP": opsnippets.examples_from_ops(_snippet_ops(), _snippet_conns(),

@@ -642,8 +642,9 @@ def _guide_pointer(gp, operator_name: str) -> Optional[str]:
 # Python classes (ticket 224): the KB's class records, read through get_operator_info
 # --------------------------------------------------------------------------
 # By default the members a class adds to the classes above it, each with its type and
-# sentence; every member, in parts, on request. A documented operator and a guide page
-# worth reading keep their name and point at the class of the same name.
+# sentence; every recorded member, in parts, on request. The records lack the read-only
+# members, and each answer says so. A documented operator and a guide page keep their name
+# and point at the class of the same name.
 _PYTHON_CLASSES = None          # (the knowledge_graph it was built from, PythonClasses)
 
 
@@ -661,9 +662,10 @@ def _python_classes():
 
 
 def _class_answer(pc, gp, c, arguments: dict) -> str:
-    """The answer for a Python class: what it adds, or every member in parts."""
+    """The answer for a Python class: what it adds, or every recorded member in parts."""
     bases = pc.bases(c)
-    out = {"found": True, "python_class": c.name, "description": c.description}
+    out = {"found": True, "python_class": c.name, "description": c.description,
+           "incomplete": python_classes.not_whole(c.name)}
     if bases:
         out["inherits"] = [p.name for p in bases]
     refs = []
@@ -688,29 +690,14 @@ def _class_answer(pc, gp, c, arguments: dict) -> str:
     out["members"] = {sig: f"{kind}: {text}" for sig, kind, text in adds}
     if bases:
         out["_note"] = (
-            (f"Members beyond those of {' and '.join(out['inherits'])}. " if adds else
-             f"No members beyond those of {' and '.join(out['inherits'])}. ")
+            (f"The members its record adds to those of {' and '.join(out['inherits'])}. "
+             if adds else
+             f"The record adds no member to those of {' and '.join(out['inherits'])}. ")
             + "Those: " + ", ".join(python_classes.call(p.name) for p in bases)
-            + f". All {len(pc.every(c))} in one list: {python_classes.call(c.name, compact=False)}.")
+            + f". All {len(pc.every(c))} recorded: {python_classes.call(c.name, compact=False)}.")
     elif not adds:
-        out["_note"] = ("The knowledge base has this description and no member list. Read the "
-                        "members in an open TouchDesigner: dir() of an object of this class.")
+        out["_note"] = "The record names no member of this class."
     return json.dumps(out)
-
-
-def _class_takes_the_name(pc, gp, name: str):
-    """The class that answers ``name`` where no documented operator does, or None. A guide
-    page worth reading keeps its name ('POP', 'Dependency', 'TDU Class'); one without text
-    or marked "not useful" ('Channel', a near-empty definition) gives way to a class that
-    has members. To one without, no page does: the stub of the redirect 'Preferences' names
-    the page that holds its text."""
-    c = pc.resolve(name) if pc else None
-    page = gp.resolve(name) if gp else None
-    if c is None or page is None:
-        return c
-    gives_way = (page.kind in guide_pages.NO_TEXT
-                 or gp.entry(page).get("use") == "not useful")
-    return c if gives_way and pc.every(c) else None
 
 
 def _class_pointer(pc, name: str, info: Optional[dict] = None) -> Optional[str]:
@@ -720,16 +707,16 @@ def _class_pointer(pc, name: str, info: Optional[dict] = None) -> Optional[str]:
         return None
     own = pc.of_operator(info) if info else None
     c = pc.resolve(name)
-    if c is not None and c is not own and pc.every(c) and not (info and pc.bases(c)):
+    if c is not None and c is not own and not (info and pc.bases(c)):
         return f"'{c.name}' is also a Python class: {python_classes.call(c.name)}"
     if own is None:
         return None
     n = len(pc.adds(own))
     if n:
-        return (f"{own.name}, with {n} member{'s' if n > 1 else ''} of its own: "
+        return (f"{own.name}, with {n} recorded member{'s' if n > 1 else ''} of its own: "
                 f"{python_classes.call(own.name)}")
     bases = pc.bases(own)
-    return (f"{own.name}, all of whose members are those of {bases[0].name}: "
+    return (f"{own.name}, whose record adds no member to that of {bases[0].name}: "
             f"{python_classes.call(bases[0].name)}" if bases else None)
 
 
@@ -745,7 +732,7 @@ def _no_class(pc, name: str) -> dict:
     family = pc.family_class(name) if pc.says_class(name) else None
     if family is not None:
         out["message"] = (
-            f"The knowledge base has no record of the class '{pc.bare(name)}'. The members "
+            f"The knowledge base has no record of the class '{pc.bare(name)}'. Members "
             f"every {family.name} has: {python_classes.call(family.name)}.")
     return out
 
@@ -1962,25 +1949,20 @@ def _param_of_a_later_block(wiki_params, name: Optional[str]):
     return detail
 
 
-def _sequence_facts(wiki_params, seqs) -> dict:
-    """{sequence: what it is, the names of block 0, where the number of blocks is}."""
-    records = _param_records(wiki_params)
-    blocks, entries = repeating_blocks.sequences(records), dict(records)
-    return {s: {**({"about": entries[s]["description"]}
-                   if (entries.get(s) or {}).get("description") else {}),
-                "block_0": blocks[s],
-                "number_of_blocks": f"op('x').seq.{s}.numBlocks"} for s in seqs}
-
-
 def _count_of_blocks(wiki_params, operator_name: str, name: Optional[str]) -> Optional[dict]:
     """The answer for 'numconst' and 'numblocks', which are no parameters: the sequence
     and where its number of blocks is read and set. None where the operator has none."""
-    seqs = repeating_blocks.count_meant(_param_records(wiki_params), name)
+    records = _param_records(wiki_params)
+    seqs = repeating_blocks.count_meant(records, name)
     if not seqs:
         return None
+    blocks, entries = repeating_blocks.sequences(records), dict(records)
     return {
         "found": False, "requested_parameter": name,
-        "sequences": _sequence_facts(wiki_params, seqs),
+        "sequences": {s: {**({"about": entries[s]["description"]}
+                             if (entries.get(s) or {}).get("description") else {}),
+                          "block_0": blocks[s],
+                          "number_of_blocks": f"op('x').seq.{s}.numBlocks"} for s in seqs},
         "_note": (f"{operator_name} has no parameter '{name}': the number of repeating blocks "
                   f"belongs to the sequence. Read or set it in Python: "
                   f"op('x').seq.{seqs[0]}.numBlocks = 3 gives blocks 0, 1 and 2.")}
@@ -2017,16 +1999,6 @@ def _edit_distance(a: str, b: str) -> int:
                 cur[j] = min(cur[j], prev2[j - 2] + 1)
         prev2, prev = prev, cur
     return prev[len(b)]
-
-
-def _same_name_in_block(wiki_params, guess: str, near: str) -> str:
-    """For 'value3', near `const0value`: the same field in the block the guess counts to."""
-    number = re.search(r"\d+$", guess or "")
-    block = repeating_blocks.block_of(_param_records(wiki_params), near)
-    if not number or not int(number.group()) or block is None or block.number != 0:
-        return ""
-    there = block._replace(number=int(number.group()))
-    return f" '{block.sequence}' repeats: in block {there.number} it is '{there.rename(near)}'."
 
 
 def _nearest_param_codes(wiki_params, guess: str, limit: int = 5) -> list:
@@ -2273,8 +2245,9 @@ async def list_tools() -> list[Tool]:
                 "Palette:lister, Write a GLSL TOP...): a page name, or 'guide:<page>' when an "
                 "operator has the same name, gives the page's stub, when to read it and its "
                 "outline; section=N returns one section, compact=false the whole page. "
-                "And Python classes: 'Matrix', 'Channel Class', 'class:Project' give a "
-                "class's members with type and meaning; compact=false adds the inherited ones."
+                "And Python classes: 'Matrix', 'Channel Class', 'class:Project' give the "
+                "recorded members with type and meaning (read-only ones are not recorded); "
+                "compact=false adds the inherited ones."
             ),
             inputSchema={
                 "type": "object",
@@ -3705,8 +3678,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # ('leapmotion') answers with the page and the call of each.
             shell = (info is not None and info.get("has_wiki_docs") is False
                      and info.get("has_enriched") is False)
-            if info is None or shell:
-                c = _class_takes_the_name(pc, gp, operator_name)
+            if pc and (info is None or shell) and not (gp and gp.resolve(operator_name)):
+                c = pc.resolve(operator_name)
                 if c is not None:
                     return [TextContent(type="text", text=_class_answer(pc, gp, c, arguments))]
             if gp is not None and (info is None or shell):
@@ -4179,12 +4152,6 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     counts = _count_of_blocks(wiki_params, operator_name, parameter_name)
                     if counts:
                         return [TextContent(type="text", text=json.dumps(counts))]
-            elif param_detail is not None:
-                seq = _sequence_facts(wiki_params, [
-                    s for s in repeating_blocks.sequences(_param_records(wiki_params))
-                    if s == param_detail["code"]])
-                if seq:
-                    param_detail["sequence"] = seq[param_detail["code"]]
 
             warning = _lifecycle_warning(operator_name, info)
             if not param_detail and len(fits) > 1:
@@ -4208,7 +4175,6 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 nearest = _nearest_param_codes(wiki_params, parameter_name)
                 if nearest:
                     msg += f". Closest names on this operator: {', '.join(nearest)}."
-                    msg += _same_name_in_block(wiki_params, parameter_name, nearest[0])
                 else:
                     msg += (f". No close match among its {len(_param_codes_of(wiki_params))} "
                             f"parameters; call get_operator_info for the full list.")

@@ -1435,6 +1435,29 @@ def _component_wire_shapes():
                  "customPars": [{"name": "Size"}], "params": {"Size": 3}}]}
     out["parent form/one name twice in one parent"] = {"operators": two + [
         _null("a", parent="p"), _null("a", parent="p")]}
+    # ... and their wires: each stays in its parent (ticket 235)
+    pair = [{"name": "n", "type": "noise", "family": "TOP", "parent": "p"},
+            {"name": "m", "type": "composite", "family": "TOP", "parent": "p"},
+            {"name": "n", "type": "ramp", "family": "TOP", "parent": "q"},
+            {"name": "m", "type": "null", "family": "TOP", "parent": "q"}]
+    out["parent form wires/one name in two parents, by path"] = {
+        "operators": pair, "connections": [{"from": f"{p}/n", "to": f"{p}/m"} for p in "pq"]}
+    out["parent form wires/one name in two parents, by inputs"] = {"operators": [
+        dict(o, inputs=["n"]) if o["name"] == "m" else o for o in pair]}
+    out["parent form wires/one name in two parents, numbered"] = {
+        "operators": pair, "connections": [{"from": f"{p}/n", "to": f"{p}/m", "to_input": 0}
+                                           for p in "pq"]}
+    out["parent form wires/only one of two lists an input"] = {"operators": [
+        dict(o, inputs=["n"]) if o["name"] == "m" and o["parent"] == "q" else o for o in pair]}
+    out["parent form wires/a bare wire two parents could mean"] = {
+        "operators": pair, "connections": [{"from": "n", "to": "m"}]}
+    out["parent form wires/a bare wire its source settles"] = {"operators": [
+        pair[0], pair[1], {"name": "m", "type": "null", "family": "TOP"}],
+        "connections": [{"from": "n", "to": "m"}]}
+    out["parent form wires/one name at the top level and in a parent"] = {"operators": [
+        {"name": "n", "type": "noise", "family": "TOP"},
+        {"name": "m", "type": "composite", "family": "TOP", "inputs": ["n"]},
+        pair[0], dict(pair[1], inputs=["n"])]}
     # a palette reference below the top level: a name nobody registered, and parameter
     # values the build does not apply (ticket 217)
     for label, value in (("an unregistered name", {"palette": "nosuchthing"}),
@@ -1446,8 +1469,77 @@ def _component_wire_shapes():
         out[f"palette below the top/{label}, two levels down in containers"] = {
             "containers": [{"name": "box", "containers": [
                 {"name": "inner", "operators": [pal]}]}]}
+    # a "parent" the .tox build cannot follow: a path, an operator that is no component
+    # (ticket 241); and the spellings of a parent of the top level it still follows
+    nested = {"name": "p", "type": "base", "family": "COMP", "operators": [
+        {"name": "q", "type": "base", "family": "COMP", "operators": [_null("k")]}]}
+    for value in ("p/q", "/project1/p/q"):
+        out[f"parent given as/a path to a component inside another, {value}"] = {
+            "operators": [nested, _null("m", parent=value)]}
+    out["parent given as/a path to nothing"] = {"operators": [_null("n", parent="a/b")]}
+    for kind, family in (("noise", "TOP"), ("wave", "CHOP"), ("text", "DAT")):
+        out[f"parent given as/a {kind} {family}"] = {"operators": [
+            {"name": "x", "type": kind, "family": family}, _null("n", parent="x")]}
+    for value in ("/project1/geo1", "project1/geo1", "/p/geo1", "geo1/"):
+        out[f"parent given as/the top level's geo1 as {value}"] = {"operators": [
+            {"name": "geo1", "type": "geo", "family": "COMP"}, _null("n", parent=value)]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [
             {"name": "inner", "operators": [op("m"), op("n")]}]}]}
+
+    # --- what td_convert gives back builds the same (ticket 239) -------------------------
+    # The root in front of an end, a helper DAT the build docks, a root the design calls by
+    # another name, and a "path" that does not say what "name" says.
+    a, c = {"name": "a", "type": "TOP:noise"}, {"name": "c", "type": "TOP:composite"}
+    glsl, reads = {"name": "g", "type": "TOP:glsl"}, {"name": "s", "type": "DAT:null"}
+    top_named = {"name": "project1", "type": "TOP:null"}
+    show = {"meta": {"root_comp": "show"}}
+    for label, ops, src, dst, more in (
+            ("the root at the source", (a, c), "project1/a", "c", {}),
+            ("the root at the target", (a, c), "a", "project1/c", {}),
+            ("the root at both ends", (a, c), "/project1/a", "project1/c", {}),
+            ("the root and connectors", (a, c), "project1/a/out1", "project1/c/in2", {}),
+            ("a helper DAT", (glsl, reads), "g_info", "s", {}),
+            ("the root and a helper DAT", (glsl, reads), "project1/g_info", "s", {}),
+            ("another root", (a, c), "a", "c", show),
+            ("another root, the build's in front", (a, c), "project1/a", "project1/c", show),
+            ("another root and a helper DAT", (glsl, reads), "g_info", "s", show),
+            ("an operator called project1", (top_named, c), "project1", "c", {}),
+            ("an operator called project1 and a helper DAT", (top_named, glsl, reads),
+             "g_info", "s", {}),
+            ("an operator called project1, its connectors", (a, top_named),
+             "a", "project1/in1", {})):
+        out[f"there and back/{label}"] = {
+            **more, "operators": list(ops), "connections": [{"from": src, "to": dst}]}
+    comp = {"name": "project1", "type": "COMP:base"}
+    for label, ops, src, more in (
+            ("a component called project1", (comp, c), "/project1/out1", {}),
+            ("a component called project1, no slash in front", (comp, c), "project1/out1", {}),
+            ("a component called like the design's root", (dict(comp, name="show"), c),
+             "/show/out1", show),
+            ("an operator called project1, twice in the wire", (top_named, c),
+             "/project1/project1", {})):
+        out[f"there and back/{label}"] = {
+            **more, "operators": list(ops), "connections": [{"from": src, "to": "c"}]}
+    out["there and back/a component called project1, in inputs"] = {
+        "operators": [comp, dict(c, inputs=["/project1/out1"])]}
+    out["there and back/an operator called project1, another root, and paths"] = {
+        **show, "operators": [top_named, dict(a, path="/project1/a"), dict(c, path="/project1/c")],
+        "connections": [{"from": "a", "to": "c"}]}
+    out["there and back/the root in inputs"] = {
+        "operators": [a, dict(c, inputs=["project1/a"])]}
+    out["there and back/the root in inputs, both with a path"] = {"operators": [
+        dict(a, path="/project1/a"), dict(c, path="/project1/c", inputs=["project1/a"])]}
+    out["there and back/another root, the build's in inputs"] = {
+        **show, "operators": [a, dict(c, inputs=["project1/a"])]}
+    for path in ("/project1/m", "m", "/project1/c", "/project1", "/project1/a/", "/", 5):
+        out[f"there and back/the path {path!r} of an operator called a"] = {
+            "operators": [dict(a, path=path), c], "connections": [{"from": "a", "to": "c"}]}
+    out["there and back/a wire that gives the path, not the name"] = {
+        "operators": [dict(a, path="/project1/m"), c], "connections": [{"from": "m", "to": "c"}]}
+    out["there and back/two operators, each with the other's path"] = {
+        "operators": [dict(a, path="/project1/b"), {"name": "b", "type": "TOP:ramp",
+                                                    "path": "/project1/a"}, c],
+        "connections": [{"from": "a", "to": "c"}, {"from": "b", "to": "c"}]}
     return out

@@ -66,7 +66,7 @@ PAGES = [{"type": "concept", "name": n, "file": f"{n}.htm", "full_content": "tex
          for n in ("Channel", "Dependency", "Undo", "Books")] + [
     {"type": "concept", "name": n, "file": f"{n}.htm", "full_content": "Redirect to:",
      "sections": [{"title": "Main Content", "content": "Redirect to:"}]}
-    for n in ("Preferences", "Matrix")]
+    for n in ("Preferences",)]
 STUBS = {"pages": {f"{n}.htm": {"page": n, "use": u, "when": "w", "stub": f"{n} stub."}
                    for n, u in (("Channel", "not useful"), ("Dependency", "useful"),
                                 ("Undo", "not useful"), ("Books", "useful"))}}
@@ -124,8 +124,24 @@ def _run(answer_text):
 def test_every_spelling_of_a_class(asked):
     assert _ask(asked) == {
         "found": True, "python_class": "Matrix", "description": "The Matrix class.",
+        "incomplete": (
+            "Not the whole class: the knowledge base's record leaves out its read-only members "
+            "(owner, path and width are such names). With TouchDesigner open, "
+            "get_td_class_details(class_name='Matrix') or "
+            "get_td_module_help(target='tdu.Matrix', mode='full') reads the class itself."),
         "members": {"vals": "float: The set of Matrix values.",
                     "insert(block: Matrix)": "Matrix: A \u2192 B, then C."}}
+
+
+def test_every_answer_made_from_a_record_says_that_it_is_not_the_whole_class():
+    told = ("Not the whole class: the knowledge base's record leaves out its read-only members "
+            "(owner, path and width are such names). With TouchDesigner open, "
+            "get_td_class_details(class_name='%s') reads the class itself.")
+    for name in ("Channel", "TOP", "noiseTOP", "scriptTOP", "Undo", "OP"):
+        assert _ask(f"class:{name}")["incomplete"] == told % name
+        assert _ask(f"class:{name}", compact=False)["incomplete"] == told % name
+    d = _ask("class:Long", compact=False, part=2)             # and in every part
+    assert d["_part"]["part"] == 2 and d["results"]["incomplete"] == told % "Long"
 
 
 def test_what_a_class_adds_is_told_from_what_it_inherits():
@@ -134,7 +150,8 @@ def test_what_a_class_adds_is_told_from_what_it_inherits():
     assert d["members"] == {"copyNumpyArray(numpyArray)": "None: Copy an array."}
     assert _run(d["_note"])["python_class"] == "TOP"
     d = _ask("class:noiseTOP")
-    assert d["members"] == {} and d["_note"].startswith("No members beyond those of TOP and OP.")
+    assert d["members"] == {} and d["_note"].startswith(
+        "The record adds no member to those of TOP and OP.")
 
 
 def test_what_most_children_hold_is_the_parents_though_its_page_leaves_it_out():
@@ -171,10 +188,10 @@ def test_a_long_class_comes_in_parts_of_whole_members():
     assert _text("class:Long", compact=False, part=99).startswith("ERROR: part 99 out of range")
 
 
-def test_a_class_without_a_member_list_says_so():
+def test_a_class_whose_record_has_no_member_says_so():
     d = _ask("Vector")
     assert d["description"] == "A vector." and d["members"] == {}
-    assert "no member list" in d["_note"]
+    assert d["_note"] == "The record names no member of this class."
 
 
 # --- whose name it is --------------------------------------------------------------------
@@ -182,28 +199,22 @@ def test_an_operator_keeps_its_name_and_points_at_the_class():
     d = _ask("Project")
     assert d["family"] == "SOP" and _run(d["python_class"])["python_class"] == "Project"
     d = _ask("Script TOP")
-    assert "with 1 member of its own" in d["python_class"]
+    assert "with 1 recorded member of its own" in d["python_class"]
     assert _run(d["python_class"])["python_class"] == "scriptTOP"
     assert _run(_ask("Noise TOP")["python_class"])["python_class"] == "TOP"
     assert "python_class" not in _ask("New TOP")            # the KB has no record of it
     assert _run(_ask("Script TOP", compact=False)["python_class"])["python_class"] == "scriptTOP"
 
 
-def test_a_page_worth_reading_keeps_its_name_and_points_at_the_class():
-    d = _ask("Dependency")
-    assert d["page"] == "Dependency" and _run(d["python_class"])["python_class"] == "Dependency"
-    assert _ask("Dependency Class")["python_class"] == "Dependency"
-    assert "python_class" not in _ask("Books")
-
-
-def test_a_page_marked_not_useful_gives_way_to_a_class_with_members():
-    d = _ask("Channel")
-    assert d["python_class"] == "Channel" and _run(d["guide_page"])["page"] == "Channel"
-    for name in ("Undo", "Preferences"):                    # classes without members
+def test_a_guide_page_keeps_its_name_and_points_at_the_class():
+    """Whatever the page is marked: 'Channel' and 'Undo' are not useful, 'Preferences' is a
+    redirect without text."""
+    for name in ("Dependency", "Channel", "Undo", "Preferences"):
         d = _ask(name)
-        assert d["page"] == name and "python_class" not in d
-        assert _ask(f"class:{name}")["members"] == {}
-    assert _ask("Matrix")["python_class"] == "Matrix"       # its page is a redirect
+        assert d["page"] == name and _run(d["python_class"])["python_class"] == name
+        assert _ask(f"{name} Class")["python_class"] == name
+    assert "Channel" in _ask("Channel Class")["guide_page"]
+    assert "python_class" not in _ask("Books")
 
 
 def test_a_name_without_documentation_is_no_operator_when_a_class_has_it(monkeypatch):

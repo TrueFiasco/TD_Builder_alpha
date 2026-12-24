@@ -183,7 +183,8 @@ class ComponentSourceValidator:
         if kind == "external_tox":
             return {"kind": "external_tox", "known": False, "tox": desc.get("tox") or "",
                     "link_off": bool(desc.get("link_off")),
-                    "dropped_params": desc.get("dropped_params") or []}
+                    "dropped_params": desc.get("dropped_params") or [],
+                    "undeclared": desc.get("undeclared") or []}
         return {"kind": "comp", "known": True, "index_authority": False,
                 "inputs": [{"name": n, "family": ""} for n in desc.get("in_ops") or [] if n],
                 "outputs": [{"name": n, "family": ""} for n in desc.get("out_ops") or [] if n]}
@@ -277,7 +278,8 @@ class ComponentSourceValidator:
             given = {}
         return {"kind": "external_tox", "tox": _loaded.path_of(node),
                 "link_off": _loaded.link_off(given),
-                "dropped_params": _loaded.lost_values(given)}
+                "dropped_params": _loaded.lost_values(given, node),
+                "undeclared": _loaded.undeclared(given, node)}
 
     def _nested_palettes(self, network_json) -> list:
         """(path, name, interface) for every reference to a component (``palette`` or
@@ -397,7 +399,8 @@ class ComponentSourceValidator:
                                    *self._nested_palettes(network_json)]:
             said = iface.get("kind") == "external_tox" and _loaded.said_of(
                 iface.get("rel_path") or name, iface.get("tox") or "",
-                iface.get("dropped_params") or [], iface.get("link_off", False))
+                iface.get("dropped_params") or [], iface.get("link_off", False),
+                iface.get("undeclared") or [])
             if said:
                 add("warning", "EXTERNAL_TOX_VALUES_LOST", said, ident)
             if iface.get("kind") != "palette":

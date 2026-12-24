@@ -817,7 +817,8 @@ class FormatConverter:
             return {"kind": "external_tox", "known": False,
                     "tox": _loaded_component.path_of(node),
                     "link_off": _loaded_component.link_off(given),
-                    "dropped_params": _loaded_component.lost_values(given)}
+                    "dropped_params": _loaded_component.lost_values(given, node),
+                    "undeclared": _loaded_component.undeclared(given, node)}
 
         # A COMP the design defines: its In and Out ops as the builder finds them, in
         # TouchDesigner's connector order (connectorder, then the name), each with the

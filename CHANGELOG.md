@@ -3429,8 +3429,10 @@
   it then drops. Both tools called these designs fine:
   - *Values.* `"parameters": {"Amount": 0.5}` on such a component has no effect: the values
     saved in the `.tox` replace it. Both tools now say so, at every depth, as they do for a
-    palette component; not for a switch of the link itself, nor for what the design keeps from
-    being reloaded (`reloadcustom`, `reloadbuiltin`). Its own names are written as they are
+    palette component, also for a value declared in `customPars`, and name the way to keep it,
+    as it was read in TouchDesigner 2025.33550: `reloadbuiltin` off for a built-in one,
+    `reloadcustom` off together with `customPars` for a custom one. Nothing is said of a
+    switch of the link itself, nor of what the design keeps that way. Its own names are written as they are
     given: `Scale` became `scale`, a list named `Size` became `sizex` and `sizey`, and under
     `params` td_validate refused them ("does not exist for COMP:base").
   - *The part that is loaded.* With `subcompname` the In and Out ops are those of the
@@ -3439,8 +3441,10 @@
     expression it is written as one.
   - *A wrapper file without `subcompname`* is refused with any wire. A wire out of a named Out
     op was written into nothing.
-  - *A file that is missing or cannot be read* is a warning with the reason and the wires that
-    were written without a check. Still refused: a wire that cannot be written without the file.
+  - *A file that is missing or cannot be read* is a warning with the reason, the wires that
+    were written without a check, and the folder a relative path begins in: the `.toe`'s, or
+    for a `.tox` the one of the project that loads it. Still refused: a wire that cannot be
+    written without the file.
   - `"enableexternaltox": false` counts (the build's own line `on` followed it), and both tools
     say that the component then stays empty.
   - `palette` and `external_tox` on one operator are refused by both tools: only the first was

@@ -2481,7 +2481,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             given = _DESIGN.merged_params(op, listed.get(id(op)))
             off = _LOADED.link_off(given)
             said = _LOADED.said_of(entry["rel_path"], entry["tox"],
-                                   _LOADED.lost_values(given), off)
+                                   _LOADED.lost_values(given, op), off,
+                                   _LOADED.undeclared(given, op))
             if said:
                 self._warn(said)
             part, labels = entry["part"], wires.get(id(op)) or []
@@ -3061,7 +3062,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         single-connector comp."""
         resolved, tried = self._resolve_external_tox_path(tox_ref)
         if resolved is None:
-            part = _LOADED.not_found(name, tried)
+            part = _LOADED.not_found(name, tried, self._artifact, self._as_tox)
         else:
             try:
                 read = _load_external_manifest(resolved)

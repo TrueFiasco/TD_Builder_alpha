@@ -432,6 +432,20 @@ def declared_names(op) -> set:
             if isinstance(entry, dict) and isinstance(entry.get("name"), str)}
 
 
+def names_with_a_default(op) -> list:
+    """The names of the custom parameters an operator declares with a value of its own
+    (``default``), as written; none when the declaration has a fault (refused elsewhere)."""
+    if not isinstance(op, dict) or not has_custom_pars(op):
+        return []
+    try:
+        flat, _pages = _flatten(op)
+    except _Bad:
+        return []
+    return [entry["name"] for entry, _page in flat
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+            and entry.get("default") is not None]
+
+
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------

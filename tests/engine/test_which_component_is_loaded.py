@@ -223,8 +223,98 @@ def test_a_list_for_one_of_them_is_not_taken_apart(tmp_path, tox):
     design = _design(_fx(tox(PLAIN), parameters={"reloadcustom": False, "Size": [1, 2]}))
     folder, built = _build(tmp_path / "kept", design)
     assert 'Size 0 "[1, 2]"' in _lines(folder)
+    assert len(built) == 2 and [w for w in built if "'Size' was given a list" in w]
+
+
+@pytest.mark.parametrize("given", [{"Pivot": [5]}, {"Pivot": [1, 2, 3, 4]}, {"Resolution": [1280]},
+                                   {"Color": [1]}], ids=str)
+def test_a_list_for_one_of_them_is_not_counted(tmp_path, tox, given):
+    """``pivot`` takes three values; how many the file's own ``Pivot`` takes nobody knows
+    here, so neither tool refuses the design over their number."""
+    from core import design_parts
+    design = _design(_fx(tox(PLAIN), parameters=given))
+    assert design_parts.settle(copy.deepcopy(design)).problems == []
+    said, = _build(tmp_path / "out", design)[1]
+    assert f"['{list(given)[0]}'] have no effect" in said
+
+
+# What was read in TouchDesigner 2025.33550 on 24 December 2026 (rows losecustom, keepcustom
+# and keepbuiltin): a value given in customPars is replaced like any other; with
+# "reloadcustom" off as well it stays; "reloadbuiltin" off keeps a built-in one.
+DECLARED = [{"name": "Amount", "style": "float", "default": 0.5},
+            {"name": "Scale", "style": "float", "default": 1.5}]
+
+
+@AT
+def test_values_declared_with_the_component_are_lost_too(tmp_path, tox, mode, place):
+    design = _design(_fx(tox(PLAIN), customPars=DECLARED), place=place)
+    _folder, built = _build(tmp_path / "out", design, mode)
     said, = built
-    assert "'Size' was given a list" in said
+    assert "['Amount', 'Scale'] have no effect" in said and said in _checked(design)[1]
+    # one with a value in "parameters" is named once, one without any value not at all
+    design = _design(_fx(tox(PLAIN), parameters={"Scale": 2},
+                         customPars=[DECLARED[1], {"name": "Speed", "style": "float"}]))
+    said, = _build(tmp_path / "again", design)[1]
+    assert "['Scale'] have no effect" in said and said in _checked(design)[1]
+
+
+@pytest.mark.parametrize("form", [
+    {"customPars": DECLARED}, {"custom_pars": DECLARED},
+    {"customPages": [{"name": "Page", "parameters": DECLARED}]}], ids=lambda f: list(f)[0])
+def test_what_is_declared_and_kept_is_not_called_lost(tmp_path, tox, form):
+    for i, more in enumerate(({}, {"Scale": 2})):
+        design = _design(_fx(tox(PLAIN), parameters={"reloadcustom": False, **more}, **form))
+        folder, built = _build(tmp_path / f"out{i}", design)
+        assert built == [] and _checked(design) == ([], [])
+        # 64 marks a custom parameter's line; a default is in the .cparm
+        assert ("Scale 64 2" in _lines(folder)) is bool(more)
+
+
+@AT
+def test_a_kept_name_nobody_declares_is_said(tmp_path, tox, mode, place):
+    """Not read in TouchDesigner: the project's own component has no such parameter when the
+    value is given to it."""
+    design = _design(_fx(tox(PLAIN), parameters={"reloadcustom": False, "Amount": 1, "Scale": 2},
+                         customPars=[DECLARED[1]]), place=place)
+    _folder, built = _build(tmp_path / "out", design, mode)
+    said, = built
+    assert "['Amount']" in said and '"customPars"' in said and "no effect" not in said
+    assert said in _checked(design)[1]
+
+
+@pytest.mark.parametrize("given,named,absent", [
+    ({"Scale": 1}, ['"reloadcustom"', '"customPars"'], ["reloadbuiltin"]),
+    ({"w": 300}, ['"reloadbuiltin"'], ["reloadcustom", "customPars"]),
+    ({"w": 300, "Scale": 1}, ['"reloadcustom"', '"customPars"', '"reloadbuiltin"'], []),
+], ids=str)
+def test_the_way_to_keep_them_is_the_one_that_was_read(tmp_path, tox, given, named, absent):
+    said, = _build(tmp_path / "out", _design(_fx(tox(PLAIN), parameters=given)))[1]
+    assert all(word in said for word in named) and not [w for w in absent if w in said]
+
+
+def test_the_advice_is_enough(tmp_path, tox):
+    """A design that follows the sentence gets no other."""
+    design = _design(_fx(tox(PLAIN), customPars=[DECLARED[1]], parameters={
+        "w": 300, "reloadbuiltin": False, "reloadcustom": False}))
+    assert _build(tmp_path / "out", design)[1] == [] and _checked(design) == ([], [])
+
+
+@pytest.mark.parametrize("params", [{"Scale": 1}, {"reloadcustom": False, "Scale": 1},
+                                    {"enableexternaltox": False, "Scale": 1}], ids=str)
+def test_a_design_that_was_not_converted_gets_the_same_words(params):
+    design = _design(_fx("a.tox", parameters=params))
+    report = ComponentSourceValidator().validate(copy.deepcopy(design))
+    said = [w.message for w in report.warnings]
+    assert len(said) == 1 and "['Scale']" in said[0] and said == _checked(design)[1]
+
+
+def test_declared_with_the_link_off(tmp_path, tox):
+    """The project's component has them then, so only the others name nothing."""
+    design = _design(_fx(tox(PLAIN), customPars=[DECLARED[1]], parameters={
+        "enableexternaltox": False, "Amount": 1, "Scale": 2}))
+    said, = _build(tmp_path / "out", design)[1]
+    assert "its values ['Amount'] name parameters it does not have" in said
+    assert said in _checked(design)[1]
 
 
 def test_nothing_is_said_of_names_its_type_does_not_have(tmp_path, tox):
@@ -338,6 +428,15 @@ def test_a_file_that_is_not_there(tmp_path, mode, place):
     for i, wire in enumerate((("fx", "null1"), ("noise1", "fx/in1"))):
         assert "was not found" in _refused(tmp_path / f"no{i}", _design(fx, wire, place=place),
                                            mode)
+
+
+def test_where_a_missing_file_is_looked_for(tmp_path):
+    """Beside the ``.toe``. A ``.tox`` has no folder of its own: read in TouchDesigner, a
+    relative path in it begins beside the project that is open."""
+    for mode, place in (("toe", "the folder of p.toe"),
+                        ("tox", "the folder of the project that loads p.tox")):
+        said, = _build(tmp_path / mode, _design(_fx("nowhere/fx.tox")), mode)[1]
+        assert f"(a relative one begins in {place})" in said
 
 
 def _failed(kind):

@@ -5,10 +5,12 @@ both tools ask (tickets 264 and 267).
 Three things the ``.tox`` decides, not the design:
 
   - **Its values.** TouchDesigner reads the file when the project is opened, and the values
-    saved in it take the place of the design's, without a message (read live, ticket 175).
-    Only the switches of the link itself count (``LINK``). ``reloadcustom`` and
-    ``reloadbuiltin``, both on when the design says nothing, are what brings the saved ones
-    back.
+    saved in it take the place of the design's, without a message (read live, ticket 175),
+    those declared in ``customPars`` too. Only the switches of the link itself count
+    (``LINK``). ``reloadcustom`` and ``reloadbuiltin``, both on when the design says nothing,
+    are what brings the saved ones back. Read in 2025.33550: with ``reloadbuiltin`` off a
+    built-in value of the design stays, with ``reloadcustom`` off a custom one that
+    ``customPars`` declares. One that nobody declares was not read (``undeclared``).
   - **Its names.** A custom parameter is spelled with a capital first (``Scale``) and
     TouchDesigner tells it from the built-in ``scale``. The design's type for the component
     is only the placeholder's, so no name is looked up in that type's list (``is_own``).
@@ -99,36 +101,75 @@ def link_off(params: Optional[dict]) -> bool:
     return bool(params) and _switched_off(params, _codes(params), "enableexternaltox")
 
 
-def lost_values(params: Optional[dict]) -> List[str]:
-    """The names, as the design gives them, of the values the file's saved ones replace.
-    While the link is off, only those of its own: the placeholder has no such parameter."""
-    if not params:
-        return []
+def lost_values(params: Optional[dict], node: Optional[dict] = None) -> List[str]:
+    """The names, as the design gives them, of the values the file's saved ones replace:
+    those of ``params`` and those the ``node`` declares with a value in ``customPars``.
+    While the link is off, only the ones of its own that it does not declare: the
+    placeholder has no such parameter."""
+    params = params or {}
     codes = _codes(params)
     if _switched_off(params, codes, "enableexternaltox"):
-        return sorted(str(name) for name in codes if is_own(name))
+        declared = _custom_pars.declared_names(node)
+        return sorted(str(name) for name in codes if is_own(name) and name not in declared)
     kept = {own: _switched_off(params, codes, switch)
             for own, switch in ((True, "reloadcustom"), (False, "reloadbuiltin"))}
-    return sorted(str(name) for name, code in codes.items()
-                  if code not in LINK and not kept[is_own(name)])
+    lost = {str(name) for name, code in codes.items()
+            if code not in LINK and not kept[is_own(name)]}
+    if not kept[True]:
+        lost.update(_custom_pars.names_with_a_default(node))
+    return sorted(lost)
 
 
-def said_of(where: str, tox: str, names: List[str], off: bool = False) -> Optional[str]:
-    """The sentence of both tools for ``lost_values`` and for ``link_off``, or None; the
-    palette's own is ``component_registry.palette_param_drop_message``."""
+def undeclared(params: Optional[dict], node: Optional[dict] = None) -> List[str]:
+    """The component's own names that the design gives a value and keeps from being reloaded
+    (``reloadcustom`` off) without declaring them. Whether such a value stays was not read."""
+    params = params or {}
+    codes = _codes(params)
+    if _switched_off(params, codes, "enableexternaltox") \
+            or not _switched_off(params, codes, "reloadcustom"):
+        return []
+    declared = _custom_pars.declared_names(node)
+    return sorted(str(name) for name in codes if is_own(name) and name not in declared)
+
+
+def _to_keep(names: List[str]) -> str:
+    """How a design keeps the values it gives, as far as it was read in TouchDesigner."""
+    own = [name for name in names if is_own(name)]
+    ways = []
+    if len(own) < len(names):
+        ways.append('"reloadbuiltin": false in its parameters'
+                    + (" for the built-in ones" if own else ""))
+    if own:
+        ways.append(f'"reloadcustom": false in its parameters and declare {own} in "customPars", '
+                    f'each with its value as "default"')
+    return "To keep them, give " + ", and ".join(ways) + "."
+
+
+def said_of(where: str, tox: str, names: List[str], off: bool = False,
+            unread: List[str] = ()) -> Optional[str]:
+    """The sentence of both tools for ``lost_values``, ``link_off`` and ``undeclared``, or
+    None; the palette's own is ``component_registry.palette_param_drop_message``."""
     if off:
         return (f"'{where}': \"enableexternaltox\" is off, so TouchDesigner does not load "
                 f"'{tox}' when the project is opened. Until it is switched on the component "
                 f"is empty and a wire at one of its In or Out ops has nothing to hold on to"
                 + (f"; its values {names} name parameters it does not have before that"
                    if names else "") + ".")
-    if not names:
-        return None
-    return (f"'{where}' loads '{tox}': its values {names} have no effect. TouchDesigner reads "
+    said = []
+    if names:
+        said.append(
+            f"'{where}' loads '{tox}': its values {names} have no effect. TouchDesigner reads "
             f"the .tox when the project is opened, and the values saved in it take their "
-            f"place without a message. Set them after the build (e.g. "
+            f"place without a message. {_to_keep(names)} Or set them after the build (e.g. "
             f"update_td_node_parameters), by menu TOKEN for menu parameters, or save them in "
             f"the .tox.")
+    if unread:
+        said.append(
+            f"'{where}' loads '{tox}' with \"reloadcustom\" off, and its values {unread} are "
+            f"for parameters the design does not declare. Whether TouchDesigner keeps such "
+            f"a value is not known. Declare them in \"customPars\", each with its value as "
+            f"\"default\": then it does.")
+    return " ".join(said) or None
 
 
 # --------------------------------------------------------------------------------------
@@ -170,8 +211,11 @@ def _by_name(name: str) -> str:
             f"'{name}'")
 
 
-def not_found(name: str, tried) -> Part:
-    """The file is not where the build looked for it."""
+def not_found(name: str, tried, built: str = "", as_tox: bool = False) -> Part:
+    """The file is not where the build looked for it. A relative path begins beside the open
+    project, so in a ``.tox`` beside the one that loads it (read in 2025.33550)."""
+    built = built or "the built file"
+    folder = f"the project that loads {built}" if as_tox else built
     shown = ", ".join(f"'{str(t)}'".replace("\\", "/") for t in tried)
     return Part(
         refusal=f"external_tox component '{name}' is wired but its .tox was not found (tried "
@@ -181,7 +225,7 @@ def not_found(name: str, tried) -> Part:
         said=f"external_tox component '{name}': its .tox was not found (tried {shown}). "
              f"TouchDesigner leaves such a component empty and does not say so. Put the file "
              f"there before the project is opened, or fix the path (a relative one begins in "
-             f"the folder of the built file).")
+             f"the folder of {folder}).")
 
 
 def unreadable(name: str, tox: str, kind: str, reason) -> Part:

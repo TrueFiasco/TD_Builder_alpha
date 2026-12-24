@@ -19,6 +19,7 @@ from .glsl_uniforms import design_uniform_findings
 from .custom_pars import declared_names as _declared_custom_names
 from .custom_pars import design_custom_par_findings
 from .item_lists import design_item_list_findings
+from . import built_empty as _built_empty
 from . import design as _design
 from . import design_parts as _design_parts
 from . import input_limits as _input_limits
@@ -417,6 +418,9 @@ class FormatConverter:
         network.retired_findings = parts.retired
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
+        # Button, Slider, Field, Table, Animation and Time COMPs that list nothing inside
+        # (core/built_empty.py, ticket 249): a warning, in the words of the build's.
+        network.empty_findings = _built_empty.findings(tree)
         # Geometry COMPs with nothing in them to draw, flags that have no effect
         # (core/operator_flags.py, ticket 212).
         network.flag_findings = _operator_flags.design_flag_findings(tree)

@@ -2290,15 +2290,22 @@
   - `/project1/ctrl` finds the design's `ctrl` in a `.toe` only. In a parameter it was named
     when an operator of that name stood beside the one that asks; now it is named whenever
     the design has an operator at that path, and in an expression, a uniform, a component's
-    own parameter and the script of a DAT too. The warning gives the name that finds the
-    operator in both kinds of file (`op('ctrl')`). Nothing is rewritten.
+    own parameter and the script of a DAT too. The warning says what to write for both kinds
+    of file. Nothing is rewritten.
+  - The advice has the form the text is used in: `op('ctrl')`, `ops('ctrl')` or `mod('ctrl')`
+    for the argument of that call; `op('ctrl').path` for a text that is kept (a variable, a
+    list, a default) or compared with a `.path`; `parent(2)`, and `./../..` in a parameter,
+    for a component further up. `..` alone is never advised: TouchDesigner's help reads it in
+    two ways.
   - Scripts and expressions are read with Python's own parser
-    (`MCP/engine/core/python_names.py`): a comment, a docstring and a name made of parts
-    (`'/project1/deck' + str(i)`) are not judged.
+    (`MCP/engine/core/python_names.py`). Not judged: a comment, a docstring, a name made of
+    parts (`'/project1/deck' + str(i)`), an argument of any other call (an OSC address), a
+    key, a text compared with anything but a `.path`, and a DAT that holds JSON.
   - `"resolution"` at the top of a design is the size of a `.toe`'s project. In a `.tox` it
     had no effect and nobody said so: a warning now names the Container COMP with `w` and `h`
     that does it. What is not two numbers is refused by both tools: `"1920x1080"` was built 1
-    wide and 9 high, `null` and `[1280]` ended the build in an internal error.
+    wide and 9 high, `null` and `[1280]` ended the build in an internal error. What stands
+    after two numbers is left out, as before, and a warning says so.
   - `files_needed` says that a component file lies beside the `.toe`, and that one with a
     whole path is not found on another machine, as it does for a movie. The place for a
     `.tox` waits for a reading in TouchDesigner.

@@ -199,7 +199,8 @@ def size_problem(network: dict) -> Optional[str]:
     """The sentence for a ``"resolution"`` at the top of a design that is not two numbers, or
     None (ticket 283). The .toe build took the first two things it held: ``"1920x1080"``
     gave a project 1 wide and 9 high, and ``null`` ended the build in an internal error.
-    A number may be given as a text."""
+    A number may be given as a text. What stands after two numbers is left out, as before:
+    ``size_notes`` says so."""
     if "resolution" not in network:
         return None
     given = network["resolution"]
@@ -210,13 +211,28 @@ def size_problem(network: dict) -> Optional[str]:
         return (isinstance(one, (int, float)) and not isinstance(one, bool)
                 and 0 < one < float("inf"))
 
-    if isinstance(given, (list, tuple)) and len(given) == 2 and all(map(size, given)):
+    if isinstance(given, (list, tuple)) and len(given) > 1 and all(map(size, given[:2])):
         return None
     shown = "null" if given is None else kind_of(given) if isinstance(given, dict) else repr(given)
     return (f'"resolution" at the top of the design is '
             f'{shown if len(shown) <= 60 else shown[:57] + "..."}. It is the size of a .toe\'s '
             f'project, its width and its height: "resolution": [1920, 1080]. Without the key a '
             f'project has that size.')
+
+
+def size_notes(network: dict, toe: Optional[bool]) -> List[str]:
+    """What a ``"resolution"`` a build can use does not do: a sentence each, a warning in both
+    tools. ``toe``: the built file is a .toe, False for a .tox, None when it is not known."""
+    given = network.get("resolution")
+    if given is None:
+        return []
+    notes = [] if toe else [SIZE_OF_A_TOE]
+    if toe is not False and len(given) > 2:
+        notes.append(
+            f'"resolution" at the top of the design holds {len(given)} values. A project has two, '
+            f'its width and its height; the rest is left out. Write "resolution": '
+            f'[{given[0]}, {given[1]}].')
+    return notes
 
 
 def not_an_object(design) -> str:

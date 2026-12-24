@@ -307,8 +307,8 @@ class Parts:
                    built file (core/op_paths.py, ticket 219), and for each parameter,
                    expression and script that names one by a path only a .toe has (ticket
                    283): td_validate and both builds say them, and build the design
-    ``unused_size`` the sentence for a ``"resolution"`` at the top of the design, unless
-                   the built file is a .toe (ticket 283): a warning in both tools
+    ``size_notes`` what a ``"resolution"`` at the top of the design does not do in the built
+                   file (``design.size_notes``, ticket 283): a warning in both tools
     ``link_texts`` one sentence for each parameter that names a helper DAT and holds a
                    space or a bracket (ticket 270): the same, a warning in both tools
     ``retired``    one sentence for each operator of a type TouchDesigner deprecated
@@ -326,7 +326,7 @@ class Parts:
         self.defaulted: Dict[int, str] = {}
         self.docked_as: Dict[Tuple[int, str], str] = {}
         self.warnings: List[str] = []
-        self.unused_size: List[str] = []
+        self.size_notes: List[str] = []
         self.link_texts: List[str] = []
         self._links_judged: set = set()     # {(id(node), link parameter)} of link_texts
         self.retired: List[str] = []
@@ -709,8 +709,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         try:
             parts.warnings = _op_paths.findings(tree, toe=toe, judged=parts._links_judged,
                                                 texts=parts.texts)
-            if not toe and "resolution" in tree.network:
-                parts.unused_size = [_design.SIZE_OF_A_TOE]
+            parts.size_notes = _design.size_notes(tree.network, toe)
         except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
             parts.warnings = []
     try:

@@ -13,7 +13,10 @@ renders in the default grey. Read on TouchDesigner 2025.33550 (24 December 2026,
   ``/a/b``        is looked up from TouchDesigner's root
 
 It is the same for a component and for an operator without an inside. ``finds`` is that
-rule; ``text_for`` gives the text that finds a given operator.
+rule; ``text_for`` gives the text that finds a given operator. Two dots alone (``..``,
+``../..``) are not among the 25: TouchDesigner's help says that ``op('..')`` is the parent of
+the component and ``me.op('..')`` the operator's own, so no text given here ends in them
+without ``./`` in front.
 
 ``findings`` reads a design as the builder writes it (``design_parts.settle`` asks it, so
 td_validate and both builders say the same sentence) and gives one warning for each
@@ -44,8 +47,9 @@ may point at something the user adds later. Nothing is said where the design can
 ``/project1/ctrl`` is the one name that is judged in an expression, a uniform and the script
 of a DAT too, unless the built file is a .toe (ticket 283): there it finds the design's
 ``ctrl``, in a ``.tox`` it finds nothing, or an operator of the project that loads it
-(``right_in_a_toe_only``). It has to be written out whole (``python_names.texts``), and the
-design has to have an operator there, or a component whose inside it does not write.
+(``right_in_a_toe_only``). It has to be written out whole and used as the name of an operator
+(``python_names.texts``), and the design has to have an operator there, or a component whose
+inside it does not write. What is advised has the form the text is used in (``_instead``).
 
 A parameter given in two spellings is judged by the one a build writes, the last
 (``design.value_of``, ticket 211).
@@ -112,19 +116,19 @@ def finds(at: Sequence[str], text: str) -> Optional[Path]:
 def text_for(at: Sequence[str], target: Sequence[str]) -> str:
     """The shortest text that finds ``target`` from a parameter of the operator at ``at``
     (``finds(at, text_for(at, target)) == target``): ``./`` and the rest for what is inside
-    the operator itself, else the way up from its network and down to the target."""
+    the operator itself, else the way up from its network and down to the target. For a
+    component around it the way up begins at the operator (``./../..``): that is read one way
+    only."""
     at, target = tuple(at), tuple(target)
     if target[:len(at)] == at and len(target) > len(at):
         return "./" + "/".join(target[len(at):])
+    if at[:len(target)] == target and len(at) > len(target):
+        return "/".join(["."] + [".."] * (len(at) - len(target)))
     network = at[:-1]
     same = 0
     while same < min(len(network), len(target)) and network[same] == target[same]:
         same += 1
-    down = "/".join(target[same:])
-    up = "../" * (len(network) - same)
-    if down:
-        return up + down
-    return up.rstrip("/") or "./.."           # the network itself: up from the operator
+    return "../" * (len(network) - same) + "/".join(target[same:])
 
 
 def not_found(operator: str, param: str, text: str, fix: Optional[str] = None,
@@ -173,8 +177,8 @@ def right_in_a_toe_only(operator: str, where: str, found: Sequence[Tuple[str, st
     shown, one = found[:_NAMED_AT_MOST], len(found) == 1
     better = found[0][1] if one else listed([f"{fix} for '{path}'" for path, fix in shown])
     return (f"'{operator}': {where} names {listed([repr(path) for path, _fix in shown])}, which "
-            f"{'is' if one else 'are'} right in a .toe only. A .tox holds no '{TOE_ROOT}': its "
-            f"component has the project's name and stands wherever it is loaded, so there "
+            f"{'is' if one else 'are'} right in a .toe only. A .tox holds one component of the "
+            f"project's name, which stands wherever it is loaded, so there "
             f"{'the path finds' if one else 'the paths find'} nothing, or an operator of the "
             f"project that loads it. Write {better}, which {'finds' if one else 'find'} the "
             f"design's own in both; keep a path only where that project's operator is meant.")
@@ -254,23 +258,28 @@ def _names_given(owner: str, code: str, value) -> List[str]:
 def _from_the_project(nodes, texts, index, judged: set, of_the_design) -> List[str]:
     """One warning (``right_in_a_toe_only``) for each parameter, set of uniforms and script
     of a design that names one of its operators from a .toe's project. The parameters it
-    speaks of are added to ``judged``. ``of_the_design(names, here, python)`` is
+    speaks of are added to ``judged``. ``of_the_design(names, here)`` is
     ``_of_the_project`` for this design. A palette component's parameters are not written."""
     out: List[str] = []
 
     def begins(value) -> bool:        # a quick look, before anything is read as Python
         return value is not None and f"/{TOE_ROOT}/" in str(value)
 
-    def say(node, where: str, names: Iterable[str], here: Path, python: bool) -> bool:
-        found = of_the_design(names, here, python)
+    def say(node, where: str, names: Iterable[Tuple[str, str]], here: Path) -> bool:
+        found = of_the_design(names, here)
         if found:
             out.append(right_in_a_toe_only(node.rel_path, where, found))
         return bool(found)
 
-    def in_python(node, name: str, value, here: Path) -> bool:
+    def plain(names: Iterable[str]) -> List[Tuple[str, str]]:
+        return [(name, "") for name in names]
+
+    def in_python(node, name: str, value, here: Path, takes: bool = False) -> bool:
+        # an expression that only gives a text names an operator where one is taken
         return say(node, f'the expression of "{name}"', (
-            text for source in _expressions(name, value)
-            for text in _python.texts(source, expression=True)), here, True)
+            (text, use) for source in _expressions(name, value)
+            for text, use in _python.texts(source, expression=True)
+            if takes or use != _python.VALUE), here)
 
     for node in nodes:
         if node.is_palette:
@@ -280,7 +289,7 @@ def _from_the_project(nodes, texts, index, judged: set, of_the_design) -> List[s
         own = _custom_pars.operator_defaults(node.raw)
         for name, default in own.items():
             if name not in params and begins(default):
-                say(node, f'the default of "{name}"', default.split(), here, False)
+                say(node, f'the default of "{name}"', plain(default.split()), here)
         if begins(node.raw.get("uniforms")):
             in_python(node, "uniforms", node.raw["uniforms"], here)
         if not node.token or not any(begins(value) for value in params.values()):
@@ -295,33 +304,48 @@ def _from_the_project(nodes, texts, index, judged: set, of_the_design) -> List[s
             takes = given in own if given in declared else (
                 key not in judged and takes_an_operator(index, node.token, code))
             # a text of a component's own parameter is written as it is, never as Python
-            if (takes and say(node, f'"{given}"', _names_given(node.rel_path, code, value),
-                              here, False)) \
+            if (takes and say(node, f'"{given}"',
+                              plain(_names_given(node.rel_path, code, value)), here)) \
                     or not (given in declared and isinstance(value, str)) \
-                    and in_python(node, str(given), value, here):
+                    and in_python(node, str(given), value, here, takes):
                 judged.add(key)
     for text in texts:
         if text.kind == "text" and begins(text.value):
             say(text.node, f'the script in "{text.field}"', _python.texts(text.value),
-                ("",) + tuple(text.dat.split("/")[1:]), True)
+                ("",) + tuple(text.dat.split("/")[1:]))
     return out
 
 
-def _of_the_project(names: Iterable[str], here: Path, top: Path, there: set, unknown: set,
-                    python: bool) -> List[Tuple[str, str]]:
-    """[(name, what finds the same operator from ``here`` in any kind of file)] for each of
-    ``names`` that begins at a .toe's project and leads to an operator of the design."""
-    out = {}
-    for name in names:
+def _instead(use: str, here: Path, target: Path) -> str:
+    """What finds ``target`` from ``here`` in any kind of file, in the form the text is used
+    in (``python_names.texts``; ``""`` for the value of a parameter). A call keeps its name. A
+    text that is kept or compared stays a text, the operator's own ``.path``: that is right
+    whatever is done with it. A component around the asker is ``parent(2)`` in Python."""
+    text = text_for(here, target)
+    if not use:
+        return f"'{text}'"
+    up = len(here) - len(target) if here[:len(target)] == target else 0
+    found = f"parent({up if up > 1 else ''})" if up else f"op('{text}')"
+    if use not in _python.LOOKUPS:
+        return found + ".path"
+    if not up:
+        return f"{use}('{text}')"
+    return found if use in ("op", "opex") else f"{use}({found}.path)"
+
+
+def _of_the_project(names: Iterable[Tuple[str, str]], here: Path, top: Path, there: set,
+                    unknown: set) -> List[Tuple[str, str]]:
+    """[(name, what to write instead)] for each of ``names``, given with what it is used for,
+    that begins at a .toe's project and leads to an operator of the design."""
+    out: dict = {}
+    for name, use in names:
         target = finds((TOE_ROOT,), name) if name.startswith(f"/{TOE_ROOT}/") else None
         if not target or target[0] != TOE_ROOT or _PATTERN.search(name):
             continue
         place = target[1:]
         if place in there or any(place[:k] in unknown for k in range(1, len(place))):
-            fix = text_for(here, top + place)
-            out[name] = (f"'{fix}'" if not python else
-                         "parent()" if top + place == here[:-1] else f"op('{fix}')")
-    return list(out.items())
+            out.setdefault(name, {})[_instead(use, here, top + place)] = True
+    return [(name, " or ".join(instead)) for name, instead in out.items()]
 
 
 def findings(tree, *, toe: Optional[bool] = None, index=None,
@@ -354,8 +378,8 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
     out: List[str] = []
     judged = set(judged)
     if not toe:
-        out += _from_the_project(nodes, texts, index, judged, lambda names, here, python: (
-            _of_the_project(names, here, top, there, unknown, python)))
+        out += _from_the_project(nodes, texts, index, judged, lambda names, here: (
+            _of_the_project(names, here, top, there, unknown)))
     for node in nodes:
         params = node.params_or_none()
         if not params or not node.token:

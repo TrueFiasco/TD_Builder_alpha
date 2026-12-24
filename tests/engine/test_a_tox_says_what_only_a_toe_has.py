@@ -574,7 +574,7 @@ def test_each_kind_of_file_says_of_a_size_what_is_true_for_it():
     assert design_reader.size_notes(SIZED, toe=True) == []
     assert design_reader.size_notes({"operators": []}, toe=False) == []
     network = _findings(dict(SIZED, **three), "toe")
-    assert network.size_findings == [left]
+    assert network.project_size_findings == [left]
 
 
 def test_without_the_key_a_toe_is_full_hd_and_a_tox_says_nothing(tmp_path):

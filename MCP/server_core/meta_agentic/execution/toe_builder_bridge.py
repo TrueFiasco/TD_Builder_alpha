@@ -2832,7 +2832,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             raise ValueError(" ".join(parts.problems))
         # a table given as null (ticket 215), a list with values left over (ticket 242), the
         # size of a project where a component is built (ticket 283)
-        for note in parts.notes + parts.left_over + parts.unused_size:
+        for note in parts.notes + parts.left_over + parts.size_notes:
             self._warn(note)
         for note in parts.link_texts:   # a text where a DAT is named (ticket 270)
             self._warn(note)

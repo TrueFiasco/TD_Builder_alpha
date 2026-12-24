@@ -382,7 +382,7 @@ def test_the_guidance_says_the_rule_and_its_examples_hold():
     expertise = _REPO_ROOT / "Agents" / "expertise"
     said = yaml.safe_load((expertise / "td_parameters.yaml").read_text(encoding="utf-8"))
     rule = said["operator_paths"]
-    assert "material 'mat1' for the mat1 beside it, not '../mat1'" in rule
+    assert "'mat1' finds the mat1 beside the operator, not '../mat1'" in rule
     geo1, mat1 = ("project1", "geo1"), ("project1", "mat1")
     assert op_paths.finds(geo1, "mat1") == mat1 != op_paths.finds(geo1, "../mat1")
     # td_python.yaml reached a child container with './', which is the operator itself
@@ -391,3 +391,9 @@ def test_the_guidance_says_the_rule_and_its_examples_hold():
     dat = ("project1", "text1")
     assert op_paths.finds(dat, "container1/noise1") == ("project1", "container1", "noise1")
     assert op_paths.finds(dat, "./container1/noise1") == dat + ("container1", "noise1")
+    # the designer expert's path line: one network up from inside a container
+    build = (_REPO_ROOT / "Agents" / "experts" / "td_designer" / "build.md").read_text(
+        encoding="utf-8")
+    assert 'its bare name (`"mat1"`), never `"../mat1"`' in build
+    select1 = ("project1", "a", "select1")
+    assert op_paths.finds(select1, "../generator/out1") == ("project1", "generator", "out1")

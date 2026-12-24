@@ -65,8 +65,7 @@ wrong_names:
   "Noise TOP / GLSL TOP resolution": "outputresolution ('custom') with resolutionw, resolutionh; resolution is only their parameter group (parGroup.resolution), par.resolution does not exist"
   "Analyze CHOP threshold": "none; Analyze CHOP has no threshold"
 
-# Read on 2025.33550 (ticket 219)
-operator_paths: "A name in material, top, instanceop ... is looked up in the network the operator stands in, '../' is one network up, './' the operator itself: material 'mat1' for the mat1 beside it, not '../mat1'"
+operator_paths: "'mat1' finds the mat1 beside the operator, not '../mat1': '../' is one network up, './' the operator itself (2025.33550)"
 
 # Expression patterns (Python parameter expressions; each evaluated live)
 expression_patterns:

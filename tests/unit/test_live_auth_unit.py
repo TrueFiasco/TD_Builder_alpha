@@ -809,8 +809,9 @@ def token_file(monkeypatch, tmp_path):
 @pytest.fixture()
 def call_tool(client_mod, monkeypatch):
     """``call_tool(name, arguments)``: the tool's text, from a stand-in TouchDesigner that
-    knows MADE_UP. ``call_tool.sent``: the Authorization header of each request."""
-    httpx, real, sent = client_mod.httpx, client_mod.httpx.AsyncClient, []
+    knows MADE_UP. ``call_tool.sent``: the Authorization header of each request. A request
+    the client would let go through a proxy fails the test."""
+    httpx, real, sent, asked = client_mod.httpx, client_mod.httpx.AsyncClient, [], []
 
     def answer(request):
         sent.append(request.headers.get("Authorization"))
@@ -825,12 +826,15 @@ def call_tool(client_mod, monkeypatch):
         return httpx.Response(200, json={"success": True, "data": {
             "nodes": [], "totalCount": 0, "returnedCount": 0, "truncated": False}})
 
-    monkeypatch.setattr(httpx, "AsyncClient",
-                        lambda **kw: real(**dict(kw, trust_env=False,
-                                                 transport=httpx.MockTransport(answer))))
+    def stand_in(**kw):
+        asked.append(kw)
+        return real(**dict(kw, transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr(httpx, "AsyncClient", stand_in)
 
     def call(name="get_td_nodes", arguments={"parent_path": "/"}):
         content = asyncio.run(client_mod.call_live_tool(name, dict(arguments)))
+        # Here, not in the stand-in: the client would turn the error into an answer.
+        assert all(dict(trust_env=False).items() <= kw.items() for kw in asked), asked
         return "\n".join(block.text for block in content)
     call.sent = sent
     return call

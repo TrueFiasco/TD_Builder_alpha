@@ -644,9 +644,15 @@ def test_the_type_the_name_step_is_asked_with_is_the_designs_own():
                             containers=[{"name": "c2"}])
     assert [menu_values.design_type(nodes[n]) for n in ("o1", "l1", "c1", "c2")] == [
         "null", "lfoCHOP", "base", "container"]
-    parent = {"name": "p1", "parameters": {"w": 1}}
-    parts, nodes = _settled(parent, {"name": "x", "type": "null", "parent": "p1"}, as_tox=True)
-    assert menu_values.design_type(nodes["p1"]) == "base"
+    parent = {"name": "p1", "type": "geometry", "family": "COMP", "parameters": {"w": 1}}
+    child = {"name": "x", "type": "null", "parent": "p1"}
+    parts, nodes = _settled(parent, child, as_tox=True)
+    assert menu_values.design_type(nodes["p1"]) == "geometry"
+    # Without a type the parent is what any operator is without one, a CHOP:null: it holds
+    # nothing, as in the design that lists "x" inside "p1" (ticket 97).
+    del parent["type"], parent["family"]
+    (said,) = design_parts.settle({"operators": [parent, child]}, as_tox=True, root="p").problems
+    assert said.startswith("'p1' is a CHOP:null, not a component")
 
 
 # ---------------------------------------------------------------------------------------

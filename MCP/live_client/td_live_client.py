@@ -532,6 +532,8 @@ _SCRIPT_HINTS = tuple(
          "On a POP these are calls: `points('P')`, `numPoints()`, `bounds()`."),
         (r"'td\.\w+POP' object has no attribute '(?:point|vert|prim)\w*Attrib\w*'", None,
          "A POP's attributes are `pointAttributes`, `vertAttributes` and `primAttributes`."),
+        (r"Invalid number or type of arguments\..*Type:<class 'td\.\w+COMP'>", r"\.connect\(",
+         "A component has no output of its own: give `connect()` its `outputConnectors[0]`."),
         (r"Object of type (?:[a-z]\w*(?:TOP|CHOP|SOP|POP|DAT|MAT|COMP)|Par|Cell) "
          r"is not JSON serializable", None,
          "JSON holds none of TouchDesigner's objects: give an operator's `.path`, a parameter's "

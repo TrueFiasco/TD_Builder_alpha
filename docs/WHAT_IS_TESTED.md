@@ -368,6 +368,17 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     followed the same rule in the seven texts tried. A text that finds nothing gave no error and no
     warning; the object drew in the default grey. Each row is a test of
     `MCP/engine/core/op_paths.py`. Not read on 2025.33070.
+  - What the live client's texts say about TouchDesigner's Python, and how operators behave
+    (ticket 223; component 1.20.0, one container, deleted afterwards). Read: `findChildren` with
+    `depth` and `maxDepth`; `Par.page` of `pageindex` on seven operator types; the errors of
+    `td.ParMode`, of `connect()` given a component, of `.module` on a Script CHOP and of
+    `json.dumps` of an operator; an assignment over an expression; a Feedback TOP with its wire from
+    the start of the chain, from the end and with none, and which reader keeps a loop awake; a
+    Texture 3D TOP of eight slices, copied, saved and locked; the values in a Panel Execute DAT's
+    callback; a module of a file-synced DAT after its file changed; which reads make a Script CHOP
+    cook again; and 60 pictures through a Movie File Out TOP. Mostly one set-up each. Not tried:
+    Movie File Out with Realtime off. The other errors of the client's table were not made again
+    for this; they are TouchDesigner's own texts. Not read on 2025.33070.
 
 Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
 tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);
@@ -387,7 +398,8 @@ outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written 
 (the ten calls), and of 2026-12-24 `live-wires-24-dec.md`,
 `live-acceptance-24-dec.md` and `live-acceptance-round-2.md` (the 37 built files),
 `live-flags-24-dec.md` and `t212-starting-flags` (ticket 212), `ticket189-197-live-results.md` and
-`swap-1-20-0.md` (MCP API 1.20.0), and `live-names-in-parameters-24-dec.md` (ticket 219).
+`swap-1-20-0.md` (MCP API 1.20.0), `live-names-in-parameters-24-dec.md` (ticket 219) and
+`live-readings-223-225-227.md` (ticket 223).
 
 ## Clients
 

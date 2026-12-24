@@ -116,6 +116,9 @@ ORIGINAL = [
      "print(op('copy1').pointAttribs)", "`pointAttributes`"),
     ("'td.ParCollection' object has no attribute 'cooktime' Context:/project1/noise1",
      "print(op('noise1').par.cooktime)", "op('x').par['cooktime']"),
+    ("Invalid number or type of arguments. See help for details. Value:type:baseCOMP "
+     "path:/project1/base1 Type:<class 'td.baseCOMP'>.",
+     "op('null1').inputConnectors[0].connect(op('base1'))", "`outputConnectors[0]`"),
     ("Object of type nullTOP is not JSON serializable",
      "import json\nprint(json.dumps({'out': op('null1')}))", "`.path`"),
     ("Object of type geometryCOMP is not JSON serializable",
@@ -140,6 +143,11 @@ SIMILAR = [
     ("'builtin_function_or_method' object is not subscriptable", "print(max[0])"),
     ("'td.glslPOP' object has no attribute 'split' Context:/project1/glsl1", "op('glsl1').split()"),
     ("'dict' object has no attribute 'cooktime'", "d.cooktime"),
+    # connect() with nothing, and a component given to another method
+    ("Invalid number or type of arguments. See help for details. Value:None "
+     "Type:<class 'NoneType'>.", "op('null1').inputConnectors[0].connect(op('gone'))"),
+    ("Invalid number or type of arguments. See help for details. Value:type:baseCOMP "
+     "path:/project1/base1 Type:<class 'td.baseCOMP'>.", "op('table1').appendRow(op('base1'))"),
     ("Object of type set is not JSON serializable", "import json\njson.dumps({1, 2})"),
     ("Object of type builtin_function_or_method is not JSON serializable",
      "import json\njson.dumps(op('pop1').numPoints)"),
@@ -232,13 +240,18 @@ def test_the_tools_text_holds_the_facts_and_is_not_longer():
         assert fact in text, fact
 
 
-@pytest.mark.requires_kb
-def test_the_facts_are_the_class_records():
-    """Where a class record of the KB has the member, it says what the texts say."""
+@pytest.fixture(scope="module")
+def kb():
     path = REPO / "KB" / "operators.json"
     if not path.exists():
         pytest.skip("KB/operators.json is not in this checkout")
-    classes = json.loads(path.read_text(encoding="utf-8"))["classes"]
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.requires_kb
+def test_the_facts_are_the_class_records(kb):
+    """Where a class record of the KB has the member, it says what the texts say."""
+    classes = kb["classes"]
 
     def member(cls, name):
         found = [m for c in classes if c["name"].replace("_", " ").split(" ")[0] == cls
@@ -253,3 +266,20 @@ def test_the_facts_are_the_class_records():
     assert "Perform Mode" in member("UI", "performMode")["description"]
     assert "frames processed each second" in member("Project", "cookRate")["description"]
     assert member("DAT", "text")["return_type"] == "str"
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("operator, says, names", [
+    ("Feedback TOP", "**The Feedback TOP's wire", ("top", "reset")),
+    ("Texture 3D TOP", "**Filling a Texture 3D TOP",
+     ("active", "replacesingle", "replaceindex", "resetpulse")),
+    ("Movie File Out TOP", "**A Movie File Out TOP", ("type", "addframe")),
+])
+def test_the_skill_names_parameters_the_operator_has(kb, operator, says, names):
+    page = (REPO / "Agents" / "td-builder-howto" / "pops-and-rendering.md").read_text(encoding="utf-8")
+    line = next(x for x in page.splitlines() if says in x)
+    has = {p["code"]: p for o in kb["operators"] if o["name"] == operator for p in o["parameters"]}
+    assert [n for n in names if n not in has or n not in line] == []
+    if operator == "Movie File Out TOP":
+        assert {"movie", "stopframemovie"} <= set(has["type"]["menuNames"])
+        assert "`movie`" in line and "`stopframemovie`" in line

@@ -11,9 +11,9 @@ import pytest
 # The files that run nothing on GitHub, and why. A file that runs a test has no place here.
 RUN_NOTHING = {
     "tests/engine/test_chroma_guard.py": "needs chromadb; retrieval-pr and kb-full run it",
-    "tests/engine/test_design_container_wiring_roundtrip.py": "needs TouchDesigner's toeexpand",
-    "tests/engine/test_external_tox_manifest.py": "needs TouchDesigner's toecollapse",
-    "tests/engine/test_register_user_component.py": "needs TouchDesigner's toecollapse",
+    "tests/engine/test_design_container_wiring_roundtrip.py": "needs TouchDesigner's toecollapse and toeexpand",
+    "tests/engine/test_external_tox_manifest.py": "needs TouchDesigner's toecollapse and toeexpand",
+    "tests/engine/test_register_user_component.py": "needs TouchDesigner's toecollapse and toeexpand",
     "tests/engine/test_td_census_live.py": "asks a running TouchDesigner",
 }
 

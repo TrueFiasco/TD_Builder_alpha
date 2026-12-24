@@ -275,6 +275,8 @@ _ITEM_LISTS = _import_engine_core("item_lists", "take")
 _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 # What a build of a design has to write, and the check that it did (ticket 78).
 _PARTS = _import_engine_core("design_parts", "settle")
+# The components TouchDesigner fills and a build leaves empty (ticket 249).
+_BUILT_EMPTY = _import_engine_core("built_empty", "findings")
 # The names TouchDesigner takes for an operator (ticket 209).
 _OP_NAMES = _import_engine_core("op_names", "legal_name")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
@@ -282,6 +284,8 @@ _STARTS = _import_engine_core("starting_values", "write")
 # The flags a new operator has on, and the ones a design gives (ticket 212).
 _FLAGS = _import_engine_core("operator_flags", "settled")
 _DAT_FILES = _import_engine_core("dat_files", "text_given")
+# The last look at the parameter lines it has written (ticket 247).
+_PARM_LINES = _import_engine_core("parm_lines", "findings")
 # Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
 _FILES = _import_engine_core("file_parameters", "style")
 # The parameter writer's steps (ticket 104): how a value is read, the name a parameter is
@@ -731,6 +735,7 @@ class ToeBuilderBridge:
         self._docked: dict = {}       # path below the project of each helper DAT -> its host
         self._homes: dict = {}        # the "parent" form: name -> the parents it stands in
         self._names_in: dict = {}     # ... and each parent's operators (_scope_names)
+        self._repeated: set = set()   # conversion operators whose wire is a source they name
         self._inputs_at = _WIRES.inputs_at(None)    # ... for a top-level node's `inputs`
         self._place_root = "project1"
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
@@ -888,9 +893,7 @@ class ToeBuilderBridge:
         got, readable = _LAYOUT.read_position(op, default)
         if readable:
             return got
-        pos = op.get("position")
-        self._warn(f"'{op.get('name')}': position {str(pos)[:60]!r} is not [x, y], so the node "
-                   f"was placed at {list(default)}. Write \"position\": [0, 0].")
+        self._warn(_LAYOUT.position_problem(op.get("name"), op.get("position"), default))
         return list(default)
 
     def _warn_palette_param_drop(self, component_name: str, op_name: str, dropped: dict):
@@ -1014,12 +1017,15 @@ class ToeBuilderBridge:
         self._raise_on_unwritten_wires()
         self._say_what_is_given_twice()
         self._say_which_extension_is_lost()
+        self._say_what_is_left_empty()
         self._say_what_is_unchecked()
         self._say_which_size_is_lost()
         self._say_what_is_switched_off()
         self._say_what_the_flags_do()
         self._say_what_the_dat_files_do()
         comps = getattr(self, "external_components", None)
+        # The last one: it leaves out what another check has said (ticket 247).
+        self._say_which_lines_are_lost()
         if not comps:
             return
         lines = [f"# {project_name} — external components ({len(comps)})", ""]
@@ -1384,9 +1390,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 lines.append(_parm_line(td_param_name, 0, td_value))
                 self._note_named_file(name, td_type, td_param_name, td_value)
             if isinstance(param_value, (list, tuple)) and not expression:
-                self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
-                           f"split for this parameter; it was written as the text "
-                           f"{str(td_value)[:60]!r}. Set each component by its own name.")
+                self._warn(_MENU.list_left_as_text(name, param_name, td_type, td_param_name,
+                                                   td_value))
             # another name, or the parameter's own in another letter case (ticket 156)
             renamed = str(td_param_name) != str(param_name)
             revalued = (not expression and not isinstance(param_value, bool)
@@ -1599,8 +1604,9 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         # Conversion operators (sopToCHOP, chopToTOP, etc.) need explicit source
         # parameter. If wired but param not set, auto-populate from first input, by the
         # path the operator sees that source by (core/wires.py; ticket 168). An empty
-        # value is not set, and only a wire from the family the parameter reads is a
-        # source: rules of core/param_values.py and core/wires.py (ticket 174).
+        # value is not set, and only a wire from the family the operator reads is a
+        # source: rules of core/param_values.py and core/wires.py (ticket 174). One from
+        # what another source parameter names is that source (ticket 286).
         # =================================================================
         # What this build adds to the parameters at write time, which no reading of the
         # design alone gives: handed to core/design_parts.writer_params (_writer_params).
@@ -1611,13 +1617,14 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
 
             if (_VALUES.is_empty(_DESIGN.value_of(params, req_param))
                     and _WIRES.sets_source(self._source_family(
-                        rows[0][1], container_path, name), req_param)):
+                        rows[0][1], container_path, name), td_type)
+                    and id(op) not in self._repeated):
                 for key in [k for k in params if str(k).lower() == req_param.lower()]:
                     del params[key]     # empty: the wire's source takes its place
                 source_name = _WIRES.seen_from(rows[0][1],
                                                 self._scope_of(container_path))
                 # REGRESSION FIX: Wrap in op('...') for expression mode (mode 49)
-                # Conversion operator params (dat, sop, chop, top) need expression syntax
+                # Conversion operator params (dat, sop, pointsdat) need expression syntax
                 params[req_param] = own_params[req_param] = f"op('{source_name}')"
                 self.log(f"    Auto-populated {name}.{req_param} = op('{source_name}') from wire input")
 
@@ -2390,14 +2397,17 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         counted = []    # numbers that reach another In op than listed there (ticket 277)
         twice = []      # wires given in two lists (ticket 279)
         self._reached = set()     # the design's objects with a wire on their first input
+        self._repeated = set()    # ... whose wire is a source they name already (ticket 286)
         joined = []     # the parent wires between two components (ticket 231)
+        empty = []      # each DAT to SOP that has a table and holds nothing (ticket 286)
         self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
         self._homes = _WIRES.parent_homes(network, self._docked) if self._as_tox else {}
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
             docked=self._docked, as_tox=self._as_tox, misfits=misfits, reached=self._reached,
-            unchecked=unchecked, joined=joined, counted=counted, twice=twice)
+            unchecked=unchecked, joined=joined, counted=counted, twice=twice,
+            repeated=self._repeated, empty=empty)
         self._parent_wires = {j["pair"] for j in joined}
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
@@ -2405,8 +2415,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
-        for found in unchecked:
-            self._warn(found["sentence"])
+        for sentence in [found["sentence"] for found in unchecked] + empty:
+            self._warn(sentence)
         for j in joined:
             if j["sentence"]:       # it may have been meant for data, or nobody checked it
                 self._warn(_WIRES.with_place(j["sentence"], (
@@ -2786,13 +2796,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if len(in_names) == 1 and len(bare) == 1 and not assign[in_names[0]]:
                 assign[in_names[0]].append(bare[0])
             else:  # the shared wire rules say this first (core/wires.py)
-                raise ValueError(_WIRES.which_in_op(name, in_names, bare[0]['label']))
+                raise ValueError(_WIRES.which_in_op(name, in_names, bare[0]['label'],
+                                                    wires=len(inbound)))
         for n, wires in assign.items():
             if len(wires) > 1:
-                raise ValueError(
-                    f"In op '{name}/{n}' is wired {len(wires)} times "
-                    f"({', '.join(w['label'] for w in wires)}); a component input takes "
-                    f"one wire.")
+                raise ValueError(_WIRES.two_wires(name, f"In op '{n}'", wires))
         families = {d["name"]: d["family"] for d in entry["inputs"]}
         rows = []
         for idx, n in enumerate(in_names):
@@ -2836,7 +2844,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # a table given as null (ticket 215), a list with values left over (ticket 242)
         for note in parts.notes + parts.left_over:
             self._warn(note)
-        for note in parts.link_texts:   # a text where a DAT is named (ticket 270)
+        # a text where a DAT is named (ticket 270), one that may be lost (ticket 296)
+        for note in parts.link_texts + parts.unread_texts:
             self._warn(note)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
@@ -2868,6 +2877,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         parts = getattr(self, "_parts", None)
         for said in _MENU.extension_findings(parts, resolve=resolve_param_name) if parts else []:
             self._warn(said)
+
+    def _say_what_is_left_empty(self):
+        """A warning for the Button, Slider, Field, Table, Animation and Time COMPs that list
+        nothing inside, in td_validate's words (core/built_empty.py, ticket 249)."""
+        parts = getattr(self, "_parts", None)
+        for sentence in _BUILT_EMPTY.findings(parts.design) if parts is not None else []:
+            self._warn(sentence)
 
     def _say_what_is_unchecked(self):
         """One warning that names every parameter the design gave as {"raw": ...}, written
@@ -2949,6 +2965,20 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             f"enters a component through one of its In ops (\"to\": \"<comp>/<In op>\", "
             f"declared beside the component) and leaves through an Out op "
             f"(\"from\": \"<comp>/<Out op>\").")
+
+    def _say_which_lines_are_lost(self):
+        """A warning for each parameter line TouchDesigner cannot use, read out of the files
+        just written, whichever step wrote it (core/parm_lines.py, ticket 247). What another
+        check has said by then is left out, so this one is asked last."""
+        try:
+            lost = _PARM_LINES.findings(getattr(self, "_parts", None), self.project_dir,
+                                        said_already=self.build_warnings,
+                                        resolve=resolve_param_name)
+        except Exception:  # noqa: BLE001 -- advice must never stop a build
+            logger.exception("The look at the finished parameter lines stopped (ticket 247)")
+            return
+        for said in lost:
+            self._warn(said)
 
     def _palette_io_entry(self, component_name: str, op_name: str = None) -> dict:
         """Registry-backed io_map entry for a `palette` reference (raises the unknown-name
@@ -3224,7 +3254,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 raise ValueError(_WIRES.two_wires(
                     comp_name, f"In op '{n}'",
                     [{"label": _WIRES.label(w["source"], w["key"] if w["in_op"] else comp_name)}
-                     for w in ws]))
+                     for w in ws], loaded=True))
         self._written_wires.update((w["key"], w["source"]) for w in wires)
         rows = []
         for d in in_ops:

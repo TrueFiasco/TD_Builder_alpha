@@ -92,7 +92,7 @@ def _network(design):
 
 def _said(design):
     """What td_validate warns of a wire given in two lists: (sentence, place)."""
-    report = TDRulesValidator().validate(_network(design))
+    report = TDRulesValidator(registry=object()).validate(_network(design))
     return [(w.message, w.location) for w in report.warnings
             if w.code == "WIRE_GIVEN_IN_TWO_LISTS"]
 

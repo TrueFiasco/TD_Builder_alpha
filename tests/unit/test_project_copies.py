@@ -90,7 +90,17 @@ def test_edits_by_hand_are_said_without_a_number(api, service):
     api.td.project.modified = ["/project1/a"]
     data = service.save_project()["data"]
     assert data["edits_not_in_copy"] == 0
-    assert "has unsaved work that is not in it" in data["message"]
+    assert "What was changed by hand since that save, if anything, is not in it" in data["message"]
+
+
+def test_a_component_made_by_hand_since_a_save_is_unsaved_work(api, service):
+    """The list holds many names in a project nobody touched: what is new in it counts."""
+    api.td.project.modified = ["/", "/project1"]
+    api.td.ui.undo = types.SimpleNamespace(undoStack=[], globalState=True)
+    service._remember_saved()
+    assert "not in it" not in service.save_project()["data"]["message"]
+    api.td.project.modified = ["/", "/project1", "/project1/a"]
+    assert "has unsaved work that is not in it" in service.save_project()["data"]["message"]
 
 
 def test_the_client_shows_it(live_server, monkeypatch):

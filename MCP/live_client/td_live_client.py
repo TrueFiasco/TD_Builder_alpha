@@ -781,11 +781,115 @@ def _other_project_note(data: dict) -> str:
             f"(then: `{before}`). This edit went into the open one: check that it belongs there.")
 
 
+# --- what an edit did that TouchDesigner does not say (ticket 227, MCP API 1.25.0) ---
+_NOTICED_MOST = 400     # characters an answer may grow by
+_NOTICED_PATHS = {"shadersNotRead", "cookingOff"}    # their entries are paths alone
+_SHADER_STATES = {
+    "compiled": "compiles",
+    "failed": "does NOT compile",
+    "missing": "has no shader (its DAT is not there or is empty)",
+    "cooking_off": "was not compiled: cooking is off on `{at}`",
+    "not_run": "does not run the changed DAT in its present `mode`",
+    "no_result": "gives no compile result",
+    "no_info_dat": "was not checked (no Info DAT)",
+}
+# (project, component, file) already said to be loaded from a file. One client process is
+# one session.
+_said_loaded: set = set()
+
+
+class _Entry(dict):
+    """One thing noticed. A field that is not there, or is no text, reads as ``?``: the edit
+    is done, and its answer must not be lost over a remark (ticket 227)."""
+
+    def __getitem__(self, field: str) -> str:
+        value = self.get(field)
+        return value if isinstance(value, str) and value else "?"
+
+
+def _noticed_entries(noticed: dict, kind: str) -> list:
+    """What was noticed of one kind: ``_Entry``s, or texts. Anything else is left out."""
+    entries = noticed.get(kind)
+    return [_Entry(entry) if isinstance(entry, dict) else entry
+            for entry in (entries if isinstance(entries, list) else [])
+            if entry and isinstance(entry, str if kind in _NOTICED_PATHS else dict)]
+
+
+def _noticed_parts(noticed: dict, most: int, project) -> list:
+    """One text per kind, the edit's own doing first, each naming at most ``most``."""
+    parts = []
+    left_out = noticed.get("more") if isinstance(noticed.get("more"), dict) else {}
+
+    def add(kind: str, head: str, shown, tail: str = "") -> None:
+        entries = _noticed_entries(noticed, kind)
+        if not entries:
+            return
+        more = len(entries) - most if len(entries) > most else 0
+        more += left_out[kind] if isinstance(left_out.get(kind), int) else 0
+        parts.append(head + "; ".join(shown(entry) for entry in entries[:most])
+                     + (f" and {more} more" if more else "") + tail)
+
+    add("noWire", "⚠️ `connect()` made no wire: ", lambda e: f"`{e['from']}` and `{e['to']}`", ".")
+    add("deadReferences", "⚠️ Finds no operator, and TouchDesigner does not say so: ",
+        lambda e: f"`{e['path']}` {e['parameter']} = `{e['value']}`", ".")
+    add("endedExpressions", "⚠️ A plain value ended what drove ",
+        lambda e: f"`{e['path']}` {e['parameter']} ({e['was']}"
+                  + (f" `{e['text']}`)" if e.get("text") else ")"), ".")
+    failed = any(e["state"] == "failed" for e in _noticed_entries(noticed, "shaders"))
+    add("shaders", "Shaders after a forced cook: ",
+        lambda e: f"`{e['path']}` " + _SHADER_STATES.get(
+            e["state"], "was not checked").format(at=e["at"]),
+        ". get_glsl_status gives the compiler's lines." if failed else ".")
+    add("shadersNotRead", "Shaders changed and not read, call get_glsl_status: ",
+        lambda path: f"`{path}`", ".")
+    fresh = [e for e in _noticed_entries(noticed, "loadedFromFile")
+             if (project, e["path"], e["file"]) not in _said_loaded]
+    if fresh:
+        parts.append("⚠️ Loaded from a file at every start, so this edit inside is gone then "
+                     "unless the file is saved too: " + "; ".join(
+                         f"`{e['path']}` ({e['file']})" for e in fresh[:most])
+                     + (f" and {len(fresh) - most} more" if len(fresh) > most else "") + ".")
+    add("cookingOff", "⚠️ Cooking is off on ", lambda path: f"`{path}`",
+        ": what is read inside is from the last cook, or black.")
+    if isinstance(noticed.get("lookedAt"), int):
+        parts.append(f"Only the first {noticed['lookedAt']} changes of the script were looked at.")
+    return parts
+
+
+def _noticed_note(data) -> str:
+    """What the component noticed about an edit, in at most ``_NOTICED_MOST`` characters:
+    fewer names first, then whole kinds left out and counted. A component before MCP API
+    1.25.0 sends nothing. That a component is loaded from a file is said once in a session,
+    and counts as said only when it stood in the answer."""
+    noticed = data.get("noticed") if isinstance(data, dict) else None
+    if not isinstance(noticed, dict):
+        return ""
+    project = str(data.get("openProject"))
+    for most in (5, 3, 2, 1):
+        parts = _noticed_parts(noticed, most, project)
+        text = "\n\n" + "\n".join(parts)
+        if len(text) <= _NOTICED_MOST:
+            break
+    left = 0
+    while len(text) > _NOTICED_MOST and parts:
+        parts.pop()
+        left += 1
+        text = "\n\n" + "\n".join(
+            parts + [f"({left} more {'remark' if left == 1 else 'remarks'} did not fit here.)"])
+    if not parts and not left:
+        return ""
+    for entry in _noticed_entries(noticed, "loadedFromFile"):
+        if f"`{entry['path']}` ({entry['file']})" in text:
+            _said_loaded.add((project, entry["path"], entry["file"]))
+    return text
+
+
 def _edit_notes(data) -> str:
     """What follows an edit's answer: a missing restore point, whether Ctrl+Z takes
-    it back, where the network editor moved, whether another project is open."""
+    it back, where the network editor moved, whether another project is open, and what the
+    edit did that TouchDesigner does not say."""
     return (_restore_point_note(data) + _undo_note(data) + _follow_note(data)
-            + _other_project_note(data))
+            + _other_project_note(data) + _noticed_note(data))
 
 
 def _wire_sources(wires) -> str:
@@ -1459,11 +1563,13 @@ def _engine_notes(payload: dict) -> dict:
 
 
 def _engine_note_lines(notes: dict) -> list:
-    """What these tools cannot see: one line when Engine COMPs are in scope, and one
-    when the shader of a GLSL COMP was not checked (MCP API 1.19.0)."""
+    """What these tools cannot see: one line when Engine COMPs are in scope, one when the
+    shader of a GLSL COMP was not checked (MCP API 1.19.0) and one when cooking is off
+    somewhere in scope (MCP API 1.25.0)."""
     lines = []
     for title, key, note in (("Engine COMP(s) here", "engine_comps", "engine_note"),
-                             ("GLSL COMP(s) not checked", "glsl_not_checked", "glsl_note")):
+                             ("GLSL COMP(s) not checked", "glsl_not_checked", "glsl_note"),
+                             ("Cooking is off on", "cooking_off", "cooking_off_note")):
         # A GLSL COMP comes with the reason it was not checked.
         paths = [f"{p.get('path')} ({p.get('why')})" if isinstance(p, dict) else p
                  for p in notes.get(key) or []]
@@ -1999,7 +2105,7 @@ def _project_rows(project) -> str:
                  f"{project.get('saveBuild') or '?'}{f', {when}' if when else ''} |\n")
     modified = project.get("modified")
     if modified is None:
-        unsaved = "unknown (TouchDesigner did not say)"
+        unsaved = "not known (TouchDesigner does not say what was changed by hand)"
     else:
         unsaved = "yes" if modified else "no"
     rows += f"| Unsaved changes | {unsaved} |\n"
@@ -2942,8 +3048,8 @@ def _answer_exec_node_method(data: dict, arguments: dict, sent: dict):
     note = _restore_point_note(payload)
     if note:
         payload = {k: v for k, v in payload.items() if k != "restorePoint"}
-    # `undo` and `openProject` are said in words, only when there is something to say.
-    payload = {k: v for k, v in payload.items() if k not in ("undo", "openProject")}
+    # These are said in words, only when there is something to say.
+    payload = {k: v for k, v in payload.items() if k not in ("undo", "openProject", "noticed")}
     text = json.dumps(payload, indent=2)
     if payload.get("resultError"):
         text += ("\nThe method ran, so what it changed is in the project: do not call it "
@@ -3279,10 +3385,53 @@ def _method_scope(args: dict):
     return _parent_scope(args.get("node_path")), False
 
 
+def _may_close_the_project(script) -> bool:
+    """Whether a script reads ``.quit`` or ``.load`` of ``project``, or of something else while
+    it hands ``project`` around under another name. Only decides whether the component is asked
+    something; what is held back is the component's own rule (``utils/unsaved_work.py``)."""
+    try:
+        nodes = list(ast.walk(ast.parse(script)))
+    except (SyntaxError, TypeError, ValueError):
+        return False
+
+    def is_project(node) -> bool:
+        return (isinstance(node, ast.Name) and node.id == "project"
+                or isinstance(node, ast.Attribute) and node.attr == "project"
+                or isinstance(node, ast.ImportFrom)
+                and any(a.name == "project" and a.asname for a in node.names))
+    asked_of = [node.value for node in nodes if isinstance(node, ast.Attribute)]
+    closes = [node.value for node in nodes
+              if isinstance(node, ast.Attribute) and node.attr in ("quit", "load")]
+    handed_on = any(is_project(node) and node not in asked_of for node in nodes)
+    return any(map(is_project, closes)) or bool(closes) and handed_on
+
+
+async def _script_ask_first(arguments: dict) -> Optional[str]:
+    """Ticket 195: a script that closes or replaces the project goes to an older component only
+    with the statement that unsaved work may be lost. It would close at once, and whoever
+    tried it to see the list of unsaved work has lost that work."""
+    if (arguments.get("unsaved_work_is_lost") is True
+            or not _may_close_the_project(arguments.get("script"))):
+        return None
+    try:
+        async with TDClient(read_timeout=_ASK_FIRST_SECONDS) as client:
+            response = await client.get("/api/td/server/td")
+        if response.status_code == 200:
+            return bridge_contract.note_for(
+                "closing_over_unsaved_work", response.json().get("data") or {})
+        why = _status_message(response)
+    except Exception as e:  # noqa: BLE001 - whatever it is, the script is not sent
+        why = await _failure_message(e, read_timeout=_ASK_FIRST_SECONDS)
+    return ("The script was NOT sent: it closes or replaces the project, and TouchDesigner could "
+            f"not be asked whether its component looks for unsaved work first. {why}")
+
+
 def _script_scope(args: dict):
     where = args.get("check_path")
     return (where.rstrip("/") or _PROJECT_SCOPE) if where else _PROJECT_SCOPE, False
 
+
+_ASK_FIRST_SECONDS = 5.0
 
 # Every live tool, declared once. To add an argument, add its Arg line here (see
 # bridge_contract.py for what an Arg says); the tool list a session sees, the
@@ -3805,10 +3954,15 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                 "type": "string",
                 "description": "The component the script changes, e.g. /project1/comp. The error check after the script reads only there. Without it the whole project is checked (TouchDesigner's own /ui and /sys left out)."
             }, wire=None),
+            Arg("unsaved_work_is_lost", {
+                "type": "boolean",
+                "description": "Only for repeating a held-back script. With component 1.26.0 or newer, one with project.quit() or project.load(path) does not run over unsaved work, and the answer lists that work; right after save_td_project(mode=\"increment\") it runs at once. To an older component such a script is not sent without this, since it would close at once and list nothing. true says you know unsaved work will be lost, for this call only."
+            }, send="truthy"),
         ),
         error_check=_script_scope,
         answer=_answer_execute_python_script,
         read_timeout=120.0,
+        ask_first=_script_ask_first,
         refused=_script_refused,
         script=True, keeps_result=True,
     ),
@@ -3940,7 +4094,9 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             "mode=\"increment\": saves the project WITH unsaved work to the next free "
             "numbered file beside it (<name>.<N>.toe, N above every number on disk), and "
             "the open project MOVES to that file. Refused for an untitled project, a folder "
-            "that is missing or cannot be written, or a target that exists. TouchDesigner's Increment Filename "
+            "that is missing or cannot be written, a target that exists, or a value in an "
+            "operator's storage that cannot be saved (a lock, a thread, an open file): the answer "
+            "names operator and key. TouchDesigner's Increment Filename "
             "preference is off for the save (else it writes N+1) and put back after. "
             "TouchDesigner also writes the unnumbered <name>.toe on every numbered save "
             "(it then holds this save); the reply says so. Reports the file really "
@@ -4046,6 +4202,8 @@ async def _run_tool(row: LiveTool, arguments: dict):
     script_id = None
     try:
         said = row.refuse(arguments) if row.refuse is not None else None
+        if not said and row.ask_first is not None:
+            said = await row.ask_first(arguments)
         if said:
             return _fail(said)
         request = bridge_contract.build_request(row, arguments)
@@ -4274,7 +4432,8 @@ def _of_a_callback(entry: dict) -> bool:
     return bool(entry.get("isCallbackError")) and not str(entry.get("opType")).endswith("COMP")
 
 
-_A_PATH = re.compile(r"(?<!\w)/\w[\w/]*")
+_A_PATH = re.compile(r"(?<![\w.])/\w[\w/]*")
+_STEPS = re.compile(r"\.\.|/")            # what is left of a relative path without its names
 
 
 def _begins(word: str):
@@ -4292,16 +4451,19 @@ class _Told:
     def __init__(self, entry: dict):
         self.entry, self.text = entry, _text_of(entry)
         self.path = str(entry.get("nodePath")).split("/")
+        self.around = self.path[:-1]
         self.names = {name for word in re.findall(r"\w+", self.text) for name in _begins(word)}
-        self.bare: Dict[frozenset, str] = {}
+        self.bare: Dict[tuple, str] = {}
 
-    def without(self, names: frozenset) -> str:
-        """The text once ``names`` are taken out of it, in a path or alone."""
-        names = names & self.names
-        if names not in self.bare:
-            self.bare[names] = re.sub(r"/?(\w+)", lambda word: next(
+    def without(self, names: frozenset, elsewhere: bool) -> str:
+        """The text once ``names`` are taken out of it, in a path or alone. ``elsewhere``: the
+        other problem is in another component, from where a relative path has other steps."""
+        key = names, elsewhere = names & self.names, elsewhere
+        if key not in self.bare:
+            text = re.sub(r"/?(\w+)", lambda word: next(
                 (word[1][len(name):] for name in _begins(word[1]) if name in names), word[0]), self.text)
-        return self.bare[names]
+            self.bare[key] = _STEPS.sub("", text) if elsewhere else text
+        return self.bare[key]
 
 
 def _names_changed(was: list, now: list) -> Tuple[frozenset, int]:
@@ -4316,13 +4478,15 @@ def _names_changed(was: list, now: list) -> Tuple[frozenset, int]:
             max(len(was), len(now)) - start - end)
 
 
-def _moved_along(old: list, new: list) -> Tuple[set, set]:
+def _moved_along(old: list, new: list) -> Tuple[set, set, set]:
     """The ``id`` of each problem of ``old`` that one of ``new`` may be at another place: a
     renamed operator takes its problems along (ticket 289). They are the same when their
     texts are, but for the names in which the two operators' paths differ: a shader's text
     names the DATs beside it and a traceback its file, by the new path or still by the old
-    one. A new one stands for the nearest old one, or for all that are as near.
-    Then the ids of those that were not compared: _PAIRED pairs are, the rarest texts first."""
+    one. Between two components the steps of a relative path may differ as well.
+    A new one stands for the nearest old one, and for the first in ``old`` of those that are
+    as near. The second set has the others: nobody can tell which one moved.
+    The third has those that were not compared: _PAIRED pairs are, the rarest texts first."""
     alike: Dict[tuple, tuple] = {}
     names = {name.partition("_")[0] for entry in (*old, *new)
              for name in str(entry.get("nodePath")).split("/")}
@@ -4330,8 +4494,8 @@ def _moved_along(old: list, new: list) -> Tuple[set, set]:
         for one in map(_Told, entries):     # without any path or name; only these can be the same
             words = re.sub(r"\w+", lambda word: "" if word[0].partition("_")[0] in names else word[0],
                            _A_PATH.sub("", one.text))
-            alike.setdefault((one.entry["severity"], words), ([], []))[n].append(one)
-    moved, uncompared, pairs = set(), set(), 0
+            alike.setdefault((one.entry["severity"], _STEPS.sub("", words)), ([], []))[n].append(one)
+    as_near, moved, uncompared, pairs = [], set(), set(), 0
     for were, are in sorted(alike.values(), key=lambda both: len(both[0]) * len(both[1])):
         pairs += len(were) * len(are)
         if pairs > _PAIRED:
@@ -4341,14 +4505,16 @@ def _moved_along(old: list, new: list) -> Tuple[set, set]:
             near: Dict[int, list] = {}
             for one in were:
                 names, distance = _names_changed(one.path, now.path)
-                near.setdefault(distance, []).append((one, names))
+                near.setdefault(distance, []).append((one, (names, one.around != now.around)))
             for distance in sorted(near):
-                same = {id(one.entry) for one, names in near[distance]
-                        if one.without(names) == now.without(names)}
+                same = [id(one.entry) for one, what in near[distance]
+                        if one.without(*what) == now.without(*what)]
                 if same:
-                    moved |= same
+                    as_near.append(same)
                     break
-    return moved, uncompared
+    for same in sorted(as_near, key=len):
+        moved.update([one for one in same if one not in moved][:1])
+    return moved, set().union(*as_near) - moved, uncompared
 
 
 def _cut(text: str, room: int) -> str:
@@ -4433,7 +4599,7 @@ def _what_else(head: str, scan_unread: dict, past: dict, left_out: dict, timelin
                nowhere: list) -> Tuple[str, str]:
     """``(the missing paths, the old problems)``: two texts that stay within _ADDED_CHARS
     together with ``head`` and ``timeline``. ``past`` has the old problems for each of the
-    four sentences above, ``left_out`` how many were not looked up or not compared. Each list
+    four sentences above, ``left_out`` how many nothing is known about, by the reason. Each list
     gets its share of the room; what one does not need goes to the next. The last two
     sentences need room for 50 characters in each list; without it their problems are only
     counted, with those that were left out."""
@@ -4673,7 +4839,8 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=(),
     The failure of a callback is not called gone either (ticket 297): TouchDesigner drops it
     as soon as the DAT's text is written, whatever was written, until the callback fails again.
     What was in ``deleted``, the operator that the edit itself deletes, is gone. An old problem
-    that was not looked up or not compared with the new ones is counted.
+    that was not looked up, not compared with the new ones or cannot be told from one that
+    moved is counted.
     A GLSL COMP that is not checked is no problem (ticket 165). Those the read after the
     edit left out because its limit was reached are named in a line of their own: the
     edit may have broken them. A project with more operators at the top level than the
@@ -4707,13 +4874,15 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=(),
     still = sorted((entry for key, entry in after.found.items() if key in before.found),
                    key=_worst_first)
     over = [entry for key, entry in before.found.items() if key not in after.found]
-    moved, uncompared = _moved_along(over, new)
     changed = {entry.get("nodePath") for entry in new}
-    over = sorted((entry for entry in over
-                   if entry.get("nodePath") not in changed and not _not_looked_at(entry, after)
-                   and id(entry) not in moved), key=_worst_first)
-    gone = [entry for entry in over if id(entry) not in uncompared]
-    left_out = {"looked up": 0, "compared one by one": len(over) - len(gone)}
+    to_say = {id(entry) for entry in over
+              if entry.get("nodePath") not in changed and not _not_looked_at(entry, after)}
+    moved, either, uncompared = _moved_along(sorted(over, key=lambda entry: id(entry) in to_say), new)
+    to_say -= moved
+    left_out = {"looked up": 0, "compared one by one": len(to_say & uncompared),
+                "told from one that moved": len(to_say & either)}
+    to_say -= uncompared | either
+    gone = sorted((entry for entry in over if id(entry) in to_say), key=_worst_first)
     asked = dict.fromkeys(entry.get("nodePath") for entry in gone
                           if scope != _PROJECT_SCOPE or after.listed or _of_a_callback(entry)
                           or after.unread and entry.get("isGlslCompileFailure"))

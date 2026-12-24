@@ -101,7 +101,9 @@ first request arrives, not at server start; drag the new `.tox` in to get both.
 **Scheme.** Every request must carry `Authorization: Bearer <token>`; the
 controller verifies it (constant-time) **before routing** and returns **401**
 otherwise. Exactly one route is open without a token — `GET /api/td/server/td`
-(server identity/health) — so "is TD up?" stays graceful. CORS is locked down:
+(server identity/health) — so "is TD up?" stays graceful. Since MCP API 1.26.0 no answer
+without the token names a folder, the project or the user (`td-webserver/README.md`, "What a
+caller without the token is told"). CORS is locked down:
 the former `Access-Control-Allow-Origin: *` is removed, so a browser cannot read
 cross-origin responses or complete a preflight for the `Authorization` header.
 
@@ -146,7 +148,8 @@ cross-origin responses or complete a preflight for the `Authorization` header.
 - **The token does not expire.** Rotate it by hand (above).
 - **Request size.** Since MCP API 1.11.0 a body over 8 MiB
   (`TD_BUILDER_LIVE_MAX_REQUEST_BYTES`) is refused with HTTP 413 before it is
-  parsed or routed, and the client does not send one. TouchDesigner has still
+  parsed or routed, and the client does not send one. The token is checked before the size
+  (since 1.26.0). TouchDesigner has still
   received the whole body by then (see `td-webserver/README.md`, "Request size
   limit").
 - **Screenshare leak.** Only the token *path* is printed on generation, never the

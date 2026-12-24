@@ -3,6 +3,24 @@
 ## Unreleased
 
 ### Changed
+- **Every operator made for two families takes its source from a wire** (ticket 286). Seven
+  did (SOP to CHOP, CHOP to TOP ...). The wire into the other nine was refused: CHOP, SOP,
+  TOP and DAT to POP, DAT to SOP, and POP to CHOP, SOP, TOP and DAT. The build turns it into
+  `chop`, `sop`, `input0top`, `pointsdat` or `pop`, in a `.toe` and a `.tox`, at every level,
+  and `td_validate` says the same. All sixteen stand in one table
+  (`conversion_operator_params` of `td_network_building.yaml`, with
+  `input_limits.CONVERSION_DEFAULTS` behind it).
+  - DAT to POP, DAT to SOP and TOP to POP read several sources. The wire sets the first of
+    them, and not when another parameter names its source already: a table wired in and named
+    in `primsdat` is not written as the table of the points too.
+  - What holds for the seven holds for the nine: a wire and a parameter that name two
+    operators, a second wire and a wire from the operator's own family are refused (a DAT to
+    SOP takes a SOP as its own input), and `td_validate` warns of one without a source.
+  - Read in TouchDesigner 2025.33550: eight of the nine hold what their source holds. A DAT to
+    SOP needs two tables. With points alone it is empty, with an error, because its `build`
+    starts at `dat`, the table of primitives; with primitives alone it is empty without one.
+    `td_validate` and the build both warn, also in the `"parent"` form, and name `pointsdat`,
+    or `primsdat` and `build`. A `build` other than `dat` was not read: the help page has it.
 - **The parameter writer's steps are engine modules that a check of a design can read**
   (ticket 104, menu check slice 2; a move: no built file and no `td_validate` answer
   changes, and nothing judges a value yet). A check of a design's menu values (tickets 106
@@ -1159,6 +1177,14 @@
   missing, untracked or has uncommitted changes; a test fails if a `kb_build` module reads the
   corpus copy again. Nothing was rebuilt.
 - **Guidance statements proven wrong are corrected (ticket 57).** Checks on a running TouchDesigner 2025.33550 (tickets 04, 42-47) found wrong names, call forms and claims in the skill, five expertise files and two expert prompts: `instancechop` is `instanceop`; there is no `popnet` operator (Particle POP -> Force Radial POP -> Null POP, `targetpop`); a new Noise CHOP has one channel `chan1`; `points('P', 0, 5)` ignores start and count (keywords only); the lagging point reader is POP to CHOP (`downloadtype`), not a Delete POP; a Feedback POP loop advances only while something cooks its end; in a parameter a sibling is its bare name, not `../name`; an unassigned GLSL MAT uniform is undefined, not 0; `TDTexCoord` gives no UVs on POP geometry; `par.custom1`, the `iop` line, the `hasattr(listener.ext, ...)` broadcast and unwarned state on `self` in the Python expertise; the Lister's outputs are the DATs `out_table` and `out_selected`. `tests/unit/test_guidance_proven_wrong.py` fails on each old wording a test can catch.
+- **A uniform that no page assigns is no longer said to read 0** (ticket 302). In a reading in
+  TouchDesigner 2025.33550 two such uniforms of one GLSL TOP held 0.5 and 1; in three other
+  shaders they were 0. The always-on rules, the how-to skill, the GLSL expert and the two GLSL
+  guides of the knowledge base say "0 or a stray value" now, and not to look for a 0 to find one:
+  `warnings()` names it. The always-on line names no wrong page any more, since the warning itself
+  says which pages count. The skill's row for a GLSL TOP uniform that does not arrive names both
+  things it needs, the declaration and the value on the Vectors page. The search index holds the
+  old sentences until the next KB build.
 - **A design without positions comes out readable** (ticket 19). The offline builder used
   to put every operator with no `"position"` in one row in list order, and every container
   with none at `[0, 0]`, so two GLSL TOPs side by side had overlapping helper DATs and
@@ -1515,6 +1541,28 @@
   - *A file that is read keeps its flags*: written back they are the same bytes, and a design
     that `td_convert` makes from the canonical form names a flag that is off where a new
     operator has it on.
+- **A Button, Slider, Field, Table, Animation or Time COMP that will be empty is named**
+  (ticket 249). TouchDesigner puts operators into a new one: the label, the knob, the tables of
+  the keys, the Out op. A build writes the component and what the design lists inside it, so a
+  panel of sliders was valid, built with SUCCESS, and opened as bare rectangles. Of 98 designs
+  of the kind models send, 18 hold 88 such Button and Slider COMPs, most with a label that is
+  never shown. TouchDesigner's own `clone` line does not help these two: read in 2025.33550, the
+  component stays empty when the file opens.
+  - *Both tools warn*, in the same words (`COMPONENT_BUILT_EMPTY` in `td_validate`): one sentence
+    per type, at every depth and in `containers`. It names what works: the palette's widget
+    (`{"name": "speed", "palette": "sliderVert"}`, and which others there are, from the palette
+    list), a Text COMP inside as the label, a component TouchDesigner saved as a `.tox`. And it
+    says what needs no change: `op('speed').panel.u` or a Panel CHOP, which is where
+    TouchDesigner's own inside takes the value from.
+  - *A wire of data out of one* is refused with the ways that have an output (a Text COMP has
+    none), now also when it stands in `containers`, has TouchDesigner's own `clone`, or is spelled
+    `Slider COMP` (ticket 236 refused the others). By its name alone into another panel it is the
+    parent wire, and stays.
+  - *Nothing is said* of one that lists something inside, that loads a `.tox`, or that clones a
+    component of the design, which was not read. A Geometry, Camera or Light COMP is there to be
+    filled. An Annotate and a Bone COMP are built empty too, which neither tool says yet.
+  - *The `control_panel` pattern* of the guidance showed such a slider and button. It shows the
+    palette's widgets now, and a test asks the rule about every pattern.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a
@@ -1623,6 +1671,9 @@
     and so has the advice for a SOP to CHOP in `td_network_building.yaml` and
     `td_problems.yaml`. The pages say what comes out without the switch (the position alone,
     so `"P N"` gave no normals), and no longer that a new SOP to CHOP may take normals or UVs.
+    The names they list for `uv` and `Cd` are one for each value now (`u v w`, `Cdr Cdg Cdb Cda`):
+    with one too few in `renamescope` the operator fails and gives no channel, as a reading in
+    TouchDesigner showed for `uv`.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or
@@ -1700,13 +1751,18 @@
     Then it is called gone only when its operator is still at its path; when it is not, the
     answer says "Moved or deleted with its operator". What a delete tool deleted is gone. At
     most 20,000 pairs of an old and a new problem are compared and ten components looked up;
-    the old problems beyond that are counted in a sentence of their own.
+    the old problems beyond that are counted in a sentence of their own, and so are those
+    that cannot be told from one that moved. A problem is known again too when its message
+    holds a relative path and its operator moves to another component.
   - The failure of a DAT's callback is not called gone while the DAT may still be there
     (ticket 297). TouchDesigner drops it as soon as the DAT's text is written, also when the
     same broken text is, and reports it again only when the callback runs. The answer now says
     "Not known to be repaired until the callback runs again". The how-to skill says it too,
     and no longer that a failed `onCook` of a Script CHOP or Script DAT leaves `errors()`
-    empty: on 2025.33550 the traceback stands there.
+    empty: on 2025.33550 the traceback stands there. What a write does was read on the
+    Parameter, CHOP and DAT Execute DAT and the Execute DAT, and the skill names all four. Two facts beside it are
+    new there: a syntax error is reported only when the callback should run, and the failure
+    of an `onStart` that a script pulses is not on the DAT.
   - The timeline is read with the check, and a sentence says when it is paused or stands
     still. The frame number runs in a loop, so four equal numbers are needed, the last two after
     a wait of a third of a second in all. A component older than 1.7.0 does not send the
@@ -1782,6 +1838,51 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
+- **The build looks once more at the parameter lines it has written** (ticket 247; a warning
+  in every build, no design refused, no file changed). The other checks at the end of a build
+  prove that every part of the design is in the files. None asked whether a line's name is a
+  parameter of its operator, so a value under another name counted as success. Now the build
+  reads the `.parm` files of the design's operators once the last one is written, and says of
+  each line like the ones below which operator it is on and what to write instead:
+  - *the name:* one the builder made of the design's and the KB does not list (`radius` on a
+    Circle TOP is written as `radius1`, `threshold` on a Bloom TOP as `bloomthresh`), with the
+    ones it has like it (`radiusx` and `radiusy`, `bloomthreshold`); the number of blocks of a
+    sequence without the blocks (`const: 3` on a Constant CHOP): TouchDesigner makes none from
+    it (read on an Expression CHOP and an Object Merge SOP); a row of the dialog that holds
+    several parameters, wherever ticket 248 has not found the value its place already.
+  - *the value:* a switch that gets neither on nor off (`threshold: 0.3` on a Trigger CHOP,
+    `"yes"`), a number that gets a text (`"1,5"`).
+  - *its end:* a text in quotes whose last character is a backslash (`C:\My Videos\`), after
+    which TouchDesigner reads on into the next files of the component; a text with a backslash
+    before a quote mark; a value that begins with a quote mark (`"clip"+str(7)`). These come
+    first. After twelve sentences the rest are counted and named.
+  - What TouchDesigner does with each was read in 2025.33550 from files built for it, and the
+    sentence says it: a switch goes on with 2, off with 0.9, -1 and an empty text, and stays as
+    on a new operator with a word, `no` too; a number is 0 with a text, `"1,5"` and `"50%"`
+    too. A row with ONE parameter (`amp` of a Noise POP is `amp0`) takes the value.
+  - One place: `findings` in `MCP/engine/core/parm_lines.py`, asked once in
+    `_write_component_summary`, where both builders end. So a line the build adds to an
+    operator is looked at too.
+  - Nothing is said of a name the KB does not know that stands so in the design, nor of one
+    TouchDesigner is known to take (`TAKEN_BUT_NOT_LISTED`, ticket 242); of
+    `{"raw": X}`; of the parameters a component declares, further blocks of a sequence and the
+    items of a list operator; of a palette component and one loaded from a file; of an
+    operator the KB does not list; of a list, a value or a DAT's `file` that has a warning
+    already (tickets 237, 242 and 248, or any that names the parameter and shows the value);
+    and, without a KB, of anything but the end of a value.
+  - Not asked: whether a menu has the word (tickets 104 to 111), whether a text arrives letter
+    by letter (ticket 260), the texts of an Annotate COMP (ticket 282), the size of the project
+    (ticket 283). `td_validate` reads no files: it says such a thing where a rule of the
+    writer finds it in the design (tickets 242 and 248 have two; 254, 261 and 275 are next).
+  - Looked at with it: 2,017 files TouchDesigner saved itself (15,575 parameter lines, no
+    switch, number, row or text's end at fault), and 10,300 recorded designs. 277 of these get
+    a sentence: 253 made at random or to find faults, 22 for a line the build itself writes
+    wrong on a GLSL Advanced POP (`outputattrs`, ticket 280), and two written as a person would
+    ask (`radius: 0.25` on a Circle TOP, `extrude: 0.2` on a Text SOP, where it is a switch).
+    Each of the 195 different ones was read for a false alarm, and there was none. The names
+    the builder makes of a design's and the KB's switches and numbers were held against the
+    parameters measured in 2025.33550 on 659 of the 669 operators: no name TouchDesigner has is
+    called unknown, and every switch and number is one there.
 - **Live bridge, MCP API 1.20.0** (tickets 189 to 193, 197 and 218, the component's side; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says). An older
   component does none of this, and nothing in the client says so.
@@ -2190,6 +2291,86 @@
     also `"opacity": {"expr": "op('mask1').width / 1920"}`. Only a parameter that takes an
     operator (a Render TOP's `geometry`) excuses such a wire now. A parameter the knowledge base
     does not know, or gives no type, still does.
+- **A refusal's advice works when it is followed word by word** (ticket 251, from ticket
+  175's hunt). Each sentence below sent the caller to a design that lost something without a
+  word, or to the next refusal; each is said once, for both tools.
+  - A wire into a Select TOP or SOP, an Object Merge SOP or any other select operator
+    without inputs (Render Select, Substance Select, Cache Select and the device selects):
+    "Remove the wire, and name its source in the "top" ("sops", "merge0sop", "substance",
+    ...) parameter", as for the conversion operators since pull request 305
+    (`core/wires.py`).
+  - A list of operators for a parameter that takes several (`"chops": ["a", "b"]`, a Render
+    TOP's `geometry`, `lights` and `camera`) is written as TouchDesigner writes several,
+    `chops 0 "a b"`, with no warning (`core/op_paths.names_as_text`). The KB says which take
+    several: a plural label ("CHOPs", "Camera(s)") or a text that names patterns
+    (`MenuIndex.takes_several`). Each name of the list is judged as a text is ("finds no
+    operator"). Two names for a parameter of one operator (a Select TOP's `top`) are not
+    joined: "'top' takes one operator: give it one name". A list for a parameter of one value
+    says "'period' takes one value: give it one", and one for a parameter of fields names
+    them (`core/menu_values.list_left_as_text`); "Set each component by its own name" alone
+    is left for a name the KB does not know.
+  - `geo1/sphere1` beside a component `geo1` of the design: "List it as 'sphere1' under
+    "operators" of 'geo1'; a wire may still name it 'geo1/sphere1'". The underscore put both
+    operators beside an empty `geo1`; it stays for a name with no such component
+    (`viz/noise1`) and beside a palette component (`core/op_names.path_problem`). `a/b/n`
+    goes under "operators" of 'b' inside 'a'. Beside operators that name `geo1` as their
+    `"parent"`, it says `"name": "sphere1"` and `"parent": "geo1"`: a list inside `geo1`
+    would be the second form, which is refused.
+  - `"from_output": "out2"` says "output", that only 0 can be built, and to leave it out;
+    a component's other output is another Out op named in "from" (`"st/out2"`, also for a
+    wire from `"st/out1"`). It said "leave it out to take the next free input", and the
+    wire came from the first output.
+  - A wire with `"type": "TOP"` is told to leave `"type"` out to keep the wire; "remove this
+    entry" removed the wire.
+  - A position that is not `[x, y]` prints the design's own numbers (`"100, 200"`: `Write
+    "position": [100, 200].`), never `[0, 0]`, and td_validate says it too
+    (`core/node_layout.position_problem`).
+  - Two wires into a component with one In op: "'c' has one In op, 'in1', so it takes one
+    wire, and 2 come", with "combine the wires into one before it, or give each wire an In op
+    of its own". The three sentences before sent each to the next. An In op wired twice and
+    a number past the last In op say the same, not "give each wire its own to_input". A
+    palette or `external_tox` component keeps the In ops of its file, so it is told to
+    combine the wires only, also when more bare wires come than it has In ops.
+  - A component that loads a `.tox` (`external_tox`): a name in the form of a custom
+    parameter (`Speed`) is that `.tox`'s own and is not looked up; td_validate alone
+    refused it under `params`. A built-in name (small letters) is still looked up.
+  - A list-form uniform whose value is an object of the dict form (`{"name": "uSpeed",
+    "value": {"expr": "absTime.seconds"}}`) is taken as the dict form takes it; `expr` inside
+    and beside the value with other texts is refused (`core/glsl_uniforms.py`).
+  - A type that does not exist gets its near names in the sentence of both tools ("Did you
+    mean one of: moviefilein, moviefileout?"); they were worked out and left out. A short
+    type in a long word (`in` in `nosuchthing`) is no near name now. A palette name as a type
+    says `write "palette": "bloom"`, and the grounding stage no longer sends it to `TOP:bloom`.
+    A type in another letter case (`"Noise"` with `"family": "TOP"`) gets its own type first
+    ("Did you mean one of: noise, ..."), never the palette component of that name.
+    A near name is never a type TouchDesigner retired (`op_types.retired`, ticket 278):
+    the successor the KB names in the same family stands in its place, in the word the
+    retired type's own sentence gives (`forcee` as a POP: `forceradial`; `glslcreatee`:
+    `glsladv`), and a type with none is left out (`svgg` as a TOP gets no near name).
+  - A Feedback TOP or POP with too few wires: its `top` (`targetpop`) parameter names the
+    end of the loop only, so the loop's start is wired into input 0 as well; it said "Fine
+    while the network is being built".
+  - A point setting of a Line POP whose attribute is missing names the next free attribute
+    (`attr1name "color"` when `attr0name` is in use), not always `attr0name`; two missing
+    attributes get two numbers.
+  - Left as they are: a wire from a Geometry COMP into a Render TOP and a MAT into a
+    Geometry COMP (ticket 231 is on wires between components); a list for a menu, whose
+    internal error pull request 258 repairs. `tests/engine/test_refusal_advice_leads_somewhere.py`
+    holds each design, the sentence and the design made by following it, valid and built.
+- **A text given to an OSC Out or UDP Out DAT is refused, with what works** (ticket 296).
+  These DATs list the messages they get. A script, a note or rows in
+  `content`, `text`, `textContent`, `script`, `rows` or `table_data` was valid and built with
+  SUCCESS, and TouchDesigner 2025.33550 throws the text away when it loads the file: the DAT is
+  empty, nothing runs, and only its log has a line (read with a script and with rows as text).
+  - Both tools refuse it in one sentence before a file is written. It names the way that works:
+    the script in a Text DAT, `"parameters": {"callbacks": "<its name>"}`; any other text in a
+    Text DAT, rows in a Table DAT. The field `callbacks` keeps the sentence of ticket 270.
+  - A shader or script of another operator whose link names such a DAT is refused too: it was
+    given to that DAT and lost with it.
+  - The Art-Net DAT, a list of devices, was not read: it asks the network as soon as it exists.
+    A text on one is written as before, and both tools warn (`TEXT_MAY_BE_LOST`) that it was not
+    checked and may be lost when the file loads, with the same way that works.
+  - The rule: `keeps_no_text` in `MCP/engine/core/design_parts.py`.
 - **A type TouchDesigner retired is named by both tools, with what replaced it** (ticket 278).
   The KB marks 19 operators with `lifecycle` (renamed, replaced or deprecated) and, for 14,
   a `successor`. Only the lookup tools read it: `{"name": "f1", "type": "force", "family":
@@ -2387,12 +2568,56 @@
   its owner only from the start (the rights were narrowed afterwards). A token shorter than 16
   characters gets one warning on the textport.
 - **Two TouchDesigners that start together on an empty token file use one token** (ticket 198,
-  the rest of it; MCP API 1.23.0, rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner
-  yet). When the file was there and empty, each wrote its own token over it without looking
+  the rest of it; MCP API 1.23.0, rebuilt `mcp_webserver_base.tox`). When the file was there and empty, each wrote its own token over it without looking
   again: two starts could end with two tokens, and a token somebody saved into the file at that
   moment was lost. Now one at a time may fill it, and looks again right before it writes. The
   same holds on a drive that can neither move nor link a file. On one that knows no file locks,
   the last look alone has to do.
+- **A stored value that cannot be saved is found before the save** (ticket 230; MCP API 1.24.0,
+  rebuilt `mcp_webserver_base.tox`). An operator's storage is
+  saved in the file, and a value in it that cannot be (a lock, a thread, an open file) opens a
+  dialog that stops every later request until someone clicks it. `save_td_project` with
+  `mode="increment"` and every `project.save` in a script now look first. When there is such a
+  value nothing is saved, and the answer names the operator, the key and what the value is. In
+  a script the look comes at the moment of the save, so a script can take the value out and
+  save in one go. The look ends after 2 seconds. When it did not see everything, the answer of
+  the save, or the error output of the script, says so.
+- **A live edit's answer says what TouchDesigner does not** (ticket 227; MCP API 1.25.0, rebuilt
+  `mcp_webserver_base.tox`; run in TouchDesigner 2025.33550 but for GLSL MATs). A script that changed a shader gets the
+  compile state of every GLSL operator that uses it. A script is told when a plain value ended an
+  expression, when `connect()` made no wire, and when cooking is off where it worked. A script
+  and the edit tools are told when a reference finds nothing although TouchDesigner gives no warning for it (Render
+  TOP `geometry` and `lights`, Geometry COMP `material`, Feedback TOP `top`, Composite TOP `tops`,
+  and what four of the Execute DATs watch), and, once in a session for each component, when it was
+  inside one that is loaded from a file at the next start. The error tools name where cooking is
+  off. All of it takes 400 characters at most, and an answer with nothing to say has none of it.
+  A script is watched where it assigns to an operator or its parameters and at seven methods;
+  what `setInputs`, `loadTox`, `store` or `appendRow` do is not seen (the
+  README of the webserver lists it).
+- **A stored value that ends the program when it is saved is refused like the others** (the rest
+  of ticket 230; the same component). `save_td_project` gave no answer when a class raised
+  `SystemExit`, and a class whose name cannot be read ended the look at its operator, so a lock
+  behind it was not found. Of an error the class itself raises, no word is quoted any more. A
+  value that can be pickled and not copied is refused as well, because TouchDesigner copies the
+  storage before it saves it: a dictionary with `def __getattr__(self, name): return self[name]`.
+- **A script does not close or replace a project over unsaved work unknowingly** (ticket 195; MCP
+  API 1.26.0, rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner yet). A script with
+  `project.quit(...)` or `project.load(...)` is not run while something is unsaved. Its answer gives
+  the number of edits made with the tools since the last save, the last eight of them, and what the
+  user changed by hand as far as TouchDesigner shows it. The same call with the new argument
+  `unsaved_work_is_lost=true` runs; it counts for that call only. Right after a numbered save a quit
+  runs at once, also when scripts that only read ran in between. What the script itself changes before
+  it closes counts as unsaved too, and a `project.save` that saved nothing counts for nothing. After a
+  save by hand it is not known what came since, so the call is held back and says that. Not seen is a
+  change made outside the tools that leaves no Undo step and adds no component to TouchDesigner's list.
+  The live client asks the component before it sends such a script, and does not send it to one older
+  than 1.26.0, which would close at once, unless the call has the argument. A plain `project.quit()` is run as `quit(force=True)`, so no dialog can open.
+  `time.sleep` is also refused as `t.sleep` after `import time as t`, and under the name that
+  `from time import sleep as x` gives it.
+- **"Unsaved changes" of a live project is no longer always "yes"** (ticket 195). TouchDesigner's list
+  of changed components has 92 names in an untouched project, and a save does not empty it. It is now
+  compared with the list right after the last save. `get_td_info` says yes, no or not known, and a
+  checkpoint no longer calls every project unsaved.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
   (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where
@@ -2423,6 +2648,18 @@
   by then, and says not to create it again. A wire that changed although the edit failed is
   recorded the same way, also for a disconnect. A position outside 32 bits is refused before
   anything is made.
+- **Read-only mode works in the component on its own** (ticket 196; MCP API 1.26.0). With
+  `TD_BUILDER_LIVE_READONLY=1` a component that ran from the `.tox` alone refused every request,
+  reads too, because the list of what only reads stood in the repository. The `.tox` carries it now;
+  `TD_LIVE_TOOL_RISK_FILE` still names another one. A missing list is said on the textport at the
+  start and in each refusal. In the mode `get_td_module_help` loads no module, because loading runs
+  it, and a module that ends the program while it loads gets an answer in either mode.
+  `Config/SETTINGS.md` and the component's README describe the mode.
+- **A caller without the token reads no name of a folder, a user or a project** (ticket 200; MCP API
+  1.26.0). The open route gives the restore copy's status without its path, the 401 says
+  `~/.td_builder/api_token`, and after a failed start only a program on the same computer gets the
+  reason. The token is checked before the size of a request and before its body is read, and a
+  refused request is one line on the textport. With the token nothing changes.
 - **Requests and files the component cannot use are named** (ticket 201, findings 13, 22, 23 and
   25; MCP API 1.22.0). A `.DS_Store` or `Thumbs.db` in the `modules` folder stopped the component with a decoding
   error; only `.py` and `.yaml` files are read now, and one that is not UTF-8 is named. `args`
@@ -3331,6 +3568,8 @@
   right. Now each output is written as given, at every level, and into a conversion
   operator's parameter (`op('c/out1')`, also `op('../c/out1')`, which both tools refused).
   Both tools warn that the wires were not checked, in one sentence that names the parameter.
+  A wire that is refused is not among them: `td_validate` first said of one into an empty
+  component, or to a name that is not there, that "the build writes them as given" as well.
   The `file` parameter of an Engine COMP counts too. The `external_tox` field, whose file
   the build reads, is as it was.
   *Into an empty component* such a wire is refused, `c/out1` to `d` and to `d/in1`, as every

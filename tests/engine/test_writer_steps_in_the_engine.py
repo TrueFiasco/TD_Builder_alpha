@@ -485,10 +485,12 @@ def test_a_components_own_custom_values_are_taken_out():
     assert _given(comp) == {"w": 300}
     assert _given(dict(comp, operators=[{"name": "n1", "type": "null", "family": "TOP"}])) \
         == {"w": 300}
-    # custom parameters have no effect on an operator that is no component: nothing is taken
+    # custom parameters have no effect on an operator that is no component: their values are
+    # left out too, as the warning says (ticket 258: written, they are lines for a parameter
+    # that is not there)
     top = {"name": "n1", "type": "noise", "family": "TOP", "customPars": _ALIGN,
            "parameters": {"Align": "left", "period": 2}}
-    assert _given(top) == {"Align": "left", "period": 2}
+    assert _given(top) == {"period": 2}
     # a declaration or a value the build refuses: the parameters as they are
     bad = dict(comp, parameters={"Align": "nowhere", "w": 300})
     parts = design_parts.settle({"operators": [bad]})

@@ -867,6 +867,8 @@ def no_effect_message(op_name, op_type, values=()) -> str:
     if str(op_type).lower().endswith(":script"):
         return (f"{lead}; a build writes them for a component only. A Script operator makes "
                 f"its own in onSetupParameters, in its callbacks: "
-                f"\"callbacks\": {json.dumps(SCRIPT_FORM)}.{lost}")
+                f"\"callbacks\": {json.dumps(SCRIPT_FORM)}. TouchDesigner runs it when Setup "
+                f"Parameters is pressed on the operator, by script "
+                f"op('{op_name}').par.setuppars.pulse().{lost}")
     return (f"{lead}; a build writes them for a component only. Put them on a COMP "
             f"(e.g. type \"base\").{lost}")

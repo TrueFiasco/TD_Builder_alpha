@@ -1190,7 +1190,7 @@ Grouped by page instead: `"customPages": [{"name": "Controls", "parameters": [ .
 - **Menus**: `menuNames` (the tokens, what expressions read) or `menuItems` (the same list), with `menuLabels` for the words shown, always with `"type": "menu"`. `default` and values are a **name**, never an index.
 - **Values** go in the COMP's `parameters` by name (`{"Mode": "hard"}`, `{"Speed": {"expr": "absTime.seconds"}}`), in the forms a built-in parameter takes. A multi-value parameter takes a list (`{"Tint": [1, 0, 0]}`) or one component by its own name (`Tintr`).
 - Text values may not contain a backslash: use forward slashes in paths. An expression may.
-- Only a COMP gets them this way. A Script operator makes its own in `onSetupParameters(scriptOp)`, in its `callbacks` text.
+- Only a COMP gets them this way. A Script operator makes its own in `onSetupParameters(scriptOp)`, in its `callbacks` text; TouchDesigner runs it when Setup Parameters is pressed (`op('script1').par.setuppars.pulse()`).
 
 ### Supported Parameter Types
 

@@ -50,16 +50,17 @@ numbered versions are on the [releases page](https://github.com/TrueFiasco/TD_Bu
 # 1. Create a venv on Python 3.11
 py -3.11 -m venv .venv
 
-# 2. Install (single editable install + dev/test extras)
+# 2. Install (single editable install + dev/test extras): the largest step, several minutes
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 
 # 3. Download the knowledge base (~108 MB zip) — public HTTPS, no GitHub account needed
 #    Run it again after updating the code: it fetches the KB only if the release changed.
 #    Close your AI app first when updating: its running server keeps the KB files in use.
+#    If the connection breaks off, it asks for the rest by itself; if it gives up, run it again.
 .\.venv\Scripts\python.exe scripts\fetch_vector_db.py
 
 # 4. Verify your install
-.\.venv\Scripts\python.exe scripts\check_deps.py        # expect all green
+.\.venv\Scripts\python.exe scripts\check_deps.py        # expect all green; the first run can take a minute or two
 
 # 5. Register the MCP server(s) with your client — see MCP/README.md
 #    IMPORTANT: point the client's "command" at THIS venv's python

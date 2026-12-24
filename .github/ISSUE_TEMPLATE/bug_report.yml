@@ -42,7 +42,7 @@ body:
       value: |
         version:
         kb_version:
-        compat:
+        compat (its "status"):
         kb_status:
         kb_reason:
         python:

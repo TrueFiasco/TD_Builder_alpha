@@ -1357,6 +1357,9 @@
   - It begins with getting the code, with git or as a ZIP, and every command names the venv's own
     Python. Before, `Activate.ps1` was refused by Windows' default policy, and
     `py -3.11 -m pytest` started the system Python, which has none of the packages.
+  - `scripts/fetch_vector_db.py` asks for the rest when the connection breaks off. Python's
+    download then ends without an error: on one computer five of five came out 5 to 10 MiB
+    short, and the script could only say so and stop.
   - The pages for Claude Desktop and Cursor say to write paths with `/`: a pasted Windows path is
     not valid JSON.
   - The README's numbers say when they were measured. "Every release must pass" was not so: the

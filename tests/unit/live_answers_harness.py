@@ -48,10 +48,10 @@ DEFAULT_STALL = {"verdict": "busy",
                  "sentence": "The stall check says: its main thread is busy (test stand-in)."}
 
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
-_SCAN_PATHS = ("/api/nodes/errors",)
+_SCAN_PATHS = ("/api/nodes/errors", "/api/td/server/td")
 # Read tools whose own request goes to a route the error check also reads; they
 # have no check, so their request is never one of its reads.
-_READS_THE_SCAN_ROUTES = ("get_td_node_errors", "get_td_nodes")
+_READS_THE_SCAN_ROUTES = ("get_td_node_errors", "get_td_nodes", "get_td_info")
 
 
 class Unscripted(AssertionError):
@@ -98,6 +98,7 @@ class _Script:
         check = (case.get("set") or {}).get("check")
         self.check = check if isinstance(check, dict) else None
         self.scan_errors = list((self.check or {}).get("errors") or [])
+        self.timelines = list((self.check or {}).get("timeline") or [None])
         self.unscripted = None
 
     def _is_scan(self, request: httpx.Request) -> bool:
@@ -108,7 +109,7 @@ class _Script:
         path = request.url.path
         if path in _SCAN_PATHS:
             return True
-        return path == "/api/nodes"     # the project listing of the error check
+        return path == "/api/nodes"     # the project listing, or a path looked up
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         timeout = request.extensions.get("timeout") or {}
@@ -120,7 +121,13 @@ class _Script:
             "read_timeout": timeout.get("read"),
         })
         if self._is_scan(request):
-            if request.url.path == "/api/nodes":
+            asked = request.url.params.get("parentPath")
+            if request.url.path == "/api/td/server/td":     # the last one again when used up
+                timeline = self.timelines.pop(0) if len(self.timelines) > 1 else self.timelines[0]
+                spec = {"data": {"timeline": timeline} if timeline else {}}
+            elif asked in (self.check.get("nowhere") or ()):
+                spec = {"error": f"Parent node not found at path: {asked}"}
+            elif request.url.path == "/api/nodes":
                 spec = self.check.get("listing") or {"data": {"nodes": []}}
             elif self.scan_errors:
                 spec = self.scan_errors.pop(0) if len(self.scan_errors) > 1 else self.scan_errors[0]

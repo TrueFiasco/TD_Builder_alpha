@@ -2,8 +2,8 @@
 
 After an edit that reached TouchDesigner, the client reads the errors and warnings of
 the edited component (the whole project for a rename or delete, leaving out
-TouchDesigner's own /ui and /sys) and adds to the answer only the ones that were not
-there just before the edit. Nothing is added when there is nothing new; when the
+TouchDesigner's own /ui and /sys) and says which were not there just before the edit,
+which are still there and which are gone, or that nothing is new (ticket 222); when the
 check could not run, one short line says so. When TouchDesigner does not answer the read
 before the edit in time, the edit is not sent at all (ticket 194).
 
@@ -60,6 +60,7 @@ class FakeTD:
         self.not_checked = []                      # GLSL COMPs the component did not read
         self.why = "cooking is switched off"       # and why
         self.listed = 200                          # so many operators the component names
+        self.timeline = lambda: {"frame": len(self.requests), "rate": 60.0, "playing": True}
         self.edit = lambda request: None          # may change self.problems / self.paths
         self.edit_response = None                  # default: a success for the route
         self.fail = None                           # (method, path, n) -> exception or Response
@@ -75,6 +76,18 @@ class FakeTD:
                 raise outcome
             if isinstance(outcome, httpx.Response):
                 return outcome
+        if method == "GET" and path == "/api/td/server/td":
+            timeline = self.timeline()
+            return _ok({"server": "TouchDesigner", **({"timeline": timeline} if timeline else {})})
+        if method == "GET" and path == "/api/nodes" and params["parentPath"] != "/":
+            where = params["parentPath"]
+            if where not in self.paths:
+                said = f"Parent node not found at path: {where}"
+            elif where.endswith("1"):              # no component: it has no children to list
+                said = "'td.mathCHOP' object has no attribute 'findChildren'"
+            else:
+                return _ok({"nodes": [], "totalCount": 0, "returnedCount": 0, "truncated": False})
+            return httpx.Response(200, json={"success": False, "data": None, "error": said})
         if method == "GET" and path == "/api/nodes":
             nodes = [{"name": name, "path": "/" + name, "opType": "baseCOMP"}
                      for name in self.top[:self.listed]]
@@ -106,8 +119,11 @@ class FakeTD:
                 if method == "GET" and path == "/api/nodes/errors"]
 
     def edits(self):
-        return [(m, p) for m, p, _ in self.requests if p not in ("/api/nodes/errors",)
-                and not (m == "GET" and p == "/api/nodes")]
+        return [(m, p) for m, p, _ in self.requests if m != "GET"]
+
+    def looked_up(self):
+        return [where for method, path, where in self.requests
+                if (method, path) == ("GET", "/api/nodes") and where != "/"]
 
 
 _EDIT_ANSWERS = {
@@ -148,17 +164,22 @@ def _breaks(fake, path, message="Error: TypeError: 'NoneType' object is not subs
     fake.edit = edit
 
 
-# ---- silence when nothing is new --------------------------------------------
+# ---- nothing new ------------------------------------------------------------
 
-def test_an_edit_that_breaks_nothing_adds_nothing(td):
-    td.problems.append(_problem("/project1/comp/math1", "an old error"))
+_NOTHING = "Error check: nothing new in /project1/comp."
+_NOTHING_IN_PROJECT = "Error check: nothing new in the project (without /ui and /sys)."
+
+
+def test_an_edit_that_breaks_nothing_adds_one_line_and_two_reads(td):
     out = _call("update_td_node_parameters",
                 {"node_path": "/project1/comp/math1", "properties": {"gain": 2}})
     assert not isinstance(out, live.LiveFailure)
-    assert len(out) == 1 and out[0].text.startswith("Updated 1 parameters")
-    # the component was read before and after the edit, nothing else
+    assert len(out) == 2 and out[0].text.startswith("Updated 1 parameters")
+    assert out[1].text == _NOTHING
+    # the component and the timeline were read before and after the edit, nothing else
     assert td.scanned() == ["/project1/comp", "/project1/comp"]
     assert td.edits() == [("PATCH", "/api/nodes/detail")]
+    assert len(td.requests) == 5
 
 
 def test_an_old_problem_is_never_reported_as_new(td):
@@ -166,7 +187,9 @@ def test_an_old_problem_is_never_reported_as_new(td):
     _breaks(td, "/project1/comp/math1", "a new error")
     text = _text(_call("update_td_node_parameters",
                        {"node_path": "/project1/comp/math1", "properties": {"gain": 2}}))
-    assert "a new error" in text and "an old error" not in text
+    new, old = text.split("Still there from before")
+    assert "1 new problem" in new and "a new error" in new and "an old error" not in new
+    assert "an old error" in old
 
 
 # ---- what is reported --------------------------------------------------------
@@ -199,7 +222,8 @@ def _gain(td):
 
 def test_one_that_is_not_checked_after_the_edit_is_not_a_new_problem(td):
     td.edit = lambda request: td.not_checked.append(_GLSL)
-    assert len(_gain(td)) == 1
+    assert [block.text for block in _gain(td)[1:]] == [
+        _NOTHING + " 1 GLSL COMP was not checked (cooking is switched off)."]
 
 
 _LEFT_LINE = ("Error check: these GLSL COMPs were not checked after this edit, since compiling the "
@@ -212,7 +236,7 @@ def test_one_the_limit_left_out_is_said_and_not_counted_as_a_problem(td):
     td.why = "left for the next call"
     td.edit = lambda request: td.not_checked.append(_GLSL)
     out = _gain(td)
-    assert [block.text for block in out[1:]] == [_LEFT_LINE.format(_GLSL)]
+    assert [block.text for block in out[1:]] == [_NOTHING + "\n" + _LEFT_LINE.format(_GLSL)]
 
 
 def test_those_the_limit_left_out_come_after_the_new_problems(td):
@@ -359,7 +383,7 @@ def test_a_cut_list_of_the_project_is_said_after_every_edit_that_read_it(td):
     td.edit = lambda request: td.problems.append(_problem("/late3/x", "broken reference"))
     out = _call("delete_td_node", {"node_path": "/project1/comp"})
     assert td.scanned() == ["/local", "/project1", "/local", "/project1"]
-    assert out[1].text.splitlines()[0] == _CUT_LINE.format(4, 9, 5, 9)
+    assert out[1].text.splitlines()[:2] == [_NOTHING_IN_PROJECT, _CUT_LINE.format(4, 9, 5, 9)]
     assert "broken reference" not in out[1].text
 
 
@@ -390,8 +414,8 @@ def test_an_operator_that_moves_into_the_list_is_not_called_broken_by_the_edit(t
 
 def test_a_check_of_one_component_reads_no_list(td):
     _many_at_the_top(td)
-    assert len(_call("update_td_node_parameters", {
-        "node_path": "/project1/comp/math1", "properties": {"gain": 2}})) == 1
+    assert _gain(td)[1].text == _NOTHING
+    assert td.looked_up() == [] and ("GET", "/api/nodes", "/") not in td.requests
 
 
 @pytest.mark.parametrize("tool,arguments", [
@@ -404,8 +428,8 @@ def test_a_check_of_one_component_reads_no_list(td):
 def test_renames_and_deletes_check_the_project_and_say_what_they_cannot_see(td, tool, arguments):
     out = _call(tool, arguments)
     assert td.scanned() == ["/local", "/project1", "/local", "/project1"]
-    note = out[-1].text
-    assert note.startswith("Not covered by this check:")
+    said, note = out[-1].text.splitlines()
+    assert said == _NOTHING_IN_PROJECT and note.startswith("Not covered by this check:")
     assert "only once" in note and "old name" in note
 
 
@@ -573,7 +597,8 @@ def test_without_the_check_the_edit_goes_out_as_before(td, monkeypatch):
 
 
 def test_a_check_that_could_not_read_the_state_after_says_so_in_one_line(td):
-    td.fail = lambda method, path, n: (httpx.ReadTimeout("slow") if n == 3 else None)
+    td.fail = lambda method, path, n: (httpx.ReadTimeout("slow")
+                                       if len(td.scanned()) == 2 else None)
     out = _call("update_td_node_parameters",
                 {"node_path": "/project1/comp/math1", "properties": {"gain": 2}})
     assert out[1].text == ("Error check not run: TouchDesigner did not answer within 5 s "
@@ -582,7 +607,7 @@ def test_a_check_that_could_not_read_the_state_after_says_so_in_one_line(td):
 
 def test_a_refused_check_request_says_so(td):
     td.fail = lambda method, path, n: (httpx.Response(401, json={"success": False})
-                                       if n == 3 else None)
+                                       if len(td.scanned()) == 2 else None)
     out = _call("update_td_node_parameters",
                 {"node_path": "/project1/comp/math1", "properties": {"gain": 2}})
     assert out[1].text == ("Error check not run: the webserver answered HTTP 401 "
@@ -619,6 +644,344 @@ def test_every_edit_tool_says_it_checks_and_the_script_tool_takes_a_check_path()
         risk = json.load(fh)["operations"]
     destructive = {v["client_tool"] for v in risk.values() if v["class"] == "DESTRUCTIVE"}
     assert destructive == set(live.ERROR_CHECK_TOOLS)
+
+
+# ---- ticket 222: the check always says what it found --------------------------
+#
+# Clean before and after, broken and still broken, broken and repaired: all three gave the
+# same silence, so a shader fix that changed nothing looked like a success.
+
+def _repairs(td):
+    td.edit = lambda request: td.problems.clear()
+
+
+def _script(script="result = 1", **more):
+    return _call("execute_python_script", {"script": script, "check_path": "/project1/comp", **more})
+
+
+def test_clean_before_and_after_is_said_in_one_line(td):
+    assert [block.text for block in _gain(td)[1:]] == ["Error check: nothing new in /project1/comp."]
+
+
+def test_an_error_that_is_still_there_is_named(td):
+    td.problems.append(_problem(_GLSL, _GLSL_FAILED))
+    out = _gain(td)
+    assert not isinstance(out, live.LiveFailure)            # the edit itself worked
+    assert [block.text for block in out[1:]] == [
+        "Error check: nothing new in /project1/comp. Still there from before (as of the last "
+        "cook): " + _GLSL_LINE[2:] + "."]
+
+
+def test_an_error_that_is_gone_is_named(td):
+    td.problems.append(_problem(_GLSL, _GLSL_FAILED))
+    _repairs(td)
+    assert [block.text for block in _gain(td)[1:]] == [
+        "Error check: nothing new in /project1/comp. Gone since this edit: " + _GLSL_LINE[2:] + "."]
+
+
+def test_a_shader_error_that_must_be_short_keeps_its_line_and_what_is_wrong(td):
+    td.problems += [_problem(f"/project1/comp/glsl{n}", _GLSL_FAILED.replace("glsl1", f"glsl{n}"))
+                    for n in range(1, 7)]
+    text = _gain(td)[1].text
+    assert "error in /project1/comp/glsl1: ERROR: glsl1_pixel:3: 'x' : undeclared identifier; " in text
+    assert text.endswith("; and 3 more.") and len(text) <= 400
+
+
+def test_three_old_problems_are_named_errors_first_and_the_rest_counted(td):
+    td.problems += [_problem(f"/project1/comp/w{n}", "old warning", "warning") for n in range(3)]
+    td.problems += [_problem(f"/project1/comp/e{n}", "old error") for n in range(2)]
+    text = _gain(td)[1].text
+    assert text.endswith("error in /project1/comp/e0: old error; error in /project1/comp/e1: old "
+                         "error; warning in /project1/comp/w0: old warning; and 2 more.")
+
+
+def test_new_still_there_and_gone_are_three_things(td):
+    td.problems += [_problem("/project1/comp/a", "stays"), _problem("/project1/comp/b", "goes")]
+
+    def edit(_request):
+        td.problems[:] = [p for p in td.problems if p["message"] != "goes"]
+        td.problems.append(_problem("/project1/comp/c", "comes"))
+    td.edit = edit
+    assert _gain(td)[1].text.splitlines() == [
+        "Error check: 1 new problem in /project1/comp since this edit:",
+        "- error in /project1/comp/c: comes",
+        "Still there from before (as of the last cook): error in /project1/comp/a: stays. "
+        "Gone since this edit: error in /project1/comp/b: goes."]
+
+
+def test_another_error_on_the_same_operator_is_new_and_the_old_one_is_not_called_gone(td):
+    """The next error of the same shader: the operator is as broken as before."""
+    td.problems.append(_problem(_GLSL, "ERROR: 3: 'x' : undeclared identifier"))
+
+    def edit(_request):
+        td.problems[-1] = _problem(_GLSL, "ERROR: 5: 'y' : undeclared identifier")
+    td.edit = edit
+    text = _gain(td)[1].text
+    assert "1 new problem" in text and "Gone" not in text and "Still" not in text
+
+
+@pytest.mark.parametrize("why,said", [
+    ("left for the next call", "Each may be broken"),
+    ("cooking is switched off on /project1/comp",
+     "1 GLSL COMP was not checked (cooking is switched off on /project1/comp)."),
+])
+def test_a_broken_shader_that_was_not_read_again_is_not_called_gone(td, why, said):
+    td.problems.append(dict(_problem(_GLSL, _GLSL_FAILED), isGlslCompileFailure=True))
+
+    def edit(_request):
+        td.problems.clear()
+        td.not_checked, td.why = [_GLSL], why
+    td.edit = edit
+    text = _gain(td)[1].text
+    assert "Gone" not in text and said in text
+
+
+def test_what_the_list_of_the_project_no_longer_reaches_is_not_called_gone(td):
+    _many_at_the_top(td, 0)
+    td.problems.append(_problem("/project1/x", "an old fault"))
+
+    def edit(_request):
+        td.top[:] = ["local", "ui", "sys", "made", "project1"]
+        td.paths.add("/made")
+    td.edit = edit
+    text = _call("execute_python_script", {"script": "result = 1"})[1].text
+    assert "Gone" not in text and "listed 4 of the 5 operators" in text
+
+
+def test_an_error_that_moved_with_its_operator_is_not_called_gone(td):
+    td.problems.append(_problem("/project1/comp/math1", "/project1/comp/math1: no input"))
+
+    def edit(_request):
+        td.problems[-1] = _problem("/project1/comp/math9", "/project1/comp/math9: no input")
+    td.edit = edit
+    text = _call("update_td_node_parameters", {"node_path": "/project1/comp/math1",
+                                               "properties": {"name": "math9"}})[1].text
+    assert "- error in /project1/comp/math9: no input" in text and "Gone" not in text
+
+
+# ---- ticket 222: the timeline --------------------------------------------------
+
+@pytest.fixture()
+def waits(monkeypatch):
+    seen = []
+    real = asyncio.sleep
+
+    async def sleep(seconds, *args):
+        seen.append(seconds)
+        await real(0)
+    monkeypatch.setattr(live.asyncio, "sleep", sleep)
+    return seen
+
+
+def test_a_paused_timeline_is_said(td, waits):
+    td.timeline = lambda: {"frame": 120.0, "rate": 60.0, "playing": False}
+    assert _gain(td)[1].text.splitlines()[1:] == [
+        "The timeline is paused at frame 120, so nothing that follows time moves."]
+    assert waits == []
+
+
+def test_a_timeline_that_plays_and_stands_still_is_said(td, waits):
+    td.timeline = lambda: {"frame": 120.0, "rate": 60.0, "playing": True}
+    assert _gain(td)[1].text.splitlines()[1:] == [
+        "The timeline stands still at frame 120 although it is set to play."]
+    assert len(waits) == 2 and sum(waits) <= 0.5
+
+
+@pytest.mark.parametrize("frames", [[120, 120, 121], [120, 120, 120, 5]])
+def test_the_same_frame_number_once_proves_nothing(td, waits, frames):
+    """It runs in a loop, and two requests can fall into one frame."""
+    left = list(frames)
+    td.timeline = lambda: {"frame": left.pop(0), "rate": 60.0, "playing": True}
+    assert _gain(td)[1].text == "Error check: nothing new in /project1/comp."
+    assert left == []
+
+
+@pytest.mark.parametrize("timeline", [
+    None, {"frame": None, "playing": None}, {"frame": "n/a", "rate": "n/a", "playing": "n/a"},
+    {"rate": 60.0}, {"frame": None, "playing": True}, "playing",
+])
+def test_nothing_is_said_when_the_component_does_not_send_the_timeline(td, waits, timeline):
+    td.timeline = lambda: timeline
+    assert _gain(td)[1].text == "Error check: nothing new in /project1/comp."
+    assert waits == []
+
+
+@pytest.mark.parametrize("fault", [
+    lambda: httpx.ReadTimeout("slow"), lambda: httpx.ConnectError("gone"),
+    lambda: httpx.Response(500, text="boom"), lambda: httpx.Response(200, text="no json"),
+    lambda: httpx.Response(200, json=["odd"]),
+])
+def test_a_timeline_that_cannot_be_read_stops_nothing(td, fault):
+    td.fail = lambda method, path, n: fault() if path == "/api/td/server/td" else None
+    out = _gain(td)
+    assert not isinstance(out, live.LiveFailure) and len(td.edits()) == 1
+    assert out[1].text == "Error check: nothing new in /project1/comp."
+
+
+# ---- ticket 222: a script that failed on None ------------------------------------
+
+_NONE = ("Script execution failed: 'NoneType' object has no attribute 'par' (AttributeError at "
+         "line {}: `x`)")
+
+
+def _fails_on_none(td, line=2, said=None):
+    td.edit_response = httpx.Response(200, json={
+        "success": False, "data": None, "error": said or _NONE.format(line)})
+
+
+def test_the_path_that_does_not_exist_is_named(td):
+    _fails_on_none(td)
+    out = _script("a = op('/project1/comp')\nop('/project1/nope').par.x = 1\n")
+    assert isinstance(out, live.LiveFailure)
+    assert [block.text for block in out[1:]] == [
+        "op('/project1/nope') does not exist.", "Error check: nothing new in /project1/comp."]
+
+
+@pytest.mark.parametrize("script,said", [
+    ("op('/project1/comp').op('nope').par.x = 1", "op('/project1/comp/nope') does not exist."),
+    ("op('/nope').op('a').par.x = 1", "op('/nope') does not exist."),
+    ("root.op('nope').par.x = 1", "op('/nope') does not exist."),
+    ("op('/nope').par.x = op('/none').par.y", "op('/nope') and op('/none') do not exist."),
+    ("op('nope').par.x = 1",
+     "op('nope') does not exist. Write paths from /: a script stands in no network."),
+])
+def test_how_it_is_written(td, script, said):
+    _fails_on_none(td, 1)
+    assert _script(script)[1].text == said
+
+
+@pytest.mark.parametrize("script", [
+    "op('/project1/comp/math1').inputs[0].par.x = 1",       # there, and no component
+    "p = '/nope'\nop(p).par.x = 1", "op(f'/nope{1}').par.x = 1", "parent().op('nope').par.x = 1",
+    "me.par.x = 1",
+])
+def test_nothing_is_said_when_no_written_path_is_missing(td, script):
+    _fails_on_none(td)
+    assert [block.text for block in _script(script)[1:]] == [
+        "Error check: nothing new in /project1/comp."]
+
+
+@pytest.mark.parametrize("ready", [
+    "old = op('/old')\nif old: old.destroy()", "if not op('/old'): pass",
+    "old = op('/old')\nif old is not None: pass", "old = op('/old') or op('/project1')",
+    "if (old := op('/old')): pass",
+])
+def test_an_operator_the_script_does_not_count_on_is_no_reason(td, ready):
+    """It destroys the old one first, or asks whether it is there."""
+    _fails_on_none(td, 9)
+    assert _script(ready + "\nop('/nope').par.x = 1")[1].text == "op('/nope') does not exist."
+
+
+def test_it_is_named_when_nothing_else_is_missing(td):
+    _fails_on_none(td, 3)
+    script = "old = op('/old')\nif old: pass\nold.par.x = op('/project1').par.y"
+    assert _script(script)[1].text == "op('/old') does not exist."
+
+
+@pytest.mark.parametrize("said", [
+    "Script execution failed: 'NoneType' object has no attribute 'par'",        # before 1.20.0
+    "Script execution failed: unsupported operand type(s) for +: 'NoneType' and 'int'",
+])
+def test_an_older_component_names_no_line(td, said):
+    _fails_on_none(td, said=said)
+    assert _script("op('/a').par.x = 1\nop('/b')")[1].text == "op('/a') and op('/b') do not exist."
+
+
+def test_below_a_missing_operator_nothing_else_is_named(td):
+    _fails_on_none(td)
+    assert _script("x = 1\nop('/nope/a/b').par.x = op('/nope').par.y")[1].text == (
+        "op('/nope') does not exist.")
+
+
+def test_nothing_is_looked_up_after_another_error_or_a_success(td):
+    _script("op('/nope')")
+    _fails_on_none(td, said="Script execution failed: 'speed' (KeyError at line 2: `x`)")
+    _script("op('/nope')\nx = {}['speed']")
+    assert td.looked_up() == []
+
+
+def test_ten_paths_at_most_are_looked_up_the_line_that_failed_first(td):
+    _fails_on_none(td, 25)
+    out = _script("".join(f"n{i} = op('/gone{i}')\n" for i in range(1, 31)))
+    asked = td.looked_up()
+    assert len(asked) == 10 and asked[:3] == ["/gone25", "/gone24", "/gone23"]
+    assert out[1].text == ("op('/gone25'), op('/gone24'), op('/gone23') and 7 more do not exist.")
+    assert len(td.edits()) == 1
+
+
+def test_a_lookup_that_gets_no_answer_says_nothing(td):
+    _fails_on_none(td)
+    td.fail = lambda method, path, n: (httpx.ReadTimeout("slow")
+                                       if (method, path) == ("GET", "/api/nodes") else None)
+    assert len(_script("op('/nope').par.x = 1")) == 2
+
+
+# ---- ticket 222: all of it together ------------------------------------------------
+
+@pytest.mark.parametrize("long", [1, 12])
+def test_an_answer_grows_by_400_characters_at_most(td, waits, long):
+    deep = "/project1/comp" + "/a_component_name" * long
+    td.problems += [_problem(f"{deep}/e{n}", "ERROR: " + "it went wrong " * 40) for n in range(12)]
+    td.timeline = lambda: {"frame": 120.0, "rate": 60.0, "playing": True}
+    _fails_on_none(td, 1)
+
+    def edit(_request):
+        del td.problems[1:7]
+    td.edit = edit
+    out = _script("; ".join(f"op('{deep}/gone{n}').par.x = 1" for n in range(12)))
+    added = "\n".join(block.text for block in out[1:])
+    assert len(added) <= 400, added
+    for words in ("do not exist", "nothing new in", "Still there from before", "Gone since this edit",
+                  "stands still"):
+        assert words in added, words
+
+
+@pytest.mark.parametrize("scope", ["/project1/comp", "/" + "deep/" * 40 + "comp", None])
+@pytest.mark.parametrize("still", [0, 1, 2, 30])
+@pytest.mark.parametrize("gone", [0, 1, 30])
+def test_whatever_there_is_to_say_it_stays_within_the_limit(td, waits, scope, still, gone):
+    where = scope or "/project1"
+    td.paths.add(where)
+    td.not_checked = [f"{where}/g{n}" for n in range(12)]
+    td.why = "cooking is switched off on /project1/" + "deep/" * 30
+    td.timeline = lambda: {"frame": 1234567.25, "rate": 60.0, "playing": True}
+    for length in (3, 60, 700):
+        td.problems = [_problem(f"{where}/{word}{'x' * length}{n}", f"{word} {'long ' * length}")
+                       for word, count in (("still", still), ("gone", gone)) for n in range(count)]
+
+        def edit(_request):
+            td.problems = [p for p in td.problems if "gone" not in p["message"]]
+        td.edit = edit
+        _fails_on_none(td, 1)
+        out = _call("execute_python_script", {
+            "script": f"op('/{'x' * length}').par.x = op('rel{'x' * length}')",
+            **({"check_path": scope} if scope else {})})
+        added = "\n".join(block.text for block in out[1:])
+        assert len(added) <= 400, added
+        assert ("Still there" in added, "Gone since" in added) == (bool(still), bool(gone))
+
+
+@pytest.mark.parametrize("part", ["_scan_errors", "_timeline_line", "_what_else", "_paths_not_there"])
+def test_a_fault_in_the_check_never_costs_the_answer_of_the_edit(td, monkeypatch, part):
+    real = live._scan_errors
+    _fails_on_none(td)
+
+    def broken(*args, **kwargs):
+        if part == "_scan_errors" and not td.edits():
+            return real(*args, **kwargs)
+        raise KeyError("a fault")
+    monkeypatch.setattr(live, part, broken)
+    out = _script("op('/nope').par.x = 1")
+    assert isinstance(out, live.LiveFailure) and "'NoneType'" in out[0].text
+    assert out[-1].text == "Error check not run: KeyError in the check after the edit."
+
+
+def test_the_check_switched_off_says_and_reads_nothing(td, monkeypatch):
+    monkeypatch.setenv("TD_LIVE_ERROR_CHECK", "0")
+    td.timeline = lambda: {"frame": 120.0, "rate": 60.0, "playing": False}
+    _fails_on_none(td)
+    assert len(_script("op('/nope').par.x = 1")) == 1
+    assert [method for method, _, _ in td.requests] == ["POST"]
 
 
 # ---- what a live call costs ----------------------------------------------------

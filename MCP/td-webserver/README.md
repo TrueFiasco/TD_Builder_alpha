@@ -891,6 +891,28 @@ timeout message names the id, so a script that finished after the client stopped
 waiting is collected instead of run again. The records live in memory and go when
 the component reloads.
 
+## What a live edit's answer says about errors
+
+The live client reads the errors and warnings before and after each edit (one request more
+on each side, and no change to this component). The answer always says what it found:
+
+| The answer says | When |
+|---|---|
+| `Error check: nothing new in /project1/comp.` | no error or warning came with the edit |
+| `Error check: 1 new problem in ... since this edit:` and the list | something broke |
+| `Still there from before (as of the last cook): ...` | it was there before the edit and still is: a fix that changed nothing. An operator that has not cooked since keeps its old error |
+| `Gone since this edit: ...` | it was there before the edit and is not any more |
+| `2 GLSL COMPs were not checked (...)` | their shaders were not read, so nothing is claimed about them |
+| `The timeline is paused at frame 120, ...` or `stands still ...` | only when it is so. "Stands still" needs the same frame number four times, the last two after a wait |
+| `op('/project1/a/b') does not exist.` | a script failed on `None`; the paths written in it as `op('...')` were looked up, ten at most |
+
+Old problems and missing paths are named three at a time and the rest counted, errors
+before warnings; everything beside the list of new problems stays within 400 characters. A
+problem is called gone only when the read after the edit looked at that place and the operator
+has no new problem: the next error of the same shader is no repair. The timeline needs a
+component of 1.7.0 or newer; the rest works with every component. `TD_LIVE_ERROR_CHECK=0` in the
+live server's environment switches all of it off.
+
 ## A script that fails
 
 Since MCP API 1.20.0 the first line of the answer holds what Python says, the kind of the

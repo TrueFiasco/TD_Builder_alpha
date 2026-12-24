@@ -1320,8 +1320,8 @@
 - **The live edit tools check for new errors themselves.** After `create_td_node`,
   `update_td_node_parameters`, `delete_td_node`, `wire_td_node`, `exec_node_method` and
   `execute_python_script`, the client reads the errors and warnings of the edited
-  component just before and just after the edit and adds to the answer only the new
-  ones; nothing is added when there is nothing new, and one line says so when the
+  component just before and just after the edit and adds to the answer the new
+  ones (and, since ticket 222, what became of the old ones), and one line says so when the
   check could not run. A rename or delete reads the whole project, leaving out
   TouchDesigner's own `/ui` and `/sys`, and says what it cannot see (an expression
   that still uses the old name shows only once its node cooks). A script is checked
@@ -1332,6 +1332,25 @@
   requests per edit, measured as about 30 ms more for a component edit and about
   90 ms for a project-wide one; client only, no new component. `TD_LIVE_ERROR_CHECK=0`
   switches it off.
+- **The check after a live edit always says what it found** (ticket 222; the live client only,
+  no new component). It said nothing when nothing was new, and three situations read the
+  same: clean before and after, broken and still broken, broken and repaired. A shader fix
+  that changed nothing looked like a success.
+  - Now one line in each case: "nothing new in /project1/comp", "Still there from before (as
+    of the last cook): ..." with operator and message, "Gone since this edit: ...". Three at
+    most are named and the rest counted. Not called gone: a problem in a place the second read
+    did not reach, one on an operator that has a new problem, and one that moved with a
+    renamed operator. GLSL COMPs whose shader was not read are counted with the reason.
+  - The timeline is read with the check, and a sentence says when it is paused or stands
+    still. The frame number runs in a loop, so four equal numbers are needed, the last two after
+    a wait of a third of a second in all. A component older than 1.7.0 does not send the
+    timeline; then nothing is said.
+  - A script that failed on `None` gets the paths it writes as `op('...')`,
+    `op('...').op('...')` or `root.op('...')` looked up, ten at most and the line that failed
+    first: "op('/project1/a/b') does not exist." An operator the script only asks for or destroys
+    is named only when no other one is missing.
+  - All of it together adds 400 characters at most to an answer. `TD_LIVE_ERROR_CHECK=0` switches
+    it off with the check.
 - **`wire_td_node`** (ticket 39; MCP API 1.12.0): connects or disconnects one input of
   a node as one undo step, a component at either end included, and refuses mismatched
   families and missing connectors before anything changes. Live tools 22 → 23. In the

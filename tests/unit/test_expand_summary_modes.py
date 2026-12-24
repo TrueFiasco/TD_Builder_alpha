@@ -42,6 +42,7 @@ def _saved(tmp_path, line) -> dict:
     out = json.loads(asyncio.run(srv.call_tool("expand_toe_file", {"toe_path": str(dst)}))[0].text)
     assert out["ok"] is True
     entry, = [p for o in out["data"]["operators"] for p in o["params"] if p["name"] == "Try"]
+    assert entry.pop("custom") is True      # by its capital letter (ticket 252)
     return entry
 
 

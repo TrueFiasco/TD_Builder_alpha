@@ -74,7 +74,7 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
 | 2025.32460 | The knowledge base of v0.2.0 was indexed from it. | Not used since: the knowledge base now follows 2025.33070. |
 | 2025.32820 | Release 0.2.1 was certified against it, with a census of 647 operators. The build gate's live ground truth was captured on it, and the palette registry (277 components) was harvested from it. | It is no longer installed on the maintainer's machine (pull request 144), and no run after release 0.2.1 is recorded on it: none of the webserver components from MCP API 1.7.0 on and none of the builder's changes since. |
 | 2025.33070 (the published knowledge base, 0.2.2, follows it) | Census of 650 operators. Parameter names were measured on it, and the input counts of all 650 operators read from it. The live tools were reworked after the upgrade to it (webserver MCP API 1.7.0). Built custom parameters and POP point lists were loaded in it and read back. The webserver's listen address was measured on it: every interface by default, this machine only with the local-only lock. On 2026-12-18: four guidance facts (pull request 104), each edit as one undo step (106, MCP API 1.9.0) and where a GLSL compile failure shows (107). The numbered save was measured on it too (122). On 2026-12-23 the component parser read its palette (see "Existing files read offline"). Also on 2026-12-23, the build number a built file names (ticket 100, pull request 198): built `.toe` files, each opened in a 2025.33070 process of its own whose Execute DAT read the operators and quit. One that names 2025.33070 and one that names 2025.31760 (the number every built file names; here with ticket 100's 12 parameters written) opened with no dialog. The 33070-numbered `.toe`, renumbered 2025.33550, opened only after a "File load version conflict" dialog, which held the load until the owner pressed OK, and then read like the 33070-numbered one. A script's `loadTox()` of a `.tox` that names 2025.33550 stopped on the same dialog, and nothing after it ran. In the 31760-numbered file the seven parameters that exist in 2025.33070 read as written; the five that are new in 2025.33550 each put a "Skipping unrecognized parameter" warning on their node. | No record of a full build-gate run on this build; the gate still compares against the 2025.32820 ground truth. No record of a webserver component from MCP API 1.11.0 on running in it. |
-| 2025.33550 (the census, the builder's input limits and the next KB build follow it) | The census, the parameter measurements, most live checks since 2026-12-18 and the built files opened in it: listed by date below this table. | No acceptance probe and no agent eval scenario has run in it; the stored A/B builds were loaded by hand after their trials. MCP API 1.16.0, 1.17.0 and 1.18.0 ran only as second copies beside the installed 1.15.0 one (pull requests 165, 200 and 222); 1.19.0 and 1.20.0 also ran in the open project. MCP API 1.21.0, the component on `main`, has not run live. The measurements of tickets 92 and 93 left out the 65 device and window operators, and the proof of ticket 101 did not load 48 network, device, audio and SDK operators (58 written values; pull request 192). The published knowledge base lacks its 5 new operators and 40 new parameters until the next KB build. The Follow Agent toggle (pull request 127) was not checked with the owner watching, as its ticket asked. |
+| 2025.33550 (the census, the builder's input limits and the next KB build follow it) | The census, the parameter measurements, most live checks since 2026-12-18 and the built files opened in it: listed by date below this table. | No acceptance probe and no agent eval scenario has run in it; the stored A/B builds were loaded by hand after their trials. MCP API 1.16.0, 1.17.0 and 1.18.0 ran only as second copies beside the installed 1.15.0 one (pull requests 165, 200 and 222); 1.19.0, 1.20.0 and 1.22.0 also ran in the open project. 1.21.0 never ran by itself; what it changed ran as part of 1.22.0. MCP API 1.23.0, the component on `main`, was rebuilt offline and has not run in TouchDesigner. The measurements of tickets 92 and 93 left out the 65 device and window operators, and the proof of ticket 101 did not load 48 network, device, audio and SDK operators (58 written values; pull request 192). The published knowledge base lacks its 5 new operators and 40 new parameters until the next KB build. The Follow Agent toggle (pull request 127) was not checked with the owner watching, as its ticket asked. |
 | Any other build, and builds before 2025 | Nothing recorded. | [PREREQUISITES.md](../PREREQUISITES.md) asks for 2025 or later. |
 
 **On 2025.33550, by date.**
@@ -206,14 +206,31 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     pixel mode and in compute mode, asked by the file its compute DAT reads and after an edit of
     that DAT. In pixel mode both answers say that this shader was not compiled and name the Mode
     that runs it; in compute mode both give the compiler's error.
-  - MCP API 1.21.0 (ticket 184) has not run live yet.
-  - MCP API 1.22.0 (the component's half of tickets 198, the token file, and 194, the rest of
-    199 and 201, and 221) has not run live yet: the numbers of a long CHOP, the limits of a
-    capture, the count of edits not in a checkpoint, the refused methods on the bridge's own
-    nodes, the note about another open project, a node or a wire left by an edit that failed,
-    and a script the save guard refuses because the project can be in more than 32 folders. The
-    tests use stand-ins for TouchDesigner's objects. What TouchDesigner does with a save into a
-    folder that cannot be written is not measured.
+  - MCP API 1.22.0 (the component's half of tickets 194 and 198, the rest of 199 and 201, and 221;
+    pull request 275) ran on 24 December 2026 as a second copy on a second port, before it was
+    loaded into the open project the same day by Re-Init Network. 1.21.0 (ticket 184, pull request
+    272) never ran by itself; its save guard is in 1.22.0 and ran there.
+    - The save guard, twelve calls, every script with an error as its first line so that nothing
+      could be saved: six scripts were refused with the reason that belongs to them (one of them
+      by the limit of 32 folders), and four that must go through did, 300 lines without a save
+      among them. In a call of its own a script over the limit was refused in 0.06 seconds.
+    - Ten calls in a scratch component that was deleted: the minimum, maximum and average of a CHOP
+      of 5,000 samples were those of all samples; a table of 120 rows and 60 columns came back as
+      100 by 50, and the answer said so; an edit's answer named the node; `clear` on the
+      component's own callbacks DAT was refused and the next call was answered; the checkpoint
+      counted the two edits it did not hold; the restore copy was made before the first edit, and
+      copies older than 30 days were removed.
+    - A node half made, with an error forced in the second copy's own code: the answer named the
+      node, said not to create it again and gave its position, and the next node was made whole.
+    - In the open project: 35 of 35 embedded files matched the merged commit, all 24 tools
+      answered, the reload changed no parameter of the component, and the project was saved.
+    - Not run: the token file with a second TouchDesigner (ticket 198), the note about another
+      open project, a wire left by an edit that failed, a method whose arguments are a text, a
+      body that is not JSON, and a save into a folder that cannot be written. The tests use
+      stand-ins for TouchDesigner's objects.
+  - MCP API 1.23.0 (ticket 198, two starts at once on an empty token file) was rebuilt offline and
+    has not run in TouchDesigner. Two and five separate Python processes that started its token
+    code at the same moment, on Windows, ended with one token each time.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved
@@ -368,6 +385,14 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     followed the same rule in the seven texts tried. A text that finds nothing gave no error and no
     warning; the object drew in the default grey. Each row is a test of
     `MCP/engine/core/op_paths.py`. Not read on 2025.33070.
+  - A component's extension from a built `.tox` (ticket 246): nine components, read twice. From
+    the plain text `op('./MyExt').module.MyExt(me)`, or `me.mod.MyExt.MyExt(me)`, the extension is
+    there and answers through `ext.MyExt` and as a promoted member, at the top and inside a
+    component. `ext1object` works beside `ext0object` and alone, with no line for the number of
+    blocks, and the older names `extension1`, `extension2` and `promoteextension1` are still read.
+    The same text in expression mode, as every build wrote it before, gives no extension:
+    `errors()` and `warnings()` are empty, `scriptErrors()` holds a `SyntaxError`. An expression
+    that gives the text (`op('./code').text`) works. Not read on 2025.33070, nor from a `.toe`.
 
 Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
 tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);
@@ -387,7 +412,11 @@ outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written 
 (the ten calls), and of 2026-12-24 `live-wires-24-dec.md`,
 `live-acceptance-24-dec.md` and `live-acceptance-round-2.md` (the 37 built files),
 `live-flags-24-dec.md` and `t212-starting-flags` (ticket 212), `ticket189-197-live-results.md` and
-`swap-1-20-0.md` (MCP API 1.20.0), and `live-names-in-parameters-24-dec.md` (ticket 219).
+`swap-1-20-0.md` (MCP API 1.20.0), `live-names-in-parameters-24-dec.md` (ticket 219) and
+`t246-live-check.md` with its answer (ticket 246).
+
+For MCP API 1.22.0: `swap-1-22-0.md` with its two lists, `ticket184-live-list.md` and
+`ticket198-199-201-live-list.md`.
 
 ## Clients
 

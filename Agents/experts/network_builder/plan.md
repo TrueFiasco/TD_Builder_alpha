@@ -115,9 +115,9 @@ plan:
 
 ## Palette Components — pre-built building blocks
 
-Per-operator `palette` fields are supported: `{"name": "glow", "palette": "bloom"}` builds
+Per-operator `palette` fields are supported: `{"name": "an", "palette": "audioAnalysis"}` builds
 an external-tox placeholder that loads the component from the user's own TD install on
-open, fully wired (wires to/from it survive; `"from": "glow/out2"` picks a second output).
+open, fully wired (wires to/from it survive; `"from": "an/out2"` picks a second output).
 If a design_spec carries `palette` fields, pass them through — verify each name exists in
 `KB/palette_components.json` (277 registered items; unknown names fail the build with a
 hint) and note connector counts: par/UI-driven items have none and take no wires. For

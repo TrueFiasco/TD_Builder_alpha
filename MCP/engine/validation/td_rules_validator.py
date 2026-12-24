@@ -141,12 +141,24 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="PARAMETER_GIVEN_TWICE", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # A component's extension asked for as an expression that gives the object, which
+            # TouchDesigner does not build (core/menu_values.py, ticket 246): written as asked.
+            for note in getattr(network_json, "extension_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="EXTENSION_AS_EXPRESSION", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # A table "table_data" gives null or an empty text (core/design_parts.py,
             # ticket 215): the build writes an empty one.
             for note in getattr(network_json, "table_findings", None) or []:
                 warnings.append(ValidationError(
                     code="TABLE_WITHOUT_ROWS", stage="td_rules", severity="warning",
                     message=note, location="table_data", suggestion=None))
+            # A list with more values than its operator has fields (core/menu_values.py,
+            # ticket 242): a warning where only the KB says so; the build goes ahead.
+            for note in getattr(network_json, "left_over_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="VALUES_LEFT_OVER", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # A plain text the build writes as a text though it holds a word of an
             # expression or stands on a number, and an expression written without its "="
             # (core/menu_values.py, ticket 259): written as said, never refused.

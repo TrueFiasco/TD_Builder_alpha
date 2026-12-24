@@ -128,26 +128,89 @@ def list_needs(param_name, value) -> Optional[str]:
     return None
 
 
-def split_list(param_name, value) -> Optional[tuple]:
-    """How the build splits a list given for a parameter: (``RESOLUTION``, ``VECTOR`` or
-    ``INDEXED``, the names it goes by as ``Entry.names`` has them). None for a value that is
-    no list, and for a list the build writes as one text."""
+def _fields_here(param_name, names, token: str) -> tuple:
+    """(those of ``names`` the operator ``token`` has, all its fields for the parameter), as
+    the KB lists them: twice ``tx`` and ``ty`` for ``t`` of a Transform TOP; none and
+    ``size`` for ``size`` of a Blur TOP. Both empty where the KB does not say, or lists
+    only a later one of the names (``v`` of the Point SOP)."""
+    try:
+        listed, its_own = _names.codes_of(token), _names.fields_of(token)
+    except (OSError, ValueError):
+        return (), ()
+    here = tuple(name for name in names if name in listed)
+    if here and here == tuple(names)[:len(here)]:
+        return here, here
+    return (), its_own.get(str(param_name).lower(), ())
+
+
+def left_over(param_name, value, token: str) -> Optional[tuple]:
+    """(the end of a sentence, whether it refuses the design) for a list with more values
+    than the parameter has fields, or None (ticket 242). More than it has on any operator:
+    no build writes the rest, so the design is refused, as with too few (``list_needs``).
+    More than the operator ``token`` has, which only the KB says: a warning, since the KB's
+    lists of parameters do not refuse a design yet (ruling of 23 December 2026, ticket 83).
+    The sentence names the fields this operator has, or says how the build splits the list
+    where the KB does not know them."""
+    names = component_names(param_name, value, token)
+    if names is None:
+        return None
+    here, fields = _fields_here(param_name, names, token)
+    refuses = len(value) > len(names)
+    if not refuses and not (here and len(value) > len(here)):
+        return None
+    has = "has" if fields else "is split into"
+    fields = fields or names
+    said = f"{has} {len(fields)} field{'s' if len(fields) > 1 else ''}, {', '.join(fields)}, and "
+    rest = value[len(fields):]
+    if not rest:        # a field for each value, and the build knows others (Texture Map POP)
+        each = ", ".join(f'"{name}": {_short(one)}' for name, one in zip(fields, value))
+        return said + ("no build splits a list into them. Give each value under its own name: "
+                       f"{{{each}}}."), refuses
+    return said + (f"the list gives {len(value)} values. Left over: "
+                   f"{', '.join(_short(one) for one in rest[:5])}"
+                   + (f" and {len(rest) - 5} more." if len(rest) > 5 else ".")), refuses
+
+
+# The alpha of a colour, where the operator has it under a name of its own.
+_ALPHA_ALONE = {"colora": "alpha", "bgcolora": "bgalpha"}
+
+
+def _with_its_alpha(names: tuple, token: str) -> tuple:
+    """The names of a colour's components on the operator ``token``: a Constant TOP has
+    ``colorr``, ``colorg``, ``colorb`` and ``alpha``, a Text TOP ``bgalpha`` behind
+    ``bgcolorb``. As they are where the KB cannot be read or does not list it so."""
+    own = _ALPHA_ALONE.get(names[-1])
+    if not own:
+        return names
+    try:
+        listed = _names.codes_of(token)
+    except (OSError, ValueError):
+        return names
+    return (*names[:-1], own) if names[0] in listed and names[-1] not in listed \
+        and own in listed else names
+
+
+def split_list(param_name, value, token: str) -> Optional[tuple]:
+    """How the build splits a list given for a parameter of the operator ``token``:
+    (``RESOLUTION``, ``VECTOR`` or ``INDEXED``, the names it goes by as ``Entry.names`` has
+    them). None for a value that is no list, and for a list the build writes as one text."""
     if not isinstance(value, (list, tuple)):
         return None
     lower = str(param_name).lower()
     if is_resolution(param_name):
         return RESOLUTION, ("resolutionw", "resolutionh")
     if lower in VECTOR_PARAMS and len(value) > 1:
-        return VECTOR, tuple(VECTOR_PARAMS[lower])
+        return VECTOR, _with_its_alpha(tuple(VECTOR_PARAMS[lower]), token)
     if lower in INDEXED_PARAMS:
         return INDEXED, (INDEXED_PARAMS[lower],)
     return None
 
 
-def component_names(param_name, value) -> Optional[tuple]:
+def component_names(param_name, value, token: str) -> Optional[tuple]:
     """The name each component of a list is written under, or None (``split_list``). A
-    vector has as many as TouchDesigner gives it: a component beyond them is not written."""
-    split = split_list(param_name, value)
+    vector has as many as TouchDesigner gives it: a list with more is refused
+    (``left_over``)."""
+    split = split_list(param_name, value, token)
     if split is None:
         return None
     kind, names = split
@@ -200,7 +263,7 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             if strict:
                 raise
             continue
-        split = split_list(param_name, param_value)
+        split = split_list(param_name, param_value, td_type)
         if split is not None:
             yield Entry(split[0], param_name, "", param_value, inline_expression, split[1])
             continue
@@ -222,8 +285,9 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):
             # A plain text that Python reads whole, or that is more than a word on a number
-            # (ticket 259); both the raw and resolved names are checked against
-            # NEVER_EXPR_PARAMS so constant file paths (externaltox) are never promoted.
+            # (ticket 259); both the raw and resolved names are asked for, so a constant
+            # file path (externaltox) and a component's extension (ext0object, ticket 246)
+            # are never promoted.
             expression = text_expression(param_value, td_type, param_name, td_param_name)
             if expression is not None:
                 inline_expression = expression
@@ -254,7 +318,7 @@ def given_twice(design, *, resolve=None) -> List[str]:
         by_name: dict = {}          # {name written: the names given for it, in order}
         try:
             for entry in entries(given, token, op_type, node.name, resolve=resolve, strict=False):
-                names = (component_names(entry.given, entry.value)[:len(entry.value)]
+                names = (component_names(entry.given, entry.value, token)[:len(entry.value)]
                          if entry.kind in (RESOLUTION, VECTOR, INDEXED)
                          else () if entry.kind == NO_LABEL else (entry.written,))
                 for name in names:
@@ -357,6 +421,43 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     for entry in entries(params, token, op_type, node.name, resolve=resolve, strict=False):
         if entry.kind == STEP:
             yield Step(entry.given, entry.written, entry.value, entry.expression)
+
+
+# An expression that reaches a class through a DAT's module (op('./MyExt').module.MyExt(me),
+# me.mod.MyExt.MyExt(me)) gives the extension object itself. One that builds the text names a
+# module inside quotes only, which are taken out before the look.
+_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+_MODULE = re.compile(r"\b(?:module|mod)\b")
+
+
+def extension_findings(parts, *, resolve=None) -> List[str]:
+    """One sentence for each extension of a component that the design (``parts``,
+    ``design_parts.settle``) asks for as an expression, ``{"expr": ...}``, that gives the
+    object: td_validate and both builders say it in these words, and it is written as asked
+    (ticket 246). TouchDesigner does not build the extension from such a one, and does from an
+    expression that gives the text (both read on 2025.33550), so nothing is said of that. Nor
+    of the text given plainly, which is written as it is (``param_values.is_extension``), and
+    nothing at all without a knowledge base, where no name can be read."""
+    said = []
+    for node in parts.design.walk():
+        # only an object holds an expression by name ("expressions" is merged as one)
+        if not any(isinstance(v, dict) for v in (node.params_or_none() or {}).values()):
+            continue
+        try:
+            steps = list(menu_step(node, parts, resolve=resolve))
+        except OSError:
+            return said
+        for step in steps:
+            if not (step.expression and _values.is_extension(step.given, step.written)
+                    and _MODULE.search(_QUOTED.sub("''", str(step.expression)))):
+                continue
+            said.append(
+                f"'{node.name}': parameter '{step.given}' is an expression that gives the "
+                f"extension object. TouchDesigner wants the text and runs it itself: from this "
+                f"expression the component comes up without its extension, and errors() stays "
+                f"empty. Give it as plain text: "
+                f"\"{step.given}\": {_short(step.expression, 200)}")
+    return said
 
 
 # --- the size of a TOP (ticket 214) -----------------------------------------------------
@@ -563,8 +664,8 @@ def text_findings(parts, *, resolve=None) -> List[str]:
                                      entry.given, entry.written)
                     said += [one] if one else []
                 elif entry.kind in (RESOLUTION, VECTOR, INDEXED):
-                    for code, value in zip(component_names(entry.given, entry.value) or (),
-                                           entry.value):
+                    for code, value in zip(component_names(entry.given, entry.value, token)
+                                           or (), entry.value):
                         one = _text_said(node.name, code, value, token, code)
                         said += [one] if one else []
         except OSError:

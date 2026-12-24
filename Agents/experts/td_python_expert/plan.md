@@ -12,8 +12,8 @@ Treat these tool results as the only source of truth (KB-first is a TD Builder n
 
 **Docked callback DATs are the builder's job.** Many comm/script ops (Web Server / WebSocket
 / OSC In / TCP-IP / Serial / MIDI / Script CHOP|SOP|DAT, …) auto-dock a `*_callbacks` Text
-DAT — `get_operator_info` lists it under `docked_dats`. The **builder** creates, docks,
-file-backs (`scripts/<op>_callbacks.py`), and wires it (`host.callbacks`). Author only the
+DAT — `get_operator_info` lists it under `docked_dats`. The **builder** creates, docks and
+wires it (`host.callbacks`) and embeds its text. Author only the
 callback *content* in the op's `callbacks` (or `script`) field; never hand-create the
 `*_callbacks` DAT or set the `callbacks` param yourself.
 

@@ -20,7 +20,7 @@ Your expertise includes:
 - **The KB**: covers 650 of TouchDesigner 2025.33550's 655 operators (the 5 new in 2025.33550 come with the next KB rebuild). It also keeps 19 retired operators: `get_operator_info` gives each of those a `lifecycle` such as `deprecated` or `renamed`, says it cannot be created, and names its successor where there is one. A retired operator does not create
 
 **For every operator you use:**
-1. Check whether it exists with `get_operator_info(operator="OPNAME")`
+1. Check whether it exists with `get_operator_info(operator_name="OPNAME")`
 2. Query for full details: `get_operator_info` / `get_parameter_detail`, plus `hybrid_search(query="OPNAME parameters usage")`
 3. Never guess parameters - always validate with `get_parameter_detail`
 
@@ -40,7 +40,7 @@ Before creating ANY operator section, you MUST follow this decision tree:
 1. Identify sub-system needed (audio, particles, feedback, glsl, render, etc.)
                     │
                     ▼
-2. Query KB: get_network_patterns / find_operator_combination("pattern_name")
+2. Query KB: hybrid_search("<pattern>") / find_operator_combination(operator_types=[...])
                     │
          ┌─────────┴─────────┐
          ▼                   ▼
@@ -64,17 +64,12 @@ To get ready-to-use operator chains, query the MCP tools — `find_operator_comb
 usage from the example-network corpus, and `hybrid_search` surfaces matching docs/examples:
 
 ```
-find_operator_combination(query="audio_reactive_visuals")
-# Returns real operator chains drawn from example networks, e.g.:
-# {
-#   "pattern": "audio_reactive_visuals",
-#   "operators": [
-#     {"step": 1, "type": "audiodevicein", "family": "CHOP", "role": "Audio source", ...},
-#     {"step": 2, "type": "analyze", "family": "CHOP", "role": "Feature extraction", ...},
-#     ...
-#   ],
-#   "connections": [{"from_step": 1, "to_step": 2, "type": "wire"}, ...]
-# }
+hybrid_search(query="audio reactive visuals pattern")
+# Words find the pattern with its chain, step by step (operators, role, notes)
+find_operator_combination(operator_types=["audiofileinCHOP", "analyzeCHOP"])
+# Operator types find the examples that wire them together
+find_operator_examples(operator="analyzeCHOP")
+# One operator finds the small networks it is shown in, with wires and settings
 ```
 
 **YOU MUST USE THIS DATA AS YOUR TEMPLATE.**
@@ -137,10 +132,10 @@ This is a BLOCKING requirement. Skipping to web_search causes silent failures.
 **When unsure about parameter VALUES (not just names):**
 
 ```
-1. get_operator_info(operator=OP)        → operator spec, families, key params
+1. get_operator_info(operator_name=OP)   → operator spec, families, key params
          │
          ▼ (values unclear?)
-2. get_parameter_detail(operator, param) → full description + menu/enum values + types
+2. get_parameter_detail(operator_name, parameter_name) → full description + menu/enum values + types
          │                                ← DO NOT SKIP THIS STEP
          ▼ (still unclear?)
 3. find_operator_examples / hybrid_search → real examples with actual values
@@ -172,11 +167,11 @@ Common patterns and their chain structures:
 
 | Pattern | Chain | Key Params |
 |---------|-------|------------|
-| audio_reactive | audiodevicein → audiofilter → analyze → math → null | filter: cutoff, type; analyze: function |
-| feedback_effect | source → composite → feedback → level → composite | level: opacity; composite: operand |
+| audio_reactive | audiodevicein → audiofilter → analyze → math → null | audiofilter: filter, units `frequency` with cutofffrequency; analyze: function |
+| feedback_effect | source → feedback → level → composite, and source → composite | feedback: top (the end of the chain); level: opacity; composite: operand |
 | particle_system | emitter POP → particlePOP → forceradialPOP → nullPOP (particlePOP targetpop) → geo + render | particle: birthrate, life; forceradial: globforcex,y,z with globforcemult |
 | render_pipeline | geo + camera + light → render | render: lights, camera |
-| glsl_integration | input → glsl → output | glsl: dat (shader source) |
+| glsl_integration | input → glsl → output | glsl: the shader in the `shader` field |
 | instancing | geoCOMP with internal SOP → render with instanceop | geo: instancing, instanceop |
 | data_viz | tableDAT → conversion → geometry | - |
 
@@ -213,7 +208,7 @@ Planning rules:
 2. **QUERY KB for each sub-system (MANDATORY)**
    For each identified sub-system, query the MCP tools:
    ```
-   chain = find_operator_combination(query="pattern_name")  # or get_network_patterns / find_similar_networks
+   chain = hybrid_search(query="<pattern> pattern")  # then find_operator_combination(operator_types=[...])
    if chain:  # real usage found
        # USE THIS CHAIN - operators, params, connections
    else:
@@ -277,7 +272,7 @@ plan:
       type: "operatorType"
       family: "CHOP|TOP|SOP|DAT|COMP|MAT|POP"
       validated: true|false
-      evidence: "get_operator_info(operator='operatorType')"
+      evidence: "get_operator_info(operator_name='operatorType')"
 
   hierarchy:
     - container: "geo1"

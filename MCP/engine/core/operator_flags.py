@@ -194,6 +194,7 @@ def findings(design) -> List[Tuple[str, str]]:
             + ([("FLAGS_NO_EFFECT", lost)] if lost else []))
 
 
-def design_flag_findings(builder_json, as_tox: bool = False) -> List[Tuple[str, str]]:
-    """td_validate's half: ``findings`` of a builder-shape design."""
-    return findings(_design.read(builder_json, as_tox=as_tox))
+def design_flag_findings(builder_json) -> List[Tuple[str, str]]:
+    """td_validate's half: ``findings`` of a builder-shape design, or of one that was read
+    already (``design.Design``)."""
+    return findings(_design.read(builder_json))

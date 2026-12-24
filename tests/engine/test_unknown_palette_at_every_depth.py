@@ -147,7 +147,7 @@ def _place(where, *, palette="nosuchthing", name="pal", **more):
 WHERE = ["at the top level", "one level down, operators", "two levels down, operators",
          "one level down, containers", "two levels down, containers",
          "in a component inside a containers entry", "in the parent form"]
-NESTED = [w for w in WHERE if w not in ("at the top level", "in the parent form")]
+NESTED = [w for w in WHERE if w != "at the top level"]
 SENTENCE = unknown_component_message("nosuchthing", COMPONENTS, "pal")
 
 
@@ -218,7 +218,7 @@ def test_dropped_parameter_values_are_said_where_the_build_says_them(tools, tmp_
     assert [w["message"] for w in answer["warnings"]].count(DROPPED) == 1
 
 
-@pytest.mark.parametrize("where", NESTED)
+@pytest.mark.parametrize("where", [w for w in NESTED if w != "in the parent form"])
 def test_the_component_stage_reads_a_builder_dict_the_same_way(where):
     """Given the builder's dict instead of the converted network (as its own tests give it),
     the component-wiring stage finds the same palette references at the same paths."""

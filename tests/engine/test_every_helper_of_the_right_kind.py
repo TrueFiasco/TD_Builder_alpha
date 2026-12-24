@@ -275,27 +275,26 @@ def _box(name, *ops):
 
 
 # form: (the design, the folder the timer is written in, the folder of the design's own DAT,
-#        the path both tools advise, whether only a .tox reads the form)
+#        the path both tools advise)
 ELSEWHERE = {
     "one level up": ({"operators": [_box("fx", _timer()), _script_dat()]},
-                     "fx", "", "../timer1_callbacks", False),
+                     "fx", "", "../timer1_callbacks"),
     "one level down": ({"operators": [_timer(), _box("fx", _script_dat())]},
-                       "", "fx", "fx/timer1_callbacks", False),
+                       "", "fx", "fx/timer1_callbacks"),
     "two levels up": ({"operators": [_box("a", _box("b", _timer())), _script_dat()]},
-                      "a/b", "", "../../timer1_callbacks", False),
+                      "a/b", "", "../../timer1_callbacks"),
     "out of a container": ({"containers": [{"name": "c1", "operators": [_timer()]}],
                             "operators": [_script_dat()]},
-                           "c1", "", "../timer1_callbacks", False),
+                           "c1", "", "../timer1_callbacks"),
     "parent, the timer inside": ({"operators": [_op("base", "COMP", "fx"), _timer(parent="fx"),
                                                 _script_dat()]},
-                                 "fx", "", "../timer1_callbacks", True),
+                                 "fx", "", "../timer1_callbacks"),
     "parent, the script inside": ({"operators": [_op("base", "COMP", "fx"), _timer(),
                                                  _script_dat(parent="fx")]},
-                                  "", "fx", "fx/timer1_callbacks", True),
+                                  "", "fx", "fx/timer1_callbacks"),
 }
 ELSEWHERE_BUILDS = [pytest.param(form, tox, id=f"{form}, {'tox' if tox else 'toe'}")
-                    for form, case in ELSEWHERE.items() for tox in (False, True)
-                    if tox or not case[4]]
+                    for form in ELSEWHERE for tox in (False, True)]
 
 
 @pytest.mark.requires_kb
@@ -306,7 +305,7 @@ def test_a_node_of_that_name_elsewhere_keeps_the_link_and_the_warning(tmp_path, 
     says so with the path that does. It makes no second DAT of that name: that one would
     run TouchDesigner's first script while the design's own hung on nothing, and nothing
     would be said (the first form of this rule looked on the operator's own level only)."""
-    design, at, there, advised, _tox_only = ELSEWHERE[form]
+    design, at, there, advised = ELSEWHERE[form]
     b, top = _build(tmp_path, design, tox)
     assert not (top / at / "timer1_callbacks.n").exists()
     assert b"def onDone(timerOp, segment, interrupt):" in (
@@ -320,7 +319,7 @@ def test_a_node_of_that_name_elsewhere_keeps_the_link_and_the_warning(tmp_path, 
 @pytest.mark.requires_kb
 @pytest.mark.parametrize("form", list(ELSEWHERE))
 def test_td_validate_keeps_that_warning_too(form):
-    design, _at, _there, advised, _tox_only = ELSEWHERE[form]
+    design, _at, _there, advised = ELSEWHERE[form]
     valid, errors, warnings = _td_validate(design)
     said = [w for w in warnings if "finds no operator" in w]
     assert valid and not errors
@@ -440,6 +439,79 @@ def test_a_text_beside_the_link_goes_where_each_form_names(tmp_path, tox, form, 
     assert b"def onDone(timerOp, segment, interrupt):" in (where / f"{name}.text").read_bytes()
     assert _files(where) == _files(at)
     assert _td_validate(design(_written_as(form, name)))[:2] == (True, [])
+
+
+def _two_timers(value=None, turned=False):
+    """timer1 has no text of its own; timer2 links timer1's helper and carries a text."""
+    given = {} if value is None else {"parameters": {"callbacks": value}}
+    two = [_op("timer", "CHOP", "timer1", **given),
+           _op("timer", "CHOP", "timer2", callbacks=SCRIPT,
+               parameters={"callbacks": "timer1_callbacks"})]
+    return two[::-1] if turned else two
+
+
+NAMED = pytest.mark.parametrize("value", ["timer1_callbacks", {"raw": "timer1_callbacks"},
+                                          {"value": "timer1_callbacks"}],
+                                ids=["plain", "raw", "value"])
+
+
+@pytest.mark.requires_kb
+@BOTH
+@NAMED
+@pytest.mark.parametrize("turned", [False, True], ids=["timer1 first", "timer2 first"])
+def test_an_operator_that_names_its_helper_shares_it(tmp_path, tox, value, turned):
+    """Two operators link one DAT and one of them brings its text: that text is in it, not
+    the default one of the operator the DAT is called after. A build made this design
+    before ticket 280 and stopped on it after the first form of the rule."""
+    design = _design(*_two_timers(value, turned))
+    _b, where = _build(tmp_path, design, tox)
+    assert parts.read_text_file(where / "timer1_callbacks.text") == SCRIPT
+    assert {_values(where / f"{t}.parm")["callbacks"] for t in ("timer1", "timer2")} == {
+        "timer1_callbacks"}
+    assert not (where / "timer2_callbacks.n").exists()
+    assert _td_validate(design) == (True, [], [])
+
+
+@pytest.mark.requires_kb
+@BOTH
+@pytest.mark.parametrize("turned", [False, True], ids=["timer1 first", "timer2 first"])
+def test_the_file_of_a_shared_helper_holds_that_text(tmp_path, can_pack, tox, turned):
+    b, where = _build(tmp_path, _design(*_two_timers("timer1_callbacks", turned), linked=True), tox)
+    file = _values(where / "timer1_callbacks.parm")["file"].strip('"')
+    assert (Path(b.output_dir) / file).read_bytes().decode("utf-8") == SCRIPT
+
+
+@pytest.mark.requires_kb
+@BOTH
+def test_an_operator_that_names_no_helper_shares_none(tmp_path, tox):
+    """Without the link timer1 gets a helper of its own with TouchDesigner's first text, and
+    two texts do not fit in one DAT (ticket 97)."""
+    with pytest.raises(ValueError, match="both link the DAT 'timer1_callbacks' the build makes, "
+                                         "with two texts"):
+        _build(tmp_path, _design(*_two_timers()), tox)
+    assert not _td_validate(_design(*_two_timers()))[0]
+
+
+def _problems(*ops):
+    from core import design as design_reader
+    return parts.settle(design_reader.read(_design(*ops))).problems
+
+
+@NAMED
+def test_a_text_and_rows_do_not_share_a_helper(value):
+    said = _problems(
+        _op("timer", "CHOP", "timer1", parameters={"callbacks": value}),
+        _op("ramp", "TOP", "ramp1", keys=[["pos", "r"], ["0", "1"]],
+            parameters={"dat": "timer1_callbacks"}))
+    assert len(said) == 1 and "one for a text and one for rows" in said[0], said
+
+
+@NAMED
+def test_a_node_whose_name_differs_in_letter_case_is_refused(value):
+    """As it is when the link is left out: the helper would be written over that node."""
+    other = _op("noise", "CHOP", "Timer1_Callbacks")
+    said = _problems(_op("timer", "CHOP", "timer1", parameters={"callbacks": value}), other)
+    assert said and said == _problems(_op("timer", "CHOP", "timer1"), other)
 
 
 @pytest.mark.requires_kb

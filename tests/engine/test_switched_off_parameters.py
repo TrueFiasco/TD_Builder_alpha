@@ -164,6 +164,22 @@ def test_the_place_of_the_operator_is_named(server, tmp_path, monkeypatch, place
 
 
 @needs_kb
+@BOTH_MODES
+def test_a_list_is_judged_by_its_components(server, tmp_path, monkeypatch, mode):
+    """A list is split into its fields by the rule the build splits it by, which asks for the
+    operator too: ``menu_values.component_names``. A design with any list went through it."""
+    design = {"operators": [
+        _op("s1", "scurve", "CHOP", parameters={"fromrange": [0.2, {"expr": "me.digits"}]}),
+        _op("n1", "noise", "TOP", parameters={"t": [1, 2, 3], "resolution": [64, 32]})]}
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out", design, mode)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    assert _said(verdict) == _said(answer) == [
+        "'s1': fromrange1 (0.2) and fromrange2 (an expression) have no effect. TouchDesigner has "
+        "them switched off without a wire on the first input. They count with one."]
+    assert {"tx 0 1", "ty 0 2", "tz 0 3", "resolutionw 0 64"} <= set(parms["n1"])
+
+
+@needs_kb
 @pytest.mark.parametrize("name", ["offset", "Offset"])
 def test_the_hint_is_left_out_where_the_design_follows_it_already(name):
     said, = _findings({"operators": [_lfo(bias=0.75, **{name: 0.5})]})

@@ -28,7 +28,6 @@ from . import design_parts as _parts
 from . import file_parameters as _files
 from . import node_layout as _layout
 from . import op_paths as _op_paths
-from . import operator_flags as _flags
 from . import param_names as _names
 from . import param_values as _values
 
@@ -75,7 +74,7 @@ def left_to_a_file(parts) -> List[Tuple[Any, str]]:
             found.append((node, file))
         elif text:
             filled.add(_parts.file_key(file))
-    if _flags.is_on(network.get("standalone", True)):
+    if _design.standalone(network):
         return found
     return [(node, file) for node, file in found if _parts.file_key(file) not in filled]
 

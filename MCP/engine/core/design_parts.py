@@ -1042,7 +1042,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend(_value_problems(tree, parts.left_over))
         helpers = _settle_texts(parts, specs)
         parts.problems.extend(_same_name_problems(tree, helpers))
-        linked = not _design.truthy(tree.network.get("standalone", True))
+        linked = not _design.standalone(tree.network)
         if linked or place:
             _settle_files(parts, specs, place, parts.problems if linked else [])
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it

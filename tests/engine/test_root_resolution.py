@@ -34,7 +34,10 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]  # tests/engine/ -> repo root
 _PNR_FILE = (_REPO_ROOT / "MCP" / "server_core" / "meta_agentic" / "execution"
@@ -75,16 +78,20 @@ print("ISO_OK")
 '''
 
 
-def test_param_name_resolver_self_bootstraps_in_isolation(tmp_path):
+def _a1_child(cwd):
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)       # do not leak the repo onto the child's path
     env.pop("TD_BUILDER_ROOT", None)  # neutral: this test is about importability, not override
-    proc = subprocess.run(
+    return subprocess.run(
         [sys.executable, "-I", "-c", _A1_CHILD, str(_REPO_ROOT), str(_PNR_FILE)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
-        cwd=str(tmp_path),  # cwd outside the repo so '' on sys.path != repo root
+        cwd=str(cwd),  # cwd outside the repo so '' on sys.path != repo root
         env=env, timeout=120,
     )
+
+
+def test_param_name_resolver_self_bootstraps_in_isolation(children):
+    proc = children["a1"].result()
     assert proc.returncode == 0 and "ISO_OK" in proc.stdout, (
         "param_name_resolver failed to self-bootstrap `paths` when imported in isolation "
         "(this is the masked parents[3] bug if RED).\n"
@@ -134,17 +141,19 @@ print(json.dumps(results))
 _A3_MUST_MOVE = ("pnr.KB_PATH", "registry", "grounding", "component", "docked", "expertise")
 
 
-def test_migrated_resolvers_honor_td_builder_root(tmp_path):
-    override = tmp_path / "relocated_root"
-    override.mkdir()
+def _a3_child(override):
     env = dict(os.environ)
     env["TD_BUILDER_ROOT"] = str(override)
     env.pop("PYTHONPATH", None)
-    proc = subprocess.run(
+    return subprocess.run(
         [sys.executable, "-c", _A3_CHILD, str(_REPO_ROOT), str(override)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         env=env, timeout=120,
     )
+
+
+def test_migrated_resolvers_honor_td_builder_root(children, override):
+    proc = children["a3"].result()
     assert proc.returncode == 0, (
         f"child crashed (rc={proc.returncode})\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     )
@@ -192,36 +201,52 @@ print(json.dumps({
 '''
 
 
-def _run_b1_child(tmp_path, env):
+def _b1_child(cwd, override=None):
+    env = dict(os.environ)
+    env.pop("TD_BUILDER_ROOT", None)
+    if override is not None:
+        env["TD_BUILDER_ROOT"] = str(override)
     env.pop("PYTHONPATH", None)
     # Knobs that would legitimately relocate SearchConfig paths away from the
     # root under test must not leak in from the developer environment.
     env.pop("UNIFIED_VECTORDB_PATH", None)
-    proc = subprocess.run(
+    return subprocess.run(
         [sys.executable, "-I", "-c", _B1_CHILD, str(_REPO_ROOT),
          str(_REPO_ROOT / "MCP" / "server_core")],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
-        cwd=str(tmp_path), env=env, timeout=120,
+        cwd=str(cwd), env=env, timeout=120,
     )
+
+
+def _b1_said(proc):
     assert proc.returncode == 0, (
         f"child crashed (rc={proc.returncode})\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     )
     return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
-def test_config_root_agrees_with_paths_default(tmp_path):
-    env = dict(os.environ)
-    env.pop("TD_BUILDER_ROOT", None)
-    results = _run_b1_child(tmp_path, env)
+@pytest.fixture(scope="module")
+def override(tmp_path_factory):
+    """The folder two of the children get as TD_BUILDER_ROOT."""
+    return tmp_path_factory.mktemp("relocated_root")
+
+
+@pytest.fixture(scope="module")
+def children(tmp_path_factory, override):
+    """The four fresh processes of this file, started together: name -> its future result."""
+    cwd = tmp_path_factory.mktemp("elsewhere")
+    with ThreadPoolExecutor(4) as pool:
+        return {"a1": pool.submit(_a1_child, cwd), "a3": pool.submit(_a3_child, override),
+                "b1": pool.submit(_b1_child, cwd), "b1 override": pool.submit(_b1_child, cwd, override)}
+
+
+def test_config_root_agrees_with_paths_default(children):
+    results = _b1_said(children["b1"].result())
     assert results["config_root"] == results["paths_root"] == str(_REPO_ROOT), results
 
 
-def test_config_root_agrees_with_paths_under_override(tmp_path):
-    override = tmp_path / "relocated_root"
-    override.mkdir()
-    env = dict(os.environ)
-    env["TD_BUILDER_ROOT"] = str(override)
-    results = _run_b1_child(tmp_path, env)
+def test_config_root_agrees_with_paths_under_override(children, override):
+    results = _b1_said(children["b1 override"].result())
     assert results["config_root"] == results["paths_root"] == str(override), results
     # KB-relative config resolution must relocate with the root.
     assert results["vector_db"].startswith(str(override)), results

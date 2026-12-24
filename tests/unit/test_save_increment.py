@@ -1572,7 +1572,7 @@ def test_a_stored_value_that_cannot_be_saved_refuses_the_save_and_is_named(setup
     assert r["success"] is False and proj.calls == []
     said = r["error"]
     assert "/project1/logger" in said and "'held'" in said and "dialog" in said
-    assert "Nothing was saved" in said and "unstore('held')" in said
+    assert said.startswith("Not saved: ") and "unstore('held')" in said
     assert "/project1/fine" not in said and "'level'" not in said
     assert "\n" not in said
 
@@ -1662,6 +1662,15 @@ def test_a_script_that_stores_such_a_value_and_saves_is_stopped(td_like, monkeyp
               "project.save('<dir>/new.1.toe')")
     r, proj = _run(td_like, monkeypatch, tmp_path, script, [_Op("/project1/a", storage={"n": 1})])
     assert r["success"] is False and proj.calls == [] and "line 3" in r["error"]
+
+
+def test_of_two_saves_in_a_script_the_second_alone_is_stopped(td_like, monkeypatch, tmp_path):
+    script = ("import threading\nproject.save('<dir>/new.1.toe')\n"
+              "op('/project1/a').storage['held'] = threading.Lock()\n"
+              "project.save('<dir>/later.1.toe')")
+    r, proj = _run(td_like, monkeypatch, tmp_path, script, [_Op("/project1/a", storage={"n": 1})])
+    assert r["success"] is False and len(proj.calls) == 1
+    assert "line 4" in r["error"] and "Nothing was saved" not in r["error"]
 
 
 def test_a_script_that_catches_the_refusal_still_did_not_save(td_like, monkeypatch, tmp_path):

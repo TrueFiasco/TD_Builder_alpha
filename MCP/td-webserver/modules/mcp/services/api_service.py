@@ -948,7 +948,7 @@ def _stored_value_refusal(cannot: list) -> Optional[str]:
 		shown += f"; and {len(cannot) - _NOT_SAVED_SHOWN} more"
 	many = len(cannot) > 1
 	return (
-		f"Nothing was saved: {f'{len(cannot)} stored values' if many else 'a stored value'} "
+		f"Not saved: {f'{len(cannot)} stored values' if many else 'a stored value'} "
 		f"cannot be written to the file, and TouchDesigner opens a dialog for "
 		f"{'them' if many else 'it'} that stops every later request until someone clicks it: "
 		f"{shown}. Take {'each' if many else 'it'} out of the operator's storage, for example "

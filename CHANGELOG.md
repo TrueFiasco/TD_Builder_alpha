@@ -2906,6 +2906,18 @@
   only a part does not show it by its size: build again any project with a space, an umlaut
   or another letter outside ASCII in the name of a container or an operator, and any `.tox`
   with one in its own name.
+- **Names TouchDesigner does not take** (ticket 209, second half). A project may have any
+  name a file can have: `My Show.tox` and `Bühne.tox` keep it, and the component inside gets
+  a name TouchDesigner takes, with an underscore for every other character (`My_Show`,
+  `B_hne`). A line under `adjusted` says so. A `.toe` holds `/project1` and needed no change.
+  A name inside the design is refused by `td_validate` and by both builds, for operators,
+  containers and palette components at every depth, in one sentence that gives the place and
+  a name that works: `Operator name 'Audio Analysis' cannot contain spaces (containers[0]).
+  ... Name it 'Audio_Analysis'`. Before, `td_validate` looked at the top level only and only
+  for spaces, and a build looked at no name. The rule is TouchDesigner's own, letters A to Z,
+  digits and underscores, and stands in `engine/core/op_names.py`. So `noise-1` and `noise.1`
+  are refused as well: they pack, but TouchDesigner makes no operator of that name. The
+  warning for a name that starts with a digit is gone, because TouchDesigner takes `1noise`.
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the

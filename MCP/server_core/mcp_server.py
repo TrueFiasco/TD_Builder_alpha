@@ -2618,7 +2618,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "table_data": {
                         "type": "object",
-                        "description": "{Table DAT name: rows}. Rows are a list of rows, each a list of cells. A flat list of cells is ONE row; null is an empty cell."
+                        "description": "{Table DAT: rows}. One entry fills one table, named by its path (\"box1/table1\") or, when no other table has it, by its name alone. Rows are a list of rows, each a list of cells. A flat list of cells is ONE row; null is an empty cell."
                     },
                     "project_name": {
                         "type": "string",
@@ -2692,7 +2692,7 @@ async def list_tools() -> list[Tool]:
                     "table_data": {
                         "type": "object",
                         "description": "The table_data you will pass to td_build_project "
-                                       "({table name: rows}), checked as the build reads it"
+                                       "({table name or path: rows}), checked as the build reads it"
                     }
                 },
                 "required": ["network"]

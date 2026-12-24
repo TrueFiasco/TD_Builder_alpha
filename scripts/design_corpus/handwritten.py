@@ -901,6 +901,22 @@ def designs() -> dict:
         "operators": [table], "table_data": {"nope": rows}}
     out["rows/table_data for an operator that is no DAT"] = {
         "operators": [_null("a")], "table_data": {"a": rows}}
+    # Ticket 255: one entry of table_data fills one table, named by its path
+    def two(**table_data):
+        return {"operators": [{"name": c, "type": "base", "family": "COMP",
+                               "operators": [dict(table)]} for c in ("a", "b")],
+                "table_data": table_data}
+    out["rows/table_data for a name two tables have"] = two(t=rows)
+    out["rows/table_data under the paths of two tables"] = two(
+        **{"a/t": rows, "/project1/b/t": [["x"], ["9"]]})
+    out["rows/table_data under a name and under a path"] = two(**{"t": rows, "b/t": [["x"], ["9"]]})
+    out["rows/table_data under a path with no table"] = two(**{"c/t": rows})
+    out["rows/table_data for a name at the top level and one below"] = {
+        "operators": [dict(table)] + two()["operators"], "table_data": {"t": rows}}
+    out["rows/table_data under a path, in the parent form"] = {
+        "operators": [{"name": "a", "type": "base", "family": "COMP"},
+                      dict(table, parent="a"), dict(table, parent="b")],
+        "table_data": {"a/t": rows}}
     out["rows/in the table and other rows in table_data"] = {
         "operators": [dict(table, rows=rows)], "table_data": {"t": [["x"], ["9"]]}}
     out["rows/in the table and the same rows in table_data"] = {

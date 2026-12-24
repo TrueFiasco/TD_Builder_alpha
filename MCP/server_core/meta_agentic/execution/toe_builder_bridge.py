@@ -931,12 +931,6 @@ class ToeBuilderBridge:
         # arbitrary; a consumer may be written before its palette/external_tox comp).
         self._prepass_component_io(network)
 
-        # =================================================================
-        # BUG-012 FIX: Extract table_data map for Table DAT operators
-        # table_data is specified at design level, needs merging into operators
-        # =================================================================
-        self.table_data_map = network.get("table_data", {})
-
         # 1. Write system files
         self._write_system_files()
 
@@ -1679,14 +1673,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # Ticket 17: the DAT's file text, and in a linked build its relative link.
         # The fields are read in core/design_parts.py, where td_validate reads them too.
         is_table = td_type.startswith("DAT:") and "table" in td_type.lower()
-        table_data = getattr(self, "table_data_map", {})
         # Ticket 270: a DAT that keeps its script in a callbacks DAT has none of its own in
         # "content", "text" or "textContent" (_write_docked_dats wrote it there).
         script, rows_given = _PARTS.dat_script(
             op, _PARTS.script_in_callbacks(td_type, _load_docked_dats()))[1] or "", None
         if is_table:                  # its rows, in whichever place the design gives them
             script, rows_given = "", next(
-                (v for _, v in _PARTS.table_places(op, table_data, name)), None)
+                (v for _, v in _PARTS.table_places(op, self._from_table_data())), None)
         given = self._given(op)       # the text of the operator that links this DAT
         if given is not None:
             if is_table:
@@ -2794,6 +2787,12 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         carries none of its own: it is written here (core/design_parts.py)."""
         parts = getattr(self, "_parts", None)
         return parts.given.get(id(op)) if parts is not None else None
+
+    def _from_table_data(self) -> dict:
+        """The rows of the design's ``table_data``, each for the table its key reaches
+        (core/table_data.py)."""
+        parts = getattr(self, "_parts", None)
+        return parts.from_data if parts is not None else {}
 
     def _say_what_is_given_twice(self):
         """A warning for each parameter the design gives more than once, in td_validate's

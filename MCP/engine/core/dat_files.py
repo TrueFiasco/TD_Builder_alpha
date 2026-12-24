@@ -39,12 +39,12 @@ _ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+://")
 _NOT_TAKEN = re.compile(r'[<>:"|?*\x00-\x1f]')
 
 
-def text_given(node, given, table_data):
+def text_given(node, given, from_data):
     """The text or the rows the design gives the DAT ``node`` to hold, or None: the text of
     the operator that links it (``given``, ``Parts.given``), else its own, as the builder
-    reads it (``design_parts``)."""
+    reads it (``design_parts``); ``from_data`` is ``Parts.from_data``."""
     if given is None and _parts.is_table(node):
-        given = next((v for _, v in _parts.table_places(node.raw, table_data, node.name)), None)
+        given = next((v for _, v in _parts.table_places(node.raw, from_data)), None)
     elif given is None:
         given = _parts.dat_script(node.raw)[1]
     return given or None
@@ -69,7 +69,7 @@ def left_to_a_file(parts) -> List[Tuple[Any, str]]:
         file = _names.text_file(node.params_or_none() or {}, node.raw.get("file"), token)
         if not file:
             continue
-        text = text_given(node, parts.given.get(id(node.raw)), network.get("table_data"))
+        text = text_given(node, parts.given.get(id(node.raw)), parts.from_data)
         if text is None:
             found.append((node, file))
         elif text:
@@ -173,8 +173,7 @@ def _dat_at(parts, node, text: Optional[str]) -> Tuple[Optional[Any], bool, bool
         return None, False, False
     keeps = not dat.is_container and _parts.written_token(dat) in _names.DATS_WITH_OWN_TEXT_FILE
     given = None if id(dat.raw) in parts.defaulted else parts.given.get(id(dat.raw))
-    return dat, keeps, keeps and text_given(
-        dat, given, parts.design.network.get("table_data")) is not None
+    return dat, keeps, keeps and text_given(dat, given, parts.from_data) is not None
 
 
 def _instead(held: str, thing: str, fields, dats) -> str:

@@ -68,7 +68,8 @@ What ``settle`` reads as the author meant it (``_adapted``; the design is not wr
   a text field that holds the name of a DAT beside the operator
       ``"callbacks": "timer1_callbacks"`` is the link to that DAT.
   ``table_data`` under the name of a table the build docks to an operator
-      ``"ramp1_keys"`` holds the keys of ``ramp1``.
+      ``"ramp1_keys"`` holds the keys of ``ramp1``. Which table an entry fills is
+      core/table_data.py's to say.
 
 The fields a text is read from, and the order, are here once (``docked_text``,
 ``dat_script``, ``table_places``), and so is what rows a value stands for
@@ -227,14 +228,13 @@ def dat_script(op: dict, in_callbacks: bool = False) -> Tuple[Optional[str], Any
                             if not (in_callbacks and field in OWN_TEXT_FIELDS)])
 
 
-def table_places(op: dict, table_data, name) -> List[Tuple[str, Any]]:
-    """Every place the design gives the rows of the Table DAT ``op``, called ``name``, in
-    the order they are read: [(field, value)], the design's own ``table_data`` last. The
-    build writes the first; ``settle`` refuses a design in which they are not all the same
-    rows, and a text in a field of rows."""
+def table_places(op: dict, from_data: Optional[Dict[int, Any]] = None) -> List[Tuple[str, Any]]:
+    """Every place the design gives the rows of the Table DAT ``op`` in the order they are
+    read: [(field, value)], the design's own ``table_data`` last (``from_data``:
+    ``Parts.from_data``). The build writes the first; ``settle`` refuses a design in which
+    they are not all the same rows, and a text in a field of rows."""
     found = [(field, op.get(field)) for field in TABLE_FIELDS]
-    if isinstance(table_data, dict):
-        found.append(("table_data", table_data.get(name)))
+    found.append(("table_data", (from_data or {}).get(id(op))))
     return [(field, value) for field, value in found
             if is_text(value) and (field in SCRIPT_FIELDS or isinstance(value, list))]
 
@@ -386,7 +386,9 @@ class Parts:
     ``remarks``    one sentence for each thing the build does otherwise than the design
                    says, though nothing is lost: both tools give them as warnings
     ``notes``      one sentence for each entry of ``table_data`` that is ``null`` or an
-                   empty text and leaves a table empty: a warning in both tools
+                   empty text and leaves a table empty, and for each whose name several
+                   tables have (core/table_data.py): a warning in both tools
+    ``from_data``  {id(a Table DAT of the design): the rows ``table_data`` gives it}
     ``left_over``  one sentence for each list with more values than its operator has fields,
                    or written under names it does not have (``menu_values.left_over``,
                    ticket 242): a warning in both tools
@@ -416,6 +418,7 @@ class Parts:
         self.left_over: List[str] = []
         self.texts: List[Text] = []
         self.given: Dict[int, Any] = {}
+        self.from_data: Dict[int, Any] = {}
         self.defaulted: Dict[int, str] = {}
         self.docked_as: Dict[Tuple[int, str], str] = {}
         self.linked_as: Dict[Tuple[int, str], str] = {}
@@ -821,10 +824,11 @@ def _unread_problems(tree) -> List[str]:
     return out
 
 
-def _own_text(node, table_data, specs=None):
-    """(field, value) of the text or the rows a DAT of the design carries itself."""
+def _own_text(node, from_data, specs=None):
+    """(field, value) of the text or the rows a DAT of the design carries itself, or gets
+    from ``table_data`` (``Parts.from_data``)."""
     if is_table(node):
-        return next(iter(table_places(node.raw, table_data, node.name)), (None, None))
+        return next(iter(table_places(node.raw, from_data)), (None, None))
     field, value = dat_script(node.raw, script_in_callbacks(written_token(node), specs))
     return (field, value) if is_text(value) else (None, None)
 
@@ -837,7 +841,7 @@ def named_file(node) -> Optional[str]:
                                   written_token(node)) if is_dat(node) else None
 
 
-def _takes_default_text(host, own, spec: dict, link, table_data) -> bool:
+def _takes_default_text(host, own, spec: dict, link, from_data) -> bool:
     """``own``, the design's node with the name of a helper of ``host``, is that helper
     and has no text from anywhere: the build gives it the text TouchDesigner puts in a
     new one, as in a helper it makes itself. Not when the design sets the link itself
@@ -850,7 +854,7 @@ def _takes_default_text(host, own, spec: dict, link, table_data) -> bool:
     if own.raw.get("file") or any(str(key).lower() == "file" and value for key, value
                                   in (own.params_or_none() or {}).items()):
         return False
-    return _own_text(own, table_data)[1] is None
+    return _own_text(own, from_data)[1] is None
 
 
 def _helper_specs(node, specs: dict) -> list:
@@ -890,7 +894,25 @@ def _by_scope(tree) -> Dict[tuple, dict]:
     return {scope: {n.name: n for n in nodes} for scope, nodes in tree.scopes().items()}
 
 
-def _adapted(tree, specs: dict) -> list:
+def helper_text(node, spec: dict, specs: dict) -> Tuple[Optional[str], Any]:
+    """(field, value) of the text ``node`` carries for its helper DAT ``spec``."""
+    return docked_text(node.raw, spec.get("role", ""), _generic(node, specs),
+                       script_in_callbacks(written_token(node), specs))
+
+
+def dat_named(node, spec: dict, text, link, beside: dict) -> Optional[str]:
+    """The DAT ``text``, which ``node`` carries for its helper DAT ``spec``, is the name of
+    and no text for: a DAT beside it, unless ``link``, what the design sets the parameter
+    that names the helper to, is another one."""
+    named = text.strip() if isinstance(text, str) else None
+    dat = beside.get(named) if plain_name(named) else None
+    if dat is None or dat is node or not is_dat(dat) or not spec.get("host_param") \
+            or link not in (None, "", named):
+        return None
+    return named
+
+
+def _adapted(tree, specs: dict, table_rows: Dict[tuple, Any]) -> list:
     """[(an operator's object, the object read in its place)], for ``design.read``:
 
       a text field that holds the name of a DAT beside the operator is the link to it:
@@ -899,12 +921,13 @@ def _adapted(tree, specs: dict) -> list:
 
       ``table_data`` under the name of a table the build docks to the operator is the
       operator's own field for it: ``{"ramp1_keys": rows}`` is ``"keys": rows`` on
-      ``ramp1``.
+      ``ramp1``. ``table_rows`` are those rows by the path of their table
+      (core/table_data.py).
 
     Quiet: what cannot be read is left as it is, and named by the checks."""
     out = []
     try:
-        table_data, scopes = _table_data(tree), _by_scope(tree)
+        scopes = _by_scope(tree)
         for node in tree.in_design_order():
             if node.params_or_none() is None:
                 continue
@@ -916,10 +939,8 @@ def _adapted(tree, specs: dict) -> list:
                 link = _values.plain(given)
                 beside = scopes.get(node.scope, {})
                 if is_text(text):
-                    named = text.strip() if isinstance(text, str) else None
-                    dat = beside.get(named) if plain_name(named) else None
-                    if dat is None or dat is node or not is_dat(dat) or not link_par \
-                            or link not in (None, "", named):
+                    named = dat_named(node, spec, text, link, beside)
+                    if not named:
                         continue
                     one = {k: v for k, v in one.items()
                            if k not in role_fields(role, generic, in_callbacks)
@@ -928,8 +949,9 @@ def _adapted(tree, specs: dict) -> list:
                         one["parameters"] = {**(one.get("parameters") or {}), link_par: named}
                 elif spec["dat"] == "table" and (not link or plain_name(link)):
                     child = link or f"{node.name}{spec.get('suffix', '')}"
-                    if is_text(table_data.get(child)) and child not in beside:
-                        one = {**one, role_fields(role)[0]: table_data[child]}
+                    rows = table_rows.get(node.scope + (child,))
+                    if is_text(rows) and child not in beside:
+                        one = {**one, role_fields(role)[0]: rows}
             if one is not node.raw:
                 out.append((node.raw, one))
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
@@ -951,8 +973,17 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     The checks walk the design in the order it lists its nodes (``in_design_order``), so a
     ``.toe`` and a ``.tox`` are refused in the same words in the same order."""
     specs = _layout.load_docked_specs() if specs is None else specs
-    tree = _design.read(design, as_tox=as_tox, root=root, roots=roots,
-                        adapt=lambda tree: _adapted(tree, specs))
+    from . import table_data                         # it reads this module
+    reached = []
+
+    def adapt(tree):
+        try:
+            reached.append(table_data.reach(tree, specs))
+        except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
+            return _adapted(tree, specs, {})
+        return _adapted(tree, specs, reached[0].rows)
+
+    tree = _design.read(design, as_tox=as_tox, root=root, roots=roots, adapt=adapt)
     parts = Parts(tree)
     parts.problems.extend(tree.described_twice)
     parts.problems.extend(tree.misplaced)
@@ -967,7 +998,11 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_unread_problems(tree))
         parts.problems.extend(_value_problems(tree, parts.left_over))
-        helpers = _settle_texts(parts, specs)
+        reach = reached[0] if reached else table_data.reach(tree, specs)
+        parts.from_data = {id(node.raw): reach.rows[node.scope + (node.name,)]
+                           for node in tree.walk() if is_table(node)
+                           and node.scope + (node.name,) in reach.rows}
+        helpers = _settle_texts(parts, specs, reach)
         parts.problems.extend(_same_name_problems(tree, helpers))
         linked = not _design.truthy(tree.network.get("standalone", True))
         if linked or place:
@@ -1147,15 +1182,15 @@ _NAME_A_TEXT_DAT = ("Put it in a Text DAT (\"content\") and name that DAT in the
                     "\"parameters\": {\"callbacks\": \"<its name>\"}.")
 
 
-def _settle_texts(parts: Parts, specs: dict) -> list:
+def _settle_texts(parts: Parts, specs: dict, reach) -> list:
     """Every text with the DAT that holds it (``Parts.texts``), and a sentence for each
     that has none. Gives back the helper DATs the build makes: [(scope, name, the name of
-    its operator)]."""
+    its operator)]. ``reach``: which table each entry of ``table_data`` fills
+    (core/table_data.py)."""
     tree = parts.design
     table_data, scopes = _table_data(tree), _by_scope(tree)
     used: Dict[int, set] = {}      # id(node) -> the fields whose text has a place
     rivals: Dict[int, dict] = {}   # id(node) -> {field: the field read in its place}
-    rows_used = set()
     made: Dict[tuple, list] = {}   # (scope, name of a helper DAT) -> [(operator, spec, field, text)]
 
     def chose(node, fields, field):
@@ -1171,8 +1206,7 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
         return bool(wrong)
 
     for name, rows in table_data.items():
-        if rows_are_wrong(rows, f"'{name}'", '"table_data"'):
-            rows_used.add(name)
+        rows_are_wrong(rows, f"'{name}'", '"table_data"')
     from_data = {id(rows) for rows in table_data.values()}
 
     # 1. the text an operator carries for a helper DAT the builder docks to it
@@ -1216,7 +1250,7 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
             beside = scopes.get(node.scope, {})
             if not is_text(text):
                 own = beside.get(usual)
-                if own is not None and _takes_default_text(node, own, spec, given, table_data):
+                if own is not None and _takes_default_text(node, own, spec, given, parts.from_data):
                     without_text.append((own, node, spec["stub"]))
                 elif own is None and not link and not _values.is_raw(given):
                     made.setdefault((node.scope, usual), []).append((node, spec, None, None))
@@ -1260,7 +1294,7 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                     + (f"remove \"{link_par}\" and the build makes one."
                        if link else f"give '{target}' another name."))
                 continue
-            own_field, own = _own_text(dat, table_data, specs)
+            own_field, own = _own_text(dat, parts.from_data, specs)
             if own is None:
                 before = parts.given.get(id(dat.raw))
                 if before is None or same_text(before, text):
@@ -1300,18 +1334,18 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
         if not is_dat(node):
             continue
         if is_table(node):
-            places = table_places(node.raw, table_data, node.name)
+            places = table_places(node.raw, parts.from_data)
             for field, value in places:
-                if field == "table_data":
-                    rows_used.add(node.name)
-                else:
+                if field != "table_data":
                     used.setdefault(id(node), set()).add(field)
                     rows_are_wrong(value, f"'{node.name}'", f'"{field}"')
             for field, value in places[1:]:
                 if not same_rows(places[0][1], value):
                     parts.problems.append(
                         f"'{node.name}' gets its rows twice, from \"{places[0][0]}\" and from "
-                        f"\"{field}\", and they differ. Give the rows once.")
+                        f"\"{field}\", and they differ. Give the rows once."
+                        + (reach.instead.get(node.scope + (node.name,), "")
+                           if field == "table_data" else ""))
                     break
             if places:
                 parts.texts.append(Text(node, *places[0], node.path, "table"))
@@ -1394,48 +1428,44 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                         f"for it: no build writes it. Put it in a Text DAT (\"content\"); "
                         f"if it is the value of a parameter, give it under \"parameters\".")
 
-    # 4. rows in table_data for a name no Table DAT has, the design's or a helper's; and no
-    #    rows for a name
-    by_name: Dict[str, list] = {}
-    for node in tree.in_design_order():
-        by_name.setdefault(node.name, []).append(node)
-    tables: Dict[str, list] = {}
-    for (_scope, name), hosts in made.items():
-        tables.setdefault(name, []).extend(h for h in hosts if h[1]["dat"] == "table")
+    # 4. rows in table_data for a key that finds no table, or more than one; other rows for a
+    #    table the build docks; and no rows for a key
+    parts.problems.extend(reach.problems)
+    parts.notes.extend(reach.notes)
+    for (scope, name), hosts in made.items():
+        rows = reach.rows.get(scope + (name,))
+        for host, spec, field, text in hosts if rows else ():
+            if field and spec["dat"] == "table" and not same_rows(text, rows):
+                parts.problems.append(
+                    f"'{name}' gets its rows twice, from \"{field}\" of '{host.name}' and "
+                    f"from \"table_data\", and they differ. Give the rows once."
+                    + reach.instead.get(scope + (name,), ""))
     for name, rows in table_data.items():
-        found = by_name.get(name) or []
-        no_dat = (f"which is a {written_token(found[0]) or 'component'} and not a DAT"
-                  if found else "and the design has no operator of that name")
         if no_rows(rows):
-            dats = [node for node in found if is_dat(node)]
-            empty = [node for node in dats if id(node.raw) not in parts.given
-                     and _own_text(node, table_data, specs)[1] is None]
-            if empty or not (dats or tables.get(name)):
-                given = "null" if rows is None else "an empty text"
-                parts.notes.append(
-                    f"\"table_data\" gives '{name}' {given} and no rows, "
-                    + (f"so '{name}' is built empty" if empty else no_dat)
-                    + f". Give the rows as a list, e.g. \"{name}\": "
-                    f"[[\"name\", \"value\"], [\"a\", 1]], or leave the entry out.")
-            continue
-        if not isinstance(rows, list) or not is_text(rows) or name in rows_used:
-            continue        # (rows that are no list: table_data_problem)
-        if tables.get(name):
-            for host, _spec, field, text in tables[name]:
-                if not same_rows(text, rows):
-                    parts.problems.append(
-                        f"'{name}' gets its rows twice, from \"{field}\" of '{host.name}' and "
-                        f"from \"table_data\", and they differ. Give the rows once.")
-            continue
-        a_dat = next((n for n in found if is_dat(n)), None)
-        parts.problems.append(
-            f"\"table_data\" gives rows for '{name}', "
-            + (f"which is a {written_token(a_dat)} and holds a text, not rows. Give it in "
-               f"\"content\", or make '{name}' a Table DAT, e.g. " if a_dat else
-               f"{no_dat}: no build writes them. Name a Table DAT of the design, e.g. ")
-            + f"{{\"name\": \"{'table1' if found and not a_dat else name}\", "
-              f"\"type\": \"table\", \"family\": \"DAT\"}}.")
+            _note_no_rows(parts, specs, reach, name, rows)
     return [(scope, name, hosts[0][0].name) for (scope, name), hosts in made.items()]
+
+
+def _note_no_rows(parts: Parts, specs: dict, reach, name: str, rows) -> None:
+    """The note on an entry of ``table_data`` that is ``null`` or an empty text, when it
+    leaves a table empty or names none."""
+    tables, found = reach.meant(name)
+    dats = [node for node in found if is_dat(node)]
+    if any(id(node.raw) not in parts.given
+           and _own_text(node, parts.from_data, specs)[1] is None for node in dats):
+        what = f"so '{name}' is built empty"
+    elif tables or dats:
+        return
+    elif found:
+        what = f"which is a {written_token(found[0]) or 'component'} and not a DAT"
+    else:
+        what = "and the design has no operator " + ("at that path" if "/" in name
+                                                    else "of that name")
+    given = "null" if rows is None else "an empty text"
+    parts.notes.append(
+        f"\"table_data\" gives '{name}' {given} and no rows, {what}. Give the rows as a "
+        f"list, e.g. \"{name}\": [[\"name\", \"value\"], [\"a\", 1]], or leave the "
+        f"entry out.")
 
 
 def _settle_files(parts: Parts, specs: dict, place, problems: List[str]) -> None:

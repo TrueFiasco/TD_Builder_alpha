@@ -177,6 +177,21 @@ def _parts(value: str) -> List[str]:
     return [p for p in (part.strip() for part in value.split("/")) if p not in ("", ".")]
 
 
+def from_the_top(value: str, roots, tops, inner) -> tuple:
+    """The names of a path from the design's top level down, for a ``"parent"`` and for a key
+    of ``"table_data"`` (core/table_data.py). ``roots`` are the names the design gives its
+    root (``design.own_roots``), ``tops`` the names of the nodes at the top level, ``inner``
+    those of the others."""
+    given = _parts(value)
+    parts = list(given)
+    while parts and parts[0] in roots and parts[0] not in tops:
+        del parts[0]
+    if parts == given and len(parts) > 1 and value.strip().startswith("/") \
+            and parts[0] not in tops and parts[0] not in inner:
+        del parts[0]                  # the root, by a name the design does not give it
+    return tuple(parts)
+
+
 def _blank(value) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
@@ -267,14 +282,7 @@ class _Fold:
 
     def _path_of(self, value: str) -> tuple:
         """The names of a path, from the design's top level down."""
-        given = _parts(value)
-        parts = list(given)
-        while parts and parts[0] in self.roots and parts[0] not in self.top_names:
-            del parts[0]
-        if parts == given and len(parts) > 1 and value.strip().startswith("/") \
-                and parts[0] not in self.top_names | self.inner_names:
-            del parts[0]                  # the root, by a name the design does not give it
-        return tuple(parts)
+        return from_the_top(value, self.roots, self.top_names, self.inner_names)
 
     def _note(self, spot: Spot):
         """Remember ``spot``, and every node inside it."""

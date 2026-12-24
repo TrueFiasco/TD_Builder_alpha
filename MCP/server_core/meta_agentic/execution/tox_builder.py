@@ -54,8 +54,6 @@ class ToxBuilder(ToeBuilderBridge):
         # BUG-3: prime component interfaces before ANY op writes (design order is
         # arbitrary; a consumer may be written before its palette/external_tox comp).
         self._prepass_component_io(network)
-        # BUG-012 FIX: Extract table_data for Table DAT operators
-        self.table_data_map = network.get("table_data", {})
 
         self.log("[1/4] Writing build file...")
         self._write_file(".build", build_file_text())  # ticket 100: one fixed number, see TD_BUILD_WRITTEN

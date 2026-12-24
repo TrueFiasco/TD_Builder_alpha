@@ -2163,6 +2163,23 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **An entry of `table_data` fills one table, and its key may be the table's path** (ticket
+  255). The key was looked up as a bare name for every table of the design.
+  - Two components with a Table DAT `cfg` each both got the rows of `"cfg"`, without a word.
+    The path that tells them apart, `"a/cfg"` or `"/project1/a/cfg"`, was refused with the
+    advice to give an operator a path as its name, and with rows on `b/cfg` the entry meant
+    for `a/cfg` was refused as given twice.
+  - A key is read as a path from the top of the design first, then as a name. Paths work at
+    every level, for a table listed with a `"parent"` and for one the build makes
+    (`"a/ramp1_keys"`), in the design and in the tools' `table_data` argument.
+  - A name that several tables have goes to the one without rows of its own, with a warning
+    that says which. Where several have none, both tools refuse the design with their paths.
+    **A design that gave two tables the same rows under one name was built and is refused now.**
+  - `"cfg"` is the path of a table `cfg` at the top level: only that one gets the rows, and a
+    warning names the tables of that name below it that get none. They got the same rows before.
+  - A path that finds no table is refused with the path or the operator that works.
+  - Defined once, in `MCP/engine/core/table_data.py`, for `td_validate` and both builders. The
+    names in front of a path are read by `parent_form.from_the_top`, as in a `"parent"`.
 - **A value given under a name that stands for several parameters is no longer lost**
   (ticket 248). The KB lists three kinds of names in one table of an operator: parameters
   (`radx`), groups, one row of the dialog that stands for several parameters (`rad` of the

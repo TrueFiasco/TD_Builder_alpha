@@ -823,6 +823,8 @@ The keys in `table_data` MUST **exactly match** the Table DAT operator `name` fi
 
 Here the fix is the key, not a second table: write `config_table`.
 
+One entry fills one table. For a table inside a component the key may be its path from the top of the design, `"rig/config_table"`. When two components each have a table of that name, give each its own entry under its path: the name alone is refused, with the paths to write.
+
 **RULE 3 - HEADER ROW FORMAT (BUG FIX - MANDATORY)**:
 
 When generating `table_data`, the structure MUST be:

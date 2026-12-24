@@ -4,7 +4,8 @@
 tools' wire check ended in "AttributeError: 'NoneType' object has no attribute 'split'". The
 node gets the sentence it gets without ``inputs``: the list makes no difference. An empty
 name, ``null`` and a number are no name anywhere. A ``containers`` entry that leaves the key
-out is called ``container`` (tickets 78 and 153): with ``inputs`` too, and its wire is built.
+out is called ``container`` (tickets 78 and 153): with ``inputs`` too, and its wire is built,
+also into a palette component, which td_validate refused at the top level.
 
 **A word of the alias table with its family.** ``{"type": "audioosc"}`` in a component is
 the Audio Oscillator CHOP, and with ``"family": "CHOP"`` beside it both tools refused it:
@@ -49,6 +50,7 @@ INPUTS = {"a name": ["s"], "an object": [{"src": "s", "index": 0}], "a free plac
 OPERATOR = {"type": "level", "family": "TOP"}
 PALETTE = {"palette": "bloom"}
 BOX = {"operators": [_op("in1", "in"), _op("out1", "out", inputs=["in1"])]}
+ENTRIES = {"with operators": BOX, "palette": PALETTE}
 
 
 def _top(node):
@@ -89,7 +91,7 @@ def _nameless():
                 design, place = put({**given, **BOX, "inputs": ["s"]})
                 out[f"container, {name}, {where}"] = design, design_parts.no_name(place)
     for form, items in INPUTS.items():
-        design, place = _top({**OPERATOR, "inputs": items})
+        design, place = _top({"type": "composite", "family": "TOP", "inputs": items})
         out[f"operator, inputs with {form}"] = design, design_parts.no_name(place)
     return out
 
@@ -151,7 +153,8 @@ def _spelled(word):
     ways = {"field": (word, family), "field, small": (word, family.lower()),
             "prefix": (f"{family}:{word}", None), "prefix and field": (f"{family}:{word}", family)}
     if not word.lower().endswith(family.lower()):
-        ways["ending"] = (word + family, None)
+        ways.update({"ending": (word + family, None), "ending and field": (word + family, family),
+                     "prefix and ending": (f"{family}:{word}{family}", None)})
     return ways
 
 
@@ -187,9 +190,17 @@ def test_a_word_gets_one_token_with_and_without_its_family(word):
 def test_a_word_that_is_a_name_of_the_kb_stays_as_the_design_wrote_it():
     """``audiodevicein`` is a word of the table and a name td_validate knows: what it
     reports and td_convert hands on is the design's own word, as before."""
-    for word in ("audiodevicein", "composite", "geometry", "noise"):
-        assert node_layout.split_family({"type": word, "family": _family(word)}) \
-            == (_family(word), word)
+    from core.operator_registry import OperatorFamily, OperatorRegistry
+    from paths import KB_OPERATORS
+    known = OperatorRegistry(KB_OPERATORS).validate_operator_type
+    kept = []
+    for word in WORDS:
+        family, kind = node_layout.split_family({"type": word, "family": _family(word)})
+        assert known(OperatorFamily(family), kind), (word, kind)
+        if known(OperatorFamily(_family(word)), word):
+            assert (family, kind) == (_family(word), word)
+            kept.append(word)
+    assert {"audiodevicein", "composite", "geometry", "noise"} <= set(kept) < set(WORDS)
     assert node_layout.split_family({"type": "audioosc", "family": "chop"}) == ("CHOP", "audioosci")
 
 
@@ -264,20 +275,35 @@ def test_both_tools_say_that_the_node_has_no_name(server, tmp_path, label, mode)
 
 @pytest.mark.requires_kb
 @BOTH_MODES
+@pytest.mark.parametrize("what", list(ENTRIES))
 @pytest.mark.parametrize("where", list(ENTRY_PLACES))
-def test_an_entry_without_a_name_builds_with_its_wire(server, tmp_path, where, mode):
-    built = {}
+def test_an_entry_without_a_name_builds_with_its_wire(server, tmp_path, where, what, mode):
+    built, verdicts = {}, []
     for label, name in (("bare", {}), ("named", {"name": "container"})):
-        design, _ = ENTRY_PLACES[where]({**name, **BOX, "inputs": ["s"]})
+        design, _ = ENTRY_PLACES[where]({**name, **ENTRIES[what], "inputs": ["s"]})
         verdict = _validate(server, design)
         assert verdict["valid"] is True, verdict
+        verdicts.append([verdict["errors"], verdict["warnings"]])
         answer, built[label] = _build(server, tmp_path / label, design, mode)
         assert answer["status"] == "SUCCESS", answer
+    assert verdicts[0] == verdicts[1]
     assert built["bare"].keys() == built["named"].keys()
     network = [t for p, t in built["bare"].items() if p.endswith("/container.network")]
     assert len(network) == 1 and "compinputs" in network[0], sorted(built["bare"])
     changed = [p for p in built["bare"] if built["bare"][p] != built["named"][p]]
     assert [p for p in changed if p.endswith((".n", ".network", ".parm", ".toc"))] == []
+
+
+@pytest.mark.requires_kb
+@BOTH_MODES
+@pytest.mark.parametrize("name", [["x"], {"a": 1}], ids=["a list", "an object"])
+def test_a_name_that_is_a_list_or_an_object_is_no_name_without_inputs_too(
+        server, tmp_path, name, mode):
+    """The .tox build of a top-level operator ended in "unhashable type"."""
+    design, place = _top({**OPERATOR, "name": name})
+    assert [e["message"] for e in _validate(server, design)["errors"]] == [design_parts.no_name(place)]
+    answer, files = _build(server, tmp_path, design, mode)
+    assert answer["message"] == design_parts.no_name(place) and files == {}, answer
 
 
 def _all_words(way, nested):
@@ -292,7 +318,8 @@ def _all_words(way, nested):
 
 @pytest.mark.requires_kb
 @pytest.mark.parametrize("nested", [False, True], ids=["top", "in a component"])
-@pytest.mark.parametrize("way", ["field", "field, small", "prefix", "prefix and field", "ending"])
+@pytest.mark.parametrize("way", ["field", "field, small", "prefix", "prefix and field", "ending",
+                                 "ending and field", "prefix and ending"])
 def test_both_tools_take_every_word_with_its_family(server, way, nested):
     design = _all_words(way, nested)
     assert server._type_refusal(copy.deepcopy(design)) is None

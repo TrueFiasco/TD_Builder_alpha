@@ -2243,7 +2243,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                                     self._scoped(scope, [node.get("name", "container")]))
 
         for op, scope in walk(network.get("operators", []), network.get("containers", [])):
-            name = op.get("name")
+            name = op.get("name", "container")      # an operator without one is refused before
             if not name:
                 continue
             palette_component = op.get("palette")

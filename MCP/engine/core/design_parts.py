@@ -417,7 +417,8 @@ def _names_not_taken(tree) -> List[str]:
     taken = {scope: {n.name.lower() for n in nodes} for scope, nodes in tree.scopes().items()}
     out: List[str] = []
     for node in tree.in_design_order():
-        if not _design.usable_name(node.name) or _op_names.is_legal(node.name):
+        if not _design.usable_name(node.raw.get("name", node.name)) \
+                or _op_names.is_legal(node.name):       # 5 or ["x"] is no name: ``no_name``
             continue                     # no name: _form_problems says so
         better = _op_names.free_name(node.name, taken[node.scope])
         taken[node.scope].add(better.lower())

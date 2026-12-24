@@ -2163,6 +2163,18 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A text given to an OSC Out, UDP Out or Art-Net DAT is refused, with what works**
+  (ticket 296). These DATs list what they get themselves. A script, a note or rows in
+  `content`, `text`, `textContent`, `script`, `rows` or `table_data` was valid and built with
+  SUCCESS, and TouchDesigner 2025.33550 throws the text away when it loads the file: the DAT is
+  empty, nothing runs, and only its log has a line (read on the first two; the Art-Net DAT asks
+  the network as soon as it exists and was not read, its help page calls it a list of devices).
+  - Both tools refuse it in one sentence before a file is written. It names the way that works:
+    the script in a Text DAT, `"parameters": {"callbacks": "<its name>"}`; any other text in a
+    Text DAT, rows in a Table DAT. The field `callbacks` keeps the sentence of ticket 270.
+  - A shader or script of another operator whose link names such a DAT is refused too: it was
+    given to that DAT and lost with it.
+  - The rule: `keeps_no_text` in `MCP/engine/core/design_parts.py`.
 - **A type TouchDesigner retired is named by both tools, with what replaced it** (ticket 278).
   The KB marks 19 operators with `lifecycle` (renamed, replaced or deprecated) and, for 14,
   a `successor`. Only the lookup tools read it: `{"name": "f1", "type": "force", "family":

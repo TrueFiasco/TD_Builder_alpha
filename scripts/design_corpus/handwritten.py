@@ -1779,6 +1779,20 @@ def _scripts_for_a_callbacks_dat():
             op("u1", kind, family, callbacks=script)]}
     out["no helper/content on a UDP Out DAT"] = {"operators": [
         op("u1", "udpout", "DAT", content=script)]}
+    # ... which keep no text of their own at all (ticket 296)
+    for kind in ("oscout", "udpout", "artnet"):
+        for what, more in (("text", {"text": script}), ("script", {"script": script}),
+                           ("rows as text", {"content": "a\tb\n1\t2\n"}),
+                           ("rows", {"rows": [["a", "b"], ["1", "2"]]}), ("nothing", {})):
+            out[f"keeps no text/{kind} with {what}"] = {"operators": [
+                op("u1", kind, "DAT", **more)]}
+        out[f"keeps no text/{kind} with content, in a component"] = {"operators": [
+            op("box", "base", "COMP", operators=[op("u1", kind, "DAT", content=script)])]}
+        out[f"keeps no text/{kind} with rows in table_data"] = {
+            "operators": [op("u1", kind, "DAT")], "table_data": {"u1": [["a"], ["1"]]}}
+        out[f"keeps no text/{kind} named for a shader"] = {"operators": [
+            op("g1", "glsl", "TOP", pixel_shader="void main() {}",
+               parameters={"pixeldat": "u1"}), op("u1", kind, "DAT")]}
     out["no helper/content on a Clip CHOP"] = {"operators": [
         op("u1", "clip", "CHOP", content=script)]}
     out["no helper/a Text DAT named in the parameter"] = {"operators": [

@@ -74,7 +74,7 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
 | 2025.32460 | The knowledge base of v0.2.0 was indexed from it. | Not used since: the knowledge base now follows 2025.33070. |
 | 2025.32820 | Release 0.2.1 was certified against it, with a census of 647 operators. The build gate's live ground truth was captured on it, and the palette registry (277 components) was harvested from it. | It is no longer installed on the maintainer's machine (pull request 144), and no run after release 0.2.1 is recorded on it: none of the webserver components from MCP API 1.7.0 on and none of the builder's changes since. |
 | 2025.33070 (the published knowledge base, 0.2.2, follows it) | Census of 650 operators. Parameter names were measured on it, and the input counts of all 650 operators read from it. The live tools were reworked after the upgrade to it (webserver MCP API 1.7.0). Built custom parameters and POP point lists were loaded in it and read back. The webserver's listen address was measured on it: every interface by default, this machine only with the local-only lock. On 2026-12-18: four guidance facts (pull request 104), each edit as one undo step (106, MCP API 1.9.0) and where a GLSL compile failure shows (107). The numbered save was measured on it too (122). On 2026-12-23 the component parser read its palette (see "Existing files read offline"). Also on 2026-12-23, the build number a built file names (ticket 100, pull request 198): built `.toe` files, each opened in a 2025.33070 process of its own whose Execute DAT read the operators and quit. One that names 2025.33070 and one that names 2025.31760 (the number every built file names; here with ticket 100's 12 parameters written) opened with no dialog. The 33070-numbered `.toe`, renumbered 2025.33550, opened only after a "File load version conflict" dialog, which held the load until the owner pressed OK, and then read like the 33070-numbered one. A script's `loadTox()` of a `.tox` that names 2025.33550 stopped on the same dialog, and nothing after it ran. In the 31760-numbered file the seven parameters that exist in 2025.33070 read as written; the five that are new in 2025.33550 each put a "Skipping unrecognized parameter" warning on their node. | No record of a full build-gate run on this build; the gate still compares against the 2025.32820 ground truth. No record of a webserver component from MCP API 1.11.0 on running in it. |
-| 2025.33550 (the census, the builder's input limits and the next KB build follow it) | The census, the parameter measurements, most live checks since 2026-12-18 and the built files opened in it: listed by date below this table. | No acceptance probe and no agent eval scenario has run in it; the stored A/B builds were loaded by hand after their trials. The only recorded runs of MCP API 1.16.0 and of MCP API 1.17.0, the component on `main`, are as second copies beside the installed 1.15.0 one (pull requests 165 and 200). The measurements of tickets 92 and 93 left out the 65 device and window operators, and the proof of ticket 101 did not load 48 network, device, audio and SDK operators (58 written values; pull request 192). The published knowledge base lacks its 5 new operators and 40 new parameters until the next KB build. The Follow Agent toggle (pull request 127) was not checked with the owner watching, as its ticket asked. |
+| 2025.33550 (the census, the builder's input limits and the next KB build follow it) | The census, the parameter measurements, most live checks since 2026-12-18 and the built files opened in it: listed by date below this table. | No acceptance probe and no agent eval scenario has run in it; the stored A/B builds were loaded by hand after their trials. MCP API 1.16.0, 1.17.0 and 1.18.0 ran only as second copies beside the installed 1.15.0 one (pull requests 165, 200 and 222); 1.19.0 and 1.20.0 also ran in the open project. MCP API 1.21.0, the component on `main`, has not run live. The measurements of tickets 92 and 93 left out the 65 device and window operators, and the proof of ticket 101 did not load 48 network, device, audio and SDK operators (58 written values; pull request 192). The published knowledge base lacks its 5 new operators and 40 new parameters until the next KB build. The Follow Agent toggle (pull request 127) was not checked with the owner watching, as its ticket asked. |
 | Any other build, and builds before 2025 | Nothing recorded. | [PREREQUISITES.md](../PREREQUISITES.md) asks for 2025 or later. |
 
 **On 2025.33550, by date.**
@@ -194,8 +194,10 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
       parameters go back to the file's values; with it off they stay, and a parameter only the new
       file has still arrives. A component that has the option on keeps it on, whatever the new file
       says, until it is switched off in the project.
-    - Not run: the numbered save that removes left viewers, and the bridge component itself with
-      the option off (the copy that ran still had it on).
+    - On 2026-12-24 it was loaded into the open project by Re-Init Network, with the option switched
+      off right before: 35 of 35 embedded files matched the merged commit, all 24 tools answered,
+      Port, Active and Follow Agent stayed as they were set, and the project was saved.
+    - Not run: the numbered save that removes left viewers.
     - Read by script the day before (ticket 202): an empty expression text raises nothing, deletes
       the expression and makes the parameter constant; a number parameter refuses an object and a
       missing value, a text parameter takes either and then holds the text of the object, or none.
@@ -235,13 +237,6 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     `polygons` it reads the value written; with both it reads the one under `polygons`. So
     TouchDesigner did not read this built-in parameter under another letter case; no other
     operator was tried.
-  - A link to a design's own helper DAT in built `.tox` files (ticket 172, pull request 266), loaded
-    on 2026-12-24. Set by its label, it leads to the design's DAT: `pixelshader` on a GLSL TOP, at
-    the top level and one level down, and `callbacksdat` on a Script CHOP; the design's shader and
-    code run. `outputattributes` on a GLSL POP and `attributescope` on a SOP to CHOP hold the
-    design's value too; with `N`, that SOP to CHOP still gave the channels `tx`, `ty`, `tz`, for a
-    reason not yet proven. In another letter case (`Callbacks` on a List COMP, `PixelDat` on a GLSL
-    TOP) the link leads to the design's DAT on both levels. No other label was loaded.
   - What a point holds that is given no value (ticket 163, the table in the description of pull
     request 259), on operators made by script in scratch containers, removed afterwards (eight
     calls shared with another ticket, cooking on, and seven on 24 December). On a Line POP a
@@ -255,7 +250,11 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     1). Every other field of a point and of a Layer Mix TOP's layer read as the builder writes
     it. Derivative's release notes list the Line POP's behaviour as a fix of 2025.33550; the
     sample files installed with 2025.33070 hold the fixed colour also where the attribute's value
-    is set.
+    is set. Six Line POPs built by pull request 259, in a `.tox` loaded on 2026-12-24, read the same: a
+    colour (0.8, 0.4, 0.2, 0.25) gives the points 0.2, 0.1, 0.05, 0.25; with `premultcolor` on the
+    geometry holds 0.05, 0.025, 0.0125, 0.25, with it off the point's value. A colour with no value
+    gives 0, 0, 0, 1, a colour given on the points and a `pointscale` of 3 arrive, and the fourth
+    component of a custom attribute is 1. Not read: a value that is an expression.
   - The build number a built file names (ticket 100, pull request 198): `.tox` files that differ
     only in the build their `.build` file names (2025.31760, the number every built file names,
     2025.33070 and 2025.33550) were loaded one at a time into a scratch container with cooking off,
@@ -295,14 +294,67 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
 
     So the call changes nothing in the two RGBA formats read, and an alpha-only format needs it.
     Neither was read on 2025.33070.
-  - Which operator a text in a parameter finds (ticket 219), on 2026-12-24 in a scratch container
-    deleted afterwards: 25 texts set on a Geometry COMP's `material` and on a Select TOP's `top`,
-    beside each other and one level down, each read back with `par.eval()`. A name is looked up in
-    the network the operator stands in, `../` goes one network up from there and `./` is the
-    operator itself, for a component as for a TOP: `../mat1` on a Geometry COMP beside `mat1`
-    finds nothing, `mat1` finds it. `op('...')` in an expression followed the same rule in the
-    seven texts tried. A text that finds nothing gave no error and no warning; the object drew in
-    the default grey. Each row is a test of `MCP/engine/core/op_paths.py`. Not read on 2025.33070.
+- On 2026-12-24 (in scratch components that were deleted; nothing was saved, except that the
+  project was saved with MCP API 1.20.0 in it, see above):
+  - 37 `.tox` files built offline were loaded, and read in a later call: operators, wires, input
+    numbers, parameters with their mode, texts, colours, points and channels. They were built by
+    `main` of that night with pull requests that have been merged since. What each design is
+    about read as the design gives it, except for the two losses and the Geometry COMP's flags named
+    below. Beside the entries that follow, this covers: `table_data` in a wrapped design (ticket
+    151), the root in front of a wire's name (153), names in another letter case (156), wires
+    written in two places (157), values as objects under `params` (166), a design's own helper DAT
+    before and after its operator (167), wires into conversion operators, components with two In and
+    two Out ops and helper DATs (168, 170, 171), components of one name on two levels (173), a file
+    built from the command line (185) and palette components below the top level (203).
+  - Two losses, with "valid" and SUCCESS from the tools of that day. A wire from one level up
+    (`"from": "../n"` inside a component) is dropped: the operator has no input and the error "Not
+    enough sources specified". A size without its switch (`"resolution": [64, 32]` and no
+    `outputresolution`) is lost when the operator has a wired input: a Level TOP after a 16 x 16
+    picture stayed 16 x 16. With `"outputresolution": "custom"` it was 64 x 32; so was an operator
+    with no input, without the switch.
+  - A link to a design's own helper DAT (ticket 172, pull request 266). Set by its label, it leads to
+    the design's DAT: `pixelshader` on a GLSL TOP, at the top level and one level down, and
+    `callbacksdat` on a Script CHOP; the design's shader and code run. `outputattributes` on a GLSL
+    POP and `attributescope` on a SOP to CHOP hold the design's value too. In another letter case
+    (`Callbacks` on a List COMP, `PixelDat` on a GLSL TOP) the link leads to the design's DAT on both
+    levels. No other label was loaded.
+  - `attribscope` on a SOP to CHOP counts only with the operator's switch `custom` on, made by hand and
+    built alike. With `N` and `custom` off, the channels are `tx`, `ty`, `tz` with the position; with
+    `custom` on, `n0`, `n1`, `n2` with the normal come beside them, and stand alone with `position`
+    off. `renamescope` `nx ny nz` gives them those names.
+  - Wires from a DAT that carries its link's name (ticket 204, pull request 278): beside a
+    `pixel_shader` text, `"pixeldat": "shade"` on a GLSL TOP gives a DAT `shade` with that text and no
+    `g_pixel`. The shader compiles and draws its colour, and a wire from `shade` arrives, at the top
+    level and one level down. The wires of the `"parent"` form (pull request 285) were not loaded.
+  - One wire written twice (ticket 205, pull request 278): `project1/c/out1` in the list and `c/out1`
+    in an operator's `inputs`, into a palette component with one input and one with two, is one wire
+    on the In op, with no error or warning.
+  - Project names (ticket 209, pull requests 274 and 281): `My Show.tox`, `Bühne.tox`, `Jo's.tox` and
+    `日本.tox` load whole, with their wires and colours, as the components `My_Show`, `B_hne`, `Jo_s`
+    and `__`. An expression listed apart reaches its operator by the file's name (`My Show/n1`) and by
+    the component's (`B_hne/n1`). A `.toe` with such a name was not opened.
+  - A word a component's own menu lacks (`{"raw": "zz"}`, ticket 105): the file holds it, TouchDesigner
+    shows the menu's first entry, and the component carries the warning "Unexpected menu entry".
+  - The render and display flags (ticket 212), only what TouchDesigner does:
+    - A Geometry COMP built from a design that gives it no flags came up with both flags off. The
+      Render TOP that names it drew nothing, every value 0, with no error or warning. With both
+      flags on its sphere was drawn; with render off and display left on, nothing again.
+    - Made by script, a Geometry COMP starts with both on; a Camera, Light, Environment Light, Null
+      and Blend COMP with display only; a Base, Container and Ambient Light COMP with neither, and
+      so do a Sphere SOP and a Sphere POP made inside a Geometry COMP.
+    - A palette component and a component with an `externaltox` take the flags their own file holds:
+      those a design gives them had no effect (tried: render off, and render, display and pickable
+      off, on a palette component; viewer, display and bypass on with an `externaltox`).
+    - Not tried: `lock` beside an `externaltox`, and a flag the design switches off that the loaded
+      file has on.
+  - Which operator a text in a parameter finds (ticket 219): 25 texts set on a Geometry COMP's
+    `material` and on a Select TOP's `top`, beside each other and one level down, each read back
+    with `par.eval()`. A name is looked up in the network the operator stands in, `../` goes one
+    network up from there and `./` is the operator itself, for a component as for a TOP: `../mat1`
+    on a Geometry COMP beside `mat1` finds nothing, `mat1` finds it. `op('...')` in an expression
+    followed the same rule in the seven texts tried. A text that finds nothing gave no error and no
+    warning; the object drew in the default grey. Each row is a test of
+    `MCP/engine/core/op_paths.py`. Not read on 2025.33070.
 
 Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
 tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);
@@ -320,7 +372,9 @@ outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written 
 2025.33070; ticket 92's report `report-declared-vs-starting-2025.33550.md`; the session notes of
 2026-12-23 `sync-and-live-checks-70-71-72.md` (tickets 70 and 72) and `ticket124-live-read.md`
 (the ten calls), and of 2026-12-24 `live-wires-24-dec.md`,
-`live-acceptance-24-dec.md` (ticket 172) and `live-names-in-parameters-24-dec.md` (ticket 219).
+`live-acceptance-24-dec.md` and `live-acceptance-round-2.md` (the 37 built files),
+`live-flags-24-dec.md` and `t212-starting-flags` (ticket 212), `ticket189-197-live-results.md` and
+`swap-1-20-0.md` (MCP API 1.20.0), and `live-names-in-parameters-24-dec.md` (ticket 219).
 
 ## Clients
 

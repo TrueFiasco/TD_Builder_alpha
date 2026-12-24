@@ -6,6 +6,9 @@
   ``"fromrange": [0, 1, 2]`` on a Math CHOP, ``"t": [1, 2, 3]`` on a Transform TOP: more
                             than this operator has, which only the knowledge base knows.
                             Built, with a warning in both tools that names the rest.
+  ``"size": [1, 2, 3]``     on a Blur TOP was written as ``sizex``, ``sizey``, ``sizez``, which
+                            the knowledge base does not list for that operator. Built as
+                            before, with a warning in both tools that names the right place.
   ``"color": [1, 0, 0, 0.5]`` on a Constant TOP: the fourth value was written as ``colora``,
                             which that operator does not have. It is its ``alpha``.
   ``"text": 5``             left the DAT empty, and ``"pixel_shader": 5`` ended the build
@@ -99,8 +102,43 @@ FITS = {
     "a colour of four where alpha has its own name": (
         ("constant", "TOP"), {"color": [1, 0, 0, 1]}),
     "resolution": (("noise", "TOP"), {"resolution": [100, 200]}),
-    "a numbered list whose names the knowledge base does not have": (
-        ("constant", "CHOP"), {"const": [1, 2, 3, 4, 5]}),
+    "a part whose name the operator has": (("rectangle", "SOP"), {"size": [1, 2]}),
+    # TouchDesigner takes these and the knowledge base does not list them
+    "a page the record lacks": (("constraint", "COMP"), {"t": [1, 2, 3]}),
+    "an old name": (("rectangle", "POP"), {"size": [1, 2]}),
+    # an operator whose record says nothing of its fields
+    "a record without fields": (("svg", "TOP"), {"t": [1, 2]}),
+}
+# A list the build splits into names the knowledge base does not list for the operator: the
+# operator, the parameter, the list, the names written, and what the warning says to do.
+OWN_NAME = "Give each value under its own name: "
+CONST_BLOCKS = ("'const' is the number of blocks of a sequence there. Give the field meant its own "
+                "value: block 0 has const0name and const0value; block 1 is const1name and so on.")
+NOT_LISTED = {
+    "one field": ("TOP:blur", "size", [1, 2, 3], "sizex, sizey, sizez",
+                  "Its one field is size: give it one value, not a list."),
+    "one field, two of three": ("TOP:blur", "size", [1, 2], "sizex, sizey",
+                                "Its one field is size: give it one value, not a list."),
+    "fields of other names": ("POP:plane", "size", [1, 2], "sizex, sizey",
+                              OWN_NAME + '{"sizeu": 1, "sizev": 2}.'),
+    "one value too many as well": ("POP:plane", "size", [1, 2, 3], "sizex, sizey, sizez",
+                                   OWN_NAME + '{"sizeu": 1, "sizev": 2}. Left over: 3.'),
+    "a number behind the name": ("TOP:edge", "offset", [1, 2], "offsetx, offsety",
+                                 OWN_NAME + '{"offset1": 1, "offset2": 2}.'),
+    "a label": ("SOP:sphere", "center", [0, 1, 0], "centerx, centery, centerz",
+                OWN_NAME + '{"tx": 0, "ty": 1, "tz": 0}.'),
+    "a label of two": ("COMP:geo", "pivot", [0, 1, 0], "pivotx, pivoty, pivotz",
+                       "Its fields for it are px, py, pz or ppx, ppy, ppz: give each value "
+                       "under its own name."),
+    "the number of blocks": ("CHOP:constant", "const", [0.5, 2], "const1, const2",
+                             CONST_BLOCKS),
+    "a long numbered list": ("CHOP:constant", "const", list(range(9)),
+                             "const1, const2, const3, const4, const5 and 4 more",
+                             CONST_BLOCKS),
+    "a name it knows nothing of": ("TOP:null", "t", [1, 2, 3], "tx, ty, tz",
+                                   "get_operator_info names the parameters it has."),
+    "an expression in it": ("POP:plane", "size", [1, {"expr": "me.digits"}], "sizex, sizey",
+                            OWN_NAME + '{"sizeu": 1, "sizev": {"expr": "me.digits"}}.'),
 }
 PLACES = {
     "parameters": lambda kind, params: _one(kind=kind[0], family=kind[1], parameters=params),
@@ -260,7 +298,7 @@ def _through_the_tools(server, monkeypatch, folder, design, mode):
 
 
 def _about_lists(sentences):
-    return [s for s in sentences if "and the list gives" in s]
+    return [s for s in sentences if "and the list gives" in s or "the knowledge base lists" in s]
 
 
 @pytest.mark.requires_kb
@@ -281,6 +319,79 @@ def test_both_tools_warn_of_what_this_operator_has_no_field_for(
     parm = next(v for k, v in files.items() if k.endswith("n1.parm")).decode().splitlines()
     for line in lines:
         assert line in parm
+
+
+def _not_listed(label):
+    token, named, values, written, advice = NOT_LISTED[label]
+    return (f"'n1': parameter '{named}' is written as {written}, and the knowledge base lists "
+            f"no such parameter for {token}. {advice}")
+
+
+# Under "params" td_validate refuses a name that is no parameter, a label among them.
+_NO_PARAMETER = ("a label", "a label of two", "a name it knows nothing of")
+
+
+@pytest.mark.requires_kb
+@BOTH_MODES
+@pytest.mark.parametrize("label,place", [(label, place) for label in NOT_LISTED for place in PLACES
+                                         if place != "params" or label not in _NO_PARAMETER])
+def test_both_tools_warn_of_a_list_written_under_names_the_operator_lacks(
+        server, tmp_path, monkeypatch, label, place, mode):
+    token, named, values, written, _advice = NOT_LISTED[label]
+    design = PLACES[place]((token, token.partition(":")[0]), {named: values})
+    verdict, answer, files = _through_the_tools(server, monkeypatch, tmp_path / "out", design, mode)
+    assert verdict["valid"] is True, verdict
+    found, = [w for w in verdict["warnings"] if "the knowledge base lists" in w["message"]]
+    assert found["message"] == _not_listed(label) and found["location"] == "parameters"
+    assert answer["status"] == "SUCCESS", answer
+    assert _about_lists(answer["warnings"]) == [_not_listed(label)]
+    # written as before: the knowledge base may be behind TouchDesigner
+    parm = next(v for k, v in files.items() if k.endswith("n1.parm")).decode()
+    assert f"\n{written.split(',')[0]} " in "\n" + parm
+
+
+@pytest.mark.requires_kb
+def test_a_name_it_is_told_to_write_is_in_the_knowledge_base():
+    """Every operator of the knowledge base with every name of a list, with as many values as
+    the build takes. Nothing is said of one whose record lists a name that is written."""
+    from core import param_names
+    tokens, said_of = param_names._by_token()[0], {}
+    names = {**{n: len(f) for n, f in menu_values.VECTOR_PARAMS.items()}, "resolution": 2,
+             **dict.fromkeys(menu_values.INDEXED_PARAMS, 2)}
+    for token, codes in tokens.items():
+        for name, count in names.items():
+            values = list(range(count))
+            more = menu_values.left_over(name, values, token)
+            written = menu_values.component_names(name, values, token)
+            if more is None or " is the number " not in more[0] and OWN_NAME not in more[0]:
+                continue
+            assert more[1] is False and not set(written) & set(codes), (token, name)
+            if OWN_NAME in more[0]:
+                shown = json.loads(more[0].split(OWN_NAME)[1].split("}.")[0] + "}")
+                assert set(shown) <= set(codes) and shown, (token, name, more[0])
+                assert list(shown.values()) == values[:len(shown)]
+                said_of.setdefault(name, []).append(token)
+    assert len(said_of["pivot"]) > 25 and len(said_of["center"]) > 10, said_of
+
+
+@pytest.mark.requires_kb
+def test_the_names_beyond_the_knowledge_base_are_names_of_a_list():
+    """Each entry is an operator the knowledge base has, and names a list is split into: any
+    other would never be asked for."""
+    from core import param_names
+    split = {name for fields in menu_values.VECTOR_PARAMS.values() for name in fields}
+    for token, names in param_names.TAKEN_BUT_NOT_LISTED.items():
+        assert param_names.codes_of(token), token
+        assert set(names) <= split, token
+
+
+def test_without_a_knowledge_base_nothing_is_said_of_the_names(monkeypatch):
+    from core import param_names
+
+    def gone(*_a, **_k):
+        raise FileNotFoundError("operators.json")
+    monkeypatch.setattr(param_names, "load_kb", gone)
+    assert menu_values.left_over("size", [1, 2, 3], "TOP:blur") is None
 
 
 ALPHAS = [("TOP:constant", "color", "alpha"), ("TOP:constant", "rgba", "alpha"),

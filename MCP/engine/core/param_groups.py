@@ -191,6 +191,20 @@ def _listed(names, most: int = 8) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
+def _blocks_said(name, fields) -> str:
+    """What the blocks of a sequence are called: block 0 has const0name and const0value;
+    block 1 is const1name and so on."""
+    later = fields[0].replace(f"{name}0", f"{name}1", 1) if fields else ""
+    return f"block 0 has {_listed(fields)}" + (f"; block 1 is {later} and so on." if later else ".")
+
+
+def blocks_of_counter(td_type: str, name) -> Optional[str]:
+    """What the blocks of a sequence are called, as the end of a sentence, when ``name`` is
+    the counter of one on the operator ``td_type``; else None."""
+    where = place(td_type, name, "")
+    return None if where is None or where.group else _blocks_said(name, where.names)
+
+
 def _shown(value, expression) -> str:
     """The value as a sentence names it."""
     if expression:
@@ -212,8 +226,6 @@ def sentence(owner, given, written, value, expression, where: Place) -> str:
                 f"value has no one meaning for all of them, so {shown} was left out. Give "
                 f"each of them its own value.")
     sequence = f" ({where.label})" if where.label else ""
-    later = where.names[0].replace(f"{written}0", f"{written}1", 1) if where.names else ""
     return (f"'{owner}': {named} is the number of blocks of a sequence{sequence}, and "
             f"{shown} is no whole number, so it was left out. Give the field meant its own "
-            f"value: block 0 has {_listed(where.names)}"
-            + (f"; block 1 is {later} and so on." if later else "."))
+            f"value: {_blocks_said(written, where.names)}")

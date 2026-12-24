@@ -813,6 +813,10 @@
                   "script_id": {
                     "type": "string",
                     "description": "Optional. The client's id for this script (letters, digits, _ . -, up to 64). The result and printed output are kept under it; GET /api/td/server/mutation_status?script_id=<id> returns them."
+                  },
+                  "unsaved_work_is_lost": {
+                    "type": "boolean",
+                    "description": "Optional. true: a script that calls project.quit(force=True) or project.load(...) may do so although the project has unsaved work. Without it such a script is not run and the answer names the last unsaved changes. Counts for this request only."
                   }
                 }
               }

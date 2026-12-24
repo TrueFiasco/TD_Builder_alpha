@@ -328,6 +328,8 @@ def exec_python_script(**kwargs) -> Result:
         - script: Required. Python script to execute.
         - script_id: Optional. The client's id for this script; its result is kept
           under it for get_mutation_status.
+        - unsaved_work_is_lost: Optional. true: a script that closes or replaces the
+          project may do so over unsaved work.
     """
     log_message(f"exec_python_script called with kwargs: {kwargs}", LogLevel.DEBUG)
 
@@ -343,7 +345,10 @@ def exec_python_script(**kwargs) -> Result:
 
     script_id = body.get("script_id") or kwargs.get("script_id")
 
-    return api_service.exec_python_script(script, script_id=script_id)
+    return api_service.exec_python_script(
+        script, script_id=script_id,
+        unsaved_work_is_lost=body.get(
+            "unsaved_work_is_lost", kwargs.get("unsaved_work_is_lost")))
 
 
 def get_td_python_classes(**kwargs) -> Result:

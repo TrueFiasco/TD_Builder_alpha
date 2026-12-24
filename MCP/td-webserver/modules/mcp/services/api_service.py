@@ -46,6 +46,7 @@ from utils import menu_rule
 from utils import script_watch
 from utils import temp_viewers
 from utils import undo as undo_steps
+from utils import unsaved_work
 from utils.td_wires import wires_into
 from utils.types import LogLevel, Result
 from utils.version import get_mcp_api_version
@@ -1927,7 +1928,8 @@ def _places_of(error, namespace) -> list:
 	places = []
 	step = error.__traceback__.tb_next if error.__traceback__ else None  # the first is exec()
 	while step is not None and step.tb_frame.f_globals is not globals():
-		if step.tb_frame.f_globals is vars(script_watch):  # between the script and its own call
+		# Between the script and its own call.
+		if step.tb_frame.f_globals in (vars(script_watch), vars(unsaved_work)):
 			step = step.tb_next
 			continue
 		code, file = step.tb_frame.f_code, step.tb_frame.f_code.co_filename
@@ -2096,6 +2098,8 @@ class TouchDesignerApiService(IApiService):
 		self._restore_retry_at = 0.0       # not before this (time.monotonic), after a failure
 		# (the project file as saved when they were made, how many edits since then)
 		self._edits_since_save = (None, 0)
+		# The last of those edits, to be named before they are thrown away (ticket 195).
+		self._last_edits = collections.deque(maxlen=unsaved_work.MOST_EDITS)
 
 		# Kept script results: the last SCRIPT_RESULTS_KEPT scripts that ran, oldest
 		# first, by id (the client's, or one made here). Per-process, like the above.
@@ -2378,15 +2382,40 @@ class TouchDesignerApiService(IApiService):
 		if self._restore_point_status.startswith("ok"):
 			self._restore_point_meta = {"source_mtime": src_mtime, "at_seq": self._mutation_seq}
 
-	def _count_edit(self) -> None:
+	def _count_edit(self, words: str, step: Optional[bool] = None) -> None:
 		"""Count an edit since the last save of the project file, by whoever saved it. The
 		file as it was at the edit is compared, not the time: a network drive has a clock
 		of its own. A script that saves at its end counts as one."""
 		saved = _saved_file()
 		since, edits = self._edits_since_save
+		if saved != since:
+			self._last_edits.clear()
 		self._edits_since_save = (saved, edits + 1 if saved == since else 1)
+		self._last_edits.append(unsaved_work.Edit(time.monotonic(), words, step))
 
-	def _record_mutation(self, tool: str, target: str, outcome: str = "ok") -> None:
+	def _edits_now(self) -> tuple:
+		"""How many edits were made since the project file was last saved, and the last ones
+		of them, oldest first."""
+		saved, edits = self._edits_since_save
+		return (edits, list(self._last_edits)) if saved == _saved_file() else (0, [])
+
+	def _unsaved_work(self) -> Optional[str]:
+		"""What closing the open project now would lose, in words for the assistant; None when
+		nothing is unsaved (ticket 195). TouchDesigner's word counts, unless an edit since the
+		save left a step in the Undo menu: then something was changed."""
+		modified = _modified_flag(td.project)
+		count, last = self._edits_now()
+		if modified is False and not any(edit.step for edit in last):
+			return None
+		steps = unsaved_work.steps_by_hand(
+			undo_steps.names(getattr(td, "ui", None)), undo_steps.STEP_PREFIX)
+		return unsaved_work.in_words(
+			modified is not None, count, last, steps, time.monotonic())
+
+	def _record_mutation(
+		self, tool: str, target: str, outcome: str = "ok", shown: str = "",
+		step: Optional[bool] = None
+	) -> None:
 		"""Single commit-point increment: bump the seq receipt, record the last
 		mutation, mark the session dirty since the last EXPLICIT snapshot. The one
 		server-side seq source; the future D4-live half reads it off the envelope.
@@ -2400,9 +2429,9 @@ class TouchDesignerApiService(IApiService):
 			"outcome": outcome,
 		}
 		self._dirty_since_snapshot = True
-		self._count_edit()
+		self._count_edit(f"{tool} {shown or target}", step)
 
-	def _record_failed_mutation(self, tool: str, target: str) -> None:
+	def _record_failed_mutation(self, tool: str, target: str, shown: str = "") -> None:
 		"""R1 (review rider): an effectful call raised IN-BAND (script/method
 		exception) — the graph may be HALF-mutated, but the success-path stamp never
 		runs. mutation_seq must NOT advance (nothing committed a receipt — that part
@@ -2413,7 +2442,7 @@ class TouchDesignerApiService(IApiService):
 		recovery reader sees WHAT failed rather than a stale prior mutation.
 		"""
 		self._dirty_since_snapshot = True
-		self._count_edit()
+		self._count_edit(f"{tool} {shown or target} (ended with an error)")
 		self._last_mutation = {
 			"seq": self._mutation_seq,  # unchanged: receipt of the last COMMIT, not this failure
 			"tool": tool,
@@ -2423,13 +2452,19 @@ class TouchDesignerApiService(IApiService):
 		}
 
 	def _stamp_mutation(
-		self, data: dict, tool: str, target: str, outcome: str = "ok"
+		self, data: dict, tool: str, target: str, outcome: str = "ok", shown: str = ""
 	) -> dict:
 		"""OBS-1: record the mutation, then stamp mutation_seq + restorePoint into the
 		mutator's response data so a client that never calls get_td_info still sees a
 		skipped/unavailable restore point. ``openProject`` (ticket 201, F20) lets it see
 		that another project has opened behind the port. Returns data for inline use."""
-		self._record_mutation(tool, target, outcome)
+		undo = data.get("undo")
+		step = None
+		if isinstance(undo, dict) and undo.get("recorded") is True:
+			step = True
+		elif isinstance(undo, dict) and undo.get("why") == undo_steps.WHY_NOTHING:
+			step = False
+		self._record_mutation(tool, target, outcome, shown, step)
 		data["mutation_seq"] = self._mutation_seq
 		data["restorePoint"] = self._restore_point_triple()
 		proj = getattr(td, "project", None)
@@ -2533,8 +2568,7 @@ class TouchDesignerApiService(IApiService):
 		except OSError as e:
 			return error_result(f"Cannot stat the project file: {e}")
 		source_mtime = self._iso_mtime(pre_mtime)
-		saved, edits = self._edits_since_save
-		missing = edits if saved == _saved_file() else 0
+		missing = self._edits_now()[0]
 
 		last_err = None
 		dst_used = None
@@ -3810,7 +3844,9 @@ class TouchDesignerApiService(IApiService):
 		return self._done_edit(data, "exec_node_method", path, lambda: td.op(path),
 							   container, script_watch.newly_dead(td, dead))
 
-	def exec_python_script(self, script: str, script_id=None) -> Result:
+	def exec_python_script(
+		self, script: str, script_id=None, unsaved_work_is_lost=None
+	) -> Result:
 		"""Execute a Python script directly in TouchDesigner
 
 		Args:
@@ -3818,6 +3854,8 @@ class TouchDesignerApiService(IApiService):
 		    script_id: The client's id for this script. Its result and printed
 		        output are kept under it (see _keep_script_result), so a client that
 		        stopped waiting collects them with get_mutation_status.
+		    unsaved_work_is_lost: True: a script that closes or replaces the project may
+		        do so over unsaved work (ticket 195). Anything else is no.
 
 		Returns:
 		    Result: Success result with execution output or error result with message
@@ -3930,6 +3968,20 @@ class TouchDesignerApiService(IApiService):
 		save_refusal = self._script_save_refusal(tree)
 		if save_refusal:
 			return error_result(save_refusal)
+
+		# Ticket 195: closing or replacing the project throws unsaved work away. A script
+		# that saves first is judged at the moment of the call, like one the text does not show.
+		known = unsaved_work_is_lost is True
+		closings = unsaved_work.closings(tree)
+		if any(closing.plain for closing in closings):
+			return error_result("The script was not run. " + unsaved_work.PLAIN_QUIT)
+		if closings and not known and not any(_is_project_save(n) for n in ast.walk(tree)):
+			lost = self._unsaved_work()
+			if lost:
+				return error_result(unsaved_work.held_back(closings, lost))
+		unsaved_work.follow(tree)
+		local_vars[unsaved_work.GATE] = unsaved_work.Gate(td.project, known, self._unsaved_work)
+
 		_look_before_each_save(tree)
 		local_vars[_LOOKED_BEFORE] = _looked_before
 		# Ticket 227: what the script does without a word from TouchDesigner is noted.
@@ -3989,7 +4041,8 @@ class TouchDesignerApiService(IApiService):
 				# the session dirty (NO seq bump) before returning the error. The
 				# earlier returns (parse/compile SyntaxError, time.sleep guard) fire
 				# BEFORE any user code runs, so they correctly stay clean.
-				self._record_failed_mutation("execute_python_script", "<script>")
+				self._record_failed_mutation(
+					"execute_python_script", "<script>", undo_steps.script_excerpt(script))
 				# Fold any output captured before the failure into the error string —
 				# it is the only field guaranteed to reach the client on an error path.
 				partial_stdout = stdout_capture.getvalue()
@@ -4022,7 +4075,8 @@ class TouchDesignerApiService(IApiService):
 			if unread:
 				data["resultError"] = unread
 			data.update({"stdout": stdout_val, "stderr": stderr_val, "undo": undo_report})
-			answer = self._stamp_mutation(data, "execute_python_script", "<script>")
+			answer = self._stamp_mutation(data, "execute_python_script", "<script>",
+										  shown=undo_steps.script_excerpt(script))
 			self._keep_script_result(
 				script_id, script, started, time.perf_counter() - clock, "ok",
 				result=processed_result, stdout=stdout_val, stderr=stderr_val,
@@ -4046,11 +4100,17 @@ class TouchDesignerApiService(IApiService):
 	def _script_calls_time_sleep(tree: ast.Module) -> bool:
 		"""Best-effort static detector for a ``time.sleep()`` call in a user script.
 
-		Matches ``time.sleep(...)`` (an ``Attribute`` named ``sleep`` whose value is
-		the ``Name`` ``time``) and a bare ``sleep(...)`` call (covers
-		``from time import sleep``). This is a static deterrent, NOT a sandbox — a
-		script can still obfuscate the call (e.g. ``getattr(time, 'sleep')(...)``).
+		Matches ``time.sleep(...)``, a bare ``sleep(...)``, and the names an import of the
+		script gives them (``import time as t``, ``from time import sleep as x``). This is a
+		static deterrent, NOT a sandbox — a script can still obfuscate the call (e.g.
+		``getattr(time, 'sleep')(...)``), or wait in a loop.
 		"""
+		modules, functions = {"time"}, {"sleep"}
+		for node in ast.walk(tree):
+			if isinstance(node, ast.Import):
+				modules.update(a.asname for a in node.names if a.name == "time" and a.asname)
+			elif isinstance(node, ast.ImportFrom) and node.module == "time":
+				functions.update(a.asname for a in node.names if a.name == "sleep" and a.asname)
 		for node in ast.walk(tree):
 			if not isinstance(node, ast.Call):
 				continue
@@ -4059,10 +4119,10 @@ class TouchDesignerApiService(IApiService):
 				isinstance(func, ast.Attribute)
 				and func.attr == "sleep"
 				and isinstance(func.value, ast.Name)
-				and func.value.id == "time"
+				and func.value.id in modules
 			):
 				return True
-			if isinstance(func, ast.Name) and func.id == "sleep":
+			if isinstance(func, ast.Name) and func.id in functions:
 				return True
 		return False
 

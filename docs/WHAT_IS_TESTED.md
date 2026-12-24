@@ -261,8 +261,10 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     save leaves all of them, and a new operator adds its own; `project.quit()` right after a save
     opens no window and its answer still arrives; so does the answer to `project.quit(force=True)`
     with unsaved edits. Not read: whether a changed parameter adds a name to the list, what a save
-    does to the Undo menu, whether the plain `quit()` asks when something is unsaved, and
-    `project.load`.
+    does to the Undo menu, whether the plain `quit()` asks when something is unsaved,
+    `project.load`, and which changes by hand leave neither an Undo step nor a name in the list (a
+    control on a panel, a callback, a text typed into a DAT). That `project.save` gives False when
+    it wrote no file is what TouchDesigner's help says; tried with a stand-in only.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

@@ -2516,8 +2516,12 @@
   the number of edits made with the tools since the last save, the last eight of them, and what the
   user changed by hand as far as TouchDesigner shows it. The same call with the new argument
   `unsaved_work_is_lost=true` runs; it counts for that call only. Right after a numbered save a quit
-  runs at once. After a save by hand it is not known what came since, so the call is held back once
-  and says that. A plain `project.quit()` is run as `quit(force=True)`, so no dialog can open.
+  runs at once, also when scripts that only read ran in between. What the script itself changes before
+  it closes counts as unsaved too, and a `project.save` that saved nothing counts for nothing. After a
+  save by hand it is not known what came since, so the call is held back and says that. Not seen is a
+  change made outside the tools that leaves no Undo step and adds no component to TouchDesigner's list.
+  The live client asks the component before it sends such a script, and does not send it to one older
+  than 1.26.0, which would close at once, unless the call has the argument. A plain `project.quit()` is run as `quit(force=True)`, so no dialog can open.
   `time.sleep` is also refused as `t.sleep` after `import time as t`, and under the name that
   `from time import sleep as x` gives it.
 - **"Unsaved changes" of a live project is no longer always "yes"** (ticket 195). TouchDesigner's list

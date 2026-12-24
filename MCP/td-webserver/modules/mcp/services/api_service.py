@@ -43,6 +43,7 @@ from utils.td_errors import (
 )
 from utils import follow as follow_editor
 from utils import menu_rule
+from utils import script_reads
 from utils import script_watch
 from utils import temp_viewers
 from utils import undo as undo_steps
@@ -866,6 +867,13 @@ def _saved_file() -> Optional[tuple]:
 		return None
 
 
+def _saved_anew(returned, before: Optional[tuple]) -> bool:
+	"""Whether a ``project.save`` saved the project: it says so (it gives False when it wrote
+	no file), and the project's file is not the one from ``before`` it."""
+	now = _saved_file()
+	return bool(returned) and now is not None and now[1] is True and now != before
+
+
 def _cannot_write_in(folder: str) -> str:
 	"""Why no file can be made in the folder; "" when one can (ticket 201, F18). An empty
 	file is made and removed: ``os.access`` does not see the rights of a Windows folder,
@@ -1137,7 +1145,7 @@ def _looked_before(save, saved=lambda: None):
 	``project.save(...)`` is run as ``_looked_before(project.save)(...)``, so the look is at
 	the moment of the save: a script may take the value out, or put one in, before it.
 	What was not looked at goes to the script's error output, which the answer shows.
-	``saved()`` is called after the save (ticket 195)."""
+	``saved()`` is called after a save that worked (ticket 195)."""
 	look = _look_before_save(_SAVE_CHECK_SECONDS)
 	if look.refusal:
 		raise ValueError(look.refusal)
@@ -1145,8 +1153,10 @@ def _looked_before(save, saved=lambda: None):
 		print(f"project.save: {said}", file=sys.stderr)
 
 	def saving(*args, **kwargs):
+		before = _saved_file()
 		returned = save(*args, **kwargs)
-		saved()
+		if _saved_anew(returned, before):
+			saved()
 		return returned
 	return saving
 
@@ -2257,6 +2267,9 @@ class TouchDesignerApiService(IApiService):
 			# Ticket 50 (MCP API 1.13.0): "on", "off", or "absent" (a component
 			# without the Follow Agent toggle).
 			"followAgent": follow_editor.switch_state(_safe_parent()),
+			# Ticket 195 (MCP API 1.26.0): the client asks this before it sends a script
+			# that closes the project; an older component closes at once.
+			"looksBeforeClosing": True,
 		}
 
 		return success_result(server_info)
@@ -2386,7 +2399,7 @@ class TouchDesignerApiService(IApiService):
 	def _count_edit(self, words: str, step: Optional[bool] = None) -> None:
 		"""Count an edit since the last save of the project file, by whoever saved it. The
 		file as it was at the edit is compared, not the time: a network drive has a clock
-		of its own. A script that saves at its end counts as one."""
+		of its own."""
 		saved = _saved_file()
 		since, edits = self._edits_since_save
 		if saved != since:
@@ -2423,15 +2436,16 @@ class TouchDesignerApiService(IApiService):
 		count, last = self._edits_now()
 		return unsaved_work.compare(
 			self._saved, _saved_file(), count, last, _modified(td.project), self._undo_menu(),
-			undo_steps.STEP_PREFIX)
+			undo_steps.STEP_PREFIX, has_file=(_saved_file() or (None, False))[1])
 
 	def _record_mutation(
 		self, tool: str, target: str, outcome: str = "ok", shown: str = "",
-		step: Optional[bool] = None
+		step: Optional[bool] = None, is_edit: bool = True
 	) -> None:
 		"""Single commit-point increment: bump the seq receipt, record the last
 		mutation, mark the session dirty since the last EXPLICIT snapshot. The one
 		server-side seq source; the future D4-live half reads it off the envelope.
+		``is_edit``: False for a script that only read; it is no unsaved work.
 		"""
 		self._mutation_seq += 1
 		self._last_mutation = {
@@ -2442,7 +2456,8 @@ class TouchDesignerApiService(IApiService):
 			"outcome": outcome,
 		}
 		self._dirty_since_snapshot = True
-		self._count_edit(f"{tool} {shown or target}", step)
+		if is_edit:
+			self._count_edit(f"{tool} {shown or target}", step)
 
 	def _record_failed_mutation(self, tool: str, target: str, shown: str = "") -> None:
 		"""R1 (review rider): an effectful call raised IN-BAND (script/method
@@ -2465,7 +2480,8 @@ class TouchDesignerApiService(IApiService):
 		}
 
 	def _stamp_mutation(
-		self, data: dict, tool: str, target: str, outcome: str = "ok", shown: str = ""
+		self, data: dict, tool: str, target: str, outcome: str = "ok", shown: str = "",
+		is_edit: bool = True
 	) -> dict:
 		"""OBS-1: record the mutation, then stamp mutation_seq + restorePoint into the
 		mutator's response data so a client that never calls get_td_info still sees a
@@ -2477,7 +2493,7 @@ class TouchDesignerApiService(IApiService):
 			step = True
 		elif isinstance(undo, dict) and undo.get("why") == undo_steps.WHY_NOTHING:
 			step = False
-		self._record_mutation(tool, target, outcome, shown, step)
+		self._record_mutation(tool, target, outcome, shown, step, is_edit)
 		data["mutation_seq"] = self._mutation_seq
 		data["restorePoint"] = self._restore_point_triple()
 		proj = getattr(td, "project", None)
@@ -2725,6 +2741,7 @@ class TouchDesignerApiService(IApiService):
 
 		unnumbered = os.path.join(folder, f"{base}.toe")
 		before = _file_state(unnumbered)
+		file_before = _saved_file()
 		pref = {}
 		try:
 			returned = _save_to_new_file(target, pref)
@@ -2763,7 +2780,8 @@ class TouchDesignerApiService(IApiService):
 			"captured": "in_memory",
 		}
 		self._dirty_since_snapshot = False
-		self._remember_saved()
+		if _saved_anew(returned, file_before):
+			self._remember_saved()
 
 		message = f"Saved to {written}; the open project is now that file."
 		if not landed:
@@ -3999,22 +4017,23 @@ class TouchDesignerApiService(IApiService):
 		if save_refusal:
 			return error_result(save_refusal)
 
-		# Ticket 195: closing or replacing the project throws unsaved work away. A script
-		# that saves first is judged at the moment of the call, like one the text does not show.
+		# Ticket 195: closing or replacing the project throws unsaved work away.
 		known = unsaved_work_is_lost is True
-		closings = unsaved_work.closings(tree)
-		if closings and not known and not any(_is_project_save(n) for n in ast.walk(tree)):
-			lost = self._unsaved_work()
-			if lost.sure is not False:
-				return error_result(unsaved_work.held_back(closings, lost, time.monotonic()))
-		saves_at_its_end = unsaved_work.ends_with_a_save(tree, _is_project_save)
-		unsaved_work.follow(tree)
-		local_vars[unsaved_work.GATE] = unsaved_work.Gate(
+		if not known:
+			held_back = unsaved_work.before_it_runs(
+				tree, _is_project_save, self._unsaved_work, time.monotonic())
+			if held_back:
+				return error_result(held_back)
+		unsaved_work.follow(tree, _is_project_save)
+		gate = local_vars[unsaved_work.GATE] = unsaved_work.Gate(
 			td.project, known, self._unsaved_work, time.monotonic)
 
+		def saved():
+			self._remember_saved()
+			gate.saved()
+
 		_look_before_each_save(tree)
-		local_vars[_LOOKED_BEFORE] = functools.partial(
-			_looked_before, saved=self._remember_saved)
+		local_vars[_LOOKED_BEFORE] = functools.partial(_looked_before, saved=saved)
 		# Ticket 227: what the script does without a word from TouchDesigner is noted.
 		watch = local_vars[script_watch.WATCH] = script_watch.Watch(td)
 		watch.follow(tree)
@@ -4106,10 +4125,14 @@ class TouchDesignerApiService(IApiService):
 			if unread:
 				data["resultError"] = unread
 			data.update({"stdout": stdout_val, "stderr": stderr_val, "undo": undo_report})
+			# A script that left nothing to undo, and by its text only reads, is no edit.
+			only_read = (undo_report.get("why") == undo_steps.WHY_NOTHING
+						 and script_reads.only_reads(ast.parse(script)))
 			answer = self._stamp_mutation(data, "execute_python_script", "<script>",
-										  shown=undo_steps.script_excerpt(script))
-			if saves_at_its_end:
-				self._remember_saved()
+										  shown=undo_steps.script_excerpt(script),
+										  is_edit=not only_read)
+			if gate.nothing_since_a_save():
+				self._remember_saved()     # once more: the script's own Undo step is closed now
 			self._keep_script_result(
 				script_id, script, started, time.perf_counter() - clock, "ok",
 				result=processed_result, stdout=stdout_val, stderr=stderr_val,

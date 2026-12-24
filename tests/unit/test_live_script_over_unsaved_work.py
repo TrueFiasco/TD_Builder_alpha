@@ -45,6 +45,10 @@ class Project:
         self.done.append(("load", path))
 
     def save(self, path):
+        """False when no file was saved, as TouchDesigner's help says; the project stays
+        where it was."""
+        if not os.path.isdir(os.path.dirname(path)):
+            return False
         with open(path, "wb") as f:
             f.write(b"saved")
         self.folder, self.name = os.path.split(path)
@@ -53,7 +57,8 @@ class Project:
 
 
 class Undo:
-    """td.ui.undo: a block that changed the network leaves a step."""
+    """td.ui.undo: an open block stands on top under its name, whatever it did so far; closed,
+    it stays only when it changed the network (measured on 2025.33070)."""
 
     globalState, state = True, False
 
@@ -64,12 +69,12 @@ class Undo:
         return [(o.path, getattr(o, "nodeX", 0)) for o in self._td.root.findChildren()]
 
     def startBlock(self, name, enable=True):  # noqa: N802
-        self._open = name, self._now()
+        self._before = self._now()
+        self.undoStack.insert(0, name)
 
     def endBlock(self):  # noqa: N802
-        name, before = self._open
-        if self._now() != before:
-            self.undoStack.insert(0, name)
+        if self._now() == self._before:
+            del self.undoStack[0]
 
 
 @pytest.fixture
@@ -209,6 +214,30 @@ def test_the_undo_menu_adds_what_was_done_by_hand(td, unsaved):
     assert "Step 20" not in said
 
 
+def test_long_names_are_cut(td, saved, tmp_path):
+    """Five long names gave an answer of 45,519 characters, over the limit of 24 KB."""
+    long = "/project1/" + "a_component_with_a_name/" * 400
+    td.project.modified += [f"{long}op{n}" for n in range(9)]
+    td.ui.undo.undoStack[:0] = [f"{'Change Parameter ' * 500}{n}" for n in range(9)]
+    for n in range(8):
+        saved._count_edit(f"create_td_node {long}n{n}", True)
+    said = refusal(saved.exec_python_script(QUIT))
+    assert len(said) < 3000
+    assert "op3" in said and "n7" in said and "and 4 more" in said     # the end tells them apart
+
+
+def test_in_a_project_without_a_file_the_way_on_is_one_that_works(td, service, tmp_path):
+    (tmp_path / "show.4.toe").unlink()
+    td.project.name = "NewProject.1.toe"
+    service.create_node("/project1", "noiseTOP", "noise1")
+    assert service.save_project(mode="increment")["success"] is False
+    said = refusal(service.exec_python_script(QUIT))
+    assert 'save_td_project(mode="increment")' not in said and "project.save(" in said
+    new = str(tmp_path / "show.toe").replace("\\", "/")
+    assert service.exec_python_script(f"project.save('{new}')")["success"] is True
+    assert service.exec_python_script(QUIT)["success"] is True
+
+
 def test_a_stack_that_cannot_be_read_says_nothing(td, unsaved):
     class Broken:
         @property
@@ -280,11 +309,162 @@ def test_with_nothing_unsaved_it_runs_at_once(td, saved, script):
     assert len(td.project.done) == 1
 
 
-def test_a_script_that_left_no_step_holds_it_back_once_and_says_so(td, saved):
-    """It only read, or it changed something that TouchDesigner cannot undo."""
-    saved.exec_python_script("result = op('/project1').path")
+def test_a_script_that_left_no_step_holds_it_back_and_says_so(td, saved):
+    """It changed something that TouchDesigner cannot undo, or nobody can tell."""
+    assert saved.exec_python_script("op('/project1').storage['speed'] = 5")["success"] is True
     said = refusal(saved.exec_python_script(QUIT))
     assert "can have unsaved work" in said and "left nothing in the Undo menu" in said
+
+
+READS = {
+    "a value": "result = op('/project1').path",
+    "a parameter": "print(op('/project1').par.Speed.eval())",
+    "nothing": "",
+    "a report": ("out = []\nfor o in op('/project1').findChildren(maxDepth=2):\n"
+                 "    out.append((o.path, o.errors(), len(o.inputConnectors)))\nresult = out"),
+    "a table of its own": ("d = {}\nfor o in op('/project1').children:\n    d[o.name] = o.nodeX\n"
+                           "sorted(d.items(), key=lambda kv: kv[1])"),
+    "counting": "n = 0\nfor o in root.children:\n    n += 1\nf'{n} operators'",
+    "a function of its own": "def f(o):\n    return str(o.nodeX)\nf(op('/project1'))",
+}
+
+
+@pytest.mark.parametrize("script", READS.values(), ids=READS)
+def test_a_script_that_only_reads_is_no_unsaved_work(td, saved, script):
+    for _ in range(2):
+        answer = saved.exec_python_script(script)
+        assert answer["success"] is True, answer
+    assert saved.exec_python_script(QUIT)["success"] is True
+
+
+@pytest.mark.parametrize("script", READS.values(), ids=READS)
+def test_a_script_may_read_and_then_close(td, saved, script):
+    answer = saved.exec_python_script(f"{script}\n{QUIT}")
+    assert answer["success"] is True, answer
+    assert len(td.project.done) == 1
+
+
+# Each of them changes something, or could: none of it can be seen in the Undo menu or in
+# TouchDesigner's list while the script runs.
+CHANGES = {
+    "a position": "op('/project1/n1').nodeX = 77",
+    "a parameter": "op('/project1/n1').par.amp = 0.7",
+    "a parameter by name": "op('/project1/n1').par['amp'] = 0.7",
+    "a parameter, setattr": "setattr(op('/project1/n1').par, 'amp', 0.7)",
+    "added to": "op('/project1/n1').nodeX += 5",
+    "a storage": "op('/project1').storage['a'] = 1",
+    "a storage, by a name": "s = op('/project1').storage\ns['a'] = 1",
+    "a storage, by a method": "s = op('/project1').storage\ns.update(a=1)",
+    "a new operator": "op('/project1').create('noiseTOP', 'n2')",
+    "deleted": "op('/project1/n1').destroy()",
+    "deleted from a storage": "op('/project1').storage['a'] = 1\ndel op('/project1').storage['a']",
+    "in a loop": "for o in op('/project1').children:\n    o.nodeX = 1",
+    "a loop over it": "for op('/project1/n1').nodeX in range(3):\n    pass",
+    "after a condition": "if op('/project1/n1'):\n    op('/project1/n1').nodeX = 5",
+    "a function of its own": "def f():\n    op('/project1/n1').nodeX = 5\nf()",
+    "a lambda": "f = lambda: op('/project1/n1').destroy()\nf()",
+    "a method under another name": "d = op('/project1/n1').destroy\nd()",
+    "a built-in name given away": "print = op('/project1/n1').destroy\nprint()",
+    "a method nobody knows": "op('/project1/n1').cook(force=True)",
+    "a text that is run": "exec(\"op('/project1/n1').nodeX = 5\")",
+    "in a list": "[o.destroy() for o in list(op('/project1').children)]",
+    "caught": "try:\n    op('/project1/n1').nodeX = 5\n    1 / 0\nexcept ZeroDivisionError:\n    pass",
+}
+
+
+@pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES)
+def test_a_script_that_changes_something_and_closes_is_not_run(td, saved, change):
+    """Its own Undo step is still open, so neither the menu nor the list shows it."""
+    n1 = td.op("/project1").create("noiseTOP", "n1")
+    said = refusal(saved.exec_python_script(f"{change}\n{QUIT}"))
+    assert said.startswith("The script was not run: ") and "the script itself" in said
+    assert td.project.done == [] and n1.valid and n1.nodeX == 0
+    answer = saved.exec_python_script(f"{change}\n{QUIT}", unsaved_work_is_lost=True)
+    assert answer["success"] is True, answer
+    assert len(td.project.done) == 1
+
+
+@pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES)
+def test_a_change_after_the_script_s_own_save_stops_it_at_the_call(td, saved, tmp_path, change):
+    td.op("/project1").create("noiseTOP", "n1")
+    new = str(tmp_path / "show.8.toe").replace("\\", "/")
+    said = refusal(saved.exec_python_script(f"project.save('{new}')\n{change}\n{QUIT}"))
+    assert "stopped at project.quit" in said and "What it did before that is done" in said
+    assert [step[0] for step in td.project.done] == ["save"]
+
+
+@pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES)
+def test_a_change_the_script_saves_before_it_closes_goes_through(td, saved, tmp_path, change):
+    td.op("/project1").create("noiseTOP", "n1")
+    new = str(tmp_path / "show.8.toe").replace("\\", "/")
+    answer = saved.exec_python_script(f"{change}\nproject.save('{new}')\n{QUIT}")
+    assert answer["success"] is True, answer
+    assert [step[0] for step in td.project.done] == ["save", "quit"]
+
+
+@pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES)
+def test_a_script_that_saves_its_change_at_its_end_leaves_nothing_unsaved(
+        td, saved, tmp_path, change):
+    td.op("/project1").create("noiseTOP", "n1")
+    new = str(tmp_path / "show.8.toe").replace("\\", "/")
+    assert saved.exec_python_script(f"{change}\nproject.save('{new}')")["success"] is True
+    assert saved.exec_python_script(QUIT)["success"] is True
+
+
+@pytest.mark.parametrize("script", [
+    "def save(n):\n    project.save('{0}/show.' + str(n) + '.toe')\n"
+    "[save(8), op('/project1').create('noiseTOP')]\n" + QUIT,
+    "[project.save('{0}/show.8.toe'), op('/project1').create('noiseTOP')]\n" + QUIT,
+], ids=["in a function", "in one line"])
+def test_a_change_in_the_line_of_the_save_counts_as_after_it(td, saved, tmp_path, script):
+    script = script.replace("{0}", str(tmp_path).replace("\\", "/"))
+    assert "stopped at project.quit" in refusal(saved.exec_python_script(script))
+
+
+# =============================================================================
+# A save that did not save
+# =============================================================================
+
+FAILED = "ok = project.save('C:/nowhere-at-all/x.9.toe')"
+
+
+def test_a_failed_save_leaves_the_work_unsaved(td, unsaved):
+    answer = unsaved.exec_python_script(FAILED)
+    assert answer["success"] is True, answer
+    said = refusal(unsaved.exec_python_script(QUIT))
+    assert "4 edits" in said and "has unsaved work" in said and td.project.done == []
+
+
+def test_a_failed_save_and_the_quit_in_one_script(td, unsaved):
+    said = refusal(unsaved.exec_python_script(f"{FAILED}\n{QUIT}"))
+    assert "3 edits" in said and "stopped at project.quit" in said and td.project.done == []
+
+
+def test_a_save_that_failed_after_one_that_worked(td, unsaved, tmp_path):
+    new = str(tmp_path / "show.8.toe").replace("\\", "/")
+    script = f"project.save('{new}')\nop('/project1').nodeX = 3\n{FAILED}"
+    assert unsaved.exec_python_script(script)["success"] is True
+    assert refusal(unsaved.exec_python_script(QUIT))
+
+
+@pytest.mark.parametrize("save", [
+    lambda project, path: False,
+    lambda project, path: None,
+    lambda project, path: True,                                    # it says so, and no file is there
+    lambda project, path: Project.save(project, path) and False,   # a file, and it says no
+], ids=["False", "None", "True without a file", "False with a file"])
+def test_a_save_counts_when_it_says_so_and_the_file_is_new(td, unsaved, tmp_path, save):
+    td.project.save = lambda path: save(td.project, path)
+    new = str(tmp_path / "show.8.toe").replace("\\", "/")
+    for script in (f"project.save('{new}')\n{QUIT}", QUIT):
+        assert refusal(unsaved.exec_python_script(script))
+    assert not [step for step in td.project.done if step[0] == "quit"]
+
+
+def test_a_numbered_save_that_says_no_is_not_remembered(td, unsaved):
+    td.project.save = lambda path: Project.save(td.project, path) and False
+    unsaved.save_project(mode="increment")
+    assert refusal(unsaved.exec_python_script(QUIT))
 
 
 @pytest.mark.parametrize("end, at_once", [
@@ -301,7 +481,7 @@ def test_a_script_that_ends_with_a_save_leaves_nothing_unsaved(td, unsaved, tmp_
 def test_a_script_that_left_no_step_is_listed_as_such(td, service, monkeypatch, undo_off):
     if undo_off:
         monkeypatch.setenv("TD_BUILDER_LIVE_UNDO", "0")
-    service.exec_python_script("op('/project1').path")
+    service.exec_python_script("op('/project1').storage['a'] = 1")
     said = refusal(service.exec_python_script(QUIT))
     assert ("left nothing in the Undo menu" in said) is not undo_off
 
@@ -310,9 +490,9 @@ def test_a_script_that_left_no_step_is_listed_as_such(td, service, monkeypatch, 
 # At the moment of the call: a script that changes something first, or saves first
 # =============================================================================
 
-def test_a_change_by_the_script_itself_stops_it_at_the_call(td, saved):
-    script = ("project.modified.append('/project1/new')\nop('/project1').ran = 1\n"
-              + QUIT + "\nop('/project1').after = 1")
+def test_a_script_stopped_at_the_call_has_done_what_stands_before_it(td, saved):
+    script = ("op('/project1').ran = 1\nfor p in [project]:\n    " + QUIT.replace("project", "p")
+              + "\nop('/project1').after = 1")
     said = refusal(saved.exec_python_script(script))
     assert "stopped at project.quit" in said and "What it did before that is done" in said
     assert td.project.done == []
@@ -421,5 +601,5 @@ def test_most_scripts_cost_one_look_and_are_not_changed():
     tree = ast.parse("a = op('/x')\na.par.tx = 1\n")
     before = ast.dump(tree)
     assert unsaved_work.closings(tree) == []
-    unsaved_work.follow(tree)
+    unsaved_work.follow(tree, api._is_project_save)
     assert ast.dump(tree) == before

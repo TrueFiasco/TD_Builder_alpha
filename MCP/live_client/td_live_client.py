@@ -3383,10 +3383,53 @@ def _method_scope(args: dict):
     return _parent_scope(args.get("node_path")), False
 
 
+def _may_close_the_project(script) -> bool:
+    """Whether a script reads ``.quit`` or ``.load`` of ``project``, or of something else while
+    it hands ``project`` around under another name. Only decides whether the component is asked
+    something; what is held back is the component's own rule (``utils/unsaved_work.py``)."""
+    try:
+        nodes = list(ast.walk(ast.parse(script)))
+    except (SyntaxError, TypeError, ValueError):
+        return False
+
+    def is_project(node) -> bool:
+        return (isinstance(node, ast.Name) and node.id == "project"
+                or isinstance(node, ast.Attribute) and node.attr == "project"
+                or isinstance(node, ast.ImportFrom)
+                and any(a.name == "project" and a.asname for a in node.names))
+    asked_of = [node.value for node in nodes if isinstance(node, ast.Attribute)]
+    closes = [node.value for node in nodes
+              if isinstance(node, ast.Attribute) and node.attr in ("quit", "load")]
+    handed_on = any(is_project(node) and node not in asked_of for node in nodes)
+    return any(map(is_project, closes)) or bool(closes) and handed_on
+
+
+async def _script_ask_first(arguments: dict) -> Optional[str]:
+    """Ticket 195: a script that closes or replaces the project goes to an older component only
+    with the statement that unsaved work may be lost. It would close at once, and whoever
+    tried it to see the list of unsaved work has lost that work."""
+    if (arguments.get("unsaved_work_is_lost") is True
+            or not _may_close_the_project(arguments.get("script"))):
+        return None
+    try:
+        async with TDClient(read_timeout=_ASK_FIRST_SECONDS) as client:
+            response = await client.get("/api/td/server/td")
+        if response.status_code == 200:
+            return bridge_contract.note_for(
+                "closing_over_unsaved_work", response.json().get("data") or {})
+        why = _status_message(response)
+    except Exception as e:  # noqa: BLE001 - whatever it is, the script is not sent
+        why = await _failure_message(e, read_timeout=_ASK_FIRST_SECONDS)
+    return ("The script was NOT sent: it closes or replaces the project, and TouchDesigner could "
+            f"not be asked whether its component looks for unsaved work first. {why}")
+
+
 def _script_scope(args: dict):
     where = args.get("check_path")
     return (where.rstrip("/") or _PROJECT_SCOPE) if where else _PROJECT_SCOPE, False
 
+
+_ASK_FIRST_SECONDS = 5.0
 
 # Every live tool, declared once. To add an argument, add its Arg line here (see
 # bridge_contract.py for what an Arg says); the tool list a session sees, the
@@ -3911,12 +3954,13 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             }, wire=None),
             Arg("unsaved_work_is_lost", {
                 "type": "boolean",
-                "description": "Only for repeating a held-back script: one with project.quit() or project.load(path) does not run over unsaved work, and the answer lists that work. true says you know it will be lost, for this call only. Right after save_td_project(mode=\"increment\") such a script runs at once."
+                "description": "Only for repeating a held-back script. With component 1.26.0 or newer, one with project.quit() or project.load(path) does not run over unsaved work, and the answer lists that work; right after save_td_project(mode=\"increment\") it runs at once. To an older component such a script is not sent without this, since it would close at once and list nothing. true says you know unsaved work will be lost, for this call only."
             }, send="truthy"),
         ),
         error_check=_script_scope,
         answer=_answer_execute_python_script,
         read_timeout=120.0,
+        ask_first=_script_ask_first,
         refused=_script_refused,
         script=True, keeps_result=True,
     ),
@@ -4156,6 +4200,8 @@ async def _run_tool(row: LiveTool, arguments: dict):
     script_id = None
     try:
         said = row.refuse(arguments) if row.refuse is not None else None
+        if not said and row.ask_first is not None:
+            said = await row.ask_first(arguments)
         if said:
             return _fail(said)
         request = bridge_contract.build_request(row, arguments)

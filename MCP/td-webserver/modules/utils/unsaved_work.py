@@ -2,7 +2,7 @@
 1.26.0). Standard library only: no ``td`` and no ``mcp``.
 
 ``project.quit(force=True)`` throws unsaved changes away without asking, and of
-``project.load()`` TouchDesigner's help does not say that it asks. The owner's rule: with
+``project.load()`` TouchDesigner's help does not say that it asks. The rule: with
 unsaved work the first call does not run, and its answer gives the last unsaved changes
 and their number; the same call with ``unsaved_work_is_lost=true`` runs, and the statement
 counts for that call only; with nothing unsaved it runs at once.
@@ -16,21 +16,30 @@ help does not mention. Read on 2025.33550 (2026-12-24): a save does not empty it
 nobody touched has 92 names in it, and an operator made by hand adds its own. So the
 component keeps the list and the Undo menu as they were right after the last save it knows
 of (``Saved``), and what came since is unsaved work. An edit made with the live tools counts
-whatever the two say. After a save the component did not see, and before the first one, it
-is not known what was done by hand: the answer says so, and that counts as unsaved.
+whatever the two say; a script counts as one unless it only reads (``utils/script_reads.py``).
+After a save the component did not see, and before the first one, it is not known what was
+done by hand: the answer says so, and that counts as unsaved. A change by hand that leaves
+no Undo step and adds no component to the list is not seen at all.
 
 **It is looked at twice:**
 
-- ``closings()`` before the script runs, by its text, so that nothing of it has happened
-  when it is held back;
+- ``before_it_runs()``, by the script's text, so that nothing of it has happened when it is
+  held back. A script that changes something itself and does not save is held back too:
+  what it did would be lost as well;
 - ``Gate`` at the moment of the call, for what the text does not show (a project out of a
-  list) and for what the script itself made or saved before it.
+  list) and for a script that saves. While a script runs, TouchDesigner does not show what
+  it changed, so ``follow()`` has each step that may change something say so to the
+  ``Gate``. A save that worked takes that back.
 
 A deterrent, not a wall, like the other guards: ``getattr(project, "quit")``, a text handed
 to ``run()`` or a callback's own ``project.quit()`` is not seen."""
 
 import ast
-from typing import Any, Callable, NamedTuple, Optional
+import sys
+import types
+from typing import Any, Callable, List, NamedTuple, Optional
+
+from utils import script_reads
 
 # The argument of the call that says the loss is known.
 STATEMENT = "unsaved_work_is_lost"
@@ -40,7 +49,7 @@ _METHODS = ("quit", "load")
 # Edits that are kept to be named; names of the Undo menu and of new components shown.
 MOST_EDITS = 8
 _MOST_NAMES = 5
-_NAME_LENGTH = 60
+_NAME_LENGTH = 80       # of a path, a step or an edit in the answer
 
 
 class Edit(NamedTuple):
@@ -69,6 +78,8 @@ class Unsaved(NamedTuple):
 	steps: list            # names of the Undo menu that are not the bridge's, newest first
 	since: bool            # whether ``steps`` are known to be younger than the save
 	whole: bool            # whether what was done by hand since the save would be seen
+	line: Optional[int] = None   # where the script itself may change something
+	has_file: bool = True  # whether the project has been saved to a file at all
 
 
 # --- by the text ----------------------------------------------------------------------
@@ -111,24 +122,34 @@ def closings(tree) -> list:
 	return [f"project.{node.attr}" for node in reads if _is_project(node.value, names)]
 
 
-def ends_with_a_save(tree, is_save: Callable) -> bool:
-	"""Whether the script's last step is a save: what stands after it at the top level only
-	reads names and attributes into names of its own (``result = project.name``)."""
-	for statement in reversed(tree.body):
-		if isinstance(statement, (ast.Expr, ast.Assign)):
-			if is_save(statement.value):
-				return all(isinstance(t, ast.Name) for t in getattr(statement, "targets", ()))
-			called = [node.func for node in ast.walk(statement) if isinstance(node, ast.Call)]
-			if all(isinstance(t, ast.Name) for t in getattr(statement, "targets", ())) and all(
-					isinstance(f, ast.Name) and f.id in ("str", "repr", "len", "print")
-					for f in called):
-				continue
-		return False
-	return False
+def before_it_runs(tree, is_save: Callable, look: Callable[[], "Unsaved"],
+				   now: float) -> Optional[str]:
+	"""Why the script is not run, by its text, or None. A script that saves is judged at the
+	moment of the call: what it changes can be in that save."""
+	found = closings(tree)
+	if not found or any(is_save(node) for node in ast.walk(tree)):
+		return None
+	names = _project_names(tree)
+	lost = look()
+	line = script_reads.Reader(
+		tree, lambda function: function.attr in _METHODS and _is_project(function.value, names)
+	).first_change()
+	if line is not None:
+		lost = lost._replace(sure=lost.sure or None, line=line)
+	if lost.sure is False:
+		return None
+	return (f"The script was not run: it calls {found[0]}(...), and {_what(lost)}. "
+			f"{in_words(lost, now, begun=False)}")
 
 
-def follow(tree) -> None:
-	"""Have every ``.quit`` and ``.load`` the script reads go through the ``Gate``."""
+def follow(tree, is_save: Callable) -> None:
+	"""In a script that closes or saves: have every ``.quit`` and ``.load`` it reads go through
+	the ``Gate``, and each step that may change something tell the ``Gate`` first."""
+	def tell(line: int, stays: bool) -> ast.stmt:
+		return ast.Expr(ast.Call(
+			func=ast.Attribute(ast.Name(GATE, ast.Load()), "changes", ast.Load()),
+			args=[ast.Constant(line), ast.Constant(stays)], keywords=[]))
+
 	class Through(ast.NodeTransformer):
 		def visit_Attribute(self, node):  # noqa: N802 - ast's name
 			self.generic_visit(node)
@@ -138,7 +159,12 @@ def follow(tree) -> None:
 				func=ast.Name(id=GATE, ctx=ast.Load()),
 				args=[node.value, ast.Constant(node.attr)], keywords=[]), node))
 
-	if _reads(tree):
+	closing = _reads(tree)
+	if closing or any(is_save(node) for node in ast.walk(tree)):
+		# What a ``.quit`` or ``.load`` belongs to is seen at the call.
+		script_reads.mark_changes(tree, script_reads.Reader(
+			tree, lambda function: function.attr in _METHODS, is_save), is_save, tell)
+	if closing:
 		Through().visit(tree)
 
 
@@ -165,12 +191,11 @@ def _new_steps(before: list, now: list) -> Optional[list]:
 def _by_hand(stack, own_prefix: str) -> list:
 	"""The names in ``stack`` that do not start with the bridge's own word, short."""
 	names = [" ".join(str(name).split()) for name in stack or ()]
-	return [name if len(name) <= _NAME_LENGTH else name[:_NAME_LENGTH - 3] + "..."
-			for name in names if name and not name.startswith(own_prefix)]
+	return [_short(name) for name in names if name and not name.startswith(own_prefix)]
 
 
 def compare(saved: Optional[Saved], file, count: int, edits: list, modified, stack,
-			own_prefix: str) -> Unsaved:
+			own_prefix: str, has_file: bool = True) -> Unsaved:
 	"""What is unsaved: ``saved`` against the project as it is now (its ``file``, its
 	``project.modified``, its Undo menu) and the edits counted since the last save."""
 	exact = saved is not None and file is not None and saved.file == file
@@ -189,44 +214,62 @@ def compare(saved: Optional[Saved], file, count: int, edits: list, modified, sta
 			or any(edit.step is not False for edit in edits)):
 		sure = True
 	elif count:
-		sure = None                   # scripts that left no step: they only read, or not
+		sure = None                   # they left no step in the Undo menu, and may have
 	elif modified is False or names == frozenset() or whole:
 		sure = False
 	else:
 		sure = None
-	return Unsaved(sure, count, edits, added, steps[:_MOST_NAMES], since, whole)
+	return Unsaved(sure, count, edits, added, steps[:_MOST_NAMES], since, whole,
+				   has_file=has_file)
 
 
 # --- at the moment of the call ----------------------------------------------------------
 
 class Gate:
-	"""``Gate(value, name)`` is ``value.name``; for the project it is a function that looks
-	before it closes anything. ``look()`` gives an ``Unsaved``."""
+	"""One script on its way to closing the project. ``Gate(value, name)`` is ``value.name``;
+	for the project it is a function that looks before it closes anything. ``look()`` gives an
+	``Unsaved``."""
 
 	def __init__(self, project: Any, known: bool, look: Callable[[], Unsaved], clock: Callable):
 		self._project, self._known, self._look, self._clock = project, known, look, clock
+		self._line: Optional[int] = None      # where the script changed something, since its save
+		self._stays = False                   # a change that a save does not take away
+		self._saved = False
+
+	def changes(self, line: int, stays: bool = False) -> None:
+		"""The script is about to do something at ``line`` that may be a change."""
+		if self._line is None:
+			self._line = line
+		self._stays = self._stays or stays
+
+	def saved(self) -> None:
+		"""A save of the script worked."""
+		self._saved = True
+		if not self._stays:
+			self._line = None
+
+	def nothing_since_a_save(self) -> bool:
+		return self._saved and self._line is None
 
 	def __call__(self, value, name):
 		method = getattr(value, name)
 		if value is not self._project and type(value) is not type(self._project):
+			if not isinstance(value, types.ModuleType):      # json.load
+				self.changes(sys._getframe(1).f_lineno)
 			return method
 
 		def closing(*args, **kwargs):
 			lost = None if self._known else self._look()
+			if lost is not None and self._line is not None:
+				lost = lost._replace(sure=lost.sure or None, line=self._line)
 			if lost is not None and lost.sure is not False:
 				raise ValueError(
 					f"The script was stopped at project.{name}(...): {_what(lost)}. What it did "
-					f"before that is done. {in_words(lost, self._clock())}")
+					f"before that is done. {in_words(lost, self._clock(), begun=True)}")
 			if name == "quit" and not any(args) and not any(kwargs.values()):
 				return method(force=True)
 			return method(*args, **kwargs)
 		return closing
-
-
-def held_back(found: list, lost: Unsaved, now: float) -> str:
-	"""The answer to a script that was not run."""
-	return (f"The script was not run: it calls {found[0]}(...), and {_what(lost)}. "
-			f"{in_words(lost, now)}")
 
 
 def _what(lost: Unsaved) -> str:
@@ -244,22 +287,30 @@ def _ago(seconds: float) -> str:
 	return f"{round(seconds / 3600)} h ago"
 
 
+def _short(name: str) -> str:
+	"""At most ``_NAME_LENGTH`` characters, cut in the middle: the end of a path tells it from
+	the others."""
+	kept = _NAME_LENGTH - 3
+	return name if len(name) <= _NAME_LENGTH else name[:kept // 2] + "..." + name[-(kept - kept // 2):]
+
+
 def _listed(names: list) -> str:
-	shown = ", ".join(names[:_MOST_NAMES])
+	shown = ", ".join(map(_short, names[:_MOST_NAMES]))
 	more = len(names) - _MOST_NAMES
 	return shown + (f" and {more} more" if more > 0 else "")
 
 
-def in_words(lost: Unsaved, now: float) -> str:
-	"""What is unsaved and the two ways on, for the assistant."""
+def in_words(lost: Unsaved, now: float, begun: bool) -> str:
+	"""What is unsaved and the two ways on, for the assistant. ``begun``: the script has run up
+	to the call that closes, so it is not to be called again as it is."""
 	since = "since the project was last saved or opened"
 	said = []
 	if lost.count:
 		said.append(
 			f"{lost.count} edit{'' if lost.count == 1 else 's'} went through these tools {since} (a "
-			f"script counts as one). {'The last ones' if lost.count > len(lost.edits) else 'They are'}"
+			f"script counts as one, and not when it only reads). {'The last ones' if lost.count > len(lost.edits) else 'They are'}"
 			", newest first:" + "".join(
-				f"\n- {_ago(now - edit.at)}: {edit.words}"
+				f"\n- {_ago(now - edit.at)}: {_short(edit.words)}"
 				+ (" (left nothing in the Undo menu)" if edit.step is False else "")
 				for edit in reversed(lost.edits)) + "\n")
 	else:
@@ -271,10 +322,22 @@ def in_words(lost: Unsaved, now: float) -> str:
 			"The Undo menu also has these steps, which do not carry these tools' name, newest first"
 			+ (", all since the save: " if lost.since else "; some can be older than the save: ")
 			+ ", ".join(f'"{step}"' for step in lost.steps) + ". ")
+	if lost.line is not None:
+		said.append(f"At line {lost.line} the script itself does something that may be a change. ")
 	if not lost.whole:
 		said.append("What was changed by hand or by another program since then is not known here. ")
-	said.append(
-		'To keep the work, call save_td_project(mode="increment") and then this again. To go on '
-		f"without it, repeat the call with {STATEMENT}=true: that says you know this work is lost, "
-		"and it counts for that call only.")
+	save = ('call save_td_project(mode="increment")' if lost.has_file else
+			"run a script with project.save('<full path of a new .toe>'), since this project has no "
+			"file yet")
+	if begun:
+		said.append(f"To keep the work, {save}, and close in a call of its own. To go on without it, "
+					f"close in a call of its own with {STATEMENT}=true")
+	elif lost.line is not None:
+		said.append("To keep the work, call the script without the closing, "
+					f"{save}, and close in a call of its own. To go on without it, repeat this call "
+					f"with {STATEMENT}=true")
+	else:
+		said.append(f"To keep the work, {save}, and then repeat this call. To go on without it, "
+					f"repeat it with {STATEMENT}=true")
+	said.append(": that says you know this work is lost, and it counts for that call only.")
 	return "".join(said)

@@ -6706,6 +6706,112 @@
    }
   ]
  },
+ "script.closing": {
+  "input": "12be5d0fa1ddbd50",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "POST",
+    "url": "/api/td/server/exec",
+    "body": "{\"script\":\"project.quit(force=True)\",\"script_id\":\"5c1d0a7e\"}",
+    "read_timeout": 120.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Script Execution Result\n\n"
+   }
+  ]
+ },
+ "script.closing_held_back": {
+  "input": "5644435973b76ba9",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "POST",
+    "url": "/api/td/server/exec",
+    "body": "{\"script\":\"project.quit(force=True)\",\"script_id\":\"5c1d0a7e\"}",
+    "read_timeout": 120.0
+   }
+  ],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "Failed: The script was not run: it calls project.quit(...), and the project has unsaved work."
+   }
+  ]
+ },
+ "script.closing_older": {
+  "input": "0dcebef34a141bfd",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   }
+  ],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "The script was NOT sent: it closes or replaces the project, and this webserver component is older than this client (MCP API before 1.26.0). It would do so at once, over unsaved work too, and not say what is lost. Save first with save_td_project(mode=\"increment\"), or ask the user whether anything is unsaved; then repeat the call with unsaved_work_is_lost=true. The current mcp_webserver_base.tox looks for unsaved work itself."
+   }
+  ],
+  "replies_not_used": 1
+ },
+ "script.closing_older_said_so": {
+  "input": "e5bccac27e74e38a",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/td/server/exec",
+    "body": "{\"script\":\"project.quit(force=True)\",\"unsaved_work_is_lost\":true,\"script_id\":\"5c1d0a7e\"}",
+    "read_timeout": 120.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Script Execution Result\n\n"
+   }
+  ]
+ },
+ "script.closing_not_asked": {
+  "input": "824cfefadc33f609",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "stall_check": "timeout"
+   }
+  ],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "The script was NOT sent: it closes or replaces the project, and TouchDesigner could not be asked whether its component looks for unsaved work first. Error (ReadTimeout): TouchDesigner accepted the connection but did not answer in 5 s. The stall check says: its main thread is busy (test stand-in). Do not retry in a loop."
+   }
+  ]
+ },
  "script.cut": {
   "input": "ab1932ada3116bdb",
   "events": [

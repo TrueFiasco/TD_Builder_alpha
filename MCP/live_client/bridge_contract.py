@@ -34,7 +34,7 @@ point at; this module holds the types and what is derived from a row (the input
 schema, the request, the wait, the risk file's content).
 
 One runner in the client (``_run_tool``) does every tool's exchange from its row:
-it asks ``refuse``, builds the request from the arguments (``build_request``),
+it asks ``refuse`` and ``ask_first``, builds the request from the arguments (``build_request``),
 sends it, and hands a reply that says success to ``answer``. ``answer`` gets the
 whole reply (``{"success": ..., "data": ...}``), the arguments and what was sent,
 and returns the content blocks. A reply that says no becomes ``"<failed>: <the
@@ -948,11 +948,20 @@ _ROWS = (
         readme="gave no answer to a save while a stored value raises `SystemExit`"),
     # ---- 1.26.0 --------------------------------------------------------------
     Capability(
-        key="closing_over_unsaved_work", since="1.26.0", kind="cannot_tell",
+        key="closing_over_unsaved_work", since="1.26.0", kind="refuses",
         tools=("execute_python_script",),
-        shows="nothing: an older component closes or replaces the project at once, and "
-              "TouchDesigner is gone before anything could be said",
-        readme="closes or replaces a project with unsaved work without a word"),
+        shows='get_td_info, asked before such a script is sent, has no "looksBeforeClosing": '
+              "after the script TouchDesigner is gone, and nothing could be said",
+        present=_has_key("looksBeforeClosing"),
+        sentence=("The script was NOT sent: it closes or replaces the project, and this "
+                  "webserver component is older than this client (MCP API before 1.26.0). It would "
+                  "do so at once, over unsaved work too, and not say what is lost. Save first "
+                  "with save_td_project(mode=\"increment\"), or ask the user whether anything is "
+                  "unsaved; then repeat the call with unsaved_work_is_lost=true. The current "
+                  "mcp_webserver_base.tox looks for unsaved work itself."),
+        readme="closes or replaces a project with unsaved work without a word",
+        has_example={"mcpApiVersion": "1.26.0", "looksBeforeClosing": True},
+        lacks_example={"mcpApiVersion": "1.25.0"}),
     Capability(
         key="unsaved_changes_told_apart", since="1.26.0", kind="cannot_tell",
         tools=("get_td_info", "save_td_project"),
@@ -1065,6 +1074,8 @@ class LiveTool:
     failed: str = "Failed"           # the words before TouchDesigner's reason
     # used by few tools:
     refuse: Optional[Callable] = None        # (arguments) -> why nothing is sent, or None
+    # async (arguments) -> the same, where TouchDesigner has to be asked something first
+    ask_first: Optional[Callable] = None
     refused: Optional[Callable] = None       # (reply, arguments) -> the whole failure text, or None
     data_optional: bool = False      # a reply that says success and holds no data is an answer too
     script: bool = False             # a timeout says the script may still be running

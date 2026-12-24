@@ -249,8 +249,9 @@ be saved opens a dialog in TouchDesigner, for `save_td_project(mode="increment")
 the client says so.
 
 A component older than 1.26.0 closes or replaces a project with unsaved work without a word when a
-script calls `project.quit(force=True)` or `project.load(...)`; `unsaved_work_is_lost` changes
-nothing there. It says "Unsaved changes: yes" of a project nobody has touched. It refuses
+script calls `project.quit(force=True)` or `project.load(...)`. So the client asks the component
+before it sends such a script (`looksBeforeClosing` in the answer of `/api/td/server/td`), and
+does not send it to an older one unless the call has `unsaved_work_is_lost: true`. It says "Unsaved changes: yes" of a project nobody has touched. It refuses
 `time.sleep()` only under that name and as a bare `sleep()`. With `TD_BUILDER_LIVE_READONLY=1` one
 that runs from the `.tox` alone refuses every request, reads too, and one with its modules on disk
 still loads a module, and so runs it, to show its help. A caller without the token gets the names of
@@ -1105,7 +1106,8 @@ operator is in, or those below it.
 
 `project.quit(force=True)` throws unsaved work away without asking, and TouchDesigner's help does
 not say that `project.load(...)` asks. Since MCP API 1.26.0 (ticket 195) `execute_python_script`
-looks first; the rule is in `utils/unsaved_work.py`.
+looks first; the rule is in `utils/unsaved_work.py`. The live client sends such a script to an older
+component only with the statement below, and says why it did not.
 
 - **With unsaved work the script is not run.** The answer gives the number of edits made with these
   tools since the project was last saved or opened, the last eight of them, the components that are
@@ -1114,24 +1116,32 @@ looks first; the rule is in `utils/unsaved_work.py`.
 - **The same request with `unsaved_work_is_lost: true` runs.** Only `true` counts, and only for that
   request.
 - **With nothing unsaved it runs at once:** after `save_td_project(mode="increment")`, or after a
-  `project.save(...)` in a script, when nothing was changed since.
+  `project.save(...)` in a script, when nothing was changed since. A save counts when it says that it
+  saved and the project's file is a new one: `project.save` gives False when it wrote no file.
+- **What the script itself changes counts too.** While it runs, TouchDesigner shows nothing of it:
+  its Undo step is still open. So its text is asked (`utils/script_reads.py`): an assignment to
+  anything but the script's own names, and every call that is not known to only read, is a possible
+  change. A script that has one and closes the project without a save in between is not run.
 - **What is unsaved is a comparison.** `project.modified`, which TouchDesigner's help does not
   mention, has names in it in a project nobody touched, and a save leaves them there (92 names, read
   in 2025.33550). So the component keeps that list and the Undo menu as they were right after a save
   it made or saw a script make; what came since is unsaved. After a save by hand, and before the
-  first save, it is not known what was changed by hand: the script is held back once, and the answer
-  says that it is not known. The same holds after a script that left nothing in the Undo menu: it
-  only read, or it changed something that cannot be undone.
+  first save, it is not known what was changed by hand: the script is held back, and the answer
+  says that it is not known. The same holds after a script that left nothing in the Undo menu and
+  has a possible change in its text. A script that only reads is no unsaved work.
 - **A plain `project.quit()` is run as `project.quit(force=True)`.** With the preference "Prompt to
   Save on Exit" it can open a dialog, and a dialog opened by a script blocks every later request. By
   then it was looked whether anything would be lost.
 - **The second look is at the moment of the call,** for a project that the text does not show
-  (`for p in [project]: p.quit(force=True)`) and for what the script itself changed or saved before
-  it. A script stopped there has done what stands above that line, and the answer says so. A script
-  that has a `project.save(...)` in it is judged there only.
-- **Not seen:** `getattr(project, 'quit')`, a text handed to `run()`, and a callback or an extension
-  that closes the project itself; a change by hand that adds no component to TouchDesigner's list and
-  leaves the names in the Undo menu as they were (one step undone, another of the same name made).
+  (`for p in [project]: p.quit(force=True)`) and for a script with a `project.save(...)` in it: what
+  it did since a save that worked is not saved. A script stopped there has done what stands above that
+  line, and the answer says so.
+- **Not seen, and so taken for "nothing unsaved":** any change made outside these tools that leaves no
+  step in the Undo menu and adds no component to TouchDesigner's list. Likely, and not read in
+  TouchDesigner: a control on a panel, a value a callback or an extension sets, a text typed into a
+  DAT. Also one step undone and another of the same name made.
+- **Not held back:** `getattr(project, 'quit')`, a text handed to `run()`, and a callback or an
+  extension that closes the project itself.
 
 ## A script that fails
 

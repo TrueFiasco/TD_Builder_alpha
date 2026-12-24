@@ -978,6 +978,17 @@
   - In the other direction one path changes: an operator called like the root is written with the root
     in front (`/project1/project1`), since `/project1` beside `/project1/a` is a file that lists its
     root. An older file with both is refused; any other `td_convert` wrote is read as before.
+- **`td_validate` knows the root of a path by both of its names** (ticket 298). A build never reads
+  an operator's `path`, and its root is `project1` whatever `meta.root_comp` says. A design with
+  `"root_comp": "show"` and `"path": "/project1/a"` builds and converts, and was refused: "Parent
+  '/project1' does not exist".
+  - The stage that judges the wires of components had the same fault, hidden behind the first: it said
+    nothing of a connector a palette component does not have, and took a wire from one for a wire from
+    the component itself.
+  - A component called like the root gets the same answers as any other. Its path was taken for the
+    root.
+  - `td_validate` and `td_convert` ask one rule, `below_root` and `in_the_root` in `core/wires.py`. A
+    `path` into a component that is not there is refused as before.
 - **The skill's `offline.md` names the right script for an expanded folder** (ticket 187):
   `td_validate_expanded.py`, not `td_validate.py`, which takes a design and answered "Permission
   denied" for a folder. It has a row of its own for checking a design.
@@ -1610,7 +1621,8 @@
     COMP without `instancing`, which gives no instances, and `attribscope` on a SOP to CHOP
     without `custom`, which leaves the choice of attributes unread. Both have the switch now,
     and so has the advice for a SOP to CHOP in `td_network_building.yaml` and
-    `td_problems.yaml`.
+    `td_problems.yaml`. The pages say what comes out without the switch (the position alone,
+    so `"P N"` gave no normals), and no longer that a new SOP to CHOP may take normals or UVs.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or
@@ -2226,6 +2238,51 @@
     Geometry COMP (ticket 231 is on wires between components); a list for a menu, whose
     internal error pull request 258 repairs. `tests/engine/test_refusal_advice_leads_somewhere.py`
     holds each design, the sentence and the design made by following it, valid and built.
+- **A type TouchDesigner retired is named by both tools, with what replaced it** (ticket 278).
+  The KB marks 19 operators with `lifecycle` (renamed, replaced or deprecated) and, for 14,
+  a `successor`. Only the lookup tools read it: `{"name": "f1", "type": "force", "family":
+  "POP"}` was valid and SUCCESS, and the file held `POP:force`. Loaded by a script into
+  TouchDesigner 2025.33550, such a `.tox` opened a "POPs Renamed:" window and the live
+  connection answered nothing for four hours, until somebody clicked OK.
+  - **Refused** by `td_validate` and `td_build_project`, the seven renamed or replaced
+    types, which have no Python class left in 2025.33550: Force POP (use Force Radial POP,
+    the name TouchDesigner's own window gave), GLSL Create POP (GLSL Advanced POP), FreeD
+    CHOP (FreeD In CHOP), Stype CHOP (Stype In CHOP), CUDA TOP (CPlusPlus TOP), Layer TOP
+    (Layer Mix TOP), Simple Render TOP (Render Simple TOP). Only the Force POP was seen in
+    TouchDesigner; the other six rest on the missing class. That is more than the ticket's
+    "a refusal only for types seen not to load": a file with a renamed type stopped a live
+    session behind TouchDesigner's own window, the refusal names the new type in one
+    sentence, and no recorded design holds one.
+  - **Built with a warning** in both tools, the twelve deprecated types, whose Python class
+    is still there (loading one was not tried; an old project may need one, and a palette
+    component holds Web DATs): Band EQ CHOP (Audio Band EQ CHOP), Parametric EQ CHOP (Audio
+    Para EQ CHOP), EtherDream CHOP and Helios DAC CHOP (Laser Device CHOP), Scan CHOP (Laser
+    CHOP), Font SOP (Text SOP), Web DAT (Web Client DAT); RealSense CHOP, SVG TOP, Indices
+    DAT, UDT In DAT and UDT Out DAT, for which the warning says the KB names no replacement
+    (for the SVG TOP it names the palette component `webSvg` that the KB's page suggests).
+  - One sentence for both: the operator by its path below the root (`'rig/f1'`), the
+    lookup tools' own words (`Force POP was renamed to Force Radial POP; TouchDesigner
+    cannot create it. Use Force Radial POP`), the word to write instead (`"type":
+    "forceradial", "family": "POP"`) and what a load can do. The rule is
+    `core/op_types.retired`, beside `in_family` and `type_judged`; the semantic stage
+    refuses with it (so the build's type check does too, ticket 84) and the design reader
+    (`core/design_parts.py`) gives the warning to `td_validate` and both builds. It reads
+    `lifecycle`, never the missing build token: Annotate, Button and Slider COMP have none
+    and are sound. Without the KB nothing is retired.
+  - `query_graph(command="family")` called names with no build token "retired or renamed;
+    do not build them", Annotate, Button and Slider COMP among them. It now lists the 19 by
+    their lifecycle under `retired`, each with its successor, and the three with the rest.
+  - The Track A gate gives a refused type the verdict `RETIRED` and builds nothing for it;
+    the release gate counts it as documented.
+  - The live guidance (`live.md`): never load a file with a retired type by script; have
+    the user drag it in.
+  - Corpus (`scripts/design_corpus`): `td_validate` over 9,146 designs and both builds over
+    507 (every one with a retired type word and 400 others at random). 100 answers differ,
+    each of a design that holds a retired type: 38 are refused (the build's type check
+    alike), 62 get the warning; the 65 builds that differ differ by the warning alone, with
+    the same files. Of the designs from before this change, 23 differ: the 19 of Track A
+    and four hand-written ones that name a family twice (`forcePOP`, `layerTOP`, `scanCHOP`,
+    `webDAT`, `fontSOP`). None of the recorded designs holds a retired type.
 - **A value given under a name that stands for several parameters is no longer lost**
   (ticket 248). The KB lists three kinds of names in one table of an operator: parameters
   (`radx`), groups, one row of the dialog that stands for several parameters (`rad` of the

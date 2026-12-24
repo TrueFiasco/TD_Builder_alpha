@@ -68,12 +68,12 @@ build_rules:
           requires_explicit_request: true
         "P uv":
           description: "Position and UV coordinates"
-          output_channels: ["tx", "ty", "tz", "u", "v"]
+          output_channels: ["tx", "ty", "tz", "u", "v", "w"]  # uv has three values
           use_when: "Texture coordinate manipulation"
           requires_explicit_request: true
         "P Cd":
           description: "Position and vertex Color"
-          output_channels: ["tx", "ty", "tz", "Cdr", "Cdg", "Cdb"]
+          output_channels: ["tx", "ty", "tz", "Cdr", "Cdg", "Cdb", "Cda"]  # Cd has four values
           use_when: "Color attribute transfer"
           requires_explicit_request: true
         custom:
@@ -87,6 +87,9 @@ build_rules:
         - mistake: "Setting attribscope without custom: on"
           problem: "TouchDesigner does not read it: the position alone comes out (tx ty tz), whatever attribscope says"
           fix: "custom: on, position: off, attribscope, and renamescope with one name for each value"
+        - mistake: "Fewer names in renamescope than the attributes have values, such as tx ty tz u v for P uv"
+          problem: "The operator fails and gives no channel at all"
+          fix: "Write output_channels above as renamescope: tx ty tz u v w"
         - mistake: "Using position: 1 parameter instead of attribscope"
           problem: "Legacy parameter, less control"
           fix: "Use custom: on + attribscope: 'P'"

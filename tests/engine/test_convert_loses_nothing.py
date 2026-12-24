@@ -219,6 +219,12 @@ def _wired(src, dst, *ops, **more):
     return {**more, "operators": list(ops or (A, C)), "connections": [{"from": src, "to": dst}]}
 
 
+def _filled(name):
+    """A component that TouchDesigner fills from a file, so that a wire may name its ``out1``:
+    from an empty one it is refused (ticket 236)."""
+    return _op(name, "base", "COMP", params={"externaltox": "x.tox"})
+
+
 # Designs that build. The first three are the ticket's.
 BUILDS = {
     "the root at the source": _wired("project1/a", "c"),
@@ -241,15 +247,15 @@ BUILDS = {
         "a", "c", _op("a", path="/project1/a"), _op("c", "composite", path="/project1/c"),
         _op("project1")),
     # a component is not an ordinary operator: its wires keep the connector they name
-    "a component called project1": _wired("/project1/out1", "c", _op("project1", "base", "COMP"), C),
-    "... without the slash": _wired("project1/out1", "c", _op("project1", "base", "COMP"), C),
+    "a component called project1": _wired("/project1/out1", "c", _filled("project1"), C),
+    "... without the slash": _wired("project1/out1", "c", _filled("project1"), C),
     "... in inputs": {"operators": [
-        _op("project1", "base", "COMP"), _op("c", "composite", inputs=["/project1/out1"])]},
+        _filled("project1"), _op("c", "composite", inputs=["/project1/out1"])]},
     "... in inputs, beside an operator with that path": {"operators": [
-        _op("project1", "base", "COMP"), _op("out1", path="/project1/out1"),
+        _filled("project1"), _op("out1", path="/project1/out1"),
         _op("c", "composite", inputs=["/project1/out1"])]},
     "a component called like the design's own root": _wired(
-        "/show/out1", "c", _op("show", "base", "COMP"), C, meta={"root_comp": "show"}),
+        "/show/out1", "c", _filled("show"), C, meta={"root_comp": "show"}),
     "an operator called project1, another root, and paths": _wired(
         "a", "c", _op("a", path="/project1/a"), _op("c", "composite", path="/project1/c"),
         _op("project1"), meta={"root_comp": "show"}),

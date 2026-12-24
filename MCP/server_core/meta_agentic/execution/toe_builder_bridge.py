@@ -277,6 +277,8 @@ _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 _PARTS = _import_engine_core("design_parts", "settle")
 # How a text stands in a saved file: its quotes, backslashes and foreign letters (ticket 260).
 _TEXT = _import_engine_core("parm_text", "written")
+# The components TouchDesigner fills and a build leaves empty (ticket 249).
+_BUILT_EMPTY = _import_engine_core("built_empty", "findings")
 # The names TouchDesigner takes for an operator (ticket 209).
 _OP_NAMES = _import_engine_core("op_names", "legal_name")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
@@ -681,6 +683,7 @@ class ToeBuilderBridge:
         self._as_tox = False          # which builder's reading of "parent" (_settle)
         self._docked: dict = {}       # path below the project of each helper DAT -> its host
         self._homes: dict = {}        # the "parent" form: name -> the parents it stands in
+        self._names_in: dict = {}     # ... and each parent's operators (_scope_names)
         self._inputs_at = _WIRES.inputs_at(None)    # ... for a top-level node's `inputs`
         self._place_root = "project1"
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
@@ -965,6 +968,7 @@ class ToeBuilderBridge:
         self._say_what_is_given_twice()
         self._say_which_extension_is_lost()
         self._say_what_is_in_a_files_form()
+        self._say_what_is_left_empty()
         self._say_what_is_unchecked()
         self._say_which_size_is_lost()
         self._say_what_is_switched_off()
@@ -2337,6 +2341,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
         missing, misfits = [], []   # ends that name no operator, wires between two families
+        unchecked = []              # components a parameter fills, with a wire out of them
         counted = []    # numbers that reach another In op than listed there (ticket 277)
         self._reached = set()     # the design's objects with a wire on their first input
         joined = []     # the parent wires between two components (ticket 231)
@@ -2346,7 +2351,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
             docked=self._docked, as_tox=self._as_tox, misfits=misfits, reached=self._reached,
-            joined=joined, counted=counted)
+            unchecked=unchecked, joined=joined, counted=counted)
         self._parent_wires = {j["pair"] for j in joined}
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
@@ -2354,6 +2359,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
+        for found in unchecked:
+            self._warn(found["sentence"])
         for j in joined:
             if j["sentence"]:       # it may have been meant for data, or nobody checked it
                 self._warn(_WIRES.with_place(j["sentence"], (
@@ -2372,6 +2379,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 top_names[parent] = "comp"
                 self._op_families.setdefault(self._scoped(parent, [o.get("name")]),
                                              _WIRES.family_of(o, None))
+        # One name can stand in two parents: what it is, by the place a wire stands in, as
+        # the shared rules ask it (ticket 236).
+        parents, root, _ = _DESIGN.parent_groups(network)
+        self._names_in = {place: {**top_names, **self._scope_names(ops, [])}
+                          for place, ops in parents.items()}
+        self._names_in[None] = {**top_names, **self._scope_names(
+            root, network.get("containers", []) or []), **dict.fromkeys(parents, "comp")}
         # The connection map is rebuilt here from each wire's one settled spelling, so
         # the wire the builder writes and the wire it declared are the same pair.
         self.connections = {}
@@ -2482,15 +2496,17 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         return children
 
     def _scope_names(self, ops, containers) -> dict:
-        """name -> 'comp' | 'plain' for the operators directly inside one scope. 'comp'
-        is anything with an inside of its own (design containers, palette and
-        external_tox components); everything else is an ordinary operator."""
+        """name -> 'comp' | 'filled' | 'plain' for the operators directly inside one scope.
+        'comp' is anything with an inside of its own (design containers, palette and
+        external_tox components); 'filled' a component one of its parameters fills
+        (core/wires.py ``filled_by``); everything else is an ordinary operator."""
         names = {}
         for o in ops or []:
             if isinstance(o, dict) and o.get("name"):
                 comp = (self._is_comp_with_children(o) or o.get("palette")
                         or o.get("external_tox") or o.get("externaltox"))
-                names[o["name"]] = "comp" if comp else "plain"
+                names[o["name"]] = "comp" if comp else "filled" if _WIRES.filled_by(
+                    o, self._design_exprs.get(id(o))) else "plain"
         for c in containers or []:
             if isinstance(c, dict):
                 names[c.get("name", "container")] = "comp"
@@ -2575,6 +2591,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if places:
                 raise ValueError(_WIRES.with_place(_WIRES.which_parent(lbl, places, s, d),
                                                    entry, "to"))
+            names = self._names_in.get(home, names)
         # A wire whose two ends sit inside the same component belongs to that scope.
         node, scope = children, scope_name
         while len(s) > 1 and len(d) > 1 and s[0] == d[0] and s[0] in node:
@@ -2609,7 +2626,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             raise ValueError(_WIRES.into_itself(here, d[0]))
         if comp is None or s[0] == d[0]:
             # An ordinary wire between siblings; _write_operator writes it.
-            if names.get(d[0]) == "plain" and len(d) == 2:
+            if names.get(d[0]) in ("plain", "filled") and len(d) == 2:
                 is_in, suffix_n, problem = _WIRES.in_suffix(d[1])
                 if is_in:  # 'level1/in2' on an ordinary operator is 'level1', input 1
                     if problem:
@@ -2814,6 +2831,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         said = parts and _MENU.in_a_files_form(parts.design)
         if said:
             self._warn(said)
+
+    def _say_what_is_left_empty(self):
+        """A warning for the Button, Slider, Field, Table, Animation and Time COMPs that list
+        nothing inside, in td_validate's words (core/built_empty.py, ticket 249)."""
+        parts = getattr(self, "_parts", None)
+        for sentence in _BUILT_EMPTY.findings(parts.design) if parts is not None else []:
+            self._warn(sentence)
 
     def _say_what_is_unchecked(self):
         """One warning that names every parameter the design gave as {"raw": ...}, written

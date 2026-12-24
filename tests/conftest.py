@@ -6,8 +6,10 @@ stdout, exposes a `probe` for sync tool calls + cross-cutting metrics, a
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import gc
+import io
 import itertools
 import os
 import re
@@ -183,6 +185,26 @@ def server():
         return load_server()
     except Exception as exc:  # noqa: BLE001
         pytest.fail(f"MCP server failed to load: {exc}", pytrace=False)
+
+
+@pytest.fixture(scope="session")
+def kg():
+    """The KB as the offline server holds it, loaded once for the run (ticket 178): six test
+    files each loaded the graph and the 36 MB of operators.json. The server answers a whole
+    session from one such object, and no question changes it: a test must not either."""
+    repo = Path(__file__).resolve().parent.parent
+    kb, server_core = repo / "KB", str(repo / "MCP" / "server_core")
+    if not (kb / "operators.json").exists():
+        pytest.fail("KB not fetched: KB/operators.json is missing")
+    if server_core not in sys.path:
+        sys.path.insert(0, server_core)
+    import unified_graph_query as ugq
+    with contextlib.redirect_stdout(io.StringIO()):
+        return ugq.UnifiedGraphQuery(
+            graphrag_json_path=str(kb / "graphrag.json"),
+            enhanced_graph_path=str(kb / "knowledge_graph_enhanced.gpickle"),
+            enriched_wiki_path=str(kb / "operators.json"),
+        )
 
 
 @pytest.fixture(scope="session")

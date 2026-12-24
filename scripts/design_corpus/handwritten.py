@@ -1319,6 +1319,16 @@ def _component_wire_shapes():
             "operators": [op("src", family, "null"), op("conv", family, kind)],
             "connections": [{"from": "src", "to": "conv"}]}
         out[f"conversion/{kind} {family} with no source"] = {"operators": [op("conv", family, kind)]}
+    # the "parent" form of a .tox: the family is the one of the operator in that parent
+    two_parents = [op("out1", "SOP", "out", parent="solid"), op("out1", "CHOP", "out", parent="wave")]
+    two_parents += [op("solid", "COMP", "base"), op("wave", "COMP", "base")]
+    for src in ("solid", "wave"):
+        out[f"conversion/{src}/out1 of the parent form into chopto SOP"] = {
+            "operators": [*two_parents, op("conv", "SOP", "chopto")],
+            "connections": [{"from": f"{src}/out1", "to": "conv"}]}
+    out["conversion/out1 of the same parent into chopto SOP"] = {
+        "operators": [*two_parents, op("conv", "SOP", "chopto", parent="wave")],
+        "connections": [{"from": "wave/out1", "to": "wave/conv"}]}
     # one name on two levels, or the project's own ("p" where a row names no project): each
     # wire belongs to its own level (ticket 173)
     def fed(name, source):

@@ -295,6 +295,7 @@ def test_no_wire_goes_into_a_helper_dat(tools, level):
         assert tools.build(design, mode)["status"] == "ERROR"
 
 
+@pytest.mark.requires_kb        # the build looks "pixeldat" up there
 @LEVELS
 def test_a_shader_dat_under_a_name_the_design_gives(tools, level):
     """The build makes ``mine`` for the shader text, so a wire can come from it (ticket

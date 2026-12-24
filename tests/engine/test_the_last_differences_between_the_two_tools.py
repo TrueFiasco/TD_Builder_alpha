@@ -236,8 +236,9 @@ IN_THE_FILE = {
 @BOTH
 @LEVEL
 @AS_LIST
-@pytest.mark.parametrize("case", [    # the build looks a GLSL TOP's parameter up in the KB
-    pytest.param(c, marks=pytest.mark.requires_kb) if "its own" in c else c for c in IN_THE_FILE])
+@pytest.mark.parametrize("case", [    # the build looks a parameter up in the KB
+    pytest.param(c, marks=pytest.mark.requires_kb) if any("parameters" in o for o in ops) else c
+    for c, (ops, _wire) in IN_THE_FILE.items()])
 def test_a_source_that_is_in_the_file_stays_right(case, as_list, level, tox, tmp_path):
     ops, wire = IN_THE_FILE[case]
     design = _down(level, ops, wire, as_list)

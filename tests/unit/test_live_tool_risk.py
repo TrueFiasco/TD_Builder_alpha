@@ -164,6 +164,16 @@ def test_load_tier_map_matches_json_classes():
 # 3. Read-only-mode decision matrix (tier_policy.read_only_denial)
 # --------------------------------------------------------------------------
 
+def test_the_committed_tox_carries_this_list():
+    """Ticket 196: read-only mode in the component goes by the copy in its .tox."""
+    webserver = REPO / "MCP" / "td-webserver"
+    gen = _load_by_path("td_build_standalone_tox_for_risk", webserver / "build_standalone_tox.py")
+    recorded = json.loads(gen.HASHES_OUT.read_text(encoding="utf-8"))["files"]
+    now = gen.content_hashes(gen.collect_module_files())
+    assert recorded["live_tool_risk.json"] == now["live_tool_risk.json"], (
+        "live_tool_risk.json changed: run py -3.11 MCP/td-webserver/build_standalone_tox.py")
+
+
 def test_read_only_denial_matrix():
     tm, _ = tier_policy.load_tier_map()
     # READ_ONLY -> allowed (None)

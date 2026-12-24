@@ -3380,14 +3380,16 @@ def _user_components_engine():
     return eng
 
 
-def _custom_parameters(op, not_read: list) -> list:
+def _custom_parameters(op, network) -> list:
     """The custom parameters an operator of a parsed file declares: name, type and page of
-    each, from its .cparm file (ticket 252). A line that cannot be read goes to `not_read`."""
+    each, from its .cparm file (ticket 252). A line that cannot be read goes to
+    `network.not_read`."""
     cparm = (getattr(op, "extra_files", None) or {}).get("cparm")
     if cparm is None or cparm.is_binary:
         return []
     listed, skipped = _user_components_engine().custom_parameter_list(cparm.content)
-    not_read += [f"'{line}' in '{op.path[1:]}.cparm'" for line in skipped]
+    if skipped:
+        network.not_read += [f"'{line}' in '{op.path[1:]}.cparm'" for line in skipped]
     return listed
 
 
@@ -3406,7 +3408,7 @@ def _summarize_td_network(network, component: Optional[str] = None) -> dict:
     custom_params: list = []
     operators = []
     for op in network.operators:
-        custom = _custom_parameters(op, network.not_read)
+        custom = _custom_parameters(op, network)
         own_names = {c["name"] for c in custom}
         params = []
         for pname, pval in (op.parameters or {}).items():

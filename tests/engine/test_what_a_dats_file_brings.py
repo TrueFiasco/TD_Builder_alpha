@@ -532,6 +532,7 @@ BY_EXPRESSION = ("'t': its \"file\" is an expression, and a build reads no file 
 EXPRESSION = {"expr": "me.name + '.csv'"}
 
 
+@needs_kb
 @KINDS
 @BESIDE
 @pytest.mark.parametrize("standalone", [True, False])
@@ -545,12 +546,14 @@ def test_a_file_named_by_an_expression_is_not_read_and_said(tmp_path, type, word
     assert _lines(tmp_path, kind) == ["file 49 0 \"me.name + '.csv'\""]
 
 
+@needs_kb
 def test_sync_beside_an_expression_is_said_to_be_left_out(tmp_path):
     b = _build(tmp_path, _design(_dat(type="text", file=EXPRESSION, sync=True)))
     assert [w for w in b.build_warnings if "expression" in w] == [
         BY_EXPRESSION.format("text", " \"sync\" is not read either.")]
 
 
+@needs_kb
 @pytest.mark.parametrize("given", [{"rows": [["a"]]}, {"text": "a\tb"}])
 def test_a_dat_with_a_text_may_name_its_file_by_an_expression(tmp_path, given):
     b = _build(tmp_path, _design(_dat(file=EXPRESSION, **given)))
@@ -597,6 +600,7 @@ def test_a_linked_file_that_is_not_utf_8_is_said(tmp_path, encoding, at, type, k
     assert (tmp_path / "t.csv").read_bytes() == data
 
 
+@needs_kb
 def test_a_linked_file_whose_encoding_the_design_names_is_not_said(tmp_path):
     design = _design(_dat(file="t.csv", parameters={"defaultreadencoding": "cp1252"}),
                      standalone=False)

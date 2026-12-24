@@ -3051,6 +3051,19 @@
   only a part does not show it by its size: build again any project with a space, an umlaut
   or another letter outside ASCII in the name of a container or an operator, and any `.tox`
   with one in its own name.
+- **Three answers that left something out** (ticket 228, the offline half).
+  - `expand_toe_file` says when only a part of a file was read. TouchDesigner's
+    `toeexpand` stops at the first file it cannot write, for example one with a path over
+    259 characters; its list ends there too, and the answer looked like the whole project.
+    It now carries `incomplete`: where the program stopped, why if that can be known, and
+    how to read the rest. A folder that was expanded earlier is held against the `.toc`
+    beside it.
+  - The answer of `td_build_project` for a `.toe` has a line `live_bridge`: a new project
+    holds no bridge, so the live tools cannot reach it until `mcp_webserver_base.tox` is
+    dragged in. Not for a `.tox`, nor for a design that loads that component itself.
+  - A question to a knowledge base that is still loading waits for it, up to 25 seconds,
+    where it was refused at once. Other calls are answered meanwhile. After that the
+    refusal is the old one, and says how long the call waited (`waited_seconds`).
 - **Names TouchDesigner does not take** (ticket 209, second half). A project may have any
   name a file can have: `My Show.tox` and `Bühne.tox` keep it, and the component inside gets
   a name TouchDesigner takes, with an underscore for every other character (`My_Show`,

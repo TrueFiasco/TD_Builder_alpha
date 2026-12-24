@@ -6,7 +6,6 @@ Uses the file-driven pattern from build_teardrop.py.
 Uses ground truth for parameter validation.
 """
 
-import difflib
 import importlib
 import importlib.util
 import math
@@ -829,11 +828,7 @@ class ToeBuilderBridge:
             if unread:
                 shown = []
                 for k in unread[:8]:
-                    near = difflib.get_close_matches(k.replace("_", "").lower(),
-                                                     [n.lower() for n in known], 1, 0.7)
-                    near = next((n for n in sorted(known) if near and n.lower() == near[0]), None)
-                    if "custom" in k.lower():
-                        near = "customPars"
+                    near = "customPars" if "custom" in k.lower() else _DESIGN.near_key(k, known)
                     shown.append(f"'{k}'" + (f" (did you mean '{near}'?)" if near else ""))
                 self._warn(f"'{node.get('name')}': the builder does not read "
                            f"{', '.join(shown)}, so it had no effect.")
@@ -2601,15 +2596,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 self._written_wires.add(w["pair"])
         self._emit_compinputs(f"{parent_path}/{name}", rows)
 
-    @staticmethod
-    def _design_itself(design):
+    def _design_itself(self, design):
         """The design out of its ``{"network_design": {...}}`` wrapper. A wrapper no build
         would read whole (ticket 151: a design part beside it, a key no tool reads, an
         object that lists nothing to build) stops the build here, before a file is
-        written, with td_validate's sentence (core/design.py)."""
+        written, with td_validate's sentence (core/design.py). A key nothing reads beside
+        operators is named in a warning (ticket 164)."""
         problems = _DESIGN.wrapper_problems(design)
         if problems:
             raise ValueError(" ".join(problems))
+        for note in _DESIGN.unread_notes(design):
+            self._warn(note)
         return _DESIGN.network_of(design)
 
     def _settle(self, network, as_tox: bool, root: str):

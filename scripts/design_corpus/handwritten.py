@@ -309,6 +309,30 @@ def designs() -> dict:
     for label, value in (("a list", [top("a")]), ("text", "noise"), ("a number", 5),
                          ("null", None)):
         out[f"wrapper/network_design is no object/{label}"] = {"network_design": value}
+    # --- a key at the top that nothing reads (ticket 164) -----------------------------
+    ops, wires = sound["operators"], sound["connections"]
+    box = [{"name": "box", "operators": [top("n1")]}]
+    empty = {"operators": [], "containers": [], "connections": []}
+    for key, value in (("operator", ops), ("Operators", ops), ("container", box),
+                       ("connection", wires), ("children", ops), ("links", wires),
+                       ("network", sound), ("design", sound)):
+        out[f"unread key/alone/{key}"] = {key: value}
+        out[f"unread key/beside empty lists/{key}"] = {**empty, key: value}
+        out[f"unread key/beside operators/{key}"] = {"operators": [top("c"), top("d")], key: value}
+    out["unread key/beside wires/operator"] = {"operator": ops, "connections": wires}
+    out["unread key/beside containers/operator"] = {"containers": box, "operator": ops}
+    out["unread key/beside empty connections/network"] = {"connections": [], "network": sound}
+    out["unread key/beside empty containers/children"] = {"containers": [], "children": ops}
+    out["unread key/inside network_design/operator"] = \
+        {"network_design": {"operators": [], "operator": ops}}
+    out["unread key/beside network_design/connection"] = \
+        {"network_design": {"operators": ops}, "connection": wires}
+    out["unread key/a wire into what it holds"] = \
+        {**sound, "container": box, "connections": [{"from": "a", "to": "box"}]}
+    out["unread key/a setting of another tool"] = {**sound, "mode": "toe", "project_name": "p"}
+    for key, value in (("meta", {"project_name": "p"}), ("description", "nothing yet"),
+                       ("project", "p"), ("_source", {"operators": ops})):
+        out[f"unread key/none, an empty design beside {key}"] = {"operators": [], key: value}
     out["wrapper/lists nothing/only a project name"] = {"project": "p"}
     out["wrapper/lists nothing/only meta"] = {"meta": {"project_name": "p"}}
     out["wrapper/lists nothing/only table_data"] = {"table_data": {"t": [["a"]]}}

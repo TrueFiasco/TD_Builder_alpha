@@ -1913,6 +1913,27 @@
   lost its design or a part of it; 5 of the reviews' designs do so in `td_build_project`,
   for a top-level operator with no family, which it refuses without the wrapper too. The
   110 designs in a sound wrapper get the answer of the design inside, letter for letter.
+- **A key at the top of a design that nothing reads is named** (ticket 164; behaviour
+  change). `{"operator": [...]}` in place of `"operators"` was a design with no operators:
+  the build answered SUCCESS and wrote an empty project. Ticket 151 refused such an object,
+  but only when it held none of `operators`, `containers` and `connections`: an empty list
+  beside the design in another key (`{"connections": [], "network": {...}}`) passed both
+  tools again, and `{"operators": [...], "connection": [...]}` was built without its wires
+  and without a word.
+  - *A design that lists no operator and no container* beside a key nothing reads is
+    refused by `td_validate`, `td_build_project` and `td_build.py`, in ticket 151's
+    sentence, which now names the key and the one meant: `"operator" (did you mean
+    "operators"?)`.
+  - *A design with operators* is built as before, file for file, and `warnings` name the
+    key in both tools. A build that fails has the warning too: a wire to an operator under
+    `"container"` fails for that key. What stands beside `network_design` is named as well.
+  - *`operators`, `containers` or `connections` as arguments of their own* beside a
+    `design` are named in the build's answer; they were dropped without a word.
+  - `{"operators": []}` stays valid, alone and beside `meta`, a remark (`description`,
+    `notes`, ...) or a key that starts with `_`.
+
+  The keys that are read are one list, `TOP_KEYS` in `core/design.py`; a test compares it
+  with what the reader and the builders take.
 - **One reader for a design** (ticket 59, stages 1 and 2). A design can hold a node's
   children under `operators`, `network.operators`, `children` or the `"parent"` form, and
   its parameters under `params`, `parameters`, `expressions` or a list of expressions

@@ -182,6 +182,7 @@ class FormatConverter:
         wrapper = _design.wrapper_problems(builder_json)
         if wrapper:
             raise DesignError(wrapper)
+        unread_keys = _design.unread_notes(builder_json)
         builder_json = _design.network_of(builder_json)
         meta = builder_json.get("meta") or {}
         if not isinstance(meta, dict):
@@ -308,6 +309,8 @@ class FormatConverter:
         network.uniform_findings = design_uniform_findings(builder_json, as_tox)
         network.custom_par_findings = design_custom_par_findings(builder_json, as_tox)
         network.item_list_findings = design_item_list_findings(builder_json, as_tox=as_tox)
+        # The keys at the top of the design that nothing reads (ticket 164): a warning.
+        network.unread_key_findings = unread_keys
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
         # Nodes the builder would put on top of each other, docked helper DATs included,

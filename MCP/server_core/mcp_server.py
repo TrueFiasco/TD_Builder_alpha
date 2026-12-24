@@ -133,6 +133,7 @@ except Exception as e:
 # and is not coupled to any other module's importability.
 from design_build import (
     EXPERT_WORKFLOW_ENABLED,
+    lists_beside_the_design as _lists_beside_the_design,
     no_design_given as _no_design_given,
     run_build as _run_build,
     td_build_project,  # noqa: F401  (the simple .tox road, called by name in the tests)
@@ -1880,7 +1881,8 @@ def _validate_lists_that_fit(answer: dict) -> dict:
     return cut
 
 
-def _start_build_job(network_design, design, table_data, project_name, output_dir, mode) -> str:
+def _start_build_job(network_design, design, table_data, project_name, output_dir, mode,
+                     **more) -> str:
     """Spawn a daemon thread that runs _run_build and records the result in _build_jobs.
     Returns the new job id immediately (poll with td_build_status)."""
     job_id = uuid.uuid4().hex[:12]
@@ -1891,7 +1893,7 @@ def _start_build_job(network_design, design, table_data, project_name, output_di
     def _worker():
         try:
             res = asyncio.run(_run_build(network_design, design, table_data,
-                                         project_name, output_dir, mode))
+                                         project_name, output_dir, mode, **more))
             with _build_lock:
                 if job_id in _build_jobs:
                     _build_jobs[job_id].update({"status": "done", "result": res,
@@ -3941,12 +3943,16 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 if refusal:
                     return [TextContent(type="text", text=json.dumps(refusal))]
 
+            # Ticket 164: lists given beside the design, which the build's answer names.
+            loose = _lists_beside_the_design(arguments)
+            more = {"not_read": loose} if loose else {}
+
             # Opt-in async (R2-A): run the build in a background thread and return a job id
             # immediately, so a long build never hits the MCP client's ~45s tool-call timeout.
             # Pre-validation above already ran synchronously, so bad input still fails fast.
             if bool(arguments.get("async_build")):
                 job_id = _start_build_job(network_design, design, table_data,
-                                          project_name, output_dir, mode)
+                                          project_name, output_dir, mode, **more)
                 return [TextContent(type="text", text=json.dumps({
                     "status": "STARTED",
                     "job_id": job_id,
@@ -3955,7 +3961,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
             # Synchronous (default, unchanged behavior).
             result = await _run_build(network_design, design, table_data,
-                                      project_name, output_dir, mode)
+                                      project_name, output_dir, mode, **more)
             # Result-envelope pull pointer (D2 / item 3b): cheap reminder that
             # rides the build result to surfaces where instructions= is dropped.
             if isinstance(result, dict):
@@ -4004,6 +4010,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 # is left as it is: from_builder refuses it below, as the build does
                 # before it looks at any rows.
                 from core import design as design_reader
+                not_read = design_reader.unread_notes(network_json)    # the wrapper's too
                 if format_layer == "builder" and not design_reader.wrapper_problems(network_json):
                     network_json = design_reader.network_of(network_json)
                     merged, refused = _with_table_data(
@@ -4022,6 +4029,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 # so refuse it honestly instead of silently parsing as builder.
                 if format_layer == "builder":
                     network = _converter.from_builder(network_json)
+                    network.unread_key_findings = not_read
                 elif format_layer == "canonical":
                     network = _converter.from_canonical(network_json)
                 else:

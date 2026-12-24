@@ -48,6 +48,7 @@ joined, and reading or building a design leaves it as it was passed in.
 """
 from __future__ import annotations
 
+import difflib
 import re
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -83,6 +84,9 @@ REMARK_KEYS = ("id", "role", "purpose", "reason", "comment", "comments", "note",
 DESIGN_LISTS = ("operators", "containers", "connections")
 # What a build reads at the top of a design and would lose beside the wrapper.
 _BESIDE_THE_WRAPPER = DESIGN_LISTS + ("table_data", "expressions")
+# Every key td_validate or a build reads at the top of a design. Any other one is named
+# (``wrapper_problems``, ``unread_notes``): a misspelt "operators" was an empty design.
+TOP_KEYS = _BESIDE_THE_WRAPPER + ("resolution", "project", "standalone", "meta")
 DESIGN_FORM = ('{"operators": [{"name": "noise1", "type": "noise", "family": "TOP"}], '
                '"connections": []}')
 _WRAPPERS_READ = 8  # more wrappers around one design than this are not looked through
@@ -113,6 +117,57 @@ def kind_of(value) -> str:
     return type(value).__name__
 
 
+def near_key(key: str, known) -> Optional[str]:
+    """The key of ``known`` that ``key`` is a misspelling of, or None."""
+    near = difflib.get_close_matches(key.replace("_", "").lower(),
+                                     [k.lower() for k in known], 1, 0.7)
+    return next((k for k in sorted(known) if near and k.lower() == near[0]), None)
+
+
+def _unread(level: dict, known=TOP_KEYS) -> List[str]:
+    """The keys at the top of a design that are neither in ``known`` nor a remark."""
+    return [key for key in level if isinstance(key, str) and key not in known
+            and key not in REMARK_KEYS and not key.startswith("_")]
+
+
+def _with_the_key_meant(level: dict, keys: List[str]) -> str:
+    """``"operator" (did you mean "operators"?), "x"``: by the spelling, else by what a list
+    holds (wires, or operators)."""
+    named = []
+    for key in keys:
+        near, value = near_key(key, TOP_KEYS), level[key]
+        if near is None and isinstance(value, list) and value and isinstance(value[0], dict):
+            near = ("connections" if "from" in value[0] and "to" in value[0] else
+                    "operators" if "name" in value[0] or "type" in value[0] else None)
+        named.append(f'"{key}"' + (f' (did you mean "{near}"?)' if near else ""))
+    return ", ".join(named)
+
+
+def unread_notes(design) -> List[str]:
+    """What a design holds at its top that neither td_validate nor a build reads, in one
+    sentence, and one for each ``network_design`` wrapper around it that has such a key
+    beside the design (ticket 164). A warning in both tools: ``{"operators": [...],
+    "connection": [...]}`` was valid and built without its wires. A design that is lost
+    whole for such a key is refused (``wrapper_problems``)."""
+    notes, level = [], design
+    for _ in range(_WRAPPERS_READ):
+        if not (isinstance(level, dict) and isinstance(level.get("network_design"), dict)):
+            break
+        beside = [key for key in _unread(level, ("network_design",))
+                  if level[key] or key not in _BESIDE_THE_WRAPPER]
+        if beside:
+            names = ", ".join(f'"{key}"' for key in beside)
+            notes.append(f'Only what is inside "network_design" is read, so what stands beside '
+                         f'it has no effect: {names}.')
+        level = level["network_design"]
+    unread = _unread(level) if isinstance(level, dict) else []
+    if unread:
+        notes.append(f'At the top of the design, neither td_validate nor a build reads '
+                     f'{_with_the_key_meant(level, unread)}, so '
+                     f'{"it has" if len(unread) == 1 else "they have"} no effect.')
+    return notes
+
+
 def wrapper_problems(design) -> List[str]:
     """The sentences for a design no build would read whole because of what it is wrapped
     in (ticket 151). Both builders and ``FormatConverter.from_builder`` ask this before
@@ -124,10 +179,14 @@ def wrapper_problems(design) -> List[str]:
       - an object that holds none of ``operators``, ``containers``, ``connections``. The
         sentence names the key the design is inside when there is one (``"network"``, the
         name of td_validate's own argument, is the likely one). Both tools called such a
-        design valid and built an empty project.
+        design valid and built an empty project;
+      - a design that lists no operator and no container beside a key nothing reads
+        (ticket 164): ``{"operator": [...]}``, or an empty list beside the key the design
+        is in. The sentence names that key and the one meant.
 
-    ``{"operators": []}`` is a design that is meant to be empty and is no problem. What is
-    no object at all is left to the caller, which has its own sentence for it."""
+    ``{"operators": []}`` is a design that is meant to be empty and is no problem, alone or
+    beside a key that is read or remarks (``TOP_KEYS``, ``REMARK_KEYS``). What is no object
+    at all is left to the caller, which has its own sentence for it."""
     if not isinstance(design, dict):
         return []
     level = design
@@ -146,19 +205,25 @@ def wrapper_problems(design) -> List[str]:
                     f'{"it" if len(beside) == 1 else "they"} would not be built. Put the '
                     'whole design in one place.']
         level = inner
-    if any(key in level for key in DESIGN_LISTS):
+    unread = _unread(level)
+    if any(key in level for key in DESIGN_LISTS) \
+            and (level.get("operators") or level.get("containers") or not unread):
         return []
-    inside = [key for key, value in level.items()
-              if isinstance(value, dict)
-              and (any(k in value for k in DESIGN_LISTS) or "network_design" in value)]
+    inside = [key for key in unread if isinstance(level[key], dict)
+              and (any(k in level[key] for k in DESIGN_LISTS) or "network_design" in level[key])]
     if inside:
         return [f'The design is inside "{inside[0]}", a key neither td_validate nor a build '
                 f'reads: nothing of it would be built. Pass the design itself, {DESIGN_FORM}.']
-    held = ", ".join(f'"{key}"' for key in list(level)[:6])
-    return ['The design lists no "operators", "containers" or "connections" ('
-            + (f"it holds {held}" if held else "it is empty")
-            + f'): nothing would be built. Write it as {DESIGN_FORM}; a design that is '
-              'meant to be empty is {"operators": []}.']
+    held = ", ".join(f'"{key}"' for key in [k for k in level
+                                            if level[k] or k not in DESIGN_LISTS][:6])
+    lists = ('"operators" or "containers"' if level.get("connections") else
+             '"operators", "containers" or "connections"')
+    return [f'The design lists no {lists} ('
+            + (f"it holds {held}" if held else "it is empty") + "): nothing would be built. "
+            + (f"Neither td_validate nor a build reads {_with_the_key_meant(level, unread)}. "
+               if unread else "")
+            + f'Write it as {DESIGN_FORM}; a design that is meant to be empty is '
+              '{"operators": []}.']
 
 
 def children(node: dict) -> Tuple[list, list, list]:

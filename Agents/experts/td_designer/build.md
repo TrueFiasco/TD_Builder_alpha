@@ -149,8 +149,10 @@ Sweet 16 includes: noise, math, null, constant, analyze, filter, select, merge (
 | Position + UVs | `"P uv"` | tx, ty, tz, u, v |
 | Custom attributes | `"P customAttr"` | tx, ty, tz, customAttr |
 
-`attribscope` counts only with `custom: on`. Set `position: off` beside it, and give the channels
-their names in `renamescope` (`"tx ty tz"`).
+`attribscope` counts only with `custom: on`. With `custom` off the operator gives the position
+alone, `tx ty tz`, whatever `attribscope` says: right for the first row, wrong for the others.
+With it on, set `position: off` and write the names of the last column in `renamescope`, one for
+each value (`"tx ty tz nx ny nz"` for `"P N"`); without them a normal comes as `n0 n1 n2`.
 
 **HARD RULE**: Unless user explicitly asks for normals/UVs/other attributes, ALWAYS use `attribscope: "P"`.
 

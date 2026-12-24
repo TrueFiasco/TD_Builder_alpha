@@ -649,14 +649,18 @@ def not_directly_inside(node: dict, inner: List[str]) -> bool:
     return len(inner) > 1 and not node.get("palette") and is_reference(node)
 
 
-def too_deep(lbl: str, end: str, comp: str, inner: List[str], written: str) -> str:
+def too_deep(lbl: str, end: str, comp: str, inner: List[str], written: str,
+             reference: Optional[str] = None) -> str:
     """The sentence for such an end (``"from"`` or ``"to"``). Both tools say it before the
-    .tox is read, so it names none of the ops."""
+    .tox is read, so it names none of the ops. ``reference``: the source parameter of a
+    conversion operator the wire goes into, which may name any operator."""
+    other = (f" To read '{'/'.join(inner)}' itself, leave the wire out and give the operator "
+             f"\"{reference}\": \"{written}/{'/'.join(inner)}\".") if reference else ""
     way, op = ("leaves", "Out") if end == "from" else ("enters", "In")
     return (f"Connection {lbl} names '{'/'.join(inner)}' in component '{comp}', but a wire "
             f"{way} a component only through one of its own {op} ops, which lie directly "
             f"inside it, so TouchDesigner would drop the wire. Use \"{end}\": \"{written}\": "
-            f"the build reads the .tox and takes its only {op} op, or names those it has.")
+            f"the build reads the .tox and takes its only {op} op, or names those it has.{other}")
 
 
 def into_loaded(comp: str, tox: str, in_names: List[str], index_authority: bool,
@@ -1468,8 +1472,8 @@ def design_wire_problems(design: dict,
             known = component_inputs(node) if component_inputs and is_reference(node or {}) \
                 else None
             if s[up] not in made and not_directly_inside(node or {}, s[up + 1:]):
-                problems.append(with_place(too_deep(w["label"], "from", comp, s[up + 1:], say),
-                                           w.get("entry"), "from"))
+                problems.append(with_place(too_deep(w["label"], "from", comp, s[up + 1:], say,
+                                                    lim[3]), w.get("entry"), "from"))
             elif s[up] in made:
                 outs = [e["name"] for e in _design.connectors(node, listed)[1]]
                 if inner and inner not in outs:
@@ -1738,8 +1742,10 @@ def design_wire_problems(design: dict,
                                                   written(w, s[0])))
             if s[0] not in inside and not_directly_inside(
                     standing(s[0], w.get("home")), s[1:]):
-                problems.append(with_place(too_deep(w["label"], "from", path_of(s[0]), s[1:],
-                                                    written(w, s[0])), w.get("entry"), "from"))
+                lim = limits_of(standing(d[0], w.get("home")), scope_name)
+                problems.append(with_place(too_deep(
+                    w["label"], "from", path_of(s[0]), s[1:], written(w, s[0]),
+                    lim and lim[3]), w.get("entry"), "from"))
             elif judged_here(s[0]):
                 comp_io = connectors_of(s[0])
                 problem = out_of_loaded(path_of(s[0]), comp_io[2], comp_io[3], comp_io[1],

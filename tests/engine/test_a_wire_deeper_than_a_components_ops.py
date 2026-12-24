@@ -228,6 +228,7 @@ def test_a_source_deeper_than_an_out_op_of_an_external_tox(ask, place, target):
     ops = [_st("external_tox", "one"), *others]
     said = _refused(ask, _at(place, ops, "st/out1/out2", dst))
     assert "names 'out1/out2' in component" in said and "only through one of its own Out ops" in said
+    assert "leave the wire out" not in said
     fixed = _advice(said, "from").removeprefix("box/")
     assert fixed == "st"
     assert _built(ask, _at(place, ops, fixed, dst), dst.split("/")[0]) == ["st/out1"]
@@ -296,6 +297,25 @@ def test_a_conversion_operator_below_the_component(ask, kind):
         assert answer["status"] == "SUCCESS", answer
         written, = folder.rglob("x.parm")
         assert "../st/out1" in written.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("up", ["", "../"], ids=["beside it", "below it"])
+def test_a_conversion_operator_may_name_an_operator_deep_inside(ask, up):
+    """Its parameter reaches ``st/sub/noise1``, which no wire does: the build set it from
+    such a wire. The sentence says how to write it."""
+    def design(**x):
+        x = _op("x", "topto", "CHOP", **x)
+        return {"operators": [_st("external_tox"), _comp("k", x) if up else x]}
+    wired = design(inputs=[f"{up}st/sub/noise1"])
+    named = _advice(_refused(ask, wired), "top")
+    assert named == f"{up}st/sub/noise1"
+    fixed = design(parameters={"top": named})
+    assert ask(fixed) == []
+    for mode in ("toe", "tox"):
+        answer, folder = ask(fixed, mode)
+        assert answer["status"] == "SUCCESS" and not answer.get("warnings"), answer
+        written, = folder.rglob("x.parm")
+        assert re.search(rf"^top .*{re.escape(named)}", written.read_text(encoding="utf-8"), re.M)
 
 
 @KINDS

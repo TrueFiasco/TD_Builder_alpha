@@ -2187,7 +2187,10 @@
   - Of an `external_tox` component both tools say it without reading the file: its In and Out
     ops lie directly inside it (`core/wires.too_deep`). `td_validate` called such a wire
     valid, at every level. The advice is the component's own name, `"from": "st"`: the build
-    reads the .tox and takes its only Out op, or names those it has.
+    reads the .tox and takes its only Out op, or names those it has. A conversion operator
+    beside the component read such an operator all the same, by the parameter the build set
+    from the wire: there the sentence also says to name it in that parameter
+    (`"top": "st/sub/noise1"`) without the wire.
 - **A refusal's advice works when it is followed word by word** (ticket 251, from ticket
   175's hunt). Each sentence below sent the caller to a design that lost something without a
   word, or to the next refusal; each is said once, for both tools.

@@ -676,12 +676,6 @@ def _checked_relative_file(op_name: str, path, output_dir: Path) -> str:
     return rel
 
 
-def _table_text(rows) -> str:
-    """Table rows as the tab-separated text a Table DAT file holds: the cells the build
-    writes into the table itself (core/design_parts.table_cells)."""
-    return "".join("\t".join(row) + "\n" for row in _PARTS.table_cells(rows)) if rows else ""
-
-
 class ToeBuilderBridge:
     """Bridge between TD Designer JSON and TOE file generation."""
 
@@ -1740,6 +1734,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         content = _PARTS.dat_rows(op, getattr(self, 'table_data_map', {}), name)[1] or []
         if isinstance(given, list):
             content = given
+        if isinstance(script, list):    # the rows of the DAT's file (_apply_file_link)
+            content = script
         if content and "DAT" in td_type and isinstance(content, list):
             self._write_binary_table(f"{full_path}.table", content)
 
@@ -1898,12 +1894,30 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             return None  # nothing to link (or an expression form)
         path = _NAMES.text_file(taken, op.get("file"), td_type)
         rel = _checked_relative_file(name, path, self.output_dir)
-        sync = _truthy(op.get("sync")) or _truthy(_VALUES.plain(taken.get("syncfile", False)))
-        return {"path": rel, "sync": sync}
+        return {"path": rel, "sync": _truthy(op.get("sync")),
+                "given": {k: v for k, v in taken.items() if k != "file" and v not in (None, "")}}
+
+    def _link_switches(self, name: str, link: dict) -> list:
+        """The lines `syncfile` and `loadonstart` of a linked DAT. Each is written as the
+        design gives it; one it leaves out is on when the DAT is synced, by `sync` or by
+        `syncfile`, and has no line otherwise (ticket 265)."""
+        lines, sync = [], link["sync"]
+        for code in ("syncfile", "loadonstart"):
+            value, expr, promote = self._value_and_expr(name, code, link["given"].get(code, sync))
+            if promote and isinstance(value, str) and _is_expression(value):
+                value, expr = 0, value
+            on = bool(expr) or _truthy(value) or (code == "syncfile" and sync)
+            sync = sync or (code == "syncfile" and on)
+            if expr:
+                lines.append(_parm_line(code, 49, 0, expr))
+            elif on or code in link["given"]:
+                lines.append(_parm_line(code, 0, on))
+        return lines
 
     def _apply_file_link(self, op: dict, name: str, link: dict, script, parm_lines: list,
                          td_type: str = ""):
-        """Ticket 17: carry out a DAT's file link. Returns the text to embed in the DAT.
+        """Ticket 17: carry out a DAT's file link. Returns the text to embed in the DAT, or
+        the rows, for a table whose file says how they are cut (core/dat_files.rows_in).
 
         Linked build ("standalone": false): write `file` (+ `syncfile on`/`loadonstart
         on` when synced) into the .parm, and hold the file for the output folder
@@ -1917,8 +1931,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         fpath = self.output_dir / rel
         text = _DAT_FILES.text_given(op, self._given(op),
                                      getattr(self, "table_data_map", {}), name)
-        if isinstance(text, list):
-            text = _table_text(text)
+        table = td_type == "DAT:table"
+        if table and isinstance(text, str) and _DAT_FILES.is_csv(rel):
+            script = _DAT_FILES.rows_beside(rel, text)
+        if text is not None and (table or isinstance(text, list)):
+            text = _DAT_FILES.linked_text(rel, text)
         if text is None:
             node = self._parts.design.node_of(op) if getattr(self, "_parts", None) else None
             self._left_to_a_file.append((node.rel_path if node else name, td_type, rel))
@@ -1926,7 +1943,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if text is None and fpath.is_file():
                 # bytes -> str with no newline translation: CRLF/tabs survive as-is
                 try:
-                    script = fpath.read_bytes().decode("utf-8")
+                    script = _DAT_FILES.text_in(fpath.read_bytes())
+                    if table:
+                        script = ("" if _DAT_FILES.holds_nothing(td_type, script)
+                                  else _DAT_FILES.rows_in(rel, script))
                 except OSError as e:
                     raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
                                      f"could not be read ({e.strerror or e}).") from e
@@ -1945,9 +1965,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             self.log(f"    {w}")
             return script
         parm_lines.append(_parm_line("file", 0, rel))
-        if link["sync"]:
-            parm_lines.append(_parm_line("syncfile", 0, "on"))
-            parm_lines.append(_parm_line("loadonstart", 0, "on"))
+        parm_lines.extend(self._link_switches(name, link))
         if td_type in _DATS_WITH_READ_ENCODING and \
                 not any(ln.startswith("defaultreadencoding ") for ln in parm_lines):
             parm_lines.append(_parm_line("defaultreadencoding", 0, "utf8"))
@@ -2884,14 +2902,23 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 
     def _say_what_the_dat_files_do(self):
         """A warning for every DAT that comes out empty for want of the file the design names
-        for it, and for every "file" that nothing reads, the second in td_validate's words
-        (core/dat_files.py, ticket 237)."""
+        for it, for a table TouchDesigner would not read from its file, and for every "file"
+        that nothing reads, the last in td_validate's words (core/dat_files.py, tickets 237
+        and 265)."""
         for dat, td_type, rel in self._left_to_a_file:
             there = (self.output_dir / rel).is_file()
-            size = (self.output_dir / rel).stat().st_size if there else 0
-            if not self.standalone:     # another DAT of the design may give the file its text
-                size = len(self._guard().held(rel, b"")) or size
-            if size:
+            # (in a linked build another DAT of the design may give the file its text)
+            data = b"" if self.standalone else self._guard().held(rel, b"")
+            try:
+                data = data or ((self.output_dir / rel).read_bytes() if there else b"")
+            except OSError:             # only a linked build comes here: it leaves the file be
+                continue
+            text = data.decode("utf-8", "replace").removeprefix("\ufeff")
+            if not _DAT_FILES.holds_nothing(td_type, text):
+                fault = td_type == "DAT:table" and _DAT_FILES.table_fault(
+                    dat, rel, text, not self.standalone)
+                if fault:
+                    self._warn(fault)
                 continue
             if self.standalone:
                 self._came_out_empty.append((dat, rel))
@@ -2899,7 +2926,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 dat, td_type, rel, there,
                 (self._artifact or "the built file") if self.standalone else ""))
         parts = getattr(self, "_parts", None)
-        for sentence in _DAT_FILES.not_read(parts) if parts is not None else []:
+        for sentence in ((*_DAT_FILES.not_read(parts), *_DAT_FILES.table_faults(parts))
+                         if parts is not None else ()):
             self._warn(sentence)
 
     def _raise_on_lost_parts(self):

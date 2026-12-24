@@ -894,6 +894,29 @@
   - A file in the output folder that cannot be read or written, or is not UTF-8, is named as
     the design names it. The answer held the whole path on this computer, or no name at all.
   - The rule is in one place, `MCP/engine/core/dat_files.py`, which both tools ask.
+- **A table comes out of its file as TouchDesigner reads it** (ticket 265, a fix; how
+  TouchDesigner 2025.33550 cuts a file was read with small files of each kind). A Table DAT with
+  `"file": "data.csv"` and no rows in the design got one column, with the commas and the quotes
+  in its cells.
+  - A `.csv` is cut at its commas; a cell in quotes may hold commas, line ends and doubled
+    quotes, and an empty line is no row. Any other file is cut at its tabs. The carriage return
+    of a file with Windows line ends is in no cell any more. A text the design gives beside a
+    `.csv` is cut the same way, unless it has tabs.
+  - A linked build (`"standalone": false`) wrote tabs into a `.csv`, which TouchDesigner reads as
+    one column. It writes commas, and quotes where a cell needs them.
+  - Both kinds of build name a file TouchDesigner reads less of than there is: a `.csv` with
+    semicolons, and in a linked build one with tabs, one with a quote mark out of place
+    (TouchDesigner reads **no** row of that file and says so only in its log) and a table in a
+    `.dat`, which it reads only in the form it writes itself. `td_validate` says it where the
+    design shows it.
+  - A byte order mark at the start of a file is no part of the text or of the first cell. A file
+    with zero bytes, as in UTF-16, is refused as not UTF-8.
+  - `loadonstart` and `syncfile` beside a linked `file` are written as given. `loadonstart` alone
+    was lost, and beside `syncfile` it was always on; `{"value": false}` and an expression both
+    counted as on.
+  - `"file": {"value": "a.txt"}` is the path `a.txt`. It was written into the parameter without
+    any check: `td_validate` and the build took an address and an absolute path, and an empty
+    DAT was not named. `{"raw": ...}` is still written as it stands.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
   do not change). The command had a writer of its own that checked nothing and read a design

@@ -694,6 +694,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend(_parent_problems(tree))
         parts.problems.extend(_value_problems(tree, parts.left_over))
         _settle_texts(parts, _layout.load_docked_specs() if specs is None else specs)
+        dat_files.cut_as_their_files(parts)
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
         pass
     if not parts.problems:

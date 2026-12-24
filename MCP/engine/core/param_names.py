@@ -38,6 +38,7 @@ from typing import Dict, Optional, Tuple
 
 from . import item_lists as _item_lists
 from . import menu_index as _menu_index
+from . import param_values as _param_values
 
 # The parsed KB by the path it was read from, and the name map of each operator asked for.
 _kb_cache: Dict[str, dict] = {}
@@ -531,14 +532,31 @@ DATS_WITH_OWN_TEXT_FILE = frozenset((
     "DAT:panelexec", "DAT:parexec", "DAT:pargroupexec"))
 
 
+def constant_file(value) -> Optional[str]:
+    """The path a value of ``file`` is, given as a text or as ``{"value": <text>}``; None for
+    an expression, for ``{"raw": X}``, which is written as it stands, and for what is no
+    text (ticket 265)."""
+    if isinstance(value, dict):
+        if _param_values.is_raw(value):
+            return None
+        try:
+            value, expr, _promote = _param_values.value_and_expr("", "file", value)
+        except ValueError:              # no value at all: the checks of the parameters say so
+            return None
+        if expr:
+            return None
+    return value if isinstance(value, str) else None
+
+
 def text_file(params: dict, op_file, token: str) -> Optional[str]:
     """The file the DAT of build token ``token`` has its own text in, as the design gives it:
-    the operator's own ``file`` field, else the parameter ``file``, each only as a text. None
-    for a DAT that keeps no text of its own in ``file`` and one that names none."""
+    the operator's own ``file`` field, else the parameter ``file``, each only as a constant
+    (``constant_file``). None for a DAT that keeps no text of its own in ``file`` and one that
+    names none."""
     if token not in DATS_WITH_OWN_TEXT_FILE:
         return None
     under = [value for key, value in params.items() if str(key).lower() == "file"]
-    return next((f for f in (op_file, *under[-1:]) if f and isinstance(f, str)), None)
+    return next(filter(None, map(constant_file, (op_file, *under[-1:]))), None)
 
 
 def take_file_link(params: dict, op_file, token: str) -> Optional[dict]:

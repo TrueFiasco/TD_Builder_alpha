@@ -512,7 +512,8 @@ def test_corrupt_registry_refused(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 # commit lockfile — outside the guarded tree, stale age-out
 # ---------------------------------------------------------------------------
-def test_commit_lock_location_and_contention(tmp_path, monkeypatch):
+def test_commit_lock_location_and_contention(tmp_path, monkeypatch, clock):
+    clock(uc)
     monkeypatch.setenv("TD_BUILDER_USER_DIR", str(tmp_path))
     lock = uc._lock_path()
     assert lock == tmp_path / ".locks" / "user_index.lock"

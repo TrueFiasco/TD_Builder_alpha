@@ -6,7 +6,7 @@ These are the **command-line** front-ends to the same engine the `td_validate` /
 | Script | Does | Example |
 |---|---|---|
 | `td_validate.py` | 7-stage validation of a network JSON | `python "Tools/offline Builder tools/td_validate.py" network.json --verbose` |
-| `td_convert.py` | Convert between format layers (builder/canonical) | `python "...\td_convert.py" network.json --from builder --to canonical` |
+| `td_convert.py` | Convert between format layers (builder/canonical). The canonical form holds the top-level operators (type, flags, `"position": {"tile": [x, y]}`, values under `params`) and their wires; a design that holds anything more is refused, and the message names the parts | `python "...\td_convert.py" network.json --from builder --to canonical` |
 | `td_build.py` | Build a packed `.toe`/`.tox` from a network design, with the build the `td_build_project` tool runs: the same design, files, refusals and answer. `--format lossless` writes a parsed file back instead | `python "...\td_build.py" network.json --output project.toe` |
 | `td_validate_expanded.py` | Audit an expanded `.toe/.tox.dir` against its `.toc` — files listed but missing on disk, and extra unlisted files (the pre-`toecollapse` "why won't this collapse" check; the lossless parser silently skips missing files, so nothing else reports this) | `python "...\td_validate_expanded.py" project.toe.dir --strict-extra` |
 
@@ -44,6 +44,13 @@ Packing needs TouchDesigner's `toecollapse` program (found in its default folder
 `TD_BIN_DIR` or `TD_TOECOLLAPSE`). Without it the unpacked project is still written, the exit code is 1,
 and the command names the step to do by hand. It names that step only for a project this run wrote, and
 says so when the packed file beside it is from before this run.
+
+The name of the file may hold any characters. The component inside a `.tox` gets an underscore for each
+one TouchDesigner does not allow (`My Show.tox` holds `My_Show`), and `adjusted` says so. A name inside
+the design may hold letters A to Z, digits and underscores; any other is refused.
+
+The packed file is read back with `toeexpand`, which comes with `toecollapse`: a file that lacks a part
+of the project is removed, and the answer names the part.
 
 A file that holds no design is refused in one sentence, and nothing is written: a list, a text or a
 number, an empty object, a design inside a key no build reads (`{"design": {...}}`, the arguments of the

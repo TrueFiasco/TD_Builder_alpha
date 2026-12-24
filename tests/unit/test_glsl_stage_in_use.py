@@ -290,11 +290,11 @@ def test_an_older_component_s_receipt_says_nothing_new(client):
 
 
 def test_the_receipt_goes_by_the_path_the_component_gives_back(client):
-    """Since MCP API 1.20.0 an edit answers with the node's own path. A path written without
-    the first slash is no path to compare with; the one given back is."""
+    """Since MCP API 1.20.0 an edit answers with the node's own path. TouchDesigner finds the
+    DAT under other spellings too, and those are no path to compare with."""
     reply = {"data": {"path": _COMPUTE_DAT, "updated": ["text"], "failed": [],
                       "glslStatus": _receipt(_current())}}
-    asked = {"node_path": "project1/glsl1_compute", "properties": {"text": "void main(){}"}}
+    asked = {"node_path": "/project1/./glsl1_compute", "properties": {"text": "void main(){}"}}
     text = client._answer_update_td_node_parameters(reply, asked, dict(asked))[0].text
     assert f"does not run the shader in `{_COMPUTE_DAT}`" in text
     assert "GLSL compile OK" not in text

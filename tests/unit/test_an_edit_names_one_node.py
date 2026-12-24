@@ -98,6 +98,10 @@ class Network:
     def ops(self, *patterns):
         found = []
         for text in " ".join(str(p) for p in patterns).split():
+            # Read on 2025.33550: `//`, `/./` and `/../` lead to the node; a slash at the
+            # end, or none at the start, leads to nothing.
+            if not text.startswith("/") or (text.endswith("/") and text != "/"):
+                continue
             wanted = posixpath.normpath("/" + text.lstrip("/"))
             for path, node in self.nodes.items():
                 if (path.count("/") == wanted.count("/")
@@ -186,8 +190,8 @@ def test_at_most_ten_matches_are_named(service, network):
 
 
 @pytest.mark.parametrize("path", [
-    "/project1/noise1", "project1/noise1", "/project1/noise1/", " /project1/noise1 ",
-    "/project1/level1/../noise1",
+    "/project1/noise1", " /project1/noise1 ", "/project1//noise1", "//project1/noise1",
+    "/project1/./noise1", "/project1/level1/../noise1",
 ])
 def test_every_way_to_write_one_node_s_path_works_and_the_real_one_is_answered(
         service, network, path):
@@ -206,6 +210,14 @@ def test_every_way_to_write_one_node_s_path_works_and_the_real_one_is_answered(
     assert set(network.nodes) == {"/project1", "/project1/noise2", "/project1/level1"}
 
 
+@pytest.mark.parametrize("path", ["/project1/noise1/", "project1/noise1"])
+def test_a_path_touchdesigner_does_not_find_changes_nothing(service, network, path):
+    for answer in (service.delete_node(path), service.update_node(path, {"period": 2.0}),
+                   service.exec_node_method(path, "cook", [], {})):
+        assert answer["success"] is False and "not found" in answer["error"]
+    assert network.changes == []
+
+
 def test_after_a_delete_the_node_itself_is_looked_at(service, network):
     """A callback can make a node with the same name at once."""
     node = network.nodes["/project1/noise1"]
@@ -216,7 +228,7 @@ def test_after_a_delete_the_node_itself_is_looked_at(service, network):
 
 def test_a_node_that_is_still_there_was_not_deleted(service, network):
     network.nodes["/project1/noise1"].destroy = lambda: None
-    answer = service.delete_node("/project1/noise1/")
+    answer = service.delete_node("/project1//noise1")
     assert answer["success"] is False
     assert answer["error"] == "Failed to delete node: /project1/noise1"
 
@@ -234,7 +246,7 @@ def test_a_rename_is_answered_with_the_new_path_and_the_editor_follows_the_node(
 
 
 def test_a_method_that_removes_its_node_is_recorded_under_the_path_it_had(service, network):
-    data = service.exec_node_method("project1/noise1", "destroy", [], {})["data"]
+    data = service.exec_node_method("/project1/./noise1", "destroy", [], {})["data"]
     assert data["path"] == "/project1/noise1"
     assert last_edit(service)["target"] == "/project1/noise1"
 
@@ -244,7 +256,7 @@ def test_a_method_that_fails_is_recorded_under_the_real_path(service, network):
         raise ValueError("no")
 
     network.nodes["/project1/noise1"].broken = broken
-    assert service.exec_node_method("project1/noise1/", "broken", [], {})["success"] is False
+    assert service.exec_node_method("/project1//noise1", "broken", [], {})["success"] is False
     assert last_edit(service)["target"] == "/project1/noise1"
     assert last_edit(service)["outcome"] == "error"
 

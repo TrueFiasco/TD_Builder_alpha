@@ -6,9 +6,15 @@ stdout, exposes a `probe` for sync tool calls + cross-cutting metrics, a
 """
 from __future__ import annotations
 
+import functools
+import gc
+import itertools
 import os
+import re
 import socket
+import ssl
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,6 +24,12 @@ sys.path.insert(0, os.path.dirname(__file__))  # make `measure` importable
 
 from measure._server import load_server  # noqa: E402
 from measure.probe import Probe  # noqa: E402
+
+# Python's garbage collector goes through every object alive, again and again, and a run of
+# all tests keeps hundreds of thousands: the test files, the tests, the knowledge base. Asked
+# less often it takes 4 instead of 28 s of the lane with the KB and 1 instead of 7 s of the
+# one without, and the run needs no more memory (measured on GitHub, ticket 178).
+gc.set_threshold(50_000, 20, 100)
 
 
 def pytest_addoption(parser):
@@ -68,6 +80,20 @@ def _user_dir_pin(tmp_path_factory):
     os.environ["TD_USER_PALETTE_DIR"] = str(tmp_path_factory.mktemp("td_palette_pin"))
 
 
+_folder_numbers = itertools.count()
+
+
+@pytest.fixture
+def tmp_path(request, tmp_path_factory) -> Path:
+    """A test's own empty folder, as pytest's ``tmp_path`` gives it, without its search.
+
+    pytest reads the names of all test folders of the run for each new one, to find a
+    free number: late in a run a folder took four times as long as at its start
+    (ticket 178). Here the number is one more than the last one."""
+    name = re.sub(r"\W", "_", request.node.name)[:28]
+    return tmp_path_factory.mktemp(f"{name}-{next(_folder_numbers)}", numbered=False)
+
+
 @pytest.fixture(scope="session")
 def promote(pytestconfig) -> bool:
     return bool(pytestconfig.getoption("--promote"))
@@ -109,6 +135,20 @@ def probe(server):
             pass
     yield p
     p.close()
+
+
+@pytest.fixture
+def no_packing(monkeypatch):
+    """A build ends with its unpacked folder. For a file whose tests read only that folder:
+    ``pytestmark = pytest.mark.usefixtures("no_packing")`` (ticket 178).
+
+    Where TouchDesigner is installed, a build ends by starting its packing program: half a
+    second on a free computer, two and more on a busy one, for a file such a test never
+    opens. Where it is not installed, as on GitHub, nothing is packed anyway."""
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    monkeypatch.setattr(ToeBuilderBridge, "_collapse", lambda self, name: None)
+    monkeypatch.setattr(ToxBuilder, "_collapse_tox", lambda self, name: None)
 
 
 def _is_first_party_module(root: str) -> bool:
@@ -170,6 +210,54 @@ def td_live() -> bool:
     return _td_reachable()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _certificates_read_once():
+    """A TLS context reads the whole list of certificates, 0.2 to 0.5 s. A process of the
+    live client makes one; here a dozen test files load a client of their own, and each
+    would read the list again (ticket 178). The same arguments give the same context."""
+    real = ssl.create_default_context
+    ssl.create_default_context = functools.lru_cache(maxsize=None)(real)
+    yield
+    ssl.create_default_context = real
+
+
 @pytest.fixture(scope="session")
 def has_api_key() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY"))
+
+
+class _Clock:
+    """The module ``time`` for code that waits: ``sleep`` comes back at once and moves
+    ``monotonic`` on by what was asked for. Everything else is the real module's."""
+
+    def __init__(self):
+        self.now, self._asked, self._due = 0.0, 0, []
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def monotonic(self):
+        self._asked += 1
+        assert self._asked < 100, "asks for the time again and again and does not sleep"
+        return self.now
+
+    def sleep(self, seconds):
+        self.now, self._asked = self.now + seconds, 0
+        while self._due and self._due[0][0] <= self.now:
+            self._due.pop(0)[1]()
+
+    def after(self, seconds, call):
+        """``call()`` once ``seconds`` have been slept from now on."""
+        self._due.append((self.now + seconds, call))
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """``clock(module)``: the module's own waiting takes no time (ticket 178). It goes by a
+    clock that only its ``sleep`` moves: a limit in seconds is reached after the same tries
+    as ever, at once and however busy the computer is."""
+    def of(module):
+        own = _Clock()
+        monkeypatch.setattr(module, "time", own)
+        return own
+    return of

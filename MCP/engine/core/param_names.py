@@ -12,11 +12,15 @@ writes it with:
       the name as given
   ``written_name(type, token, name, given names)``
       the same with the operator found by its build token, so that a parameter named in
-      another letter case is written under its own name on every operator (ticket 156),
-      and with the sibling rule: a name that would land on another name the design gives
-      too is kept as given
-  ``take_file_link(parameters, file)``
-      the three file-link names a build takes out of a DAT's parameters
+      another letter case (ticket 156) or by its label in one word (ticket 172) is written
+      under its own name on every operator, and with the sibling rule: a name that would
+      land on another name the design gives too is kept as given
+  ``codes_given(parameters, token)``
+      the parameter each name of a design is written as, for whoever asks whether the
+      design has set one
+  ``take_file_link(parameters, file, token)``
+      the three file-link names a build takes out of the parameters of a DAT that holds
+      its own text in ``file`` (``DATS_WITH_OWN_TEXT_FILE``, ticket 154)
   ``item_list_names(token, parameters)``
       a field of a list operator given by its label, under its own name
 
@@ -35,8 +39,10 @@ from . import menu_index as _menu_index
 # The parsed KB by the path it was read from, and the name map of each operator asked for.
 _kb_cache: Dict[str, dict] = {}
 _param_cache: Dict[str, Dict[str, str]] = {}
-# {build token: {lower-case name: the codes spelled so}} of the KB ``_codes_from``.
+# {build token: {lower-case name: the codes spelled so}} of the KB ``_codes_from``, and
+# the same with the labels in one word.
 _codes_by_token: Dict[str, Dict[str, tuple]] = {}
+_labels_by_token: Dict[str, Dict[str, tuple]] = {}
 _codes_from: Optional[dict] = None
 
 # Parameters new in TouchDesigner 2025.33550 that the builder has measured itself and KB
@@ -67,22 +73,44 @@ def codes_of(td_type: str) -> Dict[str, tuple]:
     are two parameters that differ only by case (Annotate COMP ``opviewer``, ``Opviewer``).
     A record without a token (Annotate, Button and Slider COMP in KB 0.2.2) is found by the
     one made from its name (``menu_index.entry_key``)."""
-    global _codes_by_token, _codes_from
+    return _by_token()[0].get(td_type, {})
+
+
+def labels_of(td_type: str) -> Dict[str, tuple]:
+    """The labels the KB lists for the operator whose build token is ``td_type``, in one
+    word as a design gives them: {"callbacksdat": the codes with that label}. Several
+    codes share one label where TouchDesigner shows them on one line (Size: ``sx``,
+    ``sy``)."""
+    return _by_token()[1].get(td_type, {})
+
+
+def _one_word(label) -> str:
+    """"Callbacks DAT" -> "callbacksdat": a label as a design gives it for a name."""
+    return str(label or "").lower().replace(' ', '').replace('-', '').replace('_', '')
+
+
+def _by_token() -> Tuple[Dict[str, Dict[str, tuple]], Dict[str, Dict[str, tuple]]]:
+    """(the codes, the labels) of every operator of the KB, by build token."""
+    global _codes_by_token, _labels_by_token, _codes_from
     kb = load_kb()
     if _codes_from is not kb:
         found: Dict[str, Dict[str, tuple]] = {}
+        found_labels: Dict[str, Dict[str, tuple]] = {}
         operators = kb.get('operators', []) or []
         for op in sorted(operators, key=lambda op: not op.get('build_token')):
             token = _menu_index.entry_key(op)
             if token in found and not op.get('build_token'):
                 continue            # the name of a retired operator is another's token now
-            codes = found.setdefault(token, {})
+            codes, labels = found.setdefault(token, {}), found_labels.setdefault(token, {})
             for param in op.get('parameters', []) or []:
                 code = param.get('code')
                 if code and code not in codes.get(code.lower(), ()):
                     codes[code.lower()] = codes.get(code.lower(), ()) + (code,)
-        _codes_by_token, _codes_from = found, kb
-    return _codes_by_token.get(td_type, {})
+                label = _one_word(param.get('display_name'))
+                if code and label and code not in labels.get(label, ()):
+                    labels[label] = labels.get(label, ()) + (code,)
+        _codes_by_token, _labels_by_token, _codes_from = found, found_labels, kb
+    return _codes_by_token, _labels_by_token
 
 
 def _build_param_map(op_name: str, family: str) -> Dict[str, str]:
@@ -112,7 +140,7 @@ def _build_param_map(op_name: str, family: str) -> Dict[str, str]:
                 display_name = param.get('display_name', '')
                 if not code or not display_name:
                     continue
-                norm = display_name.lower().replace(' ', '').replace('-', '').replace('_', '')
+                norm = _one_word(display_name)
                 if norm and norm not in param_map:
                     param_map[norm] = code
                 # Also add without trailing numbers for user convenience (gap-fill only).
@@ -372,7 +400,10 @@ def written_name(op_type: str, td_type: str, given: str, given_lower, resolve=No
     parameter: TouchDesigner does not read a built-in parameter under another case (seen
     on 2025.33550). The operator is found by its token, since the name made from its type
     word misses every KB name of another make ("Web Server DAT"). A name spelled exactly
-    is never changed, and one that fits two parameters is not guessed (ticket 156).
+    is never changed, and one that fits two parameters is not guessed (ticket 156). A name
+    that is no parameter of the operator but the label of exactly one, in one word, is
+    written as that parameter, for the same reason: "callbacksdat" on an Ableton Link CHOP
+    (ticket 172). A label with its spaces stays as given, and the build names it.
 
     ``given_lower`` are all the names the design gives for the operator, in lower case.
     The sibling rule: a name whose alias lands on ANOTHER name the design gives too
@@ -391,6 +422,11 @@ def written_name(op_type: str, td_type: str, given: str, given_lower, resolve=No
             spelled = ()
         if not spelled and str(given).lower() in MEASURED_CODES.get(td_type, ()):
             spelled = (str(given).lower(),)
+        if not spelled:
+            try:
+                spelled = labels_of(td_type).get(str(given).lower(), ())
+            except (OSError, ValueError):
+                spelled = ()
         if len(spelled) == 1:
             name = spelled[0]
         elif spelled:
@@ -402,17 +438,53 @@ def written_name(op_type: str, td_type: str, given: str, given_lower, resolve=No
     return name
 
 
+def codes_given(params: dict, td_type: str) -> Dict[str, str]:
+    """{name as the design gives it: the parameter it is written as, in lower case} for the
+    parameters of one operator (``written_name``). For whoever asks whether the design has
+    set a parameter itself: the builder before it docks a helper DAT and links it, the
+    layout, and the engine's reading of what a build writes (``design.value_of``)."""
+    given_lower = {str(name).lower() for name in params}
+    codes = {}
+    for name in params:
+        code = name
+        if isinstance(name, str):
+            try:
+                code = written_name(td_type, td_type, name, given_lower)
+            except (OSError, ValueError, ImportError):      # no KB to ask
+                pass
+        codes[name] = str(code).lower()
+    return codes
+
+
 # Ticket 17: a DAT's file link. The builder takes these out of the parameters and writes
 # the link itself (a linked build) or embeds the file's text (a standalone build).
 DAT_FILE_LINK_PARAMS = ("file", "syncfile", "loadonstart")
 
+# Ticket 154: the DATs whose `file` is their own text: TouchDesigner loads the file into
+# the DAT, and gives each `syncfile` and `loadonstart` beside `file` (a test holds this
+# list against the KB). Only these have a file link. Every other DAT reads or writes its
+# `file` at run time (File In, Media File Info, MPCDI, Clip, File Out DAT) and keeps it as
+# the design gives it, and so does a DAT this list does not know: nothing is dropped.
+DATS_WITH_OWN_TEXT_FILE = frozenset((
+    "DAT:text", "DAT:table", "DAT:execute", "DAT:chopexec", "DAT:datexec", "DAT:opexec",
+    "DAT:panelexec", "DAT:parexec", "DAT:pargroupexec"))
 
-def take_file_link(params: dict, op_file) -> Optional[dict]:
+
+def take_file_link(params: dict, op_file, token: str) -> Optional[dict]:
     """Take a DAT's file-link parameters out of ``params`` (changed in place).
 
-    -> what was taken, by lower-case name, when the DAT names a file as text (``op_file``,
-    the operator's own ``file`` field, or the parameter ``file``); else None, and the
-    parameters taken are put back: at the end and under their lower-case names."""
+    -> what was taken, by lower-case name, when the DAT of build token ``token`` holds its
+    own text in ``file`` and names a file as text (``op_file``, the operator's own ``file``
+    field, or the parameter ``file``); else None, and the parameters taken are put back:
+    at the end and under their lower-case names.
+
+    Any other DAT gives up nothing: its ``file`` stays a parameter, and its operator field
+    ``file`` becomes the parameter ``file`` unless the design gives that too."""
+    if token not in DATS_WITH_OWN_TEXT_FILE:
+        if isinstance(op_file, str) and op_file and \
+                not any(str(k).lower() == "file" for k in params):
+            params["file"] = op_file
+        return None
     taken = {}
     for key in list(params):
         if str(key).lower() in DAT_FILE_LINK_PARAMS:

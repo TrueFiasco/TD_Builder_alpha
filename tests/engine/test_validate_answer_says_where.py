@@ -36,6 +36,7 @@ import asyncio
 import copy
 import importlib
 import json
+import re
 import runpy
 import subprocess
 import sys
@@ -237,8 +238,8 @@ DESIGNS = {
         {"operators": [_op("n1", params={"oldseed": 1})]},
     "a wire to a node that is not there":
         {"operators": [_op("n1")], "connections": [{"from": "n1", "to": "ghost"}]},
-    "a name with a space, and a mode that is none":
-        {"operators": [_op("n 1")], "meta": {"mode": "weird"}},
+    "uniforms that are none, and a mode that is none":
+        {"operators": [_op("n1", "glsl", uniforms="speed")], "meta": {"mode": "weird"}},
     "several faults at once":
         {"operators": [_op("a", "nosuch", params={"x": 1}), _op("n1", params={"nosuchpar": 1}),
                        _op("c", "base", "COMP", operators=[_op("n1", "nosuchthing")])],
@@ -402,6 +403,98 @@ def test_a_budget_too_small_for_one_finding_lists_none_and_counts_them_all(
     if verbose:
         assert answer["stages"]["semantic"] == {"passed": False, "errors": 40, "warnings": 3}
     assert tool.size(design, verbose=verbose) < 1024
+
+
+# One finding longer than the budget (ticket 206). The schema stage prints the value it
+# refuses, so the reason is the end of a message as long as the value.
+def _cues(count):
+    return [[f"cue {i}", i, i * 2.5, "fade"] for i in range(count)]
+
+
+def _with_cues(count, *beside):
+    return {"operators": [_op("t", params={"seed": _cues(count)}), *beside]}
+
+
+SHORT_FAULTS = (_op("m", "nosuch"), _op("n", params={"nosuch": 1}))
+
+
+def _is_shortened_from(said, whole):
+    """``said`` is ``whole`` with its middle left out: its start, how long it was, its end."""
+    start, mark, end = re.fullmatch(r"(.*) \.\.\. (\[.*?\]) \.\.\. (.*)", said, re.S).groups()
+    assert whole.startswith(start) and whole.endswith(end), said
+    assert f"{len(whole)} characters" in mark, mark
+    return len(start), len(end)
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+@pytest.mark.parametrize("beside", [(), SHORT_FAULTS], ids=["alone", "two short faults beside"])
+def test_a_finding_longer_than_the_budget_is_shortened_and_not_left_out(tool, beside, verbose):
+    design = _with_cues(900, *beside)
+    whole = _former(tool.report(design), verbose)
+    long = max(whole["errors"], key=lambda e: len(e["message"]))
+    assert len(long["message"]) > srv.ANSWER_MAX_BYTES
+    answer = tool.validate(design, verbose=verbose)
+    assert tool.size(design, verbose=verbose) <= srv.ANSWER_MAX_BYTES
+    assert answer["valid"] is False and len(answer["errors"]) == answer["total_errors"]
+    # Every finding is there, each as it was but for the long message.
+    for said, was in zip(answer["errors"], whole["errors"], strict=True):
+        if was is long:
+            start, end = _is_shortened_from(said["message"], was["message"])
+            assert start > end > 100
+            assert {**said, "message": ""} == {**was, "message": ""}
+        else:
+            assert said == was
+    assert len(answer["errors"]) > len(beside)
+    # Nothing is left out, so nothing says that something is.
+    assert "not_listed" not in answer
+    assert {k: v for k, v in answer.items() if k != "errors"} == {
+        k: v for k, v in whole.items() if k != "errors"}
+
+
+def test_long_findings_leave_room_for_the_others(tool):
+    """Five of them come first and would take more than five budgets."""
+    design = {"operators": [_op(f"t{i}", params={"seed": _cues(900)}) for i in range(5)]
+              + [_op(f"u{i}", params={"seed": [[i]]}) for i in range(40)]}
+    answer = tool.validate(design)
+    assert tool.size(design) <= srv.ANSWER_MAX_BYTES
+    assert len(answer["errors"]) == answer["total_errors"] == 45
+
+
+def test_a_finding_that_does_not_fit_does_not_stop_the_ones_after_it(monkeypatch):
+    monkeypatch.setattr(srv, "ANSWER_MAX_BYTES", 1700)
+
+    def finding(n, letters):
+        return {"stage": "schema", "message": f"{n} " + "x" * letters, "severity": "error"}
+    errors = [finding(n, 118) for n in range(8)] + [finding(8, 100)] * 2 + [finding(9, 2)]
+    answer = {"valid": False, "total_errors": len(errors), "total_warnings": 1,
+              "errors": errors, "warnings": [finding(10, 1)]}
+    cut = srv._validate_lists_that_fit(answer)
+    assert len(json.dumps(cut)) <= 1700
+    assert cut["errors"][0] == errors[0] and cut["errors"][-1] == errors[-1]
+    assert cut["not_listed"]["errors"] == len(errors) - len(cut["errors"]) > 0
+    # An error that is not listed keeps every warning out: errors come first.
+    assert cut["warnings"] == [] and cut["not_listed"]["warnings"] == 1
+
+
+@pytest.mark.parametrize("text", ["\u00e9" * 40000, "\U0001f3b5" * 40000, '"' * 40000, "x" * 40000],
+                         ids=["accent", "outside the first plane", "quote", "plain"])
+def test_a_shortened_message_is_measured_as_it_is_sent(text):
+    """A letter that JSON writes with six bytes, or twelve, counts as that many."""
+    answer = {"valid": False, "total_errors": 1, "total_warnings": 0, "warnings": [],
+              "errors": [{"stage": "schema", "message": text, "severity": "error"}]}
+    cut = srv._validate_lists_that_fit(answer)
+    said = cut["errors"][0]["message"]
+    assert 1400 < len(json.dumps(said)) <= srv.ANSWER_MAX_BYTES // 16
+    _is_shortened_from(said, text)
+
+
+def test_a_message_is_never_longer_for_being_shortened():
+    for budget in (400, 401, 1536):
+        for length in range(budget - 5, budget + 100):
+            was = {"stage": "schema", "message": "y" * length, "severity": "error"}
+            said = srv._shortened(was, budget)
+            assert len(json.dumps(said["message"])) <= budget
+            assert (said is was) == (length + 2 <= budget)
 
 
 @pytest.mark.parametrize("verbose", [False, True])

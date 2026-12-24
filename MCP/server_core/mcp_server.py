@@ -133,6 +133,7 @@ except Exception as e:
 # and is not coupled to any other module's importability.
 from design_build import (
     EXPERT_WORKFLOW_ENABLED,
+    lists_beside_the_design as _lists_beside_the_design,
     no_design_given as _no_design_given,
     run_build as _run_build,
     td_build_project,  # noqa: F401  (the simple .tox road, called by name in the tests)
@@ -1839,23 +1840,50 @@ _VALIDATE_NOT_LISTED = (
     "ones and run td_validate again to see the rest.")
 
 
+def _shortened(finding: dict, longest: int) -> dict:
+    """The finding, its message at most ``longest`` bytes as JSON: the start, how long it
+    was, and the end. The end is kept because the reason can stand there: the schema
+    stage writes the value it refuses and then what is wrong with it."""
+    def cut(text: str, room: int, end: bool) -> str:
+        text = text[-room:] if end else text[:room]
+        while (size := len(json.dumps(text)) - 2) > room:    # a letter can take 12 bytes
+            keep = len(text) * room // size
+            text = text[-keep:] if end else text[:keep]
+        return text
+
+    message = finding["message"]
+    if len(json.dumps(message)) <= longest:
+        return finding
+    mark = f" ... [shortened: the message has {len(message)} characters] ... "
+    room = longest - len(mark) - 2
+    return {**finding, "message": (cut(message, room * 3 // 4, end=False) + mark
+                                   + cut(message, room // 4, end=True))}
+
+
 def _validate_lists_that_fit(answer: dict) -> dict:
-    """td_validate's answer with its two lists stopped at the answer budget (ticket 150).
+    """td_validate's answer with its two lists held to the answer budget (ticket 150).
 
     An answer that fits ``ANSWER_MAX_BYTES`` comes back as it is. A longer one keeps
     ``valid``, the totals and the stage results whole and true, lists the findings that
-    fit, every error before any warning and each list from its start, and says in
+    fit, every error before any warning and each list in its order, and says in
     ``not_listed`` how many more errors and warnings there are. How many fit is measured
     on the answer itself, so it follows the budget: 400 operators of a type that does not
     exist answered with 62 KB, where a session reads 24,576 bytes whole and the client
     cuts the rest in the middle. One finding is shaped by ``api.validate.validate_finding``
     (``_validate_finding`` here), which the command line uses too.
 
+    In such an answer no message takes more than a sixteenth of the budget (1,536 bytes; 400
+    at the least): a longer one is ``_shortened`` (ticket 206). A Table DAT with 900 rows
+    under ``params`` has one error of 30 KB. It was left out, and every error after it with
+    it: ``valid`` false and not one reason. A finding that does not fit does not stop the
+    ones after it. When all of them fit once the long ones are shortened, there is no
+    ``not_listed``.
+
     What says how the design stands is never cut. It is 352 bytes for 400 errors and 780
     with the seven stage results, which do not grow with the design. Only a budget set
-    under that (``TD_ANSWER_MAX_BYTES``) has no room for one finding: the lists are then
-    empty, ``not_listed`` counts every finding, and the answer is that fixed part, longer
-    than such a budget. An answer with no finding has nothing to leave out and is never
+    near that or under it (``TD_ANSWER_MAX_BYTES``) has no room for one finding: the lists
+    are then empty, ``not_listed`` counts every finding, and the answer is that fixed part,
+    which can be longer than such a budget. An answer with no finding has nothing to leave out and is never
     changed."""
     def size(part) -> int:
         return len(json.dumps(part))      # ASCII: json.dumps escapes the rest
@@ -1870,17 +1898,21 @@ def _validate_lists_that_fit(answer: dict) -> dict:
     room = limit - size(cut)
     for kind in ("errors", "warnings"):
         for finding in answer[kind]:
-            room -= size(finding) + 2     # ", " between two
-            if room < 0:
-                break
-            cut[kind].append(finding)
+            finding = _shortened(finding, max(limit // 16, 400))
+            needs = size(finding) + 2     # ", " between two
+            if needs <= room:
+                room -= needs
+                cut[kind].append(finding)
         cut["not_listed"][kind] = len(answer[kind]) - len(cut[kind])
-        if room < 0:
+        if cut["not_listed"][kind]:       # an error that is not listed keeps the warnings out
             break
+    if not (cut["not_listed"]["errors"] or cut["not_listed"]["warnings"]):
+        del cut["not_listed"]
     return cut
 
 
-def _start_build_job(network_design, design, table_data, project_name, output_dir, mode) -> str:
+def _start_build_job(network_design, design, table_data, project_name, output_dir, mode,
+                     **more) -> str:
     """Spawn a daemon thread that runs _run_build and records the result in _build_jobs.
     Returns the new job id immediately (poll with td_build_status)."""
     job_id = uuid.uuid4().hex[:12]
@@ -1891,7 +1923,7 @@ def _start_build_job(network_design, design, table_data, project_name, output_di
     def _worker():
         try:
             res = asyncio.run(_run_build(network_design, design, table_data,
-                                         project_name, output_dir, mode))
+                                         project_name, output_dir, mode, **more))
             with _build_lock:
                 if job_id in _build_jobs:
                     _build_jobs[job_id].update({"status": "done", "result": res,
@@ -2325,9 +2357,10 @@ async def list_tools() -> list[Tool]:
                 "`\"standalone\": false` links files by relative path instead, and the "
                 "answer's `files_needed` lists them. GLSL ops take the shader in "
                 "`shader`/`pixel_shader`, `compute_shader`, `vertex_shader` (unknown names "
-                "get the stub shader). Custom parameters of a COMP go in `customPars`. A DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true` "
+                "get the stub shader). Custom parameters of a COMP go in `customPars`. A Text, Table or Execute DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true` "
                 "(linked only with `\"standalone\": false`, else its text is embedded); "
-                "absolute, drive or `..` paths are refused.\n"
+                "absolute, drive or `..` paths are refused. Any other DAT's `file` (File In, "
+                "Media File Info) is its parameter, written as given.\n"
                 "Non-negotiables (KB-first params, string menu tokens, place/save, relative "
                 "paths): see docs/NON_NEGOTIABLES.md or the td-builder-howto skill."
             ),
@@ -2348,7 +2381,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "project_name": {
                         "type": "string",
-                        "description": "Optional project name. Auto-generated if not provided."
+                        "description": "Optional project name, the name of the file. Auto-generated if not provided. Any characters: the component inside a .tox gets an underscore for each one TouchDesigner does not allow ('My Show.tox' holds 'My_Show')."
                     },
                     "output_dir": {
                         "type": "string",
@@ -2431,7 +2464,9 @@ async def list_tools() -> list[Tool]:
                 "Convert TouchDesigner network JSON between format layers. "
                 "Supports: builder (AI-friendly) <-> canonical (compact). "
                 "Conversion passes through the internal in-memory Extended representation "
-                "(TDNetwork) as hub; 'extended' is not an importable/exportable JSON layer."
+                "(TDNetwork) as hub; 'extended' is not an importable/exportable JSON layer. "
+                "Canonical holds top-level operators, their `params` and wires: a design with "
+                "more (containers, shader text) is refused and the parts are named."
             ),
             inputSchema={
                 "type": "object",
@@ -3942,12 +3977,16 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 if refusal:
                     return [TextContent(type="text", text=json.dumps(refusal))]
 
+            # Ticket 164: lists given beside the design, which the build's answer names.
+            loose = _lists_beside_the_design(arguments)
+            more = {"not_read": loose} if loose else {}
+
             # Opt-in async (R2-A): run the build in a background thread and return a job id
             # immediately, so a long build never hits the MCP client's ~45s tool-call timeout.
             # Pre-validation above already ran synchronously, so bad input still fails fast.
             if bool(arguments.get("async_build")):
                 job_id = _start_build_job(network_design, design, table_data,
-                                          project_name, output_dir, mode)
+                                          project_name, output_dir, mode, **more)
                 return [TextContent(type="text", text=json.dumps({
                     "status": "STARTED",
                     "job_id": job_id,
@@ -3956,7 +3995,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
             # Synchronous (default, unchanged behavior).
             result = await _run_build(network_design, design, table_data,
-                                      project_name, output_dir, mode)
+                                      project_name, output_dir, mode, **more)
             # Result-envelope pull pointer (D2 / item 3b): cheap reminder that
             # rides the build result to surfaces where instructions= is dropped.
             if isinstance(result, dict):
@@ -4005,6 +4044,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 # is left as it is: from_builder refuses it below, as the build does
                 # before it looks at any rows.
                 from core import design as design_reader
+                not_read = design_reader.unread_notes(network_json)    # the wrapper's too
                 if format_layer == "builder" and not design_reader.wrapper_problems(network_json):
                     network_json = design_reader.network_of(network_json)
                     merged, refused = _with_table_data(
@@ -4023,6 +4063,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 # so refuse it honestly instead of silently parsing as builder.
                 if format_layer == "builder":
                     network = _converter.from_builder(network_json)
+                    network.unread_key_findings = not_read
                 elif format_layer == "canonical":
                     network = _converter.from_canonical(network_json)
                 else:
@@ -4107,17 +4148,9 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                                 "internal Extended (TDNetwork) hub; it has no JSON form to emit or ingest.",
                     }))]
 
-                # Convert source -> Extended hub (in-memory)
-                if source_layer == "builder":
-                    network = _converter.from_builder(network_json)
-                else:  # canonical
-                    network = _converter.from_canonical(network_json)
-
-                # Convert Extended hub -> target
-                if target_layer == "builder":
-                    result_json = _converter.to_builder(network)
-                else:  # canonical
-                    result_json = _converter.to_canonical(network)
+                # Through the Extended hub (in-memory); a design the canonical form cannot
+                # hold whole is refused by name, never cut down (ticket 186).
+                result_json = _converter.convert(network_json, source_layer, target_layer)
 
                 return [TextContent(type="text", text=json.dumps(result_json))]
             except Exception as e:

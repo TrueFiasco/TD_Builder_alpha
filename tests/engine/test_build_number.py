@@ -32,6 +32,8 @@ import paths  # noqa: E402
 from meta_agentic.execution import param_name_resolver as resolver  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("no_packing")
+
 _NUMBER = re.compile(r"^(\d+)\.(\d{4})\.(\d+)$")
 # The oldest TouchDesigner build this project records as run (docs/WHAT_IS_TESTED.md).
 OLDEST_RUN = "099.2025.32460"

@@ -81,7 +81,6 @@ def fake_kb(monkeypatch):
     ("Sine", ("Sine", None, True)),
     (True, (True, None, True)),
     ([1, 2], ([1, 2], None, True)),
-    (None, (None, None, True)),
     ({"value": "Sine"}, ("Sine", None, True)),
     ({"value": "Sine", "mode": "constant"}, ("Sine", None, False)),
     ({"value": 7, "mode": "constant", "language": "python"}, (7, None, False)),
@@ -98,12 +97,14 @@ def test_a_value_is_read_as_the_writer_reads_it(given, read):
 
 
 @pytest.mark.parametrize("bad", [{"x": 1, "y": 2}, {}, {"value": {"a": 1}}, {"value": None},
-                                 {"mode": "expression"}, {"expr": "", "value": None}])
-def test_an_object_that_is_no_value_fails_with_the_builders_sentence(bad):
+                                 {"mode": "expression"}, {"expr": "", "value": None}, None])
+def test_what_is_no_value_fails_with_the_builders_sentence(bad):
+    """``None`` too (ticket 207): it says what ``{"value": None}`` says."""
     with pytest.raises(ValueError) as said:
         param_values.value_and_expr("n1", "period", bad)
     assert str(said.value) == (
-        f"'n1': parameter 'period' is {str(bad)[:80]}. Write the value itself, or "
+        f"'n1': parameter 'period' is {'null' if bad is None else str(bad)[:80]}. "
+        f"Write the value itself, or "
         f"{{\"expr\": \"absTime.seconds\"}} for an expression; give each component of a "
         f"vector its own parameter or write a list.")
 
@@ -237,7 +238,7 @@ def test_the_aliases_of_an_operator(fake_kb):
     ({"x": 1}, None, None, {"x": 1}),
 ])
 def test_a_dats_file_link_is_taken_out_of_its_parameters(params, op_file, taken, left):
-    assert param_names.take_file_link(params, op_file) == taken
+    assert param_names.take_file_link(params, op_file, "DAT:text") == taken
     assert list(params.items()) == list(left.items())
 
 
@@ -386,7 +387,6 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
     ({"Group Name": "a"}, "POP:group", "group", [], [_LEFT_OUT.format("Group Name")], []),
     ({"externaltox": "me.tox", "file": "ext.assets/x.tox"}, "COMP:base", "base",
      ["externaltox 0 me.tox", "file 49 0 ext.assets/x.tox"], [], []),
-    ({"period": None}, "TOP:noise", "noise", ["period 0 None"], [], []),
     ({"t": [1, {"expr": "me.digits"}, "op('a')[0]"], "const": [{"value": 2}, "me.digits"]},
      "TOP:noise", "noise",
      ["tx 0 1", "ty 49 0 me.digits", "tz 49 0 op('a')[0]", "const1 0 2",

@@ -18,8 +18,10 @@ GROUND TRUTH: from the operator's settings `point_fields` gives exactly the `.cp
 1,639 Line, Point and Primitive POPs in the samples TouchDesigner 2025.33070 installs (3 of
 them differ in one default that an expression sets there). What the samples lack (attribute
 types, which settings go together) and the Layer Mix TOP were measured in 33070 itself, and
-built points and layers were read back there. `.cparm` must be packed before `.parm` (the
-builders' file order does that).
+built points and layers were read back there. One thing changed since: from 2025.33550 on a
+Line POP's point takes `attrNvalue` for the built-in attributes too (`_starting_value`), where
+older builds, and so the samples, gave it a fixed value (ticket 163). `.cparm` must be packed
+before `.parm` (the builders' file order does that).
 """
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -41,6 +43,7 @@ class Field:
 
     def __init__(self, code, label, suffixes, defaults, base="pt", page="Points", menu="",
                  ranged="", initial=None):
+        self.code, self.label = code, label
         self.suffixes, self.defaults = tuple(suffixes), tuple(initial or defaults)
         parts = ranged or " ".join(f'2 {d if isinstance(d, (int, float)) else 0} "" ""' for d in defaults)
         self.line = lambda name: f"{code} {base}:{base}0{name} {label} {parts} {page}{menu}"
@@ -62,6 +65,7 @@ _FIXED = {
     "tanout": Field(235942657, '"Tangent Out"', _XYZ, [0.5, 0, 0]),
     "pointrepeat": Field(772804866, '"Point Repeat"', [""], [1], ranged=_ONE_TO_TEN),  # last
 }
+# What a point of a Point or Primitive POP holds; on a Line POP `_starting_value` decides.
 _ATTRIBUTES = {
     "color": Field(235938817, "Color", "rgba", [1, 1, 1, 1]),
     "tex": Field(235934465, "Tex", _123[:3], [0, 0, 0]),
@@ -135,6 +139,20 @@ def _number(text):
         return 0
 
 
+_ATTRIBUTE_STARTS = (0, 0, 0, 1)      # attrNvalue0 to 3 of a new attribute
+
+
+def _starting_value(low: Dict[str, str], i: int, size: int, colour=False) -> list:
+    """The value a new point takes from attribute ``i``: its attrNvalue parameters, as the
+    design sets them or as they start. The ``color`` attribute is multiplied by its alpha,
+    also with premultcolor off: that decides what the geometry gets. Read in 2025.33550."""
+    value = [_number(low[code]) if low.get(code) not in (None, "", _EXPRESSION) else start
+             for code, start in ((f"attr{i}value{c}", _ATTRIBUTE_STARTS[c]) for c in range(size))]
+    if colour:
+        value[:3] = [_number(round(v * value[3], 9)) for v in value[:3]]
+    return value
+
+
 def point_fields(td_type: str, params: Dict[str, Any],
                  used: frozenset = frozenset()) -> Tuple[Dict[str, Field], List[str]]:
     """The fields one point has under these operator parameters, in TouchDesigner's order,
@@ -169,7 +187,11 @@ def point_fields(td_type: str, params: Dict[str, Any],
     for i in sorted({int(m.group(1)) for m in (re.match(r"attr(\d+)", k) for k in low) if m}):
         name = low.get(f"attr{i}name", "").lower() or "custom"
         if name in _ATTRIBUTES:
-            fields.setdefault(name, _ATTRIBUTES[name])
+            field = _ATTRIBUTES[name]
+            if line:
+                field = Field(field.code, field.label, field.suffixes, _starting_value(
+                    low, i, len(field.suffixes), name == "color"))
+            fields.setdefault(name, field)
             continue
         custom = low.get(f"attr{i}customname", "").lower() if name == "custom" else name
         if not custom:
@@ -179,12 +201,10 @@ def point_fields(td_type: str, params: Dict[str, Any],
         if name != "custom" or kind not in _TYPES or size not in _123:
             unknown.append(custom)
             continue
-        # A new point takes the value of its custom attribute (measured; the attributes in
-        # _ATTRIBUTES keep their own defaults, and a Point POP has no such setting). A Line
-        # POP's definition holds it as well.
+        # A new point takes the value of its custom attribute (measured; a Point POP has no
+        # such setting). A Line POP's definition holds it as well.
         n = int(size)
-        value = [0 if td_type == "POP:point" else _number(low.get(f"attr{i}value{c}"))
-                 for c in range(n)]
+        value = [0] * n if td_type == "POP:point" else _starting_value(low, i, n)
         fields.setdefault(custom, Field(
             235933697 + 256 * n + (kind in ("int", "uint")), custom.capitalize(),
             _123[:n] if n > 1 else [""], value if line else [0] * n, initial=value))

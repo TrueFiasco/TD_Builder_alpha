@@ -232,7 +232,14 @@ Re-Init Network loads it either way. The test project was brought to MCP API 1.1
 1.14.0, 1.15.0 and 1.19.0 this way on 2025.33550 (the last on 2026-12-23), with the
 switch off in the files saved before the last three.
 
-1. Read the version that runs now: `get_td_info` ("MCP API").
+1. Read the version that runs now: `get_td_info` ("MCP API"). Switch **Reload Custom
+   Parameters** off on the component (Common page) if it is on, so that Port, Active and
+   Follow Agent stay as they are set (see "What a reload does to the switches" below):
+
+   ```python
+   op('/mcp_webserver_base').par.reloadcustom = False
+   ```
+
 2. Pulse **Re-Init Network** on the component (Common page), or type in the
    textport:
 
@@ -262,7 +269,7 @@ switch off in the files saved before the last three.
    DAT in the component's `embedded` base, named by its path with `/` and `.`
    written as `_`. The `manifest` DAT there is not in the file. At 1.19.0 all 34
    entries matched their 34 DATs.
-4. Set the component's own parameters again where they were changed (see below).
+4. Compare the component's own parameters with what they were before (see below).
 5. The reload is in memory only. To keep it in the project file, save the project
    (`save_td_project(mode="increment")`).
 
@@ -275,13 +282,20 @@ code (see "Two components in one TouchDesigner").
 
 | Switch | Where it is kept | After a reload |
 |---|---|---|
-| **Follow Agent** | the component's parameter | back to the `.tox` file's value, off (measured 2026-12-23: it was on) |
-| **Port**, **Active** | the component's parameters | not measured with a changed value; expect the file's: 9981 and on |
+| **Port**, **Active**, **Follow Agent** | the component's parameters | with **Reload Custom Parameters** off: as they were set. With it on: the file's values, which are 9981, on and off |
 | **Local-only lock** (`TD_BUILDER_LIVE_LOCAL_ONLY`), **read-only** (`TD_BUILDER_LIVE_READONLY`), undo steps, request limit, token | TouchDesigner's environment | as before: read on every call, and the reload does not write them. The lock's listen address is set again when the server starts |
 
-The table's last row is read from the code, not measured. Write the component's
-parameters down before a reload, and compare them after it. A component on another
-port than 9981 may come back on 9981.
+The `.tox` is built with Reload Custom Parameters off since MCP API 1.20.0. A component
+that is in a project already keeps its own setting of the option, which is on when it came
+from an older `.tox`: the new file does not change it, so switch it off once (step 1). After
+that, and in a project the new `.tox` was dragged into, nothing has to be done. A parameter
+that only the new file has arrives either way.
+
+Measured on 2025.33550: the bridge component's reload to 1.19.0 with the option on switched
+Follow Agent off (2026-12-23). Everything else about the option was read on two small
+components with a toggle and a number of their own (2026-12-24). The table's last row is
+read from the code, not measured. Write the component's parameters down before a reload,
+and compare them after it.
 
 ## Request size limit
 
@@ -378,10 +392,11 @@ is changed, whatever it matches, and the answer names up to ten nodes it matches
 component changed the first match and answered for the pattern; after a delete it said that
 the delete had failed when the pattern still found another node.
 
-Every other spelling of a path works as before (`/project1/noise1/`,
-`/project1/level1/../noise1`, a path without the first slash). The answer, the edit record
-and the undo step hold the node's own path, after a rename the new one. The reading tools
-take patterns as before.
+Every spelling TouchDesigner finds works as before: `/project1//noise1`,
+`/project1/./noise1` and `/project1/level1/../noise1` are `/project1/noise1`. A path that
+ends in a slash, or has none at the start, finds nothing (read on 2025.33550). The answer,
+the edit record and the undo step hold the node's own path, after a rename the new one. The
+reading tools take patterns as before.
 
 ## Menu values
 
@@ -839,8 +854,9 @@ TouchDesigner's main thread. Since MCP API 1.20.0 that always ends (`ValueReader
   `opType`. An older component evaluated every parameter of every one:
   `findChildren()` as the last line of a script cooked its way through the project. One
   operator alone still comes with its parameters.
-- **A module, a class, a function and an exception** are given by their text. A module
-  alone (`op('text1').module` as the last line) gives the names it defines.
+- **A module, a class, a function, an exception and an enum member**
+  (`ParMode.EXPRESSION`) are given by their text. A module alone (`op('text1').module`
+  as the last line) gives the names it defines.
 
 Numbers, texts, lists and dicts come out as before. A custom parameter that holds an
 object nobody can read says so (`<Odd, could not be read (ValueError: ...)>`) and leaves

@@ -2,7 +2,6 @@
 TOX Builder - Build TouchDesigner .tox component files from design specs.
 """
 
-import subprocess
 from pathlib import Path
 from typing import Optional
 import logging
@@ -11,33 +10,37 @@ logger = logging.getLogger(__name__)
 
 from paths import resolve_td_tool, td_tool_missing_error
 
-from .toe_builder_bridge import (ToeBuilderBridge, _truthy, _DESIGN, _LAYOUT, COMP_TILE_W,
-                                 COMP_TILE_H, build_file_text)
-
-# Hang-guard for the toecollapse subprocess. Generous (toecollapse is normally fast);
-# this only catches a genuinely stuck process so the build can't block forever. NOTE:
-# the MCP *client* may impose a much shorter tool-call timeout (~45s) that the server
-# cannot override — on a client timeout the .tox usually still completes on disk.
-COLLAPSE_TIMEOUT_S = 300
+from . import packing
+from .toe_builder_bridge import (ToeBuilderBridge, _truthy, _DESIGN, _LAYOUT, _OP_NAMES,
+                                 COMP_TILE_W, COMP_TILE_H, build_file_text)
 
 
 class ToxBuilder(ToeBuilderBridge):
     """Builder for TOX (component) files."""
 
-    def build_tox(self, design: dict, component_name: str = None) -> Optional[Path]:
-        """Convert TD Designer network_design JSON to TOX file."""
+    def build_tox(self, design: dict, project_name: str = None) -> Optional[Path]:
+        """Convert TD Designer network_design JSON to TOX file.
+
+        `project_name` is the file's name and may hold any character a file name may; the
+        component inside has its legal form (ticket 209)."""
         self.log("=" * 60)
         self.log("Building TOX from TD Designer output")
         self.log("=" * 60)
 
         network = self._design_itself(design)
-        component_name = component_name or network.get("project", "component")
+        project_name = project_name or network.get("project", "component")
+        component_name = _OP_NAMES.legal_name(project_name)
         # Ticket 17: a .tox is a standalone component by default -- shader/script text is
         # embedded in its DATs and nothing is linked on disk (a .toe too, since ticket 72).
         # "standalone": false (a .tox meant for one project) links files relatively instead.
         self.standalone = _truthy(network.get("standalone", True))
         self._reset_file_tracking()
-        self._artifact = f"{component_name}.tox"
+        self._artifact = f"{project_name}.tox"
+        if component_name != str(project_name):
+            self._adjusted[
+                f"project '{project_name}': the component in {self._artifact} is named "
+                f"'{component_name}' (TouchDesigner takes the letters A to Z, digits and "
+                f"underscores in a name)"] = True
         # Ticket 78: one node for a component the design describes twice, and a stop,
         # before any file is written, on a part of the design no build would write.
         network = self._settle(network, as_tox=True, root=component_name)
@@ -176,9 +179,9 @@ end
         # Ticket 72: name files an earlier linked build left that this one ignores.
         self._report_unused_files()
 
-        toc_path = self._write_tox_toc(component_name)
-        self._write_component_summary(component_name)
-        tox_path = self._collapse_tox(component_name)
+        toc_path = self._write_tox_toc(project_name)
+        self._write_component_summary(project_name)
+        tox_path = self._collapse_tox(project_name)
 
         if tox_path:
             self.log("=" * 60)
@@ -201,20 +204,20 @@ end
         depth = filepath.count("/") + filepath.count("\\")
         return (depth, base, priority, filepath)
 
-    def _write_tox_toc(self, component_name: str) -> Path:
+    def _write_tox_toc(self, project_name: str) -> Path:
         self.log("[4/4] Writing TOC...")
         sorted_entries = sorted(self.toc_entries, key=self._toc_sort_key)
         header = "# 4 0 0 0 1"
         lines = [header] + sorted_entries
         toc_content = "\n".join(lines) + "\n"
-        toc_path = self.output_dir / f"{component_name}.tox.toc"
+        toc_path = self.output_dir / f"{project_name}.tox.toc"
         toc_path.write_text(toc_content, encoding="utf-8", newline="\n")
         self.log(f"  Created TOC with {len(sorted_entries)} entries")
         return toc_path
 
-    def _collapse_tox(self, component_name: str) -> Optional[Path]:
+    def _collapse_tox(self, project_name: str) -> Optional[Path]:
         self.log("[5/4] Collapsing to TOX...")
-        tox_path = self.output_dir / f"{component_name}.tox"
+        tox_path = self.output_dir / f"{project_name}.tox"
 
         # Resolve the tool BEFORE touching the previous .tox: no TouchDesigner, no change.
         toecollapse = resolve_td_tool("toecollapse")
@@ -228,7 +231,7 @@ end
         token = guard.set_aside(tox_path.name)
         made = None
         try:
-            made = self._run_tox_collapse(toecollapse, component_name, tox_path)
+            made = self._run_tox_collapse(toecollapse, project_name, tox_path)
         finally:
             if made:
                 guard.settle(token, tox_path.name)
@@ -236,35 +239,11 @@ end
                 guard.restore(token)
         return made
 
-    def _run_tox_collapse(self, toecollapse, component_name: str, tox_path: Path) -> Optional[Path]:
-        # Pass the .toc file path, not the .dir directory
-        toc_path = self.output_dir / f"{component_name}.tox.toc"
-        try:
-            result = subprocess.run(
-                [str(toecollapse), str(toc_path)],
-                capture_output=True, text=True, timeout=COLLAPSE_TIMEOUT_S,
-            )
-        except subprocess.TimeoutExpired:
-            # A genuinely stuck toecollapse — fail cleanly instead of blocking forever.
-            self.log(
-                f"[ERROR] toecollapse exceeded {COLLAPSE_TIMEOUT_S}s and was aborted. "
-                f"If your MCP client also reported a timeout (~45s) the build may still have "
-                f"completed on disk at {tox_path} — check there before rebuilding."
-            )
-            return None
-
-        # Check for subprocess errors
-        if result.returncode != 0:
-            self.log(f"[ERROR] toecollapse failed with return code {result.returncode}")
-            if result.stderr:
-                self.log(f"  stderr: {result.stderr}")
-            return None
-
-        if tox_path.exists() and tox_path.stat().st_size > 50:
-            return tox_path
-        else:
-            self.log(f"[ERROR] Collapse failed: {result.stderr}")
-            return None
+    def _run_tox_collapse(self, toecollapse, project_name: str, tox_path: Path) -> Optional[Path]:
+        """Pack and check the .tox: None when toecollapse failed; a file that lacks an entry
+        of its .toc is removed and raises packing.PackedFileIncomplete."""
+        return packing.pack(toecollapse, self.output_dir / f"{project_name}.tox.toc",
+                            self.log, self._warn)
 
 
 def build_tox_from_design(design: dict, output_dir: Path, component_name: str = None) -> Optional[Path]:

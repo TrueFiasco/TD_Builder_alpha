@@ -6,11 +6,9 @@ Uses the file-driven pattern from build_teardrop.py.
 Uses ground truth for parameter validation.
 """
 
-import difflib
 import importlib
 import importlib.util
 import math
-import subprocess
 import re
 import sys
 import json
@@ -22,7 +20,7 @@ import logging
 from .param_name_resolver import (resolve_param_name, resolve_menu_value, kb_lists_parameter,
                                   kb_parameter_default)
 from .output_guard import OutputGuard
-from . import working_folder
+from . import packing, working_folder
 
 logger = logging.getLogger(__name__)
 
@@ -276,6 +274,8 @@ _ITEM_LISTS = _import_engine_core("item_lists", "take")
 _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 # What a build of a design has to write, and the check that it did (ticket 78).
 _PARTS = _import_engine_core("design_parts", "settle")
+# The names TouchDesigner takes for an operator (ticket 209).
+_OP_NAMES = _import_engine_core("op_names", "legal_name")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
 # Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
@@ -722,6 +722,8 @@ class ToeBuilderBridge:
         self._declared_wires = set()
         self._written_wires = set()
         self._wire_entries = {}        # a declared wire -> where the caller wrote it
+        self._as_tox = False          # which builder's reading of "parent" (_settle)
+        self._docked: dict = {}       # path below the project of each helper DAT -> its host
         self._inputs_at = _WIRES.inputs_at(None)    # ... for a top-level node's `inputs`
         self._place_root = "project1"
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
@@ -835,11 +837,7 @@ class ToeBuilderBridge:
             if unread:
                 shown = []
                 for k in unread[:8]:
-                    near = difflib.get_close_matches(k.replace("_", "").lower(),
-                                                     [n.lower() for n in known], 1, 0.7)
-                    near = next((n for n in sorted(known) if near and n.lower() == near[0]), None)
-                    if "custom" in k.lower():
-                        near = "customPars"
+                    near = "customPars" if "custom" in k.lower() else _DESIGN.near_key(k, known)
                     shown.append(f"'{k}'" + (f" (did you mean '{near}'?)" if near else ""))
                 self._warn(f"'{node.get('name')}': the builder does not read "
                            f"{', '.join(shown)}, so it had no effect.")
@@ -1055,9 +1053,10 @@ class ToeBuilderBridge:
             self._warn(sentence)
 
     def _listed_roots(self) -> tuple:
-        """The names a listed expression may call the top level: project1, or the name of
-        the file being built."""
-        return ("project1", (self._artifact or "").rpartition(".")[0])
+        """The names a listed expression may call the top level: project1, the name of the
+        file being built, or the one its component has in a .tox (core/op_names.py)."""
+        name = (self._artifact or "").rpartition(".")[0]
+        return ("project1", name, _OP_NAMES.legal_name(name))
 
     def _write_system_files(self):
         """Write root-level system files for a `.toe` project (Round-4 #8 — make `.toe`
@@ -1453,7 +1452,8 @@ end
         # Ticket 17: a DAT's `file` (op field or parameters["file"]) is checked and taken
         # out of the normal param flow; its text is embedded (standalone, the default) or
         # it is linked relatively ("standalone": false) below.
-        file_link = self._take_file_link(op, params, name) if td_type.startswith("DAT:") else None
+        file_link = (self._take_file_link(op, params, name, td_type)
+                     if td_type.startswith("DAT:") else None)
 
         # Warn if conversion operator is missing required source parameter
         if td_type in CONVERSION_OP_REQUIRED_PARAMS:
@@ -1587,14 +1587,14 @@ end
         # This prevents unwanted normal/UV channels from being generated
         # =================================================================
         if td_type == "CHOP:sopto":
-            if not {"attribscope", "attscope"} & {str(k).lower() for k in params}:
+            if not {"attribscope", "attscope"} & set(_NAMES.codes_given(params, td_type).values()):
                 params["attribscope"] = "P"
                 self.log(f"    Auto-set {name}.attribscope = P (position-only default)")
 
         # Builder-convenience: a GLSL POP imported with outputattrs='' leaves P undeclared
         # and fails to compile. Default outputattrs='P' when the design omits it (mirrors the
         # sopToCHOP attribscope default above); an explicit value is preserved.
-        if is_glsl_pop and "outputattrs" not in {str(k).lower() for k in params}:
+        if is_glsl_pop and "outputattrs" not in _NAMES.codes_given(params, td_type).values():
             params["outputattrs"] = "P"
             self.log(f"    Auto-set {name}.outputattrs = P (GLSL POP default)")
 
@@ -1627,9 +1627,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # shared with containers via _param_lines() so a geometry/base COMP applies its
         # `parameters` the same way an operator does (BUG 2).
         parm_lines = ["?"]
+        codes = _NAMES.codes_given(params, td_type)
         parm_lines += self._param_lines(
             self._writer_params(op, {k: v for k, v in params.items()
-                                     if str(k).lower() not in docked_wiring},
+                                     if codes[k] not in docked_wiring},
                                 own=own_params, linked=sorted(docked_wiring)),
             td_type, op_type, full_path, container_path, name)
         parm_lines += custom_lines + list_lines
@@ -1823,15 +1824,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                    f"{is_} not read and editing {it} changes nothing. Left in place, not "
                    f"deleted; build with \"standalone\": false to link {it} again.")
 
-    def _take_file_link(self, op: dict, params: dict, name: str):
+    def _take_file_link(self, op: dict, params: dict, name: str, td_type: str):
         """Ticket 17: pull a DAT's file link out of the design -- the op fields
         `file` + `sync`, or the parameters route `file`/`syncfile`/`loadonstart` --
         and check the path. Returns {"path", "sync"} or None. The link params are
         removed from `params` (a local copy) so _param_lines never emits them; the
         caller writes them itself (linked build) or drops them (standalone). Which
         parameters are taken, and when they are put back, is core/param_names.py's rule
-        (take_file_link), which core/design_parts.writer_params asks too."""
-        taken = _NAMES.take_file_link(params, op.get("file"))
+        (take_file_link), which core/design_parts.writer_params asks too. Ticket 154: only
+        a DAT that holds its own text in `file` has a link; any other keeps `file` as a
+        parameter, and its operator field `file` becomes that parameter."""
+        taken = _NAMES.take_file_link(params, op.get("file"), td_type)
         if taken is None:
             return None  # nothing to link (or an expression form)
         path = op.get("file") or taken.get("file")
@@ -1922,9 +1925,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         beside = parts.beside(op) if parts is not None else None
         docked = dict(_LAYOUT.docked_children(op, host_name, td_type, _load_docked_dats(),
                                               self._design_exprs.get(id(op)), beside))
+        given = self._parameters(op)
+        codes = _NAMES.codes_given(given, td_type)      # a link may be set by its label too
         for i, spec in enumerate(specs):
             hp = spec.get("host_param")
-            set_to = _DESIGN.value_of(self._parameters(op), hp) if hp else None
+            set_to = _DESIGN.value_of(given, hp, codes) if hp else None
             child = docked.get(i)
             if child is None:
                 own = host_name + spec["suffix"]
@@ -2128,8 +2133,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # builder-owned docked-DAT links (host_param -> child), which _write_docked_dats only
         # emits for children the design didn't already provide, so a plain merge is safe.
         docked_wiring = docked_wiring or {}
-        params = {k: v for k, v in params.items() if str(k).lower() not in docked_wiring}
+        codes = _NAMES.codes_given(params, td_type)
+        params = {k: v for k, v in params.items() if codes[k] not in docked_wiring}
         params.update(docked_wiring)
+        codes.update({k: k for k in docked_wiring})
         # `uniforms` arrives checked and normalised by glsl_uniforms.check_uniforms (both
         # the dict and the list form; a malformed value already failed the build):
         # [{"name", "values", "exprs", "type"}], one value/expression per component.
@@ -2137,10 +2144,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self.log(f"    Building GLSL parm with {len(uniforms)} uniforms")
 
         # Shader DAT reference (pixeldat or shader_dat)
-        shader_dat = (_DESIGN.value_of(params, "pixeldat")
+        shader_dat = (_DESIGN.value_of(params, "pixeldat", codes)
                       or _DESIGN.value_of(params, "shader_dat") or op.get("shader_dat"))
         for given in params:
-            if str(given).lower() == "pixeldat" and given != "pixeldat":
+            if codes[given] == "pixeldat" and given != "pixeldat":
                 self._say_name(op.get("name", ""), given, "pixeldat")
         if shader_dat:
             value, expr, _ = self._value_and_expr(op.get("name"), "pixeldat", shader_dat)
@@ -2151,8 +2158,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # names included.
         wired = set(docked_wiring) | {"pixeldat", "shader_dat"}
         lines += self._param_lines(
-            self._writer_params(op, {k: v for k, v in params.items()
-                                     if str(k).lower() not in wired},
+            self._writer_params(op, {k: v for k, v in params.items() if codes[k] not in wired},
                                 own=own_params, linked=sorted(docked_wiring)),
             td_type, op.get("type", "glsl"), full_path, container_path, op.get("name", ""))
         for pname in wired - {"pixeldat", "shader_dat"}:
@@ -2296,12 +2302,14 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
         missing = []    # the ends that name no operator, in td_validate's words too
+        self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
-            missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at)
+            missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
+            docked=self._docked)
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
-            m["end"]) for m in missing if not m["written"]]
+            m["end"]) for m in missing]
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
@@ -2333,7 +2341,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         return _INPUT_LIMITS.limits_for_node(node, scope_name)
 
     def _component_inputs(self, node: dict):
-        """(In op names in connector order, index authority, tox) of a palette or
+        """(In op names in connector order, index authority, tox, Out op names) of a palette or
         external_tox node, for the shared wire check; None when not known here (an
         unknown palette name fails on its own, an unreadable .tox when it is wired)."""
         if node.get("palette"):
@@ -2341,11 +2349,12 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 e = self._palette_io_entry(node["palette"])
             except ValueError:
                 return None
-            return [d["name"] for d in e["inputs"]], e["index_authority"], e["tox"]
-        e = self._loaded_io.get(id(node))
-        if e is not None and e.get("origin") == "external_tox" and e.get("inputs") is not None:
-            return [d["name"] for d in e["inputs"]], False, e["tox"]
-        return None
+        else:
+            e = self._loaded_io.get(id(node))
+            if e is None or e.get("origin") != "external_tox" or e.get("inputs") is None:
+                return None
+        return ([d["name"] for d in e["inputs"]], bool(e["index_authority"]), e["tox"],
+                [d["name"] for d in e["outputs"]])
 
     def _scope_of(self, container_path: str) -> str:
         """The path below the project a written container has in the design, "" for the
@@ -2498,7 +2507,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             node = node[s[0]]["children"]
             s, d = s[1:], d[1:]
 
-        if not self._names_an_operator(s[0], names):
+        if self._scoped(scope, s[:1]) not in self._docked \
+                and not self._names_an_operator(s[0], names):
             raise ValueError(_WIRES.with_place(_WIRES.no_such_operator(
                 _WIRES.label(src, dst), "from", s[0], scope, names or ()), entry, "from"))
         if names.get(s[0]) == "plain" and len(s) == 2 and _WIRES.out_suffix(s[1]):
@@ -2533,7 +2543,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         rest = d[1:]
         if number is not None:
             in_op, problem = _WIRES.component_input(d[0], "", comp["in_names"], True, number,
-                                                    rest[0] if rest else None, lbl)
+                                                    "/".join(rest) or None, lbl)
             if problem:
                 raise ValueError(problem)
             rest, number = [in_op], None
@@ -2558,7 +2568,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                                 f"unavailable at build time.")
         in_op, problem = _WIRES.component_input(
             d[0], entry.get("tox") or "", [x["name"] for x in entry["inputs"]],
-            entry.get("index_authority", True), number, d[1] if len(d) == 2 else None, lbl)
+            entry.get("index_authority", True), number, "/".join(d[1:]) or None, lbl)
         if problem:
             raise ValueError(problem)
         return in_op
@@ -2625,15 +2635,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 self._written_wires.add(w["pair"])
         self._emit_compinputs(f"{parent_path}/{name}", rows)
 
-    @staticmethod
-    def _design_itself(design):
+    def _design_itself(self, design):
         """The design out of its ``{"network_design": {...}}`` wrapper. A wrapper no build
         would read whole (ticket 151: a design part beside it, a key no tool reads, an
         object that lists nothing to build) stops the build here, before a file is
-        written, with td_validate's sentence (core/design.py)."""
+        written, with td_validate's sentence (core/design.py). A key nothing reads beside
+        operators is named in a warning (ticket 164)."""
         problems = _DESIGN.wrapper_problems(design)
         if problems:
             raise ValueError(" ".join(problems))
+        for note in _DESIGN.unread_notes(design):
+            self._warn(note)
         return _DESIGN.network_of(design)
 
     def _settle(self, network, as_tox: bool, root: str):
@@ -2643,6 +2655,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         A part no build would write stops the build here, with td_validate's sentence.
         The design passed in is not written to."""
         self._parts = None
+        self._as_tox = as_tox
         if not isinstance(network, dict):
             return network
         self._inputs_at = _WIRES.inputs_at(network)
@@ -2940,35 +2953,15 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         full_path = f"{container_path}/{comp_name}"
         keys = self._wire_keys(container_path, comp_name)
 
-        # Explicit inner-name targets: '<key>/<suffix>' dsts. origin remembers which
-        # connection-map key each source came from, to mark the wire written.
-        explicit = {}
-        origin = {}
-        for k in keys:
-            prefix = k + "/"
-            for dst, srcs in self.connections.items():
-                if dst.startswith(prefix):
-                    suffix = dst[len(prefix):]
-                    bucket = explicit.setdefault(suffix, [])
-                    for s in srcs:
-                        origin.setdefault((suffix, s), dst)
-                        if s not in bucket:
-                            bucket.append(s)
-
-        bare = []
-        bare_key = None
-        for k in keys:
-            got = self.connections.get(k)
-            if got:
-                bare = list(got)
-                bare_key = k
-                break
-        # The connection map double-stores '<comp>/inN' sources under the base key
-        # (BUG-B); a source wired both ways keeps its explicit binding.
-        claimed = {s for srcs in explicit.values() for s in srcs}
-        bare = [s for s in bare if s not in claimed]
-
-        if not explicit and not bare:
+        # The wires, each with the connection-map key it came from (to name its place and
+        # to mark it written). '<key>/<In op>' names an In op, '<key>' names none.
+        wires = [{"in_op": dst[len(k) + 1:], "source": s, "key": dst} for k in keys
+                 for dst, srcs in self.connections.items() if dst.startswith(k + "/")
+                 for s in srcs]
+        bare_key = next((k for k in keys if self.connections.get(k)), None)
+        wires += [{"in_op": None, "source": s, "key": bare_key}
+                  for s in self.connections.get(bare_key) or ()]
+        if not wires:
             return  # nothing wired in
 
         tox = entry.get("tox") or ""
@@ -2979,66 +2972,32 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         in_ops = entry.get("inputs") or []
         in_names = [d["name"] for d in in_ops]
 
-        def refuse(sentence, suffix, src):
-            """``sentence`` with the place of the wire from ``src`` it is about."""
-            key = bare_key if suffix is None else origin.get((suffix, src))
-            raise ValueError(_WIRES.with_place(sentence, self._wire_entries.get((key, src)), "to"))
+        def refuse(sentence, wire):
+            raise ValueError(_WIRES.with_place(
+                sentence, self._wire_entries.get((wire["key"], wire["source"])), "to"))
 
-        if not in_ops:
-            suffix, src0 = ([(None, s) for s in bare]
-                            or [(n, s) for n, ss in explicit.items() for s in ss])[0]
-            refuse(f"Cannot wire '{src0}' into component '{comp_name}': '{comp_name}' ({tox}) "
-                   f"contains no in operators; it accepts no wired inputs.", suffix, src0)
-        for suffix in explicit:
-            if suffix not in in_names:
-                refuse(f"Connection targets '{comp_name}/{suffix}', but '{comp_name}' ({tox}) "
-                       f"has no in op named '{suffix}'. Its in ops: {in_names}.",
-                       suffix, explicit[suffix][0])
-
-        assign = {n: list(explicit.get(n, [])) for n in in_names}
-        if bare:
-            if entry.get("index_authority", True):
-                unclaimed = [n for n in in_names if not assign[n]]
-                # G1: index-authority comps used to positionally fill and SILENTLY drop
-                # the overflow (self.log only) while name-authority comps fail loud for
-                # the identical over-wire — a silent drop the fix exists to kill. Fail
-                # loud symmetrically; correctly-counted wires keep the byte-identical fill.
-                if len(bare) > len(unclaimed):
-                    refuse(
-                        f"Cannot wire {len(bare)} bare input(s) into component "
-                        f"'{comp_name}': '{comp_name}' ({tox}) has {len(unclaimed)} "
-                        f"unclaimed in op(s) {unclaimed} of {in_names}. Name each target "
-                        f"explicitly, e.g. \"to\": \"{comp_name}/{(unclaimed or in_names)[0]}\".",
-                        None, bare[0])
-                for n, s in zip(unclaimed, bare):
-                    assign[n].append(s)
-            else:
-                if len(in_ops) == 1 and len(bare) == 1 and not explicit:
-                    assign[in_names[0]].append(bare[0])
-                else:
-                    refuse(
-                        f"Cannot wire '{bare[0]}' into component '{comp_name}': '{comp_name}' "
-                        f"({tox}) has {len(in_ops)} in ops: {in_names}. Name the target "
-                        f"explicitly, e.g. \"to\": \"{comp_name}/{in_names[0]}\".", None, bare[0])
-
-        for n, srcs in assign.items():
-            if len(srcs) > 1:
+        # Which In op each wire takes, and one wire written twice is one: core/wires.py.
+        bound, refused = _WIRES.into_loaded(comp_name, tox, in_names,
+                                            entry.get("index_authority", True), wires,
+                                            self._to_write(self._wire_keys(
+                                                container_path, comp_name)[0]))
+        for _kind, sentence, wire, _in_op in refused:
+            refuse(sentence, wire)
+        for n, ws in bound.items():
+            if len(ws) > 1:
                 raise ValueError(_WIRES.two_wires(
                     comp_name, f"In op '{n}'",
-                    [{"label": _WIRES.label(s, origin.get((n, s), comp_name))} for s in srcs]))
+                    [{"label": _WIRES.label(w["source"], w["key"] if w["in_op"] else comp_name)}
+                     for w in ws]))
+        self._written_wires.update((w["key"], w["source"]) for w in wires)
         rows = []
         for d in in_ops:
-            for src in assign[d["name"]]:
+            for w in bound[d["name"]]:
                 # compinputs sources are relative to the comp's parent, like .n inputs
                 resolved = _WIRES.seen_from(
-                    self._wire_source(src, comp_name,
-                                      (origin.get((d["name"], src), bare_key), src)),
+                    self._wire_source(w["source"], comp_name, (w["key"], w["source"])),
                     self._scope_of(container_path))
                 rows.append((len(rows), resolved, d["name"], d["family"]))
-                if (d["name"], src) in origin:
-                    self._written_wires.add((origin[(d["name"], src)], src))
-                else:
-                    self._written_wires.add((bare_key, src))
         self._emit_compinputs(full_path, rows)
 
     def _emit_compinputs(self, comp_full_path: str, rows: list):
@@ -3088,29 +3047,18 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         """
         entry = self.palette_io_map.get(source)
         if entry is not None:
-            who = f"'{consumer}'" if consumer else "consumer"
-            tox = entry.get("tox") or ""
             outputs = entry.get("outputs")
             if outputs is None:  # manifest unavailable / wrapper unresolved
                 raise ValueError(entry.get("unavailable_message")
                                  or f"component '{source}' is wired but its interface is "
                                     f"unavailable at build time.")
-            if not outputs:
-                raise ValueError(
-                    f"Cannot wire {who} from component '{source}': a component is never "
-                    f"itself a data source, and '{source}' ({tox}) contains no out "
-                    f"operators. Add an Out op inside the .tox, or remove this connection.")
-            if entry.get("index_authority", True) or len(outputs) == 1:
-                out_op = outputs[0]['name']
-                resolved = f"{source}/{out_op}"
-                self.log(f"    Resolved component source: {source} -> {resolved}")
-                return resolved
-            names = [d["name"] for d in outputs]
-            raise ValueError(
-                f"Cannot wire {who} from component '{source}': a component is never itself "
-                f"a data source; reference its inner out op. '{source}' ({tox}) has "
-                f"{len(names)} out ops: {names}. Use an explicit source, e.g. "
-                f"\"from\": \"{self._to_write(source)}/{names[0]}\".")
+            out_op, problem = _WIRES.out_of_loaded(
+                source, entry.get("tox") or "", [d["name"] for d in outputs],
+                entry.get("index_authority", True), None, consumer, self._to_write(source))
+            if problem:
+                raise ValueError(problem)
+            self.log(f"    Resolved component source: {source} -> {source}/{out_op}")
+            return f"{source}/{out_op}"
 
         # BUG-C: components the design defines itself. Their Out ops are known from the
         # design (primed before any op is written), but connector order is TD's
@@ -3137,16 +3085,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         entry = self.palette_io_map.get(comp)
         if entry is None or entry.get("outputs") is None:
             return
-        names = [d["name"] for d in entry["outputs"]]
-        if inner in names:
-            return
-        who = f"'{consumer}'" if consumer else "consumer"
-        fix = (f"Use \"from\": \"{self._to_write(comp)}/{names[0]}\"." if names
-               else f"'{comp}' has no Out ops, so nothing can be wired from it.")
-        raise ValueError(
-            f"Cannot wire {who} from '{source}': component '{comp}' ({entry.get('tox') or ''}) "
-            f"has no out op named '{inner}', so TouchDesigner would drop the wire. "
-            f"Its out ops: {names}. {fix}")
+        problem = _WIRES.out_of_loaded(
+            comp, entry.get("tox") or "", [d["name"] for d in entry["outputs"]],
+            entry.get("index_authority", True), inner, consumer, self._to_write(comp))[1]
+        if problem:
+            raise ValueError(problem)
 
     def _design_single_output(self, entry: dict, source: str, consumer: str = None) -> str:
         """The one Out op a bare reference to a design-defined component binds to, or a
@@ -3407,26 +3350,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         return made
 
     def _run_toecollapse(self, toecollapse, project_name: str, toe_path: Path) -> Optional[Path]:
-        # Pass the .toc file path, not the .dir directory
-        toc_path = self.output_dir / f"{project_name}.toe.toc"
-        result = subprocess.run(
-            [str(toecollapse), str(toc_path)],
-            capture_output=True,
-            text=True
-        )
-
-        # Check for subprocess errors
-        if result.returncode != 0:
-            self.log(f"[ERROR] toecollapse failed with return code {result.returncode}")
-            if result.stderr:
-                self.log(f"  stderr: {result.stderr}")
-            return None
-
-        if toe_path.exists() and toe_path.stat().st_size > 100:
-            return toe_path
-        else:
-            self.log(f"[ERROR] Collapse failed: {result.stderr}")
-            return None
+        """Pack and check the .toe: None when toecollapse failed; a file that lacks an entry
+        of its .toc is removed and raises packing.PackedFileIncomplete."""
+        return packing.pack(toecollapse, self.output_dir / f"{project_name}.toe.toc",
+                            self.log, self._warn)
 
 
 def build_toe_from_design(

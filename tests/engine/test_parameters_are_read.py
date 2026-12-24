@@ -31,7 +31,7 @@ from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: 
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from validation.logical_validator import LogicalValidator  # noqa: E402
 
-pytestmark = pytest.mark.requires_kb
+pytestmark = [pytest.mark.requires_kb, pytest.mark.usefixtures("no_packing")]
 
 
 def _build(tmp_path, *ops):

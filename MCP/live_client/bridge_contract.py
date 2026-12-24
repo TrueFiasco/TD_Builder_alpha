@@ -83,6 +83,7 @@ import json
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, Optional, Tuple, Union
+from urllib.parse import quote
 
 ALL_TOOLS = ("*",)
 EDIT_TOOLS = ("create_td_node", "update_td_node_parameters", "delete_td_node", "wire_td_node",
@@ -968,7 +969,9 @@ def build_request(tool: LiveTool, arguments: Mapping):
         sent = {**first, **{k: v for k, v in sent.items() if k not in first}}
     route = tool.route
     for name, value in in_path.items():
-        route = route.replace("{" + name + "}", str(value))
+        # Quoted, so it stays one part of the address: as it is, a "?" would start the
+        # arguments and a "/" another address.
+        route = route.replace("{" + name + "}", quote(str(value), safe=""))
     return route, sent
 
 

@@ -128,6 +128,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="INPUTS_NOT_ALL_WIRED", stage="td_rules", severity="warning",
                     message=note, location="connections", suggestion=None))
+            # Numbered wires that reach another In op of a component than its list has in that
+            # place (core/wires.py, ticket 277): the build writes them so, and says so too.
+            for found in getattr(network_json, "counted_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="INPUT_COUNTED_BY_NAME", stage="td_rules", severity="warning",
+                    message=found["sentence"], location=found["place"], suggestion=None))
             # A Geometry COMP that a Render TOP would draw nothing of (it may be filled
             # later), and flags with no effect: warnings, never errors
             # (core/operator_flags.py, ticket 212).
@@ -135,6 +141,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code=code, stage="td_rules", severity="warning",
                     message=note, location="flags", suggestion=None))
+            # A DAT whose text the design leaves to a file the build may not find, and a
+            # "file" that nothing reads (core/dat_files.py, ticket 237).
+            for code, note in getattr(network_json, "dat_file_findings", None) or []:
+                warnings.append(ValidationError(
+                    code=code, stage="td_rules", severity="warning",
+                    message=note, location="file", suggestion=None))
             # A parameter given in two spellings (core/menu_values.py, ticket 211): the
             # build writes the last one.
             for note in getattr(network_json, "twice_findings", None) or []:

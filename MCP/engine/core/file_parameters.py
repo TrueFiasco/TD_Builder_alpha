@@ -9,6 +9,7 @@ FileSave (a file the operator writes) is passed over here: nothing has to carry 
 writers TouchDesigner gives the style File are FileSave in the list (its ``_about``).
 
   ``style(token, code)``   "File", "Folder" or None.
+  ``has(token, code)``     the operator has that parameter, a file it writes included.
   ``named(style, value, default=None)``
       what a constant a design gives a parameter of that style names: None when it names
       nothing a built file has to carry (empty, the declared ``default``, a web address,
@@ -30,6 +31,7 @@ from typing import Dict, Optional, Tuple
 DATA = Path(__file__).with_name("file_parameters.json")
 STYLES = ("File", "Folder")
 
+_all: Optional[Dict[str, Dict[str, str]]] = None
 _table: Optional[Dict[str, Dict[str, str]]] = None
 
 # "http://...", "https://...", "rtsp://...": TouchDesigner fetches it, nothing is carried.
@@ -42,22 +44,35 @@ _ABSOLUTE = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/]|\$|(?i:file):[\\/])")
 _OWN = re.compile(r"^\$(?:TT|TFS)(?:[\\/]|$)")
 
 
+def _listed() -> Dict[str, Dict[str, str]]:
+    """{token: {code: style}}, FileSave too; empty when the file cannot be read."""
+    global _all
+    if _all is None:
+        try:
+            data = json.loads(DATA.read_text(encoding="utf-8"))
+            _all = {str(t): {str(c): s for c, s in codes.items()}
+                    for t, codes in (data.get("operators") or {}).items()
+                    if isinstance(codes, dict)}
+        except (OSError, ValueError, AttributeError):
+            _all = {}
+    return _all
+
+
 def table() -> Dict[str, Dict[str, str]]:
     """{token: {code: "File" | "Folder"}}; empty when the file cannot be read."""
     global _table
     if _table is None:
-        try:
-            data = json.loads(DATA.read_text(encoding="utf-8"))
-            _table = {str(t): {str(c): s for c, s in codes.items() if s in STYLES}
-                      for t, codes in (data.get("operators") or {}).items()
-                      if isinstance(codes, dict)}
-        except (OSError, ValueError, AttributeError):
-            _table = {}
+        _table = {t: {c: s for c, s in codes.items() if s in STYLES}
+                  for t, codes in _listed().items()}
     return _table
 
 
 def style(token: str, code: str) -> Optional[str]:
     return table().get(str(token), {}).get(str(code).lower())
+
+
+def has(token: str, code: str) -> bool:
+    return str(code).lower() in _listed().get(str(token), {})
 
 
 def named(style: Optional[str], value, default=None) -> Optional[Tuple[str, bool]]:

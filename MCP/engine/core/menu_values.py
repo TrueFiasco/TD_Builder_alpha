@@ -215,12 +215,12 @@ def _not_listed(param_name, value, names: tuple, token: str) -> Optional[str]:
     if not its_own or any(name in listed or name in taken for name in names):
         return None
     code = str(param_name).lower()
-    blocks = [c for codes in listed.values() for c in codes if c.startswith(f"{code}0")]
+    blocks = _groups.blocks_of_counter(token, code)
     fields = [its_own[code]] if code in its_own else [
         f for f in (its_own.get(c.lower(), ()) for c in labels.get(code, ())) if len(f) > 1]
-    if fields == [(code,)] and blocks:
-        advice = (f"'{code}' is the number of blocks there: give each value under its own name, "
-                  f"{', '.join(blocks[:2])}, and {code}1... for the next.")
+    if blocks:
+        advice = (f"'{code}' is the number of blocks of a sequence there. Give the field meant "
+                  f"its own value: {blocks}")
     elif len(fields) == 1 and len(fields[0]) > 1:
         each = ", ".join(f'"{name}": {_short(one)}' for name, one in zip(fields[0], value))
         advice = f"Give each value under its own name: {{{each}}}."

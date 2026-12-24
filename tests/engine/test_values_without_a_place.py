@@ -112,6 +112,8 @@ FITS = {
 # A list the build splits into names the knowledge base does not list for the operator: the
 # operator, the parameter, the list, the names written, and what the warning says to do.
 OWN_NAME = "Give each value under its own name: "
+CONST_BLOCKS = ("'const' is the number of blocks of a sequence there. Give the field meant its own "
+                "value: block 0 has const0name and const0value; block 1 is const1name and so on.")
 NOT_LISTED = {
     "one field": ("TOP:blur", "size", [1, 2, 3], "sizex, sizey, sizez",
                   "Its one field is size: give it one value, not a list."),
@@ -129,12 +131,10 @@ NOT_LISTED = {
                        "Its fields for it are px, py, pz or ppx, ppy, ppz: give each value "
                        "under its own name."),
     "the number of blocks": ("CHOP:constant", "const", [0.5, 2], "const1, const2",
-                             "'const' is the number of blocks there: give each value under its "
-                             "own name, const0name, const0value, and const1... for the next."),
+                             CONST_BLOCKS),
     "a long numbered list": ("CHOP:constant", "const", list(range(9)),
                              "const1, const2, const3, const4, const5 and 4 more",
-                             "'const' is the number of blocks there: give each value under its "
-                             "own name, const0name, const0value, and const1... for the next."),
+                             CONST_BLOCKS),
     "a name it knows nothing of": ("TOP:null", "t", [1, 2, 3], "tx, ty, tz",
                                    "get_operator_info names the parameters it has."),
     "an expression in it": ("POP:plane", "size", [1, {"expr": "me.digits"}], "sizex, sizey",

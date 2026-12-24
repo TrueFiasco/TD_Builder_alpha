@@ -11,7 +11,7 @@ from typing import List, Dict, Any, Optional, Set
 from core import input_limits as _input_limits
 from core.models import ValidationError, StageReport, TDNetwork, OperatorFamily
 from core.operator_registry import OperatorRegistry
-from core.wires import connection_place, families_fit, two_families
+from core.wires import connection_place, two_families
 
 
 class LogicalValidator:
@@ -82,8 +82,8 @@ class LogicalValidator:
             ends = [(operator_map.get(connection.get(key) or connection.get(other)) or {})
                     for key, other in (("from", "source"), ("to", "target"))]
             families = tuple(op.get("family") for op in ends)
-            if all(families) and not families_fit(*families) \
-                    and families[0] != self._converts_from(ends[1]):
+            if all(families) and families[0] not in (families[1],
+                                                     self._converts_from(ends[1])):
                 two_family_wire(families, two_families(*(
                     (op["family"], f"'{op['path']}' ({op['family']})") for op in ends)),
                     connection_place(network_json, idx))

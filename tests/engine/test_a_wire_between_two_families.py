@@ -126,6 +126,16 @@ TWO = {
     "into a component with nothing in it": (
         [N, _op("m", "base", "COMP")], [_wire("n", "m")], ("TOP", "COMP"), "'{}n' (TOP)",
         "'{}m' (COMP)"),
+    # td_validate let the next three pass; TouchDesigner 2025.33550 drops them
+    "a material into a TOP": (
+        [_op("p", "phong", "MAT"), _op("m", "null", "TOP")], [_wire("p", "m")], ("MAT", "TOP"),
+        "'{}p' (MAT)", "'{}m' (TOP)"),
+    "from a component with nothing in it into one with an In op": (
+        [_op("g", "geo", "COMP"), _box("b", "TOP")], [_wire("g", "b")], ("COMP", "TOP"),
+        "'{}g' (COMP)", "'{}b' (In op 'in1' is TOP)"),
+    "from an Out op into a component with nothing in it": (
+        [_box("b", "TOP"), _op("g", "geo", "COMP")], [_wire("b", "g")], ("TOP", "COMP"),
+        "'{}b' (Out op 'out1' is TOP)", "'{}g' (COMP)"),
 }
 OF_A_PALETTE = {
     "out of a palette component": (
@@ -203,13 +213,9 @@ FITS = {
         [N, _op("m", "topto", "CHOP")], [_wire("n", "m")]),
     "a conversion operator behind a component": (
         [_box("b", "SOP"), _op("m", "sopto", "CHOP")], [_wire("b", "m")]),
-    "a material into a TOP": ([_op("p", "phong", "MAT"), _op("t", "null", "TOP")],
-                              [_wire("p", "t")]),
+    # a Geometry COMP into another is the parent wire, which TouchDesigner keeps
     "two components joined as COMPs": (
         [_op("g", "geo", "COMP"), _op("h", "geo", "COMP")], [_wire("g", "h")]),
-    # an empty component, or two joined as COMPs: which is not known here
-    "a component with nothing in it into one with In ops": (
-        [_op("g", "geo", "COMP"), _box("b", "TOP")], [_wire("g", "b")]),
     "a palette component of the family": (
         [_op("c", "constant", "CHOP"), PALETTE, _op("t", "null", "TOP")],
         [_wire("c", "pal"), _wire("pal", "t")]),
@@ -242,6 +248,17 @@ def test_the_parent_form_of_a_tox():
         assert f"{source} feeds " in found["sentence"]
 
 
+def test_one_name_in_two_parents_is_no_reason_to_refuse():
+    """``a`` in ``p`` is a TOP, ``a`` in ``q`` a CHOP (ticket 217): both wires are right."""
+    ops = [_op("p", "base", "COMP"), _op("q", "base", "COMP"),
+           _op("a", "noise", "TOP", parent="p"), _op("t", "null", "TOP", parent="p"),
+           _op("a", "noise", "CHOP", parent="q"), _op("m", "null", "CHOP", parent="q")]
+    for order in (ops, ops[:2] + ops[4:] + ops[2:4]):
+        assert _found({"operators": order, "connections": [
+            _wire("p/a", "p/t"), _wire("q/a", "q/m")]}, as_tox=True) == []
+
+
+@pytest.mark.requires_kb
 def test_a_network_that_is_no_builder_design_is_judged_by_its_own_wires():
     report = LogicalValidator().validate({
         "operators": [{"path": "/project1/n", "family": "TOP", "type": "noise"},

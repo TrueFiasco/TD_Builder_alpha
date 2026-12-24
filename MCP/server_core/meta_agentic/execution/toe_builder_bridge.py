@@ -9,6 +9,7 @@ Uses ground truth for parameter validation.
 import importlib
 import importlib.util
 import math
+import posixpath
 import re
 import sys
 import json
@@ -3071,7 +3072,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         ``source`` is a path below the project, and so are the keys of both maps: a plain
         op of a component's name on another level is never rewritten (G3/G4).
         """
-        entry = self.palette_io_map.get(source)
+        # A conversion operator's source above it, "a/../shape": looked up where it is, and
+        # named the way the operator sees it.
+        at = posixpath.normpath(source) if ".." in source.split("/") else source
+        entry = self.palette_io_map.get(at)
         if entry is not None:
             outputs = entry.get("outputs")
             if outputs is None:  # manifest unavailable / wrapper unresolved
@@ -3090,11 +3094,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # design (primed before any op is written), but connector order is TD's
         # alphanumeric sort of the Out op names, so a bare source binds only a
         # single-output component — the same rule as the external_tox fix.
-        design = self.design_comp_by_rel.get(source)
+        design = self.design_comp_by_rel.get(at)
         if design is not None:
             return f"{source}/{self._design_single_output(design, source, consumer)}"
 
-        self._check_explicit_component_output(source, consumer)
+        self._check_explicit_component_output(at, consumer)
         return source
 
     @staticmethod

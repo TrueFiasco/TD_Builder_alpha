@@ -235,6 +235,40 @@ def test_a_conversion_operator_reads_its_source_from_above(tmp_path, monkeypatch
     assert "op('../b')" in parm.read_text(encoding="utf-8")
 
 
+SHAPE = _comp("shape", [B, _op("out1", "out", "SOP")], [_wire("b", "out1")])
+MANY = _comp("shape", [_op("out1", "out", "SOP"), _op("out2", "out", "SOP")])
+
+
+@BOTH
+@pytest.mark.parametrize("source,depth", [
+    ("../shape", 1), ("../shape/out1", 1), ("../../shape", 2)])
+def test_a_component_above_is_read_through_its_out_op(tmp_path, monkeypatch, source, depth, mode):
+    """The build wrote ``op('../shape')``. The operator stayed empty in TouchDesigner
+    2025.33550 ("Invalid Input SOP"), and was full with ``op('../shape/out1')``."""
+    if not (_REPO_ROOT / "KB" / "operators.json").exists():     # the names of parameters
+        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
+    inner = _comp("a", [S], [_wire(source, "s")])
+    design = _top([SHAPE, inner if depth == 1 else _comp("x", [inner])])
+    assert _problems(design) == []
+    parm, = _write(tmp_path, design, mode).rglob("s.parm")
+    assert f"op('{'../' * depth}shape/out1')" in parm.read_text(encoding="utf-8")
+
+
+@BOTH
+@pytest.mark.parametrize("shape,source,words", [
+    (MANY, "../shape", "\"from\": \"../shape/out1\""),
+    (MANY, "../shape/out9", "'shape' Out ops: ['out1', 'out2']"),
+    (_comp("shape", [B]), "../shape", "no Out op"),
+], ids=["two Out ops", "no such Out op", "no Out op"])
+def test_a_component_above_with_no_one_out_op_is_refused(tmp_path, shape, source, words, mode):
+    design = _top([shape, _comp("a", [S], [_wire(source, "s")])])
+    said, = _problems(design)
+    assert words.lower() in said.lower()
+    with pytest.raises(ValueError) as built:
+        _write(tmp_path, design, mode)
+    assert str(built.value) == said and not list(tmp_path.rglob("*.n"))
+
+
 @pytest.mark.parametrize("node,wire,said", [
     (dict(S, parameters={"sop": "../b2"}), "../b", "name two operators, '../b' and '../b2'"),
     (S, "../zzz", "the source 'zzz' names no operator at the top level"),

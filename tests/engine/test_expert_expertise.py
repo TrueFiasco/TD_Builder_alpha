@@ -123,10 +123,14 @@ def test_every_yaml_file_of_the_agents_can_be_read(path):
 
 
 def test_the_conversion_operators_come_from_the_expertise_file(server, monkeypatch):
-    """... and not from the built-in list that stands in for a file that cannot be read."""
-    pytest.importorskip("yaml")
+    """... whole, and not from the built-in lines that stand in for a file that cannot be
+    read: with those gone, the table of the file is still the answer (ticket 233)."""
+    yaml = pytest.importorskip("yaml")
     from core import input_limits
-    monkeypatch.setattr(input_limits, "CONVERSION_DEFAULTS", {})
-    monkeypatch.setattr(input_limits, "_conversions", None)
-    monkeypatch.setattr(input_limits, "_refs", None)
-    assert {"CHOP:sopto", "TOP:chopto", "SOP:chopto"} <= set(input_limits.conversion_params())
+    rules = yaml.safe_load((_AGENTS / "expertise" / "td_network_building.yaml").read_text(
+        encoding="utf-8"))["build_rules"]
+    table, = [r["conversion_operator_params"] for r in rules if "conversion_operator_params" in r]
+    for name, value in (("CONVERSION_DEFAULTS", {}), ("_conversions", None), ("_refs", None)):
+        monkeypatch.setattr(input_limits, name, value)
+    read = {token: info["required"] for token, info in input_limits.conversion_params().items()}
+    assert read == {info["td_type"]: info["required_param"] for info in table.values()} != {}

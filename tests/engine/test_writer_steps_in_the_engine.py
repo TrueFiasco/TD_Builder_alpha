@@ -310,7 +310,7 @@ def test_the_list_forms_leave_before_the_menu_step(fake_kb):
         (menu_values.RESOLUTION, "resolution", [1280, 720], ("resolutionw", "resolutionh")),
         (menu_values.VECTOR, "t", [1, {"expr": "me.digits"}, 3], ("tx", "ty", "tz")),
         (menu_values.INDEXED, "fromrange", [0, 1], ("fromrange",)),
-        (menu_values.STEP, "period", [1, 2], ()),      # no list form: written as text
+        (menu_values.STEP, "period", 1, ()),       # one field: its first value (ticket 254)
         (menu_values.VECTOR, "Translate", [4, 5], ("tx", "ty", "tz")),
         (menu_values.NO_LABEL, "t ", [1, 2], ()),      # the name is compared as given
         (menu_values.STEP, "size", [9], ()),           # one value is no vector
@@ -381,21 +381,22 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
       "seed": {"value": "me.digits", "mode": "constant"}}, "TOP:noise", "noise",
      ["type 0 sparse", "period 0 7", "amp 49 0 absTime.seconds", "harmon 49 0 me.digits",
       "seed 0 me.digits"], [], []),
+    # ticket 254: a parameter of one field gets the first value (the rest is named before
+    # the build, by design_parts' left_over)
     ({"resolution": [1280, 720], "t": [1, 2, 3], "fromrange": [0, 1], "period": [1, 2]},
      "TOP:noise", "noise",
      ["resolutionw 0 1280", "resolutionh 0 720", "tx 0 1", "ty 0 2", "tz 0 3",
-      "fromrange1 0 0", "fromrange2 0 1", 'period 0 "[1, 2]"'],
-     ["'n1': 'period' was given a list, which the builder cannot split for this parameter; "
-      "it was written as the text '[1, 2]'. Set each component by its own name."], []),
+      "fromrange1 0 0", "fromrange2 0 1", "period 0 1"], [], []),
     ({"No Such Label": 3, "mono": True}, "TOP:noise", "noise", ["mono 0 on"],
      [_LEFT_OUT.format("No Such Label")], []),
     ({"Group Name": "a"}, "POP:group", "group", [], [_LEFT_OUT.format("Group Name")], []),
     ({"externaltox": "me.tox", "file": "ext.assets/x.tox"}, "COMP:base", "base",
      ["externaltox 0 me.tox", "file 49 0 ext.assets/x.tox"], [], []),
-    ({"t": [1, {"expr": "me.digits"}, "op('a')[0]"], "const": [{"value": 2}, "me.digits"]},
+    # ``const`` wrote const1, which no operator has (ticket 254): a numbered list of the table
+    ({"t": [1, {"expr": "me.digits"}, "op('a')[0]"], "torange": [{"value": 2}, "me.digits"]},
      "TOP:noise", "noise",
-     ["tx 0 1", "ty 49 0 me.digits", "tz 49 0 op('a')[0]", "const1 0 2",
-      "const2 49 0 me.digits"], [], []),
+     ["tx 0 1", "ty 49 0 me.digits", "tz 49 0 op('a')[0]", "torange1 0 2",
+      "torange2 49 0 me.digits"], [], []),
 ])
 def test_the_writer_writes_what_it_wrote_before_the_move(params, td_type, op_type, lines,
                                                          warnings, adjusted):

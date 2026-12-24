@@ -99,9 +99,10 @@ FITS = {
     "a colour of four where alpha has its own name": (
         ("constant", "TOP"), {"color": [1, 0, 0, 1]}),
     "resolution": (("noise", "TOP"), {"resolution": [100, 200]}),
-    "a numbered list whose names the knowledge base does not have": (
-        ("constant", "CHOP"), {"const": [1, 2, 3, 4, 5]}),
 }
+# ``"const": [1, 2, 3, 4, 5]`` on a Constant CHOP was here, as a list whose names the KB does
+# not have: it wrote const1 to const5. The KB lists ``const`` as a sequence: ticket 254's
+# tests (test_lists_split_by_the_operators_fields.py).
 PLACES = {
     "parameters": lambda kind, params: _one(kind=kind[0], family=kind[1], parameters=params),
     "params": lambda kind, params: _one(kind=kind[0], family=kind[1], params=params),
@@ -171,14 +172,21 @@ def test_the_sentence_names_the_fields_this_operator_has(label):
 
 @pytest.mark.requires_kb
 def test_a_field_named_in_the_sentence_is_in_the_knowledge_base():
-    """Every operator with a parameter of one of these names, with one value too many."""
-    from core import param_names
+    """Every operator with a parameter of one of these names, with one value more than the
+    table and the operator have fields (the Blur TOP's ``offset`` has three, the table two).
+    A sequence of that name (the Phong MAT's ``color``) has no fields to count (ticket 254)."""
+    from core import param_groups, param_names
     tokens, seen = param_names._by_token()[0], 0
     for token, codes in tokens.items():
         for name, table in menu_values.VECTOR_PARAMS.items():
             if name not in codes:
                 continue
-            said, refuses = menu_values.left_over(name, [1] * (len(table) + 1), token)
+            fields = menu_values.component_names(name, [1] * 9, token) or ()
+            found = menu_values.left_over(name, [1] * (max(len(table), len(fields)) + 1), token)
+            if found is None:
+                assert param_groups.fields(token, name).kind == param_groups.COUNTER, token
+                continue
+            said, refuses = found
             assert refuses is True
             if said.startswith("has "):
                 seen += 1
@@ -190,14 +198,16 @@ def test_a_field_named_in_the_sentence_is_in_the_knowledge_base():
 
 
 @pytest.mark.requires_kb
-def test_a_list_with_a_field_for_each_value_that_no_build_splits():
-    """Three values for the three fields of a Texture Map POP: none is left over, and the
-    build knows two fields of other names."""
-    problem, = _refused(_one(kind="texturemap", family="POP",
-                             parameters={"offset": [0.1, 0.2, 0.3]}))
-    assert problem == ("'n1': parameter 'offset' has 3 fields, offsetu, offsetv, offsetw, and "
-                       "no build splits a list into them. Give each value under its own name: "
-                       "{\"offsetu\": 0.1, \"offsetv\": 0.2, \"offsetw\": 0.3}.")
+def test_a_list_with_a_field_for_each_value_is_split_into_them(tmp_path):
+    """Three values for the three fields of a Texture Map POP. It was refused, since the
+    table splits ``offset`` into two fields of other names; the KB's fields split it now
+    (ticket 254)."""
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    design = _one(kind="texturemap", family="POP", parameters={"offset": [0.1, 0.2, 0.3]})
+    assert len(_converted(design).operators) == 1
+    ToxBuilder(str(tmp_path), verbose=False).build_tox(copy.deepcopy(design), "p")
+    parm = (tmp_path / "p.tox.dir" / "p" / "n1.parm").read_text().splitlines()
+    assert {"offsetu 0 0.1", "offsetv 0 0.2", "offsetw 0 0.3"} <= set(parm)
 
 
 def test_without_a_knowledge_base_no_field_is_claimed(monkeypatch):
@@ -311,15 +321,22 @@ def test_the_fourth_value_of_a_colour_is_the_alpha_the_operator_has(
 @pytest.mark.requires_kb
 def test_every_operator_with_an_alpha_of_its_own_gets_it():
     """No operator the knowledge base lists is left with an alpha it does not have, where it
-    has one under the other name."""
-    from core import param_names
+    has one under the other name. A name of one field there, or of a sequence, is no colour
+    of four values (ticket 254)."""
+    from core import param_groups, param_names
     tokens, changed = param_names._by_token()[0], []
     for token, codes in tokens.items():
         for name, own in (("color", "alpha"), ("bgcolor", "bgalpha")):
-            last = menu_values.component_names(name, [1, 0, 0, 1], token)[3]
+            found = param_groups.fields(token, name)
+            if found is not None and found.kind != param_groups.GROUP:
+                continue
+            names = menu_values.component_names(name, [1, 0, 0, 1], token)
+            last = names[3] if len(names) > 3 else None
             if f"{name}r" in codes and f"{name}a" not in codes and own in codes:
                 assert last == own, token
                 changed.append(token)
+            elif found is not None:     # the KB's parts: a fourth, or none (left over)
+                assert last == (f"{name}a" if f"{name}a" in codes else None), token
             else:
                 assert last == f"{name}a", token
     assert {"TOP:constant", "MAT:constant", "TOP:text"} <= set(changed)

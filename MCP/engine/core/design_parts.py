@@ -653,20 +653,24 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
     So is ``null``, for a parameter or in a list of components, and a list that has too few
     values for a parameter of several fields (tickets 207 and 213), or too many (ticket 242:
     ``menu_values.left_over``; where that is a warning, the sentence goes to ``left_over``),
-    or no list at all for the size of a TOP (ticket 290).
+    or no list at all for the size of a TOP (ticket 290), and a list the build splits given
+    with one expression for all of it (ticket 245: ``menu_values.beside_one_expression``).
+    Each field of a list of blocks is judged as a value of its own (ticket 254).
 
     ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
     rest a value is left alone where the build does not write the parameter from it: a
     palette component (its parameters are dropped with a warning), and what has a rule and
     a sentence of its own (a component's custom parameters, the items of a list operator
     whose list has a fault)."""
-    from . import custom_pars, item_lists, menu_values, param_names
+    from . import custom_pars, item_lists, menu_values, param_groups, param_names
     said = []
     for node in tree.walk():
         params = node.params_or_none() or {}
         rest = {}
         for pname, value in params.items():
             each = value if isinstance(value, (list, tuple)) else [value]
+            each = [one for x in each        # the fields of a block, as given by themselves
+                    for one in (x.values() if menu_values.block_with_raw(x) else [x])]
             wrong = [p for p in (_values.raw_problem(node.name, pname, x) for x in each) if p]
             said += wrong
             if not wrong:
@@ -696,7 +700,21 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                 if one:
                     said.append(f"'{node.name}': parameter '{pname}' is {str(given)[:80]}. {one}")
                 continue
-            needs = menu_values.list_needs(pname, value)
+            split = menu_values.split_list(pname, value, token)
+            if expr and split is not None:
+                said.append(f"'{node.name}': parameter '{pname}' "
+                            + menu_values.beside_one_expression(pname, value, expr))
+                continue
+            if split is not None and split.kind == menu_values.BLOCKS:
+                for name, one in menu_values.block_pairs(pname, value, token):
+                    try:
+                        _values.value_and_expr(node.name, name, one)
+                    except ValueError as e:
+                        said.append(str(e))
+                continue
+            if split is not None and split.kind == param_groups.NO_PLACE:
+                continue            # left out, with the warning of param_groups.sentence
+            needs = menu_values.list_needs(pname, value, token)
             if needs:
                 said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
                             f"{needs}")

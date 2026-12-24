@@ -2058,6 +2058,40 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A list goes to the fields the operator has** (tickets 254 and 245). One table of 20 names
+  split every list, for all operators (`menu_values.VECTOR_PARAMS`). A list under any other
+  name was written as one text under a name that is no parameter, and some names of the
+  table do not exist on the operator. So `"lag": [0.05, 0.6]` on a Lag CHOP, `"fontcolor"`,
+  the Sphere SOP's `"rad"`, the Phong MAT's `"diff"` and `"spec"` were lost; `"pivot"` on a
+  Geometry COMP wrote `pivotx`, which it does not have (its pivot is `px`), `"center"` on a
+  Sphere SOP `centerx` (its centre is `t`), `"radius"` on a Circle TOP one text, and
+  `"const"` on a Constant CHOP `const1`, `const2`. Both tools said SUCCESS. A list for the
+  Edge TOP's or the Texture SOP's `offset` was refused, though both have three fields. Now
+  `core/menu_values.py` splits a list by the operator's own records in the KB, for both
+  builds and `td_validate` (`split_list`, which asks `param_groups.fields`):
+  - A group: to its parts in the dialog's order, found by its name in any letter case, by
+    the name of block N (`vec1value`), or by its label in one word (`"pivot"` is `p`; of
+    two groups with one label the first, as the table did for `translate`). A colour's
+    fourth value goes to the alpha the operator has (`alpha`, `bgalpha`, `fontalpha`).
+    `adjusted` names the parts where the name given is another (`g1: pivot written as px,
+    py, pz`).
+  - A sequence (`const`, `fills`, a GLSL TOP's `vec`): a list of blocks, each an object
+    with the fields of block 0 without `<name>0`, goes to the fields of each block:
+    `[{"name": "speed", "value": 0.5}]` is `const0name`, `const0value`. Each field is then
+    written as if given by itself. Any other list is left out, and both tools name the
+    fields of block 0 and the list of blocks in one warning.
+  - A parameter of one field: its first value, as if given alone.
+  - A list with more values than the operator has fields: the fields there are, and a
+    warning in both tools that names the rest (`'n1': parameter 'period' has 1 field,
+    period, and the list gives 2 values. Left over: 2.`). More than the table gives the name
+    on any operator stays refused (ticket 242), with the operator's own fields named.
+  - The table is for a name the operator has no record of (`rgba` on a Constant TOP) and
+    for every name without a KB. `const` and `fills` are out of it.
+  - A Transform TOP's `rotate` is split by the table as before: it is ticket 291's.
+  - A list given with one expression for all of it (`"t": [1, 2, 3]` with
+    `"expressions": {"t": "absTime.seconds"}`, or `{"expr": ..., "value": [1, 2, 3]}`) wrote
+    three constants and lost the expression, silently (ticket 245). Both tools refuse it
+    now, and say to put the expression in the list in the place of its field.
 - **A value given under a name that stands for several parameters is no longer lost**
   (ticket 248). The KB lists three kinds of names in one table of an operator: parameters
   (`radx`), groups, one row of the dialog that stands for several parameters (`rad` of the

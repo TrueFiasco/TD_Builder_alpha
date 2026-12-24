@@ -5,6 +5,8 @@ knowledge reaches the expert. Tested via the loaded server module.
 The roster-wide test below is the schema guard: an expert whose config lists its YAMLs
 under another key gets none, and fails there.
 """
+from pathlib import Path
+
 import pytest
 
 
@@ -106,3 +108,29 @@ def test_the_known_problems_reach_the_experts_that_build(server, expert):
     prompt = server.load_expert_prompt(expert, "build")
     lost = [pid for pid, p in problems.items() if pid not in prompt or not p.get("fix")]
     assert lost == [], f"{expert} never sees {lost}"
+
+
+_AGENTS = Path(__file__).resolve().parents[2] / "Agents"
+
+
+@pytest.mark.parametrize("path", sorted(_AGENTS.rglob("*.y*ml")),
+                         ids=lambda p: p.relative_to(_AGENTS).as_posix())
+def test_every_yaml_file_of_the_agents_can_be_read(path):
+    """An expert gets its files as text, so a file that is no YAML any more looks right
+    there: td_network_building.yaml was broken by a colon in a sentence, and nobody saw."""
+    yaml = pytest.importorskip("yaml")
+    assert isinstance(yaml.safe_load(path.read_text(encoding="utf-8")), (dict, list))
+
+
+def test_the_conversion_operators_come_from_the_expertise_file(server, monkeypatch):
+    """... whole, and not from the built-in lines that stand in for a file that cannot be
+    read: with those gone, the table of the file is still the answer (ticket 233)."""
+    yaml = pytest.importorskip("yaml")
+    from core import input_limits
+    rules = yaml.safe_load((_AGENTS / "expertise" / "td_network_building.yaml").read_text(
+        encoding="utf-8"))["build_rules"]
+    table, = [r["conversion_operator_params"] for r in rules if "conversion_operator_params" in r]
+    for name, value in (("CONVERSION_DEFAULTS", {}), ("_conversions", None), ("_refs", None)):
+        monkeypatch.setattr(input_limits, name, value)
+    read = {token: info["required"] for token, info in input_limits.conversion_params().items()}
+    assert read == {info["td_type"]: info["required_param"] for info in table.values()} != {}

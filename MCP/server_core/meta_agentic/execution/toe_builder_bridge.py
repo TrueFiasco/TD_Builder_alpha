@@ -2547,8 +2547,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         lbl = lbl or _WIRES.label(src, dst)
         if not s or not d:
             return None, None, None
-        if s[0] == "..":  # parent-relative source: written as given, never checked
-            return (self._scoped(scope_name, d), src, number)
+        s, d = _WIRES.own_level(s, scope_name), _WIRES.own_level(d, scope_name)
         root = "project1" if scope_name is None else scope_name.rsplit("/", 1)[-1]
         for parts in (s, d):
             if len(parts) > 1 and parts[0] == root and root not in names:
@@ -2560,10 +2559,12 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         while len(s) > 1 and len(d) > 1 and s[0] == d[0] and s[0] in node:
             scope, names = node[s[0]]["rel_path"], node[s[0]]["names"]
             node = node[s[0]]["children"]
-            s, d = s[1:], d[1:]
+            s, d = _WIRES.own_level(s[1:], scope), _WIRES.own_level(d[1:], scope)
 
+        # A source that keeps its ".." feeds a conversion operator's source parameter: the
+        # shared rules refused every other one.
         placed = self._homes if scope is None else ()
-        if self._scoped(scope, s[:1]) not in self._docked and s[0] not in placed \
+        if s[0] != ".." and self._scoped(scope, s[:1]) not in self._docked and s[0] not in placed \
                 and not self._names_an_operator(s[0], names):
             raise ValueError(_WIRES.with_place(_WIRES.no_such_operator(
                 _WIRES.label(src, dst), "from", s[0], scope, names or ()), entry, "from"))

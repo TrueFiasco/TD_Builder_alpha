@@ -20,6 +20,7 @@ import pydoc
 import re
 import shutil
 import time
+import uuid
 from typing import Any, Optional, Protocol
 
 import td
@@ -838,6 +839,20 @@ def _saved_file() -> Optional[tuple]:
 		return (path, *_file_state(path))
 	except Exception:  # noqa: BLE001 - a project without a name
 		return None
+
+
+def _cannot_write_in(folder: str) -> str:
+	"""Why no file can be made in the folder; "" when one can (ticket 201, F18). A small
+	file is made and removed: ``os.access`` does not see the rights of a Windows folder,
+	and ``tempfile`` goes on trying names in one that refuses them all."""
+	probe = os.path.join(folder, f".tdbuilder-{uuid.uuid4().hex}.tmp")
+	try:
+		os.close(os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
+	except OSError as e:
+		return e.strerror or type(e).__name__
+	with contextlib.suppress(OSError):
+		os.remove(probe)
+	return ""
 
 
 # Restore copies: ``<project>.<16 hex digits>.toe`` in the restore folder, as
@@ -2188,8 +2203,8 @@ class TouchDesignerApiService(IApiService):
 		Saves the open project, unsaved work included, to the next free numbered file
 		beside it, and the project moves to that file (owner ruling: intended). Only a
 		save that cannot raise a dialog is attempted: an explicit path that does not
-		exist, with the next number up free too. Refuses an untitled project, a missing
-		folder, and a target that exists. Pre-save checks only warn. The viewers of
+		exist, with the next number up free too. Refuses an untitled project, a folder that
+		is missing or cannot be written, and a target that exists. Pre-save checks only warn. The viewers of
 		captures still going on are taken out first, so they are not saved. After
 		saving, the file really written is read back from project.name/project.folder;
 		if it is not on disk, the save failed.
@@ -2225,6 +2240,13 @@ class TouchDesignerApiService(IApiService):
 			return error_result(
 				f"{target} already exists; saving onto it could open TouchDesigner's "
 				"overwrite dialog. Nothing was saved."
+			)
+		reason = _cannot_write_in(folder)
+		if reason:
+			return error_result(
+				f"No file can be made in the project folder {folder} ({reason}). Nothing was "
+				"saved. Ask the user to save the project to another folder (File > Save As), "
+				"then retry."
 			)
 
 		temp_viewers.remove_all()

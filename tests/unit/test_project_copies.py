@@ -214,3 +214,32 @@ def test_a_copy_that_cannot_be_removed_stops_nothing(api, service, tmp_path, mon
     monkeypatch.setattr(api.os, "remove", mock.Mock(side_effect=PermissionError(13, "in use")))
     service._ensure_restore_point_tracked()
     assert service._restore_point_triple()["status"] == "ok" and old in _copies(tmp_path)
+
+
+# ---- F18: a folder that cannot be written ------------------------------------------
+
+def test_a_folder_that_cannot_be_written_is_found_out_before_the_save(api, service, monkeypatch):
+    saves = []
+    api.td.project.save = lambda *a, **k: saves.append(a)
+    folder, real = api.td.project.folder, os.open
+
+    def refuse(path, flags, *more, **named):
+        if os.path.dirname(os.fspath(path)) == folder:
+            raise PermissionError(13, "Permission denied", path)
+        return real(path, flags, *more, **named)
+    monkeypatch.setattr(os, "open", refuse)
+    r = service.save_project("increment")
+    assert r["success"] is False and saves == []
+    assert folder in r["error"] and "Permission denied" in r["error"]
+    assert "Nothing was saved" in r["error"]
+
+
+def test_the_check_leaves_nothing_in_the_folder(api, service):
+    def save(path):
+        assert os.listdir(api.td.project.folder) == ["show.3.toe"]
+        with open(path, "wb") as f:
+            f.write(b"new")
+        api.td.project.name = os.path.basename(path)
+    api.td.project.save = save
+    assert service.save_project("increment")["success"] is True
+    assert sorted(os.listdir(api.td.project.folder)) == ["show.3.toe", "show.4.toe"]

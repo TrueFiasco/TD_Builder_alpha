@@ -317,7 +317,8 @@ def test_an_own_dat_without_text_holds_the_helpers_default_text(tmp_path, token,
 
 @pytest.mark.parametrize("text", [None, CODE], ids=["no text", "its own text"])
 @pytest.mark.parametrize("token, spec", ROLES)
-def test_a_linked_build_leaves_no_stub_file_of_a_replaced_helper(tmp_path, token, spec, text):
+def test_a_linked_build_leaves_no_stub_file_of_a_replaced_helper(
+        tmp_path, can_pack, token, spec, text):
     """With "standalone": false the builder writes a helper's text in a file beside the
     project. The design's own DAT is no helper of the builder's: no file is made for it."""
     name = f"cb{spec['suffix']}"
@@ -329,6 +330,7 @@ def test_a_linked_build_leaves_no_stub_file_of_a_replaced_helper(tmp_path, token
         out = tmp_path / order
         folder, _ = _built(out, "tox", "top", operators, standalone=False)
         built[order] = _written(folder, name)
+        assert (out / "t.tox").is_file()      # its linked files are written with it
         assert not [f for f in out.rglob("*") if f.is_file() and f.stem == name
                     and ".tox.dir" not in f.as_posix()], order
     assert built["before"] == built["after"]

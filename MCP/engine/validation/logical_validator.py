@@ -62,14 +62,13 @@ class LogicalValidator:
         cycle_errors = self._check_circular_hierarchy(operators_data)
         errors.extend(cycle_errors)
 
-        def two_family_wire(families, sentence, place):
+        def two_family_wire(sentence, place):    # the sentence says what to do instead
             errors.append(ValidationError(
                 code="INCOMPATIBLE_CONNECTION_TYPES",
                 stage="logical",
                 severity="error",
                 message=sentence,
-                location=place,
-                suggestion=f"Connect {families[0]} -> {families[0]} instead"
+                location=place
             ))
 
         # Check connection type compatibility. A network read from a builder design carries
@@ -77,14 +76,14 @@ class LogicalValidator:
         # stops on and said in its words (core/wires.py; ticket 216).
         judged = getattr(network_json, "two_family_wires", None)
         for found in judged or ():
-            two_family_wire(found["families"], found["sentence"], found["place"])
+            two_family_wire(found["sentence"], found["place"])
         for idx, connection in enumerate(connections_data if judged is None else ()):
             ends = [(operator_map.get(connection.get(key) or connection.get(other)) or {})
                     for key, other in (("from", "source"), ("to", "target"))]
             families = tuple(op.get("family") for op in ends)
             if all(families) and families[0] not in (families[1],
                                                      self._converts_from(ends[1])):
-                two_family_wire(families, two_families(*(
+                two_family_wire(two_families(*(
                     (op["family"], f"'{op['path']}' ({op['family']})") for op in ends)),
                     connection_place(network_json, idx))
 

@@ -2725,7 +2725,8 @@
   and the wire's place. The first wire of a conversion operator from the family it converts
   stays valid. A material into a TOP or SOP is refused too, and so is a Geometry COMP wired
   into its Render TOP, which the `geometry` parameter names without a wire: TouchDesigner
-  2025.33550 keeps none of them.
+  2025.33550 keeps none of them. For nine operators made for two families (CHOP to POP, POP
+  to SOP, ...) the sentence names the parameter that takes the source.
 - **A conversion operator reads a component above it** (ticket 216). For `../shape` into a
   SOP to CHOP the build set `op('../shape')`, and the operator stayed empty. It sets
   `op('../shape/out1')` now, as for a component on the operator's own level.

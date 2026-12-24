@@ -8,6 +8,8 @@ written. The rule is one of the shared wire rules (``core/wires.py``, ``two_fami
 KB-free but for the tests marked ``requires_kb``: td_validate reads the KB to judge a wire.
 """
 import copy
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -246,6 +248,36 @@ def test_the_parent_form_of_a_tox():
                          (_wire("p/out1", "k"), "'p' (Out op 'out1' is TOP)")):
         found, = _found({"operators": ops, "connections": [wire]}, as_tox=True)
         assert f"{source} feeds " in found["sentence"]
+
+
+@pytest.mark.parametrize("optype,parameter", wires._READS_BY.items(), ids=list(wires._READS_BY))
+def test_an_operator_made_for_both_families_is_told_its_parameter(optype, parameter):
+    """A design an agent made: a Pattern CHOP named in "chop" of a CHOP to POP, and wired
+    into it too. "Use an operator made for it" is no help there."""
+    kind, family = re.fullmatch(r"([a-z]+to)([A-Z]+)", optype).groups()
+    source, wire = kind[:-2].upper(), _wire("a", "c")
+    ops = [_op("a", {"DAT": "table"}.get(source, "null"), source),
+           _op("c", kind, family, parameters={parameter: "a"})]
+    said, = _found({"operators": ops, "connections": [wire]})
+    assert said["families"] == (source, family)
+    assert f'reads its {source} from the "{parameter}" parameter' in said["sentence"]
+    # ... and one it does not name yet: beyond the inputs, of which most of them have none
+    del ops[1]["parameters"]
+    got = []
+    said = wires.design_wire_problems(
+        {"operators": ops, "connections": [wire]}, None,
+        lambda node, scope=None: input_limits.limits_for_node(node, scope), misfits=got)
+    assert len(said + got) == 1 and f'the "{parameter}" parameter' in str(said + got)
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("optype,parameter", wires._READS_BY.items(), ids=list(wires._READS_BY))
+def test_that_parameter_is_one_the_operator_has(optype, parameter):
+    operators = json.loads((_REPO_ROOT / "KB" / "operators.json").read_text(encoding="utf-8"))
+    source, family = re.fullmatch(r"([a-z]+)to([A-Z]+)", optype).groups()
+    params, = [o["parameters"] for o in operators["operators"]
+               if o["name"] == f"{source.upper()} to {family}"]
+    assert [p["type"] for p in params if p["code"] == parameter] == ["op"]
 
 
 @BOTH

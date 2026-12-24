@@ -677,11 +677,24 @@ def no_out_ops(consumer, comp: str, written: Optional[str] = None) -> str:
             f"inside '{comp}' and wire from it, e.g. \"from\": \"{written or comp}/out1\".")
 
 
-def two_families(source: Tuple[str, str], target: Tuple[str, str]) -> str:
+# The operators made for two families whose first wire the builder does not turn into their
+# source (``CONVERSION_DEFAULTS`` in core/input_limits.py has those), and the parameter that
+# names it: the KB's own names, read for ticket 216.
+_READS_BY = {"choptoPOP": "chop", "soptoPOP": "sop", "toptoPOP": "input0top",
+             "dattoPOP": "pointsdat", "dattoSOP": "pointsdat", "poptoCHOP": "pop",
+             "poptoSOP": "pop", "poptoTOP": "pop", "poptoDAT": "pop"}
+
+
+def two_families(source: Tuple[str, str], target: Tuple[str, str], optype: str = "") -> str:
     """A wire between two families. Each end is (its family, how the sentence names it).
     TouchDesigner 2025.33550 keeps a wire between operators of one family only, and through
-    a component's In op it drops any other without an error (all 35 pairs were read)."""
+    a component's In op it drops any other without an error (all 35 pairs were read).
+    ``optype``: the target's, when it is an ordinary operator."""
     (sf, s), (tf, t) = source, target
+    if optype.startswith(f"{sf.lower()}to") and optype in _READS_BY:
+        return (f"Cannot connect {sf} to {tf}: {s} feeds {t}, which reads its {sf} from the "
+                f"\"{_READS_BY[optype]}\" parameter, not from a wire. Name the source there and "
+                f"leave the wire out.")
     way = ("A COMP is wired through an In or Out op listed inside it, or in the .tox its "
            "\"external_tox\" field loads; one that is only named (the Geometry COMP of a "
            "Render TOP) goes into a parameter, without a wire.") \
@@ -708,10 +721,12 @@ def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
            else f"is wire {slot + 1} into it (wires without a number take the free inputs "
                 f"in order), so it would take input {slot}")
     others = f" ({more} more wire(s) past the last input)" if more else ""
+    reads = _READS_BY.get(optype) if max_inputs == 0 else None
+    way = (f"wire, and name its source in the \"{reads}\" parameter." if reads else
+           "wire, or wire it into an operator that takes more inputs.")
     return (f"Connection {w['label']} {how} of '{target}' ({optype}), which {from_core}; "
             f"that is an input it does not have{others}. TouchDesigner leaves such a wire "
-            f"out when the file opens, without an error. Remove the wire, or wire it into an "
-            f"operator that takes more inputs.")
+            f"out when the file opens, without an error. Remove the {way}")
 
 
 def sets_source(family: Optional[str], reference: str) -> bool:
@@ -1064,12 +1079,14 @@ def design_wire_problems(design: dict,
                 (e["family"] for e in ends_of(name)[0] if e["name"] == in_op), "")
             return family, f"'{path_of(name)}' (In op '{in_op}' is {family})"
 
-        def judge_families(w, target, reads=None):
-            """``reads``: the family a conversion operator takes its first wire from."""
+        def judge_families(w, target, lim=None):
+            """``lim``: ``limits_of`` the target; a conversion operator takes its first wire
+            from the family it converts."""
+            reads = lim and lim[3] and lim[3].upper()
             source = out_end(w) if misfits is not None else None
             if not source or not source[0] or not target[0] or source[0] in (target[0], reads):
                 return
-            said = two_families(source, target)
+            said = two_families(source, target, lim[0] if lim else "")
             if all(m["sentence"] != said for m in misfits):    # a wire written twice: once
                 misfits.append({"entry": w.get("entry"), "nested": w.get("nested", False),
                                 "families": (source[0], target[0]), "sentence": said})
@@ -1384,8 +1401,7 @@ def design_wire_problems(design: dict,
             for slot, w in placed:
                 if (slot, w) not in over and w not in above:
                     family = family_at(target, w.get("home"))
-                    judge_families(w, (family, f"'{shown}' ({family})"),
-                                   lim and lim[3] and lim[3].upper())
+                    judge_families(w, (family, f"'{shown}' ({family})"), lim)
             if lim is None:
                 continue
             if over:

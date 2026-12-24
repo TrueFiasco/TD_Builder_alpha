@@ -58,6 +58,8 @@ defines stays the reference stage's, PR #57):
   * an unknown palette name        → ERROR with the nearest names (the build refuses it,
                                      wired or not);
   * parameter values on a palette  → WARNING: the builder does not apply them.
+  * a COMP one of its own parameters fills (``externaltox``, ``clone``), at any depth → one
+    WARNING for the wires out of it, the build's own (core/wires.py ``not_checked``).
 Those two hold at every depth, as in the build (ticket 217): a palette reference inside a
 component is judged by them too, with the path the build gives it as the location
 (``FormatConverter.from_builder`` keeps them as ``nested_palettes``). Its wires are judged
@@ -74,6 +76,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections import Counter
 from pathlib import Path as _Path
 
 sys.path.insert(0, str(_Path(__file__).parent.parent))
@@ -192,10 +195,15 @@ class ComponentSourceValidator:
 
         if isinstance(network_json, TDNetwork):
             root = (network_json.metadata.root_comp or "").strip("/")
+            count = Counter(self._norm_identity(op.path, root) for op in network_json.operators)
             for op in network_json.operators:
                 cd = getattr(op, "custom_data", None) or {}
                 cio = cd.get("component_io")
                 if not cio:
+                    continue
+                # One name in two parents of the "parent" form has one path here, so a wire
+                # does not say which it means: the converter has judged it (core/wires.py).
+                if cio.get("kind") == "comp" and count[self._norm_identity(op.path, root)] > 1:
                     continue
                 # key by FULL normalized IDENTITY, never basename: two same-basename comps at
                 # different paths stay distinct, and an explicit inner ref can never collide
@@ -418,6 +426,10 @@ class ComponentSourceValidator:
                 f"exist then); register it with register_component to have them checked here.",
                 head)
 
+        # A component one of its own parameters fills, at any depth: the sentence the build
+        # says too (core/wires.py, ticket 236).
+        for found in getattr(network_json, "unchecked_sources", None) or []:
+            add("warning", "COMPONENT_NOT_CHECKED", found["sentence"], found["location"])
         # A parent wire beside an In or Out op that stays without a wire, and a wire between
         # two components nobody can see into, at any depth: the sentence the build says too
         # (core/wires.py ``no_data`` and ``both_filled``, ticket 231).
@@ -448,7 +460,7 @@ class ComponentSourceValidator:
             if len(srcs) > 1:
                 add("error", "TWO_WIRES_ON_ONE_INPUT", two_wires(
                     comp, f"In op '{suffix}'",
-                    [{"label": f"'{s}' -> '{comp}/{suffix}'"} for s in srcs]),
+                    [{"label": f"'{s}' -> '{comp}/{suffix}'"} for s in srcs], loaded=True),
                     place(list(srcs.values())[1], "to"))
         for kind, sentence, w, in_op in into_loaded(comp, tox, in_names,
                                                     bool(iface.get("index_authority")), wires)[1]:

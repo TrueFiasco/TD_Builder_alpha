@@ -5,6 +5,9 @@ A Table DAT from a ``.csv`` came out with one column, a linked build wrote tabs 
 did not come out as given, and a path given as ``{"value": ...}`` passed every check of a path.
 """
 import copy
+import csv
+import io
+import random
 import re
 import sys
 from pathlib import Path
@@ -107,9 +110,14 @@ CSV = {
     "blanks around a cell": (b" 1,2 , 3\n", [[" 1", "2 ", " 3"]]),
     "empty quotes": (b'a,b\n"",""\n', [["a", "b"], ["", ""]]),
     "tabs in place of commas": (b"a\tb\n1\t2, 3\n", [["a", "b"], ["1", "2, 3"]]),
-    # TouchDesigner reads nothing of these two; a build that has the text loses none of it
+    # TouchDesigner reads nothing of these; a build that has the text loses none of it
     "a quote inside a cell": (b'a,b\nmid"dle,x\n', [["a", "b"], ['mid"dle', "x"]]),
+    "a quote at the end of a cell": (b'a,b\n5",x\n', [["a", "b"], ['5"', "x"]]),
     "a blank before the quote": (b'a,b\n1, "q r"\n', [["a", "b"], ["1", ' "q r"']]),
+    "a blank after the quote": (b'a,b\n"q, ""r" ,2\n', [["a", "b"], ['"q, ""r" ', "2"]]),
+    "letters after the quote": (b'a,b\n"ab"c,2\n', [["a", "b"], ['"ab"c', "2"]]),
+    # and this one it reads so: all that follows is one cell
+    "a quote never closed": (b'a,b\n"ab,2\nc,""d\n', [["a", "b"], ['ab,2\nc,"d\n', ""]]),
     "letters outside ascii": ("n,ü\n1,é\n".encode("utf-8"), [["n", "ü"], ["1", "é"]]),
 }
 
@@ -192,6 +200,22 @@ def test_a_linked_csv_holds_commas(tmp_path, place, kind):
     assert _rows(tmp_path, kind) == AS_TEXT
 
 
+def test_a_csv_is_read_as_pythons_own_reader_reads_it():
+    """Any file with its quotes in place: the reader here differs only where one is not."""
+    rng = random.Random(265)
+    for _ in range(300):
+        wide = rng.randint(2, 4)
+        rows = [["".join(rng.choices('ab ",;\n\r\tü', k=rng.randint(0, 5))) for _ in range(wide)]
+                for _ in range(rng.randint(1, 5))]
+        text = io.StringIO(newline="")
+        if rng.random() < .5:
+            csv.writer(text).writerows(rows)
+        else:
+            csv.writer(text, lineterminator="\n", quoting=csv.QUOTE_ALL).writerows(rows)
+        assert dat_files.rows_in("t.csv", "a,b\n" + text.getvalue()) == [["a", "b"], *rows]
+        assert dat_files.rows_in("t.csv", dat_files.linked_text("t.csv", rows)) == rows
+
+
 @pytest.mark.parametrize("rows, text", [
     ([["a", "b"], None, ["c"]], "a,b\n,\nc,\n"),     # an empty line is no row of a .csv
     ([["a"], [""], ["c"]], 'a\n""\nc\n'),
@@ -231,8 +255,49 @@ def test_a_text_beside_a_csv_is_cut_as_that_file_is(tmp_path, text, linked, stan
         assert (tmp_path / "t.csv").read_bytes().decode("utf-8") == linked
 
 
+@KINDS
+@pytest.mark.parametrize("standalone", [True, False])
+@pytest.mark.parametrize("text, rows", [
+    ("a,b\n1\t2,3\n", [["a", "b"], ["1\t2", "3"]]),
+    ('a,b\n"1\t2","3, 4"\n', [["a", "b"], ["1\t2", "3, 4"]]),
+    ('"a\tb",c\n1,2\n', [["a\tb", "c"], ["1", "2"]]),
+    ("a\tb,c\n1\t2,3\n", [["a\tb", "c"], ["1\t2", "3"]]),
+])
+def test_a_tab_in_a_cell_of_a_csv_text_parts_nothing(tmp_path, text, rows, standalone, kind):
+    """It is that file's text, and a linked build writes it as it is."""
+    _build(tmp_path, _design(_dat(file="t.csv", text=text), standalone=standalone), kind)
+    assert _rows(tmp_path, kind) == rows == dat_files.rows_in("t.csv", text)
+    if not standalone:
+        assert (tmp_path / "t.csv").read_bytes().decode("utf-8") == text
+
+
+@pytest.mark.parametrize("standalone", [True, False])
+@pytest.mark.parametrize("text, rows, linked", [
+    ("name, first\tage\nAnn\t3", [["name, first", "age"], ["Ann", "3"]],
+     '"name, first",age\nAnn,3\n'),
+    ('n\tv\n5"\tx, y\n', [["n", "v"], ['5"', "x, y"]], 'n,v\n"5""","x, y"\n'),
+])
+def test_a_tables_text_with_commas_in_its_cells_is_cut_at_its_tabs(tmp_path, text, rows, linked,
+                                                                   standalone):
+    """As many tabs in every line, and not as many commas."""
+    b = _build(tmp_path, _design(_dat(file="t.csv", text=text), standalone=standalone))
+    assert _rows(tmp_path) == rows
+    assert _told(b) == [EITHER_WAY.format("tabs", "commas")] * ("," in text.split("\n")[0])
+    if not standalone:
+        assert (tmp_path / "t.csv").read_bytes().decode("utf-8") == linked
+
+
+@pytest.mark.parametrize("standalone", [True, False])
+def test_a_text_that_may_be_cut_either_way_is_said(tmp_path, standalone):
+    b = _build(tmp_path, _design(_dat(file="t.csv", text="a\tb,c\n1\t2,3\n"),
+                                 standalone=standalone))
+    assert _told(b) == [EITHER_WAY.format("commas", "tabs")]
+
+
 @pytest.mark.parametrize("text, linked", [
     ('n,v\nmid"dle,x', 'n,v\n"mid""dle",x\n'),
+    ('n,v\n"ab"c,2\n', 'n,v\n"""ab""c",2\n'),
+    ('n,v\n"q r" ,2\n', 'n,v\n"""q r"" ",2\n'),
     ('n,v\n1, "q r"\n', 'n,v\n1," ""q r"""\n'),
 ])
 def test_a_text_touchdesigner_would_not_read_is_written_so_that_it_does(tmp_path, text, linked):
@@ -400,14 +465,17 @@ NO_ROW = ("'t': the file 'd/t.csv' has a quote mark in line {} where a .csv has 
           "TouchDesigner reads the whole table as empty then, or all that follows as one cell, "
           "and says so only in its log. Put that cell in quotes and double each quote mark "
           "inside it.")
-ONE_COLUMN = ("'t': no comma in the first line of {}, but {}. TouchDesigner cuts a .csv at its "
-              "commas only, so the table has one column. {}")
+NO_COMMA = ("'t': no comma in the first line of {}, but {}. TouchDesigner cuts a .csv at its "
+            "commas only, not at its {}. {}")
+EITHER_WAY = ("'t': the first line of its text has tabs and commas. The text is cut at its {}. If the "
+              "{} part the cells, give them as \"rows\".")
 OWN_FORM = ("'t': TouchDesigner reads a table from a .dat file only in the form it writes itself, "
             "and nothing from the text in '{}'. Name the file .tsv or .csv.")
 
 
 def _told(b):
-    return [w for w in b.build_warnings if "TouchDesigner reads" in w or "TouchDesigner cuts" in w]
+    return [w for w in b.build_warnings
+            if "TouchDesigner reads" in w or "TouchDesigner cuts" in w or "is cut at" in w]
 
 
 @KINDS
@@ -428,26 +496,31 @@ def test_a_linked_csv_with_a_quote_out_of_place_is_said(tmp_path, data, line, ki
 def test_a_good_csv_is_not_talked_about(tmp_path, case, standalone, kind):
     b = _build(tmp_path, _design(_dat(file="d/t.csv"), standalone=standalone), kind,
                {"d/t.csv": CSV[case][0]})
-    if standalone or case not in ("a quote inside a cell", "a blank before the quote",
-                                  "tabs in place of commas"):
+    if case != "tabs in place of commas" and (standalone or " quote" not in case):
         assert _told(b) == []
 
 
 SAVE_IT = "Put commas between its cells."
+OR_TSV = "Put commas between its cells, or name it .tsv."
 
 
 @pytest.mark.parametrize("standalone", [True, False])
 def test_a_csv_with_semicolons_is_said(tmp_path, standalone):
+    """TouchDesigner has two columns here, cut at the comma of 1,5, and so has the build."""
     b = _build(tmp_path, _design(_dat(file="t.csv"), standalone=standalone),
                files={"t.csv": b"name;value\nspeed;1,5\n"})
-    assert _told(b) == [ONE_COLUMN.format("the file 't.csv'", "semicolons", SAVE_IT)]
+    assert _told(b) == [NO_COMMA.format("the file 't.csv'", "semicolons", "semicolons", SAVE_IT)]
+    if standalone:
+        assert _rows(tmp_path) == [["name;value", ""], ["speed;1", "5"]]
 
 
-def test_a_linked_csv_with_tabs_is_said(tmp_path):
-    b = _build(tmp_path, _design(_dat(file="t.csv"), standalone=False),
-               files={"t.csv": b"name\tvalue\nspeed\t1\n"})
-    assert _told(b) == [ONE_COLUMN.format("the file 't.csv'", "tabs",
-                                          "Put commas between its cells, or name it .tsv.")]
+@pytest.mark.parametrize("standalone, where", [(False, "tabs"), (True, "tabs as this build did")])
+def test_a_csv_with_tabs_is_said(tmp_path, standalone, where):
+    b = _build(tmp_path, _design(_dat(file="t.csv"), standalone=standalone),
+               files={"t.csv": b"name\tvalue\nspeed\t1,5\n"})
+    assert _told(b) == [NO_COMMA.format("the file 't.csv'", "tabs", where, OR_TSV)]
+    if standalone:
+        assert _rows(tmp_path) == [["name", "value"], ["speed", "1,5"]]
 
 
 @KINDS
@@ -478,7 +551,10 @@ def test_td_validate_says_what_the_design_shows():
         OWN_FORM.format("d/t.dat")]
     assert said(_design(_dat(file="d/t.dat", rows=[["a"]]))) == []
     assert said(_design(_dat(file="t.csv", text="a;b\n1;2"))) == [
-        ONE_COLUMN.format("its text", "semicolons", SAVE_IT)]
+        NO_COMMA.format("its text", "semicolons", "semicolons", SAVE_IT)]
+    assert said(_design(_dat(file="t.csv", text="a\tb,c\n1\t2,3"))) == [
+        EITHER_WAY.format("commas", "tabs")]
+    assert said(_design(_dat(file="t.csv", text="a\tb\n1\t2, 3"))) == []
     assert said(_design(_dat(file="t.csv", text="a,b;c\n1;2"), _dat("u", text="a;b"))) == []
 
 
@@ -488,3 +564,87 @@ def test_an_object_beside_another_path_is_named_as_the_one_used():
     assert len(said) == 1 and '"a.txt" is used, "b.txt" is not read' in said[0]
     same = _design(_dat(type="text", file={"value": "a.txt"}, parameters={"file": "a.txt"}))
     assert not [s for _, s in dat_files.findings(design_parts.settle(same)) if "twice" in s]
+
+
+# ---- a file whose name only TouchDesigner can work out -----------------------------------------
+
+BY_EXPRESSION = ("'t': its \"file\" is an expression, and a build reads no file through one. The "
+                 "design gives it no {0}, so 't' comes out of the build empty.{1} Put the {0} in "
+                 "the design, or give the path as plain text.")
+EXPRESSION = {"expr": "me.name + '.csv'"}
+
+
+@needs_kb
+@KINDS
+@BESIDE
+@pytest.mark.parametrize("standalone", [True, False])
+@pytest.mark.parametrize("type, word", [("table", "rows"), ("text", "text"), ("execute", "text")])
+def test_a_file_named_by_an_expression_is_not_read_and_said(tmp_path, type, word, beside,
+                                                            standalone, kind):
+    file = {"file": EXPRESSION} if beside else {"parameters": {"file": EXPRESSION}}
+    b = _build(tmp_path, _design(_dat(type=type, **file), standalone=standalone), kind,
+               {"t.csv": b"a,b\n"})
+    assert [w for w in b.build_warnings if "expression" in w] == [BY_EXPRESSION.format(word, "")]
+    assert _lines(tmp_path, kind) == ["file 49 0 \"me.name + '.csv'\""]
+
+
+@needs_kb
+def test_sync_beside_an_expression_is_said_to_be_left_out(tmp_path):
+    b = _build(tmp_path, _design(_dat(type="text", file=EXPRESSION, sync=True)))
+    assert [w for w in b.build_warnings if "expression" in w] == [
+        BY_EXPRESSION.format("text", " \"sync\" is not read either.")]
+
+
+@needs_kb
+@pytest.mark.parametrize("given", [{"rows": [["a"]]}, {"text": "a\tb"}])
+def test_a_dat_with_a_text_may_name_its_file_by_an_expression(tmp_path, given):
+    b = _build(tmp_path, _design(_dat(file=EXPRESSION, **given)))
+    assert not [w for w in b.build_warnings if "expression" in w]
+
+
+@needs_kb
+def test_td_validate_says_it_of_an_expression_too():
+    network = FormatConverter().from_builder(_design(_dat(file=EXPRESSION)))
+    assert [w.message for w in TDRulesValidator().validate(network).warnings
+            if w.code == "FILE_BY_EXPRESSION"] == [BY_EXPRESSION.format("rows", "")]
+
+
+# ---- what the output folder shows, before anything is written ----------------------------------
+
+@KINDS
+@pytest.mark.parametrize("data, why", [
+    ("n,ü\n".encode("cp1252"), "is not UTF-8 (byte 0xfc at position 2)"),
+    ("n,a\n".encode("utf-16"), "is not UTF-8 (byte 0xff at position 0)"),
+    (None, "there is a folder of that name")])
+def test_a_file_no_build_can_take_is_refused_before_anything_is_written(tmp_path, data, why, kind):
+    if data is None:
+        (tmp_path / "d.csv").mkdir()
+    else:
+        (tmp_path / "d.csv").write_bytes(data)
+    said = _refusal(tmp_path, _design(_dat("first", rows=[["a"]]), _dat(file="d.csv")), kind)
+    assert said and why in said and "'t'" in said
+    assert [p.name for p in tmp_path.iterdir()] == ["d.csv"]
+
+
+@KINDS
+@pytest.mark.parametrize("type", ["table", "text"])
+@pytest.mark.parametrize("encoding, at", [("cp1252", "byte 0xfc at position 2"),
+                                          ("utf-16", "byte 0xff at position 0"),
+                                          ("utf-16-le", "byte 0xfc at position 4")])
+def test_a_linked_file_that_is_not_utf_8_is_said(tmp_path, encoding, at, type, kind):
+    """The build leaves the file alone, and tells TouchDesigner to read it as UTF-8."""
+    data = "n,ü\n".encode(encoding)
+    b = _build(tmp_path, _design(_dat(type=type, file="t.csv"), standalone=False), kind,
+               {"t.csv": data})
+    assert [w for w in b.build_warnings if "UTF-8" in w] == [
+        f"'t': the file 't.csv' is not UTF-8 ({at}), and TouchDesigner is told to read it as "
+        f"UTF-8. Save it as UTF-8, or name its encoding in the parameter \"defaultreadencoding\"."]
+    assert (tmp_path / "t.csv").read_bytes() == data
+
+
+@needs_kb
+def test_a_linked_file_whose_encoding_the_design_names_is_not_said(tmp_path):
+    design = _design(_dat(file="t.csv", parameters={"defaultreadencoding": "cp1252"}),
+                     standalone=False)
+    b = _build(tmp_path, design, files={"t.csv": "n,ü\n".encode("cp1252")})
+    assert not [w for w in b.build_warnings if "UTF-8" in w]

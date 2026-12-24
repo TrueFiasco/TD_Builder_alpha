@@ -275,6 +275,8 @@ _ITEM_LISTS = _import_engine_core("item_lists", "take")
 _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 # What a build of a design has to write, and the check that it did (ticket 78).
 _PARTS = _import_engine_core("design_parts", "settle")
+# The components TouchDesigner fills and a build leaves empty (ticket 249).
+_BUILT_EMPTY = _import_engine_core("built_empty", "findings")
 # The names TouchDesigner takes for an operator (ticket 209).
 _OP_NAMES = _import_engine_core("op_names", "legal_name")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
@@ -724,6 +726,7 @@ class ToeBuilderBridge:
         self._as_tox = False          # which builder's reading of "parent" (_settle)
         self._docked: dict = {}       # path below the project of each helper DAT -> its host
         self._homes: dict = {}        # the "parent" form: name -> the parents it stands in
+        self._names_in: dict = {}     # ... and each parent's operators (_scope_names)
         self._inputs_at = _WIRES.inputs_at(None)    # ... for a top-level node's `inputs`
         self._place_root = "project1"
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
@@ -881,9 +884,7 @@ class ToeBuilderBridge:
         got, readable = _LAYOUT.read_position(op, default)
         if readable:
             return got
-        pos = op.get("position")
-        self._warn(f"'{op.get('name')}': position {str(pos)[:60]!r} is not [x, y], so the node "
-                   f"was placed at {list(default)}. Write \"position\": [0, 0].")
+        self._warn(_LAYOUT.position_problem(op.get("name"), op.get("position"), default))
         return list(default)
 
     def _warn_palette_param_drop(self, component_name: str, op_name: str, dropped: dict):
@@ -1007,6 +1008,7 @@ class ToeBuilderBridge:
         self._raise_on_unwritten_wires()
         self._say_what_is_given_twice()
         self._say_which_extension_is_lost()
+        self._say_what_is_left_empty()
         self._say_what_is_unchecked()
         self._say_which_size_is_lost()
         self._say_what_is_switched_off()
@@ -1377,9 +1379,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 lines.append(_parm_line(td_param_name, 0, td_value))
                 self._note_named_file(name, td_type, td_param_name, td_value)
             if isinstance(param_value, (list, tuple)) and not expression:
-                self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
-                           f"split for this parameter; it was written as the text "
-                           f"{str(td_value)[:60]!r}. Set each component by its own name.")
+                self._warn(_MENU.list_left_as_text(name, param_name, td_type, td_param_name,
+                                                   td_value))
             # another name, or the parameter's own in another letter case (ticket 156)
             renamed = str(td_param_name) != str(param_name)
             revalued = (not expression and not isinstance(param_value, bool)
@@ -1782,9 +1783,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # and the ones a warning already names (_report_unused_files leaves those out).
         self._unused_files = []
         self._files_spoken_for = set()
-        # Ticket 237: the DATs whose text the design leaves to a file, (path, token, file),
-        # and those of a standalone build that came out empty, (path, file).
+        # Ticket 237: the DATs whose text the design leaves to a file, (path, token, file,
+        # whether TouchDesigner is told to read it as UTF-8), and those of a standalone build
+        # that came out empty, (path, file).
         self._left_to_a_file = []
+        self._file_texts = {}          # the texts of such files, by path (_text_of_file)
         self._came_out_empty = []
         # Ticket 128: what the design's own constants name in a parameter of style File
         # or Folder, {path: (style, not relative, [the operator and parameter, ...])}.
@@ -1918,6 +1921,31 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 lines.append(_parm_line(code, 0, on))
         return lines
 
+    def _text_of_file(self, name: str, rel: str) -> str:
+        """The text of the file ``rel`` in the output folder for the DAT ``name`` of a
+        standalone build, read once, or a refusal. (Bytes to text with no newline
+        translation: line ends and tabs survive as they are.)"""
+        if rel not in self._file_texts:
+            try:
+                self._file_texts[rel] = _DAT_FILES.text_in((self.output_dir / rel).read_bytes())
+            except OSError as e:
+                raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
+                                 f"could not be read ({e.strerror or e}).") from e
+            except UnicodeDecodeError as e:
+                raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
+                                 f"{_DAT_FILES.not_utf8(e)}. Save it as UTF-8, or put its text "
+                                 f"in the design.") from e
+        return self._file_texts[rel]
+
+    def _look_at_the_dat_files(self, parts):
+        """Refuse what only the output folder shows of the files the DATs of the design name,
+        before anything is written: one no build can use, and in a standalone build one whose
+        text cannot be taken (ticket 265)."""
+        for node, _token, file, given in _DAT_FILES.files_named(parts):
+            rel = _checked_relative_file(node.name, file, self.output_dir)
+            if self.standalone and given is None and (self.output_dir / rel).is_file():
+                self._text_of_file(node.name, rel)
+
     def _apply_file_link(self, op: dict, name: str, link: dict, script, parm_lines: list,
                          td_type: str = ""):
         """Ticket 17: carry out a DAT's file link. Returns the text to embed in the DAT, or
@@ -1943,23 +1971,15 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             text = _DAT_FILES.linked_text(rel, text)
         if text is None:
             node = self._parts.design.node_of(op) if getattr(self, "_parts", None) else None
-            self._left_to_a_file.append((node.rel_path if node else name, td_type, rel))
+            as_utf8 = all(line.split()[-1] == "utf8" for line in parm_lines
+                          if line.startswith("defaultreadencoding "))
+            self._left_to_a_file.append((node.rel_path if node else name, td_type, rel, as_utf8))
         if self.standalone:
             if text is None and fpath.is_file():
-                # bytes -> str with no newline translation: CRLF/tabs survive as-is
-                try:
-                    script = _DAT_FILES.text_in(fpath.read_bytes())
-                    if table:
-                        script = ("" if _DAT_FILES.holds_nothing(td_type, script)
-                                  else _DAT_FILES.rows_in(rel, script))
-                except OSError as e:
-                    raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
-                                     f"could not be read ({e.strerror or e}).") from e
-                except UnicodeDecodeError as e:
-                    raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
-                                     f"is not UTF-8 (byte 0x{e.object[e.start]:02x} at position "
-                                     f"{e.start}). Save it as UTF-8, or put its text in the "
-                                     f"design.") from e
+                script = self._text_of_file(name, rel)
+                if table:
+                    script = ("" if _DAT_FILES.holds_nothing(td_type, script)
+                              else _DAT_FILES.rows_in(rel, script))
             self._files_spoken_for.add(rel)   # this warning names it already
             if text is None and not script:
                 return script
@@ -2408,6 +2428,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
         missing, misfits = [], []   # ends that name no operator, wires between two families
+        unchecked = []              # components a parameter fills, with a wire out of them
         counted = []    # numbers that reach another In op than listed there (ticket 277)
         self._reached = set()     # the design's objects with a wire on their first input
         joined = []     # the parent wires between two components (ticket 231)
@@ -2417,7 +2438,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
             docked=self._docked, as_tox=self._as_tox, misfits=misfits, reached=self._reached,
-            joined=joined, counted=counted)
+            unchecked=unchecked, joined=joined, counted=counted)
         self._parent_wires = {j["pair"] for j in joined}
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
@@ -2425,6 +2446,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
+        for found in unchecked:
+            self._warn(found["sentence"])
         for j in joined:
             if j["sentence"]:       # it may have been meant for data, or nobody checked it
                 self._warn(_WIRES.with_place(j["sentence"], (
@@ -2443,6 +2466,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 top_names[parent] = "comp"
                 self._op_families.setdefault(self._scoped(parent, [o.get("name")]),
                                              _WIRES.family_of(o, None))
+        # One name can stand in two parents: what it is, by the place a wire stands in, as
+        # the shared rules ask it (ticket 236).
+        parents, root, _ = _DESIGN.parent_groups(network)
+        self._names_in = {place: {**top_names, **self._scope_names(ops, [])}
+                          for place, ops in parents.items()}
+        self._names_in[None] = {**top_names, **self._scope_names(
+            root, network.get("containers", []) or []), **dict.fromkeys(parents, "comp")}
         # The connection map is rebuilt here from each wire's one settled spelling, so
         # the wire the builder writes and the wire it declared are the same pair.
         self.connections = {}
@@ -2553,15 +2583,17 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         return children
 
     def _scope_names(self, ops, containers) -> dict:
-        """name -> 'comp' | 'plain' for the operators directly inside one scope. 'comp'
-        is anything with an inside of its own (design containers, palette and
-        external_tox components); everything else is an ordinary operator."""
+        """name -> 'comp' | 'filled' | 'plain' for the operators directly inside one scope.
+        'comp' is anything with an inside of its own (design containers, palette and
+        external_tox components); 'filled' a component one of its parameters fills
+        (core/wires.py ``filled_by``); everything else is an ordinary operator."""
         names = {}
         for o in ops or []:
             if isinstance(o, dict) and o.get("name"):
                 comp = (self._is_comp_with_children(o) or o.get("palette")
                         or o.get("external_tox") or o.get("externaltox"))
-                names[o["name"]] = "comp" if comp else "plain"
+                names[o["name"]] = "comp" if comp else "filled" if _WIRES.filled_by(
+                    o, self._design_exprs.get(id(o))) else "plain"
         for c in containers or []:
             if isinstance(c, dict):
                 names[c.get("name", "container")] = "comp"
@@ -2646,6 +2678,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if places:
                 raise ValueError(_WIRES.with_place(_WIRES.which_parent(lbl, places, s, d),
                                                    entry, "to"))
+            names = self._names_in.get(home, names)
         # A wire whose two ends sit inside the same component belongs to that scope.
         node, scope = children, scope_name
         while len(s) > 1 and len(d) > 1 and s[0] == d[0] and s[0] in node:
@@ -2680,7 +2713,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             raise ValueError(_WIRES.into_itself(here, d[0]))
         if comp is None or s[0] == d[0]:
             # An ordinary wire between siblings; _write_operator writes it.
-            if names.get(d[0]) == "plain" and len(d) == 2:
+            if names.get(d[0]) in ("plain", "filled") and len(d) == 2:
                 is_in, suffix_n, problem = _WIRES.in_suffix(d[1])
                 if is_in:  # 'level1/in2' on an ordinary operator is 'level1', input 1
                     if problem:
@@ -2795,13 +2828,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if len(in_names) == 1 and len(bare) == 1 and not assign[in_names[0]]:
                 assign[in_names[0]].append(bare[0])
             else:  # the shared wire rules say this first (core/wires.py)
-                raise ValueError(_WIRES.which_in_op(name, in_names, bare[0]['label']))
+                raise ValueError(_WIRES.which_in_op(name, in_names, bare[0]['label'],
+                                                    wires=len(inbound)))
         for n, wires in assign.items():
             if len(wires) > 1:
-                raise ValueError(
-                    f"In op '{name}/{n}' is wired {len(wires)} times "
-                    f"({', '.join(w['label'] for w in wires)}); a component input takes "
-                    f"one wire.")
+                raise ValueError(_WIRES.two_wires(name, f"In op '{n}'", wires))
         families = {d["name"]: d["family"] for d in entry["inputs"]}
         rows = []
         for idx, n in enumerate(in_names):
@@ -2845,8 +2876,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # a table given as null (ticket 215), a list with values left over (ticket 242)
         for note in parts.notes + parts.left_over:
             self._warn(note)
-        for note in parts.link_texts:   # a text where a DAT is named (ticket 270)
+        # a text where a DAT is named (ticket 270), one that may be lost (ticket 296)
+        for note in parts.link_texts + parts.unread_texts:
             self._warn(note)
+        self._look_at_the_dat_files(parts)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
         # warning too); the build goes ahead.
@@ -2877,6 +2910,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         parts = getattr(self, "_parts", None)
         for said in _MENU.extension_findings(parts, resolve=resolve_param_name) if parts else []:
             self._warn(said)
+
+    def _say_what_is_left_empty(self):
+        """A warning for the Button, Slider, Field, Table, Animation and Time COMPs that list
+        nothing inside, in td_validate's words (core/built_empty.py, ticket 249)."""
+        parts = getattr(self, "_parts", None)
+        for sentence in _BUILT_EMPTY.findings(parts.design) if parts is not None else []:
+            self._warn(sentence)
 
     def _say_what_is_unchecked(self):
         """One warning that names every parameter the design gave as {"raw": ...}, written
@@ -2914,7 +2954,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         for it, for a table TouchDesigner would not read from its file, and for every "file"
         that nothing reads, the last in td_validate's words (core/dat_files.py, tickets 237
         and 265)."""
-        for dat, td_type, rel in self._left_to_a_file:
+        for dat, td_type, rel, as_utf8 in self._left_to_a_file:
             there = (self.output_dir / rel).is_file()
             # (in a linked build another DAT of the design may give the file its text)
             data = b"" if self.standalone else self._guard().held(rel, b"")
@@ -2922,7 +2962,15 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 data = data or ((self.output_dir / rel).read_bytes() if there else b"")
             except OSError:             # only a linked build comes here: it leaves the file be
                 continue
-            text = data.decode("utf-8", "replace").removeprefix("\ufeff")
+            try:
+                text = _DAT_FILES.text_in(data)
+            except UnicodeDecodeError as e:     # (a linked build: the other one refuses it)
+                text = data.decode("utf-8", "replace")
+                if as_utf8 and not _DAT_FILES.is_own_dat(rel, text):
+                    self._warn(f"'{dat}': the file '{rel}' {_DAT_FILES.not_utf8(e)}, and "
+                               f"TouchDesigner is told to read it as UTF-8. Save it as UTF-8, or "
+                               f"name its encoding in the parameter \"defaultreadencoding\".")
+                    continue
             if not _DAT_FILES.holds_nothing(td_type, text):
                 fault = td_type == "DAT:table" and _DAT_FILES.table_fault(
                     dat, rel, text, not self.standalone)
@@ -2935,8 +2983,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 dat, td_type, rel, there,
                 (self._artifact or "the built file") if self.standalone else ""))
         parts = getattr(self, "_parts", None)
-        for sentence in ((*_DAT_FILES.not_read(parts), *_DAT_FILES.table_faults(parts))
-                         if parts is not None else ()):
+        for sentence in ((*_DAT_FILES.not_read(parts), *_DAT_FILES.by_expression(parts),
+                          *_DAT_FILES.table_faults(parts)) if parts is not None else ()):
             self._warn(sentence)
 
     def _raise_on_lost_parts(self):
@@ -3243,7 +3291,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 raise ValueError(_WIRES.two_wires(
                     comp_name, f"In op '{n}'",
                     [{"label": _WIRES.label(w["source"], w["key"] if w["in_op"] else comp_name)}
-                     for w in ws]))
+                     for w in ws], loaded=True))
         self._written_wires.update((w["key"], w["source"]) for w in wires)
         rows = []
         for d in in_ops:

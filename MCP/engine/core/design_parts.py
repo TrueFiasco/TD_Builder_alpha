@@ -41,6 +41,9 @@ What ``settle`` refuses:
       the field that works: the field of each helper DAT the operator has, or a Text DAT
       named in ``callbacks`` for an operator that has that parameter and no helper
       (ticket 270).
+  a text of its own on an OSC Out or UDP Out DAT (``keeps_no_text``)
+      TouchDesigner fills these DATs itself and throws the text away (ticket 296). An
+      Art-Net DAT was not read: its text is written, with a warning (``Parts.unread_texts``).
   a text as the value of the parameter that names a helper DAT
       ``"parameters": {"callbacks": "def onCook(...):\n ..."}``: a value with a line
       break is no name, no path and no pattern, the build would write it as the
@@ -133,6 +136,23 @@ def script_in_callbacks(token: str, specs: Optional[dict]) -> bool:
     return str(token).startswith("DAT:") and any(
         spec.get("role") == "callbacks" and spec.get("dat") == "text"
         for spec in (specs or {}).get(token) or ())
+
+
+# The DATs with the parameter ``callbacks`` whose content is a list TouchDesigner makes, and
+# which get no callbacks DAT from a build: what is in that list.
+_LISTS = {"DAT:oscout": "the messages it gets", "DAT:udpout": "the messages it gets",
+          "DAT:artnet": "the devices it finds"}
+# Of these, the ones nobody has seen load with a text: the Art-Net DAT asks the network for
+# devices as soon as it exists.
+_NOT_READ = frozenset({"DAT:artnet"})
+
+
+def keeps_no_text(token: str) -> bool:
+    """The operator a build writes as ``token`` is a DAT that cannot hold a text of the
+    design: an OSC Out or UDP Out DAT (ticket 296). TouchDesigner 2025.33550 drops their
+    ``.text`` file when it loads them, whether it holds a script or rows, and only its log
+    says so. Not read: rows in a ``.table`` file."""
+    return token in _LISTS and token not in _NOT_READ
 
 
 def is_no_text(value) -> bool:
@@ -308,6 +328,8 @@ class Parts:
                    say them, and build the design
     ``link_texts`` one sentence for each parameter that names a helper DAT and holds a
                    space or a bracket (ticket 270): the same, a warning in both tools
+    ``unread_texts`` one sentence for each Art-Net DAT a text is written into, which
+                   TouchDesigner may throw away (ticket 296): a warning in both tools
     ``retired``    one sentence for each operator of a type TouchDesigner deprecated
                    (core/op_types.py, ticket 278): a warning in both tools. A renamed or
                    replaced type is refused by the semantic stage instead
@@ -325,6 +347,7 @@ class Parts:
         self.warnings: List[str] = []
         self.link_texts: List[str] = []
         self._links_judged: set = set()     # {(id(node), link parameter)} of link_texts
+        self.unread_texts: List[str] = []
         self.retired: List[str] = []
         self._beside: Dict[int, dict] = {}
         try:
@@ -526,11 +549,34 @@ def _names_not_taken(tree) -> List[str]:
     """One sentence for each node with a name TouchDesigner does not take
     (``core/op_names.py``), with a name no node beside it has."""
     taken = {scope: {n.name.lower() for n in nodes} for scope, nodes in tree.scopes().items()}
+    # the components beside each node whose list a design writes (ticket 251)
+    holders = {scope: {n.name for n in nodes if (n.is_container or _design.is_comp_type(n.raw))
+                       and not n.is_palette and not n.is_external}
+               for scope, nodes in tree.scopes().items()}
+    # the components of the top level whose operators name them with "parent"
+    parents = {str(n.raw.get("parent")).strip("/") for n in tree.walk()
+               if isinstance(n.raw.get("parent"), str)}
+
+    def into_holders(scope, comps) -> bool:
+        """``comps`` is a path of components the design writes the list of, from ``scope``
+        down (``a/b`` of ``a/b/n``: 'b' inside 'a')."""
+        for comp in comps:
+            if comp not in holders.get(scope, ()) and not (scope == () and comp in parents):
+                return False
+            scope += (comp,)
+        return True
+
     out: List[str] = []
     for node in tree.in_design_order():
         if not _design.usable_name(node.raw.get("name", node.name)) \
                 or _op_names.is_legal(node.name):       # 5 or ["x"] is no name: ``no_name``
             continue                     # no name: _form_problems says so
+        path = _op_names.path_parts(node.name)
+        if path and into_holders(node.scope, path[0]):
+            out.append(_op_names.path_problem(
+                node.name, tree.place_of(node),
+                parent_form=node.scope == () and len(path[0]) == 1 and path[0][0] in parents))
+            continue
         better = _op_names.free_name(node.name, taken[node.scope])
         taken[node.scope].add(better.lower())
         out.append(_op_names.problem(node.name, tree.place_of(node), better))
@@ -905,6 +951,31 @@ _NAME_A_TEXT_DAT = ("Put it in a Text DAT (\"content\") and name that DAT in the
                     "\"parameters\": {\"callbacks\": \"<its name>\"}.")
 
 
+_A_PLACE_BESIDE = (f"If it is a script: {_NAME_A_TEXT_DAT[0].lower()}{_NAME_A_TEXT_DAT[1:]} "
+                   f"Give any other text to a Text DAT beside it, and rows to a Table DAT.")
+
+
+def _keeps_none(token: str) -> str:
+    """What a sentence says of a text given to a DAT that ``keeps_no_text``."""
+    return f"keeps no text of its own: it lists {_LISTS[token]}. {_A_PLACE_BESIDE}"
+
+
+def _say_what_was_not_read(parts: "Parts") -> None:
+    """One warning for each DAT of ``_NOT_READ`` that a text of the design is written into."""
+    unread = {node.path: node for node in parts.design.walk() if written_token(node) in _NOT_READ}
+    told: Dict[str, List[str]] = {}
+    for text in parts.texts:
+        if text.dat in unread:
+            of = f" of '{text.node.name}'" if text.node and text.node.path != text.dat else ""
+            told.setdefault(text.dat, []).append(f"\"{text.field}\"{of}")
+    for path, fields in told.items():
+        node, token = unread[path], written_token(unread[path])
+        parts.unread_texts.append(
+            f"'{node.rel_path}' is a {token} and gets a text ({', '.join(fields)}). This DAT "
+            f"lists {_LISTS[token]}. Whether it keeps a text was not checked in TouchDesigner: "
+            f"it may be lost when the file loads. {_A_PLACE_BESIDE}")
+
+
 def _settle_texts(parts: Parts, specs: dict) -> None:
     tree = parts.design
     table_data = tree.network.get("table_data")
@@ -920,9 +991,12 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
             if other != field:
                 rivals.setdefault(id(node), {}).setdefault(other, field)
 
-    def is_dat(node) -> bool:
-        return (not node.is_container and not node.is_palette
-                and written_token(node).startswith("DAT:"))
+    def own_token(node) -> str:
+        return "" if node.is_container or node.is_palette else written_token(node)
+
+    def is_dat(node) -> bool:       # one that can hold a text
+        token = own_token(node)
+        return token.startswith("DAT:") and not keeps_no_text(token)
 
     # 1. the text an operator carries for a helper DAT the builder docks to it
     without_text = []   # (a DAT of the design that is a helper, its operator, default text)
@@ -1080,7 +1154,13 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     f"'{node.name}' carries {held} in \"{field}\", and no build writes it: "
                     f"\"{first}\" is read before it for the same DAT and holds no text. "
                     f"Take \"{first}\" out, or give the text there.")
-            elif is_dat(node):
+            elif keeps_no_text(own_token(node)) and field not in ("callbacks", "callback"):
+                token = own_token(node)
+                parts.problems.append(
+                    f"'{node.name}' carries {held} in \"{field}\", and a {token} "
+                    f"{_keeps_none(token)}")
+            elif is_dat(node) or (keeps_no_text(own_token(node)) and isinstance(value, str)
+                                  and _names_callbacks(own_token(node))):
                 token = written_token(node)
                 if script_in_callbacks(token, specs):
                     goes = f"a {token} keeps its script in \"callbacks\" as one string."
@@ -1130,8 +1210,11 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
     for name, rows in table_data.items():
         found = by_name.get(name) or []
         dats = [node for node in found if is_dat(node)]
-        no_dat = (f"which is a {written_token(found[0]) or 'component'} and not a DAT"
-                  if found else "and the design has no operator of that name")
+        token = written_token(found[0]) if found else ""
+        no_dat = (f"which is a {token}, and that keeps no text of its own (it lists "
+                  f"{_LISTS[token]})" if keeps_no_text(token)
+                  else f"which is a {token or 'component'} and not a DAT" if found
+                  else "and the design has no operator of that name")
         if no_rows(rows):
             empty = [node for node in dats if id(node.raw) not in parts.given
                      and _own_text(node, table_data, specs)[1] is None]
@@ -1150,6 +1233,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
             f": no build writes them. Name a Table DAT of the design, e.g. "
             f"{{\"name\": \"{name if not found else 'table1'}\", \"type\": \"table\", "
             f"\"family\": \"DAT\"}}.")
+    _say_what_was_not_read(parts)
 
 
 # --------------------------------------------------------------------------------------

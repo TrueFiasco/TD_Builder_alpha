@@ -646,6 +646,10 @@ def designs() -> dict:
                             ("commas as text, .csv", {"file": "t.csv", "text": "a,b\n1,2"}),
                             ("tabs as text, .csv", {"file": "t.csv", "text": "a\tb\n1\t2"}),
                             ("semicolons as text, .csv", {"file": "t.csv", "text": "a;b\n1;2"}),
+                            ("tabs in cells, .csv", {"file": "t.csv", "text": "a,b\n1\t2,3\n"}),
+                            ("tabs and commas, .csv", {"file": "t.csv", "text": "a\tb,c\n1\t2,3"}),
+                            ("commas in cells, .csv", {"file": "t.csv", "text": "a, b\tc\n1\t2"}),
+                            ("an expression", {"file": {"expr": "me.name + '.csv'"}}),
                             ("rows, .dat", {"file": "t.dat", "rows": cells})):
             out[f"files/{label}{end}"] = {"standalone": standalone, "operators": [
                 {"name": "t1", "type": "table", "family": "DAT", **more}]}
@@ -1079,6 +1083,19 @@ def designs() -> dict:
         op(f"{kind}1", kind, "COMP") for kind in (
             "actor annotate base blend bone bulletsolver button camera camerablend container "
             "environmentlight fbx geotext gltfin gltfout handle light null slider usd").split()]}
+    # The components TouchDesigner fills when it makes one, and a build leaves empty (ticket 249)
+    for kind in ("button", "slider", "field", "table", "animation", "time"):
+        empty, null = op("c", kind, "COMP"), op("n", "null", "DAT" if kind == "field" else "CHOP")
+        for name, design in {
+                "alone": {"operators": [empty]}, "in containers": {"containers": [empty]},
+                "inside a component": {"operators": [op("ui", "container", "COMP", operators=[empty])]},
+                "with something inside": {"operators": [op("c", kind, "COMP", operators=[null])]},
+                "with a clone": {"operators": [
+                    op("c", kind, "COMP", parameters={"clone": f"/sys/TDTox/defaultCOMPs/{kind}"})]},
+                "wired": {"operators": [empty, null], "connections": [{"from": "c/out1", "to": "n"}]},
+                "wired in containers": {"operators": [null], "containers": [empty],
+                                        "connections": [{"from": "c/out1", "to": "n"}]}}.items():
+            out[f"built empty/{kind} {name}"] = design
     out["writer/list items beside another parameter"] = {"operators": [
         op("l1", "line", "POP", parameters={"pt0pos": [1, 2, 3], "pt1posx": 4, "numpts": 2})]}
     out["writer/a list field by its label"] = {"operators": [
@@ -1590,6 +1607,40 @@ def _component_wire_shapes():
         out[f"palette below the top/{label}, two levels down in containers"] = {
             "containers": [{"name": "box", "containers": [
                 {"name": "inner", "operators": [pal]}]}]}
+    # an output of a component that lists nothing: one of its parameters fills it, or nothing
+    # does (ticket 236)
+    master = comp("k", [op("out1", kind="out"), op("out2", kind="out")])
+    for label, node in (
+            ("externaltox", op("c", "COMP", "base", parameters={"externaltox": "x.tox"})),
+            ("clone", op("c", "COMP", "base", parameters={"clone": "k"})),
+            ("an Engine COMP's file", op("c", "COMP", "engine", parameters={"file": "x.tox"})),
+            ("nothing", op("c", "COMP", "base")), ("nothing, a Camera COMP", op("c", "COMP", "cam")),
+            ("nothing, a Slider COMP", op("c", "COMP", "slider"))):
+        for wired in (["c/out1"], ["c/out1", "c/out2"], ["c/picOut"], ["c"]):
+            ops = [master, node, op("d", kind="composite", inputs=wired)]
+            what = f"filled by {label}/{' and '.join(wired)}"
+            out[what] = {"operators": ops}
+            out[f"{what}, one level down"] = {"operators": [comp("w", ops)]}
+        out[f"filled by {label}/../c/out1 into a conversion operator"] = {"operators": [
+            master, node, comp("w", [op("s", "CHOP", "sopto", inputs=["../c/out1"])])]}
+    # ... into a component that lists no In op, and beside another c in another parent, where
+    # the one listed last decided for both
+    filled = op("c", "COMP", "base", parameters={"externaltox": "x.tox"})
+    plain, empty = op("c"), op("c", "COMP", "base")
+    for label, node in (("a filled", dict(filled, name="d")), ("an empty", dict(empty, name="d"))):
+        for to in ("d", "d/in1"):
+            out[f"filled by externaltox/c/out1 into {label} component as {to}"] = {
+                "operators": [filled, node], "connections": [{"from": "c/out1", "to": to}]}
+    for label, here, there in (("filled", filled, plain), ("a TOP", plain, filled),
+                               ("filled", filled, empty), ("empty", empty, filled)):
+        for order in ("first", "last"):
+            two = [dict(here, parent="p"), dict(there, parent="q")]
+            ops = [dict(empty, name="p"), dict(empty, name="q"), op("d", parent="p"),
+                   *(two if order == "first" else two[::-1])]
+            beside = there.get("type") + (" that is filled" if there is filled else "")
+            for wired in ("c/out1", "c/picOut"):
+                out[f"one name in two parents/c {label}, listed {order}, beside a {beside}/{wired}"] = {
+                    "operators": ops, "connections": [{"from": f"p/{wired}", "to": "p/d"}]}
     # a "parent" the .tox build cannot follow: a path, an operator that is no component
     # (ticket 241); and the spellings of a parent of the top level it still follows
     nested = {"name": "p", "type": "base", "family": "COMP", "operators": [
@@ -1802,6 +1853,20 @@ def _scripts_for_a_callbacks_dat():
             op("u1", kind, family, callbacks=script)]}
     out["no helper/content on a UDP Out DAT"] = {"operators": [
         op("u1", "udpout", "DAT", content=script)]}
+    # ... which keep no text of their own at all (ticket 296)
+    for kind in ("oscout", "udpout", "artnet"):
+        for what, more in (("text", {"text": script}), ("script", {"script": script}),
+                           ("rows as text", {"content": "a\tb\n1\t2\n"}),
+                           ("rows", {"rows": [["a", "b"], ["1", "2"]]}), ("nothing", {})):
+            out[f"keeps no text/{kind} with {what}"] = {"operators": [
+                op("u1", kind, "DAT", **more)]}
+        out[f"keeps no text/{kind} with content, in a component"] = {"operators": [
+            op("box", "base", "COMP", operators=[op("u1", kind, "DAT", content=script)])]}
+        out[f"keeps no text/{kind} with rows in table_data"] = {
+            "operators": [op("u1", kind, "DAT")], "table_data": {"u1": [["a"], ["1"]]}}
+        out[f"keeps no text/{kind} named for a shader"] = {"operators": [
+            op("g1", "glsl", "TOP", pixel_shader="void main() {}",
+               parameters={"pixeldat": "u1"}), op("u1", kind, "DAT")]}
     out["no helper/content on a Clip CHOP"] = {"operators": [
         op("u1", "clip", "CHOP", content=script)]}
     out["no helper/a Text DAT named in the parameter"] = {"operators": [

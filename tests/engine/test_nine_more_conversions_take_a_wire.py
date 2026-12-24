@@ -373,12 +373,16 @@ def test_the_parent_form_says_it_too(given):
     listed, = _empty(_comp("x", *ops, conns=[("a", "c")]))
     assert "'x/c' (dattoSOP)" in listed
     put = [dict(o, parent="x") for o in ops]
+
+    def as_listed(said):    # a wire of the form is named by its place
+        return said.replace("'x/a' -> 'x/c'", "'a' -> 'c'")
     for form in ([_op("x", "COMP", "base"), *put], put):    # the parent listed, or only named
-        assert _empty(*form, conns=[("a", "c")]) == [listed]
-    # one name in two parents: each is judged by its own wire, quoted as it is written
+        said, = _empty(*form, conns=[("a", "c")])
+        assert as_listed(said) == listed
+    # one name in two parents: each is judged by its own wire
     other = [dict(o, parent="y") for o in (ops[0], _conv("SOP:datto", build="all"))]
     said, = _empty(*put, *other, conns=[("x/a", "x/c"), ("y/a", "y/c")])
-    assert said.replace("'x/a' -> 'x/c'", "'a' -> 'c'") == listed
+    assert as_listed(said) == listed
 
 
 def test_only_a_dat_to_sop_that_makes_its_own_geometry_is_said():

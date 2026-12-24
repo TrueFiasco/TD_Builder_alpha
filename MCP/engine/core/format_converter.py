@@ -413,7 +413,8 @@ class FormatConverter:
             builder["operators"].append(node)
 
         # Wires an operator's own `inputs` do not already carry (top-level connections,
-        # a canonical network's wires), each with its input number.
+        # a canonical network's wires), each with its input number. A wire into a component a
+        # file was read from names the In op instead, as the file does.
         carried = {(op.path, inp.index) for op in network.operators for inp in op.inputs}
         roots = [f"/{root}/" for root in (network.metadata.root_comp, _design.PROJECT_ROOT)]
 
@@ -422,8 +423,10 @@ class FormatConverter:
             where an operator has that name (core/wires.py ``below_root``)."""
             return next((path[len(root) - 1:] for root in roots if path.startswith(root)), path)
 
-        wires = [{"from": end(c.source), "to": end(c.target), "to_input": c.target_input}
-                 for c in network.connections if (c.target, c.target_input) not in carried]
+        wires = [{"from": end(c.source), "to": end(f"{c.target}/{c.in_op}")} if c.in_op else
+                 {"from": end(c.source), "to": end(c.target), "to_input": c.target_input}
+                 for c in network.connections
+                 if c.in_op or (c.target, c.target_input) not in carried]
         if wires:
             builder["connections"] = wires
 

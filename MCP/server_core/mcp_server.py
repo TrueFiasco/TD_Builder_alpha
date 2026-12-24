@@ -2377,11 +2377,11 @@ async def list_tools() -> list[Tool]:
                     },
                     "table_data": {
                         "type": "object",
-                        "description": "Dict mapping Table DAT names to 2D arrays of cell values"
+                        "description": "Dict mapping Table DAT names to 2D arrays of cell values (null: an empty cell)"
                     },
                     "project_name": {
                         "type": "string",
-                        "description": "Optional project name. Auto-generated if not provided."
+                        "description": "Optional project name, the name of the file. Auto-generated if not provided. Any characters: the component inside a .tox gets an underscore for each one TouchDesigner does not allow ('My Show.tox' holds 'My_Show')."
                     },
                     "output_dir": {
                         "type": "string",

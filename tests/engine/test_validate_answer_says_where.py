@@ -238,8 +238,8 @@ DESIGNS = {
         {"operators": [_op("n1", params={"oldseed": 1})]},
     "a wire to a node that is not there":
         {"operators": [_op("n1")], "connections": [{"from": "n1", "to": "ghost"}]},
-    "a name with a space, and a mode that is none":
-        {"operators": [_op("n 1")], "meta": {"mode": "weird"}},
+    "uniforms that are none, and a mode that is none":
+        {"operators": [_op("n1", "glsl", uniforms="speed")], "meta": {"mode": "weird"}},
     "several faults at once":
         {"operators": [_op("a", "nosuch", params={"x": 1}), _op("n1", params={"nosuchpar": 1}),
                        _op("c", "base", "COMP", operators=[_op("n1", "nosuchthing")])],

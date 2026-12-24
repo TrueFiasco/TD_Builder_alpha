@@ -469,6 +469,20 @@ class OutputGuard:
         return new
 
     # -- replacing the built .toe/.tox (toecollapse writes it in place) -------
+    def replace(self, rel: str, make):
+        """The file `make()` writes at `rel` takes the place of the one there, which is put
+        back when this ends in any other way than with a finished file (`make` gives None or
+        raises). Returns what `make` gave."""
+        token, done = self.set_aside(rel), None
+        try:
+            done = make()
+        finally:
+            if done:
+                self.settle(token, rel)
+            else:
+                self.restore(token, rel)
+        return done
+
     def set_aside(self, rel: str):
         """Move an existing file out of the way before toecollapse writes it again. A file
         the builder last wrote goes to a hidden temporary name; any other file goes straight

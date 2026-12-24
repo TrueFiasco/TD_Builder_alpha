@@ -19,12 +19,18 @@ Usage:
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
+_SERVER_CORE = str(Path(__file__).resolve().parents[2] / "server_core")
+if _SERVER_CORE not in sys.path:        # for the guard of a person's files (build)
+    sys.path.append(_SERVER_CORE)
 
 import base64
-import shutil
+import os
 from typing import Dict, Any
 
+from core import project_name
 from core.models import TDNetwork, Operator
+from meta_agentic.execution import working_folder
+from meta_agentic.execution.output_guard import OutputGuard
 
 
 def _td_quote_token(token: str) -> str:
@@ -80,13 +86,19 @@ class TOEBuilder:
             network.lossless_data.toc_order is not None
         )
 
-    def build(self, output_path: Path, mode: str = "toe"):
+    def build(self, output_path: Path, mode: str = "toe", warn=None):
         """
-        Build .toe or .tox file.
+        Write the unpacked project of a .toe or .tox file: its folder and its .toc.
+
+        It is written into a folder of its own and put in place when it is whole, by the
+        guard a design build uses (ticket 274): the folder a program of ours left there goes,
+        any other is kept under Backup/. This emptied it, whoever's files were in it.
 
         Args:
-            output_path: Output file path (e.g. "project.toe")
+            output_path: Output file path (e.g. "project.toe"). Only .toe and .tox are taken
+                for an ending: "set.v2" gives "set.v2.toe.dir".
             mode: "toe" or "tox"
+            warn: gets one message when something was kept (the error channel, if left out)
 
         Returns:
             Path to created .toc file
@@ -99,11 +111,14 @@ class TOEBuilder:
                              "nothing to write back: build a new design with td_build_project "
                              "or td_build.py")
         output_path = Path(output_path)
-        base_name = output_path.stem
+        base_name = project_name.without_ending(output_path.name)[0]
+        artifact = f"{base_name}.{mode}"
         self.mode = mode
+        self.files_written = []
 
-        self.output_dir = output_path.parent / f"{base_name}.{mode}.dir"
-        self.toc_file = output_path.parent / f"{base_name}.{mode}.toc"
+        folder = output_path.parent
+        self.output_dir = folder / f"{artifact}.dir"
+        self.toc_file = folder / f"{artifact}.toc"
 
         if self.verbose:
             print(f"\nBuilding {mode.upper()}: {base_name}")
@@ -111,21 +126,16 @@ class TOEBuilder:
             print("Mode: LOSSLESS")
             print(f"Output: {self.output_dir}")
 
-        # Clean up existing output
-        if self.output_dir.exists():
-            if self.verbose:
-                print(f"Removing existing {self.output_dir}")
-            shutil.rmtree(self.output_dir)
-        if self.toc_file.exists():
-            self.toc_file.unlink()
-
-        # Create output directory
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-
-        self._build_lossless()
-
-        # Write .toc file
-        self._write_toc()
+        guard = OutputGuard(folder, artifact, warn or (
+            lambda message: print(f"Warning: {message}", file=sys.stderr)))
+        folder.mkdir(parents=True, exist_ok=True)
+        unfinished = self.output_dir = working_folder.fresh(folder, artifact)
+        try:
+            self._build_lossless()
+            self.output_dir = guard.put_project(unfinished, self._toc_text().encode("utf-8"))
+        except BaseException:
+            working_folder.discard(unfinished)
+            raise
 
         if self.verbose:
             print()
@@ -155,6 +165,8 @@ class TOEBuilder:
         for idx, file_path in enumerate(toc_order, 1):
             if self.verbose and idx % 100 == 0:
                 print(f"  Progress: {idx}/{len(toc_order)}")
+            self._raise_if_outside(file_path)
+            self._raise_if_outside(toc_disk_paths.get(file_path, file_path))
 
             # If we have the raw file content, write it exactly (perfect round-trip)
             if file_path in raw_files:
@@ -177,6 +189,13 @@ class TOEBuilder:
             # Extra/raw files
             else:
                 self._write_extra_or_raw_file(file_path, operators_by_path, raw_files)
+
+    def _raise_if_outside(self, file_path: str):
+        """No name in a parsed file leads out of the folder it is written into."""
+        folder = os.path.abspath(self.output_dir)
+        if not os.path.abspath(os.path.join(folder, file_path)).startswith(folder + os.sep):
+            raise ValueError(f"the parsed file lists '{file_path}', which is no place inside "
+                             f"the project's folder")
 
     def _write_text_file(self, path: Path, content: str):
         """Write text file with Unix line endings (LF only)."""
@@ -447,25 +466,17 @@ class TOEBuilder:
         lines.append('?')
         return '\n'.join(lines) + '\n'
 
-    def _write_toc(self):
-        """Write .toc file."""
+    def _toc_text(self) -> str:
+        """The text of the .toc file."""
         # Prefer exact reproduction if we have raw .toc lines (including headers/comments)
         toc_raw_lines = getattr(self.network.lossless_data, "toc_raw_lines", None)
         if toc_raw_lines:
-            content = '\n'.join(toc_raw_lines) + '\n'
-            self._write_text_file(self.toc_file, content)
-            if self.verbose:
-                print(f"\n[OK] Wrote {self.toc_file} ({len(toc_raw_lines)} entries)")
-            return
+            return '\n'.join(toc_raw_lines) + '\n'
 
         # Fallback: use file ordering
         toc_order = self.network.lossless_data.toc_order
         final_toc = [f for f in toc_order if f in self.files_written]
-        content = '\n'.join(final_toc) + '\n'
-        self._write_text_file(self.toc_file, content)
-
-        if self.verbose:
-            print(f"\n[OK] Wrote {self.toc_file} ({len(final_toc)} entries)")
+        return '\n'.join(final_toc) + '\n'
 
     # =========================================================================
     # Utilities

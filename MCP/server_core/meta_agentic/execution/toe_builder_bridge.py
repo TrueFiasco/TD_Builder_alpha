@@ -3657,23 +3657,17 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         here in any other way than with a finished file: no file from the collapse, an error
         out of it, a linked file that cannot be written."""
         guard = self._guard(path.name)
-        done = None
+
+        def make():
+            made = collapse()
+            if made:
+                guard.commit(self._linked_files)
+            return made
         try:
-            token = guard.set_aside(path.name)
-            try:
-                made = collapse()
-                if made:
-                    guard.commit(self._linked_files)
-                    done = made
-            finally:
-                if done:
-                    guard.settle(token, path.name)
-                else:
-                    guard.restore(token, path.name)
+            return guard.replace(path.name, make)
         except Exception as e:
             e.files_not_written = self.files_not_written()      # for the answer (design_build)
             raise
-        return done
 
     def _run_toecollapse(self, toecollapse, project_name: str, toe_path: Path) -> Optional[Path]:
         """Pack and check the .toe: None when toecollapse failed; a file that lacks an entry

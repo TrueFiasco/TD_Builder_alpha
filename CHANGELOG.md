@@ -4381,7 +4381,31 @@
   printed it there put `project_name` into the call. `"standalone": null` is like leaving it
   out (it was read as a no, so the texts went into files beside the project); a value that
   is neither yes nor no is refused by `td_validate` and by both builds in one sentence.
-  `td_build.py --format lossless` is as it was (ticket 274).
+- **The programs for the command line keep a person's files and read what a shell writes**
+  (ticket 274).
+  - `td_fixture_pipeline.py`, run again into one `--out` folder, read the folder its first run
+    had unpacked: the old project came out under the new name, with "ok" and exit code 0. It
+    unpacks into a new folder on every run now, and says which file it read and when that was
+    saved. A relative `--out` works (it always ended in a traceback). The packed result is
+    read back, as a build's is.
+  - The pipeline copied over any file of the names it writes, `td_build.py --format lossless`
+    deleted a folder `<name>.toe.dir` with everything in it, and `td_convert.py --output`
+    wrote over any file. All of them write through the guard of a build (ticket 271): what
+    they wrote there themselves is replaced, anything else is kept under `Backup/` and named.
+    `--format lossless` takes only `.toe` and `.tox` off a name: `-o set.v2` wrote
+    `set.toe.dir`. A parsed file that lists a path outside its own folder is refused.
+  - After a run that built nothing, `td_build.py` says when a packed file of that name is
+    there from before, and when that was saved.
+  - A design file with a byte order mark or in UTF-16, which Windows PowerShell 5.1 writes,
+    was "Invalid JSON". It is read. A file in an older code page is refused with what to do.
+  - `td_validate.py` ended with a traceback and exit code 1 for a valid design when a message
+    held a letter the console has no sign for. Such a letter is printed as its code.
+  - The report of `td_validate.py` counts the operators and wires at any depth, as the build
+    does, and names the place of each finding. With `--json --verbose` its `stages` have the
+    form of the tool's (`passed`, not `status`).
+  - A builder design given as canonical is refused in one sentence, by `td_validate`,
+    `td_convert` and both programs. Without wires it was valid whatever it held; with wires
+    the answer spoke of a fault in the validator.
 - **A rebuild no longer silently replaces work, and bad GLSL `uniforms` are refused.**
   When a rebuild replaces a file the builder did not last write there (a hand-edited
   shader or a DAT's `file`, a `.toe`/`.tox` opened and saved in TouchDesigner), the

@@ -153,7 +153,8 @@ if EXPERT_WORKFLOW_ENABLED:
 try:
     from api.validate import build_validation_stack
     from api.validate import refused_answer as _refused_answer
-    from api.validate import validate_finding as _validate_finding
+    from api.validate import report_answer as _report_answer
+    from api.validate import validate_finding as _validate_finding  # noqa: F401  (read by the tests)
 
     # Initialize validation/conversion components via the engine's single
     # construction seam (api/validate.py).
@@ -4410,23 +4411,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 project_name = (meta.get("project_name") if isinstance(meta, dict) else None) or "network"
                 report = _validator.validate(network, project_name)
 
-                # Build response
-                result = {
-                    "valid": report.valid,
-                    "total_errors": report.total_errors,
-                    "total_warnings": report.total_warnings,
-                    "errors": [_validate_finding(e) for e in report.get_errors()],
-                    "warnings": [_validate_finding(w) for w in report.get_warnings()]
-                }
-
-                if verbose:
-                    result["stages"] = {}
-                    for stage_report in report.stages:
-                        result["stages"][stage_report.stage] = {
-                            "passed": stage_report.status == "PASS",
-                            "errors": len(stage_report.errors),
-                            "warnings": len(stage_report.warnings)
-                        }
+                # The command line's answer too (api/validate.py)
+                result = _report_answer(report, verbose)
 
                 return [TextContent(type="text", text=json.dumps(_validate_lists_that_fit(result)))]
             except Exception as e:

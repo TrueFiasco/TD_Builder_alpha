@@ -326,7 +326,7 @@ SOUND = {
         [_op("a"), _op("b", ["a"]), _op("t")], [_wire("b", "t")]),
     "a leading scope name and a slash": _nested(
         [_op("a"), _op("b"), _op("t")], [_wire("c/a", "c/b"), _wire("/b", "t")]),
-    "a source above the component": _nested([_op("b", ["../first"])], None),
+    "a source by way of the level above": _nested([_op("a"), _op("b", ["../c/a"])], None),
     "a helper DAT the build docks": _nested(
         [_op("g", type_name="glsl"), _op("t", ["g_pixel"], type_name="text", family="DAT")], None),
     "a component inside a component": {"operators": [_op(

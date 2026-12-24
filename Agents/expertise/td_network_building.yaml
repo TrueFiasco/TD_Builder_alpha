@@ -84,9 +84,9 @@ build_rules:
 
       # === COMMON MISTAKES (BUG-016) ===
       common_mistakes:
-        - mistake: "Omitting attribscope and letting TD pick defaults"
-          problem: "May sample unwanted channels (normals, UVs)"
-          fix: "Always explicitly set attribscope: 'P'"
+        - mistake: "Setting attribscope without custom: on"
+          problem: "TouchDesigner does not read it: the position alone comes out (tx ty tz), whatever attribscope says"
+          fix: "custom: on, position: off, attribscope, and renamescope with one name for each value"
         - mistake: "Using position: 1 parameter instead of attribscope"
           problem: "Legacy parameter, less control"
           fix: "Use custom: on + attribscope: 'P'"
@@ -112,7 +112,7 @@ build_rules:
             attribscope 0 "P N"
           note: "Only includes N because normals were explicitly needed for 3D geometry effects"
 
-      note: "ALWAYS set attribscope to P unless user explicitly requests normals/UVs/other attributes"
+      note: "Take the position alone unless the user explicitly requests normals/UVs/other attributes: attribscope P with custom on, or a new operator as it is"
     choptoTOP:
       td_type: "TOP:chopto"
       required_param: "chop"

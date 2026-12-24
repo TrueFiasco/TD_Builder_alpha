@@ -1121,6 +1121,7 @@ def designs() -> dict:
     out.update(_raw_values())
     out.update(_object_values())
     out.update(_two_spellings())
+    out.update(_scripts_for_a_callbacks_dat())
     return out
 
 
@@ -1583,4 +1584,127 @@ def _component_wire_shapes():
         "operators": [dict(a, path="/project1/b"), {"name": "b", "type": "TOP:ramp",
                                                     "path": "/project1/a"}, c],
         "connections": [{"from": "a", "to": "c"}, {"from": "b", "to": "c"}]}
+    return out
+
+
+# The kinds of DAT that TouchDesigner runs from the callbacks DAT beside them
+# (KB/docked_dats.json: one helper, a text, with the role "callbacks").
+CALLBACK_DATS = (
+    "audiodevs", "error", "etherdream", "fifo", "folder", "keyboardin", "midievent", "midiin",
+    "monitors", "mqttclient", "mtouchin", "ndi", "opfind", "oscin", "perform", "renderpick",
+    "script", "serial", "serialdevices", "socketio", "tcpip", "tuioin", "udpin", "videodevs",
+    "webclient", "webrtc", "webserver", "websocket")
+
+
+def _scripts_for_a_callbacks_dat():
+    """Ticket 270: a script in a text field of an operator that keeps it in a callbacks DAT,
+    a text in the place of the name of a helper DAT, and the operators that have the
+    parameter ``callbacks`` and no helper."""
+    def op(name, kind, family, **kw):
+        return {"name": name, "type": kind, "family": family, **kw}
+
+    script = "def onCook(scriptOp):\n    scriptOp.clear()\n    return\n"
+    other = "def onCook(scriptOp):\n    scriptOp.appendRow(['a'])\n"
+    out = {}
+    for kind in CALLBACK_DATS:
+        out[f"callbacks dat/{kind}: the script in content"] = {"operators": [
+            op("d1", kind, "DAT", content=script)]}
+    for field in ("text", "textContent", "callbacks", "callback", "script"):
+        out[f"callbacks dat/a Script DAT, the script in {field}"] = {"operators": [
+            op("d1", "script", "DAT", **{field: script})]}
+    out["callbacks dat/one level down"] = {"operators": [
+        op("b1", "base", "COMP", operators=[op("d1", "webserver", "DAT", content=script)])]}
+    out["callbacks dat/in a linked build"] = {"standalone": False, "operators": [
+        op("d1", "script", "DAT", content=script)]}
+    out["callbacks dat/in a container"] = {"containers": [
+        {"name": "c1", "operators": [op("d1", "oscin", "DAT", text=script)]}]}
+    for field in ("content", "text", "textContent"):
+        out[f"callbacks dat/callbacks and another text in {field}"] = {"operators": [
+            op("d1", "script", "DAT", callbacks=script, **{field: other})]}
+    out["callbacks dat/the same text in callbacks and content"] = {"operators": [
+        op("d1", "script", "DAT", callbacks=script, content=script)]}
+    out["callbacks dat/script and another text in content"] = {"operators": [
+        op("d1", "script", "DAT", script=script, content=other)]}
+    for kind in ("script", "webserver"):       # two scripts, one of which nothing ran
+        out[f"callbacks dat/{kind}: script and another text in callbacks"] = {"operators": [
+            op("d1", kind, "DAT", script=script, callbacks=other)]}
+    out["callbacks dat/the same text in script and callbacks"] = {"operators": [
+        op("d1", "script", "DAT", script=script, callbacks=script)]}
+    out["callbacks dat/a list in content"] = {"operators": [
+        op("d1", "script", "DAT", content=[["a", "b"], ["1", "2"]])]}
+    out["callbacks dat/rows beside the script"] = {"operators": [
+        op("d1", "script", "DAT", callbacks=script, rows=[["a", "b"], ["1", "2"]])]}
+    out["callbacks dat/the design's own callbacks DAT beside the script"] = {"operators": [
+        op("d1", "script", "DAT", content=script),
+        op("d1_callbacks", "text", "DAT", content=other)]}
+    out["callbacks dat/a field nothing reads"] = {"operators": [
+        op("d1", "script", "DAT", shader=script)]}
+    out["callbacks dat/the DATs that keep their text"] = {"operators": [
+        op("t1", "text", "DAT", content=script), op("e1", "execute", "DAT", content=script),
+        op("c1", "chopexec", "DAT", text=script), op("p1", "parexec", "DAT", textContent=script)]}
+
+    # a text field on an operator that is no DAT and has a helper DAT for it
+    for family in ("CHOP", "TOP", "SOP", "POP"):
+        out[f"helper field/a Script {family} with content"] = {"operators": [
+            op("s1", "script", family, content=script)]}
+    out["helper field/a Timer CHOP with text"] = {"operators": [
+        op("t1", "timer", "CHOP", text=script)]}
+    out["helper field/a GLSL Copy POP with a shader"] = {"operators": [
+        op("g1", "glslcopy", "POP", shader=FRAG)]}
+    out["helper field/a Ramp TOP with content"] = {"operators": [
+        op("r1", "ramp", "TOP", content="pos\tr\tg\tb\ta\n0\t0\t0\t0\t1\n")]}
+    out["helper field/one level down"] = {"operators": [
+        op("b1", "base", "COMP", operators=[op("s1", "script", "CHOP", content=script)])]}
+    out["helper field/the field that works"] = {"operators": [
+        op("s1", "script", "CHOP", callbacks=script), op("s2", "script", "TOP", script=script)]}
+    out["helper field/operators with no helper"] = {"operators": [
+        op("n1", "noise", "TOP", content=script)]}
+
+    # a text where the name of a helper DAT belongs
+    out["link value/a script as the parameter callbacks"] = {"operators": [
+        op("s1", "script", "CHOP", parameters={"callbacks": script})]}
+    out["link value/a script under params, one level down"] = {"operators": [
+        op("b1", "base", "COMP", operators=[
+            op("s1", "script", "TOP", params={"callbacks": script})])]}
+    out["link value/a shader as pixeldat"] = {"operators": [
+        op("g1", "glsl", "TOP", parameters={"pixeldat": FRAG})]}
+    out["link value/a shader as computedat"] = {"operators": [
+        op("g1", "glsl", "POP", parameters={"computedat": "void main() {\n}\n"})]}
+    out["link value/shaders as pdat and vdat"] = {"operators": [
+        op("m1", "glsl", "MAT", parameters={"pdat": FRAG, "vdat": "void main() {\n}\n"})]}
+    out["link value/the long form of a value"] = {"operators": [
+        op("s1", "script", "CHOP", parameters={"callbacks": {"value": script,
+                                                             "mode": "constant"}})]}
+    out["link value/a name with a line break at its end"] = {"operators": [
+        op("cb", "text", "DAT", content=script),
+        op("s1", "script", "CHOP", parameters={"callbacks": "cb\n"})]}
+    for label, value in (("one line of a shader", "void main(){}"),
+                         ("one line of Python", "print('x')"),
+                         ("two words", "my shader"), ("two names", "cb1 cb2"),
+                         ("a pattern with brackets", "cb[1-3]")):
+        out[f"link value/{label}"] = {"operators": [
+            op("s1", "script", "CHOP", parameters={"callbacks": value}),
+            op("g1", "glsl", "TOP", parameters={"pixeldat": value})]}
+    out["link value/names, a path, a pattern and expressions"] = {"operators": [
+        op("cb", "text", "DAT", content=script),
+        op("s1", "script", "CHOP", parameters={"callbacks": "cb"}),
+        op("s2", "script", "CHOP", parameters={"callbacks": "./cb"}),
+        op("s3", "script", "CHOP", parameters={"callbacks": "cb*"}),
+        op("s4", "script", "CHOP", parameters={"callbacks": "op('cb')"}),
+        op("s5", "script", "CHOP", parameters={"callbacks": {"expr": "op('cb')"}}),
+        op("s6", "script", "CHOP", parameters={"callbacks": {"raw": "a b"}})]}
+
+    # the parameter callbacks and no helper DAT of the build's
+    for kind, family in (("udpout", "DAT"), ("oscout", "DAT"), ("artnet", "DAT"),
+                         ("clip", "CHOP"), ("moviefilein", "TOP"), ("pointfilein", "TOP")):
+        out[f"no helper/{family}:{kind} with callbacks"] = {"operators": [
+            op("u1", kind, family, callbacks=script)]}
+    out["no helper/content on a UDP Out DAT"] = {"operators": [
+        op("u1", "udpout", "DAT", content=script)]}
+    out["no helper/content on a Clip CHOP"] = {"operators": [
+        op("u1", "clip", "CHOP", content=script)]}
+    out["no helper/a Text DAT named in the parameter"] = {"operators": [
+        op("cb", "text", "DAT", content=script),
+        op("u1", "udpout", "DAT", parameters={"callbacks": "cb"}),
+        op("m1", "moviefilein", "TOP", parameters={"callbacks": "cb"})]}
     return out

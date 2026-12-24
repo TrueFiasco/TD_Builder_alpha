@@ -377,6 +377,9 @@ class FormatConverter:
         # A table "table_data" gives null (core/design_parts.py, ticket 215): the build
         # writes an empty one, with the same warning.
         network.table_findings = parts.notes if parts else []
+        # A parameter that names a helper DAT and holds a space or a bracket (ticket 270):
+        # the same, a warning in the build's own words.
+        network.link_text_findings = parts.link_texts if parts else []
         # A list with more values than its operator has fields (ticket 242): the same.
         network.left_over_findings = parts.left_over if parts else []
         # The keys at the top of the design that nothing reads (ticket 164): a warning.

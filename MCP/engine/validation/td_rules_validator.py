@@ -141,6 +141,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="PARAMETER_GIVEN_TWICE", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # A parameter that names a helper DAT holds what looks like the text itself
+            # (core/design_parts.py, ticket 270): written as given, and said.
+            for note in getattr(network_json, "link_text_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="TEXT_WHERE_A_DAT_IS_NAMED", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # A value under a name that stands for several parameters, with no place there
             # (core/param_groups.py, ticket 248): the build leaves it out.
             for note in getattr(network_json, "several_findings", None) or []:

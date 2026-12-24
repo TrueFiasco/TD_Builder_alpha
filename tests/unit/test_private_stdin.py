@@ -30,24 +30,36 @@ import stdio_input  # noqa: E402
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows pipe behaviour")
 
 # One thread waits for a line, as the server does; another asks for the position of
-# standard input, as numpy's start-up does. argv: server_core, "private" | "shared".
+# standard input, as numpy's start-up does. Says "blocked" when one question has had no
+# answer for two seconds, and "free" once it gets its answers. argv: server_core,
+# "private" | "shared".
 _WAITING_CHILD = r"""
 import os, sys, threading, time
 sys.path.insert(0, sys.argv[1])
 import stdio_input
 source = stdio_input.take_stdin() if sys.argv[2] == "private" else sys.stdin
 threading.Thread(target=source.readline, daemon=True).start()
-answered = threading.Event()
+asked = [None]  # when the open question was asked
+blocked, answered = threading.Event(), threading.Event()
 def ask():
     for _ in range(20):  # over two seconds, so the reader is surely waiting by then
+        asked[0] = time.monotonic()
         try:
             os.lseek(0, 0, os.SEEK_CUR)
         except OSError:
             pass
+        asked[0] = None
+        if blocked.is_set():
+            break
         time.sleep(0.1)
     answered.set()
 threading.Thread(target=ask, daemon=True).start()
-print("free" if answered.wait(8) else "blocked", flush=True)
+while not answered.wait(0.05):
+    since = asked[0]
+    if since and time.monotonic() - since > 2 and not blocked.is_set():
+        blocked.set()
+        print("blocked", flush=True)
+print("free", flush=True)
 os._exit(0)
 """
 
@@ -82,34 +94,43 @@ sys.stdout.buffer.write(b"left for others: %d" % len(sys.stdin.read()))
 """
 
 
-def _ask_while_waiting(mode: str) -> str:
-    """Run the waiting child with a pipe that stays open and silent."""
-    proc = subprocess.Popen([sys.executable, "-c", _WAITING_CHILD, str(SERVER_CORE), mode],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    stuck = threading.Timer(60, proc.kill)
+@pytest.fixture(scope="module")
+def said():
+    """What the waiting child says over a pipe that stays open and silent, in each mode.
+    The shared one gets a message once it says "blocked"; the private one never gets any.
+    Both run at the same time: each needs its seconds of silence, and they share nothing."""
+    children = {mode: subprocess.Popen(
+        [sys.executable, "-c", _WAITING_CHILD, str(SERVER_CORE), mode],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for mode in ("shared", "private")}
+    stuck = threading.Timer(60, lambda: [child.kill() for child in children.values()])
     stuck.start()
     try:
-        return proc.stdout.readline().strip()
+        shared = children["shared"]
+        words = [shared.stdout.readline().strip()]
+        if words == ["blocked"]:
+            shared.stdin.write("a message\n")
+            shared.stdin.flush()
+            words.append("(a message)")
+        return {"shared": words + shared.stdout.read().split(),
+                "private": children["private"].stdout.read().split()}
     finally:
         stuck.cancel()
-        proc.stdin.close()
-        proc.stdout.close()
-        try:
-            proc.wait(20)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+        for child in children.values():
+            child.kill()
+            child.communicate()
 
 
 @windows_only
-def test_a_waiting_read_no_longer_blocks_the_rest_of_the_process():
-    assert _ask_while_waiting("private") == "free"
+def test_a_waiting_read_no_longer_blocks_the_rest_of_the_process(said):
+    # Without a message nothing ends a real block, so a "blocked" before the "free" is only a
+    # slow computer.
+    assert said["private"][-1:] == ["free"]
 
 
 @windows_only
-def test_the_shared_handle_really_does_block():
+def test_the_shared_handle_really_does_block(said):
     """Control: without it, the test above could pass for the wrong reason."""
-    assert _ask_while_waiting("shared") == "blocked"
+    assert said["shared"] == ["blocked", "(a message)", "free"]
 
 
 @windows_only

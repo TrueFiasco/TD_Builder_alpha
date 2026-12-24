@@ -46,22 +46,27 @@ LFO_AND_COMPOSITE = {"operators": [
     "connections": []}
 
 
-def _run(folder, env, design, output, *options, collapse=stand_in_tools.write_programs):
+def _run(design, output, *options, collapse=None, env=None):
     """(exit code, stdout, stderr) of the launcher on a design file, as a user starts it.
-    ``output`` is in ``folder``; ``collapse`` puts a program in toecollapse's place there."""
-    output = folder / output
+    ``env`` is the environment to start it in; this process's own when none is given."""
     output.parent.mkdir(parents=True, exist_ok=True)
     source = output.parent.parent / f"{output.parent.name}.json"
     source.write_text(design if isinstance(design, str) else json.dumps(design),
                       encoding="utf-8")
-    settings = {k: v for k, v in env.items()
+    settings = {k: v for k, v in (env or os.environ).items()
                 if k not in ("TD_BUILDER_ROOT", "TD_BIN_DIR", "TD_TOECOLLAPSE", "TD_TOEEXPAND")}
     if collapse:
-        settings["TD_TOECOLLAPSE"] = str(collapse(folder))
+        settings["TD_TOECOLLAPSE"] = str(collapse)
     done = subprocess.run([sys.executable, str(LAUNCHER), str(source), "--output", str(output),
                            *options], capture_output=True, text=True, encoding="utf-8",
                           errors="replace", env=settings, timeout=600)
     return done.returncode, done.stdout, done.stderr
+
+
+def _start(folder, env, design, output, *options, collapse=stand_in_tools.write_programs):
+    """``_run`` as a job of ``ahead``: ``output`` is in the test's own ``folder``, and
+    ``collapse`` puts a program in toecollapse's place there."""
+    return _run(design, folder / output, *options, collapse=collapse and collapse(folder), env=env)
 
 
 def _files(folder):
@@ -90,7 +95,7 @@ def _tool(server, design, folder, name, mode, monkeypatch, collapse):
 # The shape the tool takes, built
 # ---------------------------------------------------------------------------
 @pytest.mark.requires_kb
-@pytest.mark.ahead(job=lambda *at: _run(*at, LFO_AND_COMPOSITE, "out/two.toe"))
+@pytest.mark.ahead(job=lambda *at: _start(*at, LFO_AND_COMPOSITE, "out/two.toe"))
 def test_a_design_in_the_tools_shape_is_built(tmp_path, ahead):
     code, out, err = ahead
     assert code == 0, (out, err)
@@ -112,7 +117,7 @@ def test_a_design_in_the_tools_shape_is_built(tmp_path, ahead):
     ("set.v2", ("--mode", "tox"), "set.v2.tox"),         # only .toe/.tox is an ending
 ])
 @pytest.mark.ahead(job=lambda *at, output, options, built:
-                   _run(*at, LFO_AND_COMPOSITE, f"out/{output}", *options))
+                   _start(*at, LFO_AND_COMPOSITE, f"out/{output}", *options))
 def test_the_output_names_the_file(tmp_path, ahead, output, options, built):
     code, out, err = ahead
     assert code == 0, (out, err)
@@ -155,7 +160,7 @@ SAME = {
 @pytest.mark.requires_kb
 @pytest.mark.parametrize("label,mode", [(label, ("toe", "tox")[n % 2])
                                         for n, label in enumerate(SAME)])
-@pytest.mark.ahead(job=lambda *at, label, mode: _run(*at, SAME[label], f"line/p.{mode}"))
+@pytest.mark.ahead(job=lambda *at, label, mode: _start(*at, SAME[label], f"line/p.{mode}"))
 def test_one_design_one_answer(server, tmp_path, stand_in, monkeypatch, ahead, label, mode):
     asked = _tool(server, SAME[label], tmp_path / "tool", "p", mode, monkeypatch, stand_in)
     code, out, err = ahead
@@ -212,7 +217,7 @@ OLD = {"nodes": [{"path": "/project1/noise1", "type": "noise", "family": "TOP"}]
 
 @pytest.mark.parametrize("beside", [{}, {"operators": LFO_AND_COMPOSITE["operators"]}])
 @pytest.mark.ahead(job=lambda *at, beside:
-                   _run(*at, {**OLD, **beside}, "out/old.toe", collapse=None))
+                   _start(*at, {**OLD, **beside}, "out/old.toe", collapse=None))
 def test_the_old_shape_is_refused_by_name(tmp_path, ahead, beside):
     """``nodes`` was read by this program alone; the tool leaves it unread. Beside
     ``operators`` it is refused too: one of the two lists would be left out."""
@@ -227,7 +232,7 @@ def test_the_old_shape_is_refused_by_name(tmp_path, ahead, beside):
 
 @pytest.mark.parametrize("option", [("--format", "canonical"), ("--no-validate",)])
 @pytest.mark.ahead(job=lambda *at, option:
-                   _run(*at, LFO_AND_COMPOSITE, "out/x.toe", *option, collapse=None))
+                   _start(*at, LFO_AND_COMPOSITE, "out/x.toe", *option, collapse=None))
 def test_options_that_did_nothing_are_gone(ahead, option):
     """``--format canonical`` read the file as ``nodes`` and built an empty project;
     ``--no-validate`` skipped a check that is now the tool's own, made on every build."""
@@ -239,7 +244,7 @@ def test_options_that_did_nothing_are_gone(ahead, option):
 # ---------------------------------------------------------------------------
 # What the command could not start on, and what it could not finish
 # ---------------------------------------------------------------------------
-@pytest.mark.ahead(job=lambda *at: _run(*at, "{not json", "out/x.toe", collapse=None))
+@pytest.mark.ahead(job=lambda *at: _start(*at, "{not json", "out/x.toe", collapse=None))
 def test_a_file_that_cannot_be_read_ends_with_code_2(tmp_path, ahead):
     """The launcher passes the exit code on (it ended with 0 whatever happened)."""
     code, out, err = ahead
@@ -265,8 +270,8 @@ LINKED = {"standalone": False, "operators": [
 
 @pytest.mark.requires_kb
 @pytest.mark.ahead(job=lambda *at: (
-    _run(*at, LFO_AND_COMPOSITE, "out/two.toe", collapse=_packs_nothing),
-    _run(*at, LINKED, "out/three.toe", collapse=_packs_nothing)))
+    _start(*at, LFO_AND_COMPOSITE, "out/two.toe", collapse=_packs_nothing),
+    _start(*at, LINKED, "out/three.toe", collapse=_packs_nothing)))
 def test_a_project_that_is_not_packed_is_not_a_success(tmp_path, ahead):
     """The project is written, but toecollapse does not pack it (or is not there). The
     command says why, and names the step to do by hand."""
@@ -286,8 +291,8 @@ def test_a_project_that_is_not_packed_is_not_a_success(tmp_path, ahead):
 
 
 @pytest.mark.requires_kb
-@pytest.mark.ahead(job=lambda *at: (_run(*at, LFO_AND_COMPOSITE, "out/two.toe", "--verbose"),
-                                    _run(*at, LFO_AND_COMPOSITE, "quiet/two.toe")))
+@pytest.mark.ahead(job=lambda *at: (_start(*at, LFO_AND_COMPOSITE, "out/two.toe", "--verbose"),
+                                    _start(*at, LFO_AND_COMPOSITE, "quiet/two.toe")))
 def test_verbose_shows_the_builders_log_beside_the_answer(ahead):
     (code, out, err), quiet = ahead
     assert code == 0
@@ -302,7 +307,7 @@ def _without_the_server(folder, env):
     for name in ("mcp", "mcp_server", "chromadb", "sentence_transformers"):
         (blocked / f"{name}.py").write_text(
             f"raise SystemExit('the command line imported {name}')\n", encoding="utf-8")
-    return _run(folder, {**env, "PYTHONPATH": str(blocked)}, LFO_AND_COMPOSITE, "out/two.toe")
+    return _start(folder, {**env, "PYTHONPATH": str(blocked)}, LFO_AND_COMPOSITE, "out/two.toe")
 
 
 @pytest.mark.requires_kb
@@ -318,15 +323,15 @@ def test_it_runs_without_the_server(ahead):
 # A parsed file goes back byte for byte, as before
 # ---------------------------------------------------------------------------
 @pytest.mark.requires_kb
-@pytest.mark.ahead(job=lambda *at: _run(*at, LFO_AND_COMPOSITE, "out/two.toe"))
+@pytest.mark.ahead(job=lambda *at: _start(*at, LFO_AND_COMPOSITE, "out/two.toe"))
 def test_a_lossless_file_is_still_rebuilt_byte_for_byte(tmp_path, ahead):
     from core.lossless_json import to_lossless_json_dict
     from parsers.lossless_parser import parse_toe_lossless
 
     assert ahead[0] == 0
     parsed = parse_toe_lossless(tmp_path / "out" / "two.toe.dir", verbose=False)
-    code, out, err = _run(tmp_path, os.environ, to_lossless_json_dict(parsed), "back/two.toe",
-                          "--format", "lossless", collapse=None)
+    code, out, err = _run(to_lossless_json_dict(parsed), tmp_path / "back" / "two.toe",
+                          "--format", "lossless")
     assert code == 0, (out, err)
     assert _files(tmp_path / "back" / "two.toe.dir") == _files(tmp_path / "out" / "two.toe.dir")
     assert (tmp_path / "back" / "two.toe.toc").is_file()

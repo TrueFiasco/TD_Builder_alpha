@@ -432,6 +432,20 @@ def declared_names(op) -> set:
             if isinstance(entry, dict) and isinstance(entry.get("name"), str)}
 
 
+# The styles whose value is the name of an operator.
+_OPERATOR_STYLES = {"object", "sop", "mat", "chop", "top", "dat", "panelcomp", "comp", "op",
+                    "pop"}
+
+
+def operator_defaults(op) -> dict:
+    """{name: the default it declares} of the custom parameters of ``op`` that take the name
+    of an operator."""
+    if not has_custom_pars(op):
+        return {}
+    pars, _pages, _problems = check_custom_pars(op, str(op.get("name") or "?"))
+    return {p["name"]: p["defaults"][0][1] for p in pars if p["style"] in _OPERATOR_STYLES}
+
+
 def loaded_names(op) -> set:
     """The names an operator that loads a .tox (``external_tox``) gives in the form of a
     custom parameter: a capital, then small letters and digits. That .tox declares its

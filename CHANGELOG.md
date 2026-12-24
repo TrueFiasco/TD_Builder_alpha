@@ -2391,6 +2391,39 @@
     tools now say so and give the bare name. Over 8,775 recorded designs no text leaves the
     design that way: the five that leave it are four bare `..` (the parent, a default of
     several parameters, still quiet) and one `../src` with no `src` in the design.
+- **A build and `td_validate` say what a design has in a `.toe` and loses in a `.tox`**
+  (ticket 283). A `.toe` puts the design into `/project1`; a `.tox`, the default, holds one
+  component of the project's name, loaded wherever the user puts it.
+  - `/project1/ctrl` finds the design's `ctrl` in a `.toe` only. In a parameter it was named
+    when an operator of that name stood beside the one that asks; now it is named whenever
+    the design has an operator at that path, and in an expression, a uniform, a component's
+    own parameter and the script of a DAT too. The warning says what to write for both kinds
+    of file. Nothing is rewritten.
+  - The advice has the form the text is used in: `op('ctrl')`, `ops('ctrl')` or `mod('ctrl')`
+    for the argument of that call; `op('ctrl').path` for a text that is looked up by a name it
+    has (`AT = '/project1/ctrl'`, then `op(AT)`) or compared with a `.path`; `parent(2)`, and `./../..` in a parameter,
+    for a component further up. `..` alone is never advised: TouchDesigner's help reads it in
+    two ways.
+  - Scripts and expressions are read with Python's own parser
+    (`MCP/engine/core/python_names.py`). Not judged: a comment, a docstring, a name made of
+    parts (`'/project1/deck' + str(i)`), an argument of any other call (an OSC address), a
+    text with a name that the same source does not look up, a key, a text compared with
+    anything but a `.path`, and a DAT that holds JSON.
+  - `"resolution"` at the top of a design is the size of a `.toe`'s project. In a `.tox` it
+    had no effect and nobody said so: a warning now names the Container COMP with `w` and `h`
+    that does it. What is not two numbers is refused by both tools: `"1920x1080"` was built 1
+    wide and 9 high, `null` and `[1280]` ended the build in an internal error. What stands
+    after two numbers is left out, as before, and a warning says so.
+  - `files_needed` says that a component file with a relative path lies beside the `.toe`, or
+    beside the `.toe` that loads the `.tox`. Read on TouchDesigner 2025.33550: a missing one is
+    said nowhere, and it is looked for beside the `.tox` only where that was loaded by
+    `externaltox` and the `relpath` of the component around it says so. One with a whole path
+    is not found on another machine, as it says for a movie.
+  - A `.toe` build no longer writes `project1.panel`. TouchDesigner passed over the form it
+    was written in, and a container has the size of its `w` and `h` without the file.
+  - Of 11,447 designs of the corpus 14 change, each one made to try these cases. For ten of
+    them the warning only has new words, and the name it gives is now the operator at the
+    path and not one of the same name beside the asker.
 - **A `"parent"` the `.tox` build cannot follow is refused** (ticket 241). The build kept
   only the last part of what `"parent"` names and never asked what it is, so three kinds of
   design were valid and SUCCESS and gave a wrong file: `"parent": "p/q"`, with `p` holding a

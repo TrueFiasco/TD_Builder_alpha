@@ -432,6 +432,8 @@ class FormatConverter:
         # Parameters whose text finds no operator of the built file (ticket 219,
         # core/op_paths.py): a warning, in the words of the build's.
         network.operator_name_findings = list(parts.warnings) if parts else []
+        # The size of a .toe's project: a .tox has no place for it (ticket 283).
+        network.project_size_findings = parts.size_notes if parts else []
         # Operators of a type TouchDesigner deprecated (ticket 278): a warning, in the
         # words of the build's (core/op_types.py).
         network.retired_findings = list(parts.retired) if parts else []

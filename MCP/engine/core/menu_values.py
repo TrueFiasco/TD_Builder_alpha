@@ -221,11 +221,12 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
 
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):
-            # Auto-detect expression strings containing TD Python patterns; both
-            # the raw and resolved names are checked against NEVER_EXPR_PARAMS
-            # so constant file paths (externaltox) are never promoted.
-            if _values.is_expression(param_value, param_name, td_param_name):
-                inline_expression = param_value
+            # A plain text that Python reads whole, or that is more than a word on a number
+            # (ticket 259); both the raw and resolved names are checked against
+            # NEVER_EXPR_PARAMS so constant file paths (externaltox) are never promoted.
+            expression = text_expression(param_value, td_type, param_name, td_param_name)
+            if expression is not None:
+                inline_expression = expression
                 param_value = 0  # Default value for expression parameters
 
         yield Entry(STEP, param_name, td_param_name, param_value, inline_expression)
@@ -488,4 +489,85 @@ def size_findings(design, wired) -> List[str]:
                        f"(the build then writes \"{CUSTOM}\")." if both else
                        f"For a size of its own, set {SIZE_MENU} to \"{CUSTOM}\" and give both "
                        f"numbers."))
+    return said
+
+
+# --- plain texts and expressions (ticket 259) -------------------------------------------
+# A plain text is written as an expression when Python reads it whole, and on a parameter
+# the knowledge base calls a number also when it is no number but Python and more than a
+# word (core/param_values.text_kind). The builder asks ``text_expression`` for every plain
+# text it writes, in a list too; ``text_findings`` says, in the words of both tools, what it
+# decided where the design may have meant something else.
+NUMBER_TYPES = ("float", "int")
+
+
+def takes_number(token, code) -> bool:
+    """Whether the KB calls parameter ``code`` of a node whose ``.n`` file starts with
+    ``token`` a number. False without a KB, for a parameter it does not know or gives no
+    type, and for anything no lookup can read: nothing raises."""
+    try:
+        found = _menu_index.installed().find(str(token or ""), str(code or ""))
+    except Exception:  # noqa: BLE001 -- no KB, or a node no lookup can read
+        return False
+    return bool(found) and found.menu.get("type") in NUMBER_TYPES
+
+
+def text_expression(text: str, token, *names) -> Optional[str]:
+    """The expression a plain text given for a parameter (``names``: as given, then as
+    written) of a node whose ``.n`` file starts with ``token`` is written as, or None for a
+    text written as it is."""
+    number = takes_number(token, names[-1]) if names else False
+    if not _values.is_expression(text, *names, number=number):
+        return None
+    return _values.without_equals(text)
+
+
+def _text_said(owner, pname, value, token, *names) -> Optional[str]:
+    """The sentence for one value the build writes (``value_and_expr`` reads it), or None."""
+    try:
+        text, expr, promote = _values.value_and_expr(owner, pname, value)
+    except ValueError:
+        return None                 # a value no build writes: the build refuses it
+    if expr is not None:
+        given = value.get("expr") or value.get("expression") or value.get("value")
+        if isinstance(given, str) and given != expr and _values.without_equals(given) == expr:
+            return _values.text_sentence(owner, pname, given, _values.EQUALS)
+        return None
+    if not promote or not isinstance(text, str) or _values.never_expression(*names):
+        return None
+    return _values.text_sentence(owner, pname, text,
+                                 _values.text_kind(text, takes_number(token, names[-1])))
+
+
+def text_findings(parts, *, resolve=None) -> List[str]:
+    """One sentence for each value of the design (``parts``, ``design_parts.settle``) that a
+    build writes as a text although it holds a word of an expression or is given for a number,
+    or as an expression without the "=" in front of it (``param_values.text_sentence``).
+    td_validate and both builders say it in these words (ticket 259). A palette component's
+    parameters are not written, and nothing is said of them; a node no lookup can read
+    hides no sentence of another."""
+    said = []
+    for node in parts.design.walk():
+        token = node.token if node.parent_form else _parts.written_token(node)
+        op_type = design_type(node)
+        if (node.is_palette and not node.parent_form) or not token \
+                or not isinstance(op_type, str):
+            continue
+        try:
+            params = _parts.writer_params(node, parts)
+            for entry in entries(params, token, op_type, node.name, resolve=resolve,
+                                 strict=False):
+                if entry.kind == STEP:
+                    one = _text_said(node.name, entry.given, params[entry.given], token,
+                                     entry.given, entry.written)
+                    said += [one] if one else []
+                elif entry.kind in (RESOLUTION, VECTOR, INDEXED):
+                    for code, value in zip(component_names(entry.given, entry.value) or (),
+                                           entry.value):
+                        one = _text_said(node.name, code, value, token, code)
+                        said += [one] if one else []
+        except OSError:
+            return said
+        except Exception:  # noqa: BLE001 -- a node no lookup can read; the others are said
+            continue
     return said

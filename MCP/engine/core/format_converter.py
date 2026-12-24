@@ -360,6 +360,9 @@ class FormatConverter:
         # A table "table_data" gives null (core/design_parts.py, ticket 215): the build
         # writes an empty one, with the same warning.
         network.table_findings = parts.notes if parts else []
+        # A plain text written as a text that may have been meant as an expression, and an
+        # expression written without its "=" (core/menu_values.py, ticket 259): a warning.
+        network.text_findings = _menu_values.text_findings(parts) if parts else []
         # The keys at the top of the design that nothing reads (ticket 164): a warning.
         network.unread_key_findings = unread_keys
         # Parameters whose text finds no operator of the built file (ticket 219,

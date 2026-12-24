@@ -147,6 +147,13 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="TABLE_WITHOUT_ROWS", stage="td_rules", severity="warning",
                     message=note, location="table_data", suggestion=None))
+            # A plain text the build writes as a text though it holds a word of an
+            # expression or stands on a number, and an expression written without its "="
+            # (core/menu_values.py, ticket 259): written as said, never refused.
+            for note in getattr(network_json, "text_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="TEXT_OR_EXPRESSION", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # Nodes that would sit on top of each other once built, docked helper DATs
             # counted (core/node_layout.py, ticket 17): advice, never an error; none at
             # all when nothing overlaps.

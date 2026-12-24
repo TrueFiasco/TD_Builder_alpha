@@ -77,6 +77,30 @@
     and a warning on the component (read on 24 December 2026), and set by script such a menu
     falls to its first entry too (ticket 159).
   - `td_convert` keeps the form. A component of a list may use it.
+- **A plain text is an expression when Python reads all of it** (ticket 259). Which texts
+  were expressions was decided by eleven words anywhere in a text (`op(`, `me.`,
+  `absTime.` ...). So `"text": "Trust me. It works"` became Python (an error and a black
+  picture), `"file": "assets/for me.mov"` an expression too (and the answer said no file is
+  linked), while `1/op('lfo1')['chan1']`, `math.pi` or `1/20` on a number stayed a text that
+  the parameter reads as 0. Neither tool said a word.
+  - A text is an expression when one of the words stands in it and Python reads it whole
+    (`param_values.text_kind`; nothing is run). On a parameter the KB calls a number
+    (float or int) it is one also when it is no number but Python and more than a word.
+    Measured by the offline hunt: of about 77,000 ordinary sentences the words take 650, and
+    Python reads none of them; of the 2,389 expression lines in TouchDesigner's files the
+    words find, Python reads every one.
+  - Written as the text it is, with one warning from both tools in the same words: a text
+    with one of the words that Python cannot read (a missing bracket), and a text on a
+    number that is neither a number nor such an expression (`"period": "fast"`). Nothing
+    is refused, and a parameter the KB gives no type is no number.
+    `{"value": "...", "mode": "constant"}` stays the way to say that a text is a text, and
+    the designer's page names it.
+  - An `=` in front of an expression (`"=op('lfo1')['chan1']"`, also under `expr`) is left
+    out, and said. A `resolution` of two expressions is written as two, as a `t` list is;
+    a text of a `t` list is written as given, no longer in small letters.
+  - The designer's page showed an expression as `{param: "...", mode: expression}`, which
+    adds a line `mode 0 expression` (on a GLSL TOP the choice between pixel and compute
+    shader). It now shows `{param: {"expr": "..."}}`.
 - **`td_validate` reads a parameter value the way the build does** (ticket 166). At the top
   level of a design it refused every value written as an object under `params`,
   `{"expr": "me.digits"}` included, with a message that printed a piece of the schema. The

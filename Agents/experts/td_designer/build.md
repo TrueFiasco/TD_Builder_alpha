@@ -389,7 +389,9 @@ Example: If plan matched `audio_reactive_visuals`, create:
 
 3. **Set parameters**
    - Constant values: `{param: value}`
-   - Expressions: `{param: "op('name')['channel']", mode: expression}`
+   - Expressions: `{param: {"expr": "op('name')['channel']"}}`. A plain text is one only
+     when Python reads all of it, or on a number when it is more than a word (`math.pi`)
+   - A text that must stay a text: `{param: {"value": "Trust me. It works", "mode": "constant"}}`
    - Menu values: use string value from menu
 
 4. **Set flags** (see *Flag Reference*)

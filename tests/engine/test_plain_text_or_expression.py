@@ -174,7 +174,7 @@ def test_an_equals_sign_in_front_of_an_expression_is_left_out(text, written):
     assert param_values.without_equals(text) == written
 
 
-@pytest.mark.parametrize("text", ["=Hello", "==me.time", "=", "= me. then"])
+@pytest.mark.parametrize("text", ["=Hello", "==me.time", "=", "= me. Then it works"])
 def test_an_equals_sign_in_front_of_a_text_is_kept(text):
     assert param_values.text_kind(text) != param_values.EQUALS
     assert not param_values.is_expression(text, "text")
@@ -189,8 +189,13 @@ def test_an_expression_given_with_an_equals_sign_is_written_without_it(given):
 
 
 def test_an_expression_with_an_equals_sign_and_no_python_behind_it_is_kept():
-    _v, expr, _promote = param_values.value_and_expr("n1", "text", {"expr": "=me. then"})
-    assert expr == "=me. then"         # left to TouchDesigner, which names the error
+    _v, expr, _promote = param_values.value_and_expr("n1", "text", {"expr": "=me. Then it"})
+    assert expr == "=me. Then it"      # left to TouchDesigner, which names the error
+
+
+def test_python_reads_a_space_after_a_dot():
+    """``me. then`` is ``me.then`` to Python: such a text stays an expression."""
+    assert param_values.text_kind("me. then") == param_values.EXPRESSION
 
 
 @pytest.mark.parametrize("name", ["externaltox", "EXTERNALTOX"])

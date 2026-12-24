@@ -813,7 +813,9 @@ Not `unstore`, which takes patterns: with the key `cache*` it would take `cache_
 - A startup value (`storeStartupValue`) is, by TouchDesigner's help, saved in place of the
   stored one. Nothing on an operator tells whether an entry has one, so such an entry is refused
   too. Then the user can save the project from the menu.
-- Not known: what `pickle` does with a stored reference to an operator that was deleted since.
+- An operator that was deleted since is no hindrance: `pickle` takes a stored reference to it. A
+  stored parameter of such an operator it refuses (both read on 2025.33550), so the save is
+  refused until that entry is taken out. It points to nothing any more.
 - Of Python's words about a value only its own are given, which hold names of types and
   functions. An error a class raises itself can hold a part of the value, so of that one the
   answer has the type alone.

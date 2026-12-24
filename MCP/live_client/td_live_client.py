@@ -500,20 +500,101 @@ def _why(data: dict) -> str:
 _UNBOUND_NAME = re.compile(r"Script execution failed: name '(\w+)' is not defined")
 
 
-def _script_failure(error: str) -> str:
-    """A failed script's error, with one line added under the first when it failed
-    on ``name 'X' is not defined``. Each script runs in a fresh namespace, so a
-    module imported by an earlier call is not there; seen as ``np`` used with no
-    ``import numpy as np`` (ticket 70). Any other error is returned unchanged."""
-    m = _UNBOUND_NAME.match(error)
-    if not m:
-        return error
+# The word directly before the bracket: `self.points.append[p]` is a list's method.
+_POP_READS = r"\.(?:points|prims|verts|bounds|numPoints|numPrims|numVerts)\s*\["
+
+# Where TouchDesigner's Python differs from what a model remembers (ticket 223): the error,
+# a word that must stand in the failing line too (None: the error says enough), and the one
+# sentence that goes under it. ``{0}`` is the error's first group. The first row that fits is
+# used, so a narrow one stands before a wide one. Each row has its case in
+# tests/unit/test_script_error_table.py, in both forms an error comes in.
+_SCRIPT_HINTS = tuple(
+    (re.compile(error), word and re.compile(word), says) for error, word, says in (
+        (r"'NoneType' object has no attribute 'name'", r"\.page\.name\b",
+         "`Par.page` is None for some built-in parameters: test `p.page` before its name."),
+        (r"source code not available", r"\bgetsource\b",
+         "`inspect.getsource` cannot read the module of a DAT: its text is `op('x').text`."),
+        (r"module 'td' has no attribute '(ParMode|PaneType)'", None,
+         "A script has this name by itself: write `{0}`, not `td.{0}`."),
+        # A Perform CHOP has parameters `performmode` and `cookrate`: no sentence may send a
+        # script that means one of them to the whole program's setting.
+        (r"(?:module 'td'|'td\.(?!ParCollection'|performCHOP')\w+' object) has no attribute "
+         r"'performMode'", None,
+         "Perform mode is `ui.performMode`."),
+        (r"'td\.(?:AbsTime' object has no attribute '(?:rate|fps)|"
+         r"\w+' object has no attribute 'cook[rR]ate)'", None,
+         "The project's frame rate is `project.cookRate`; only a Perform CHOP has a parameter "
+         "`cookrate`."),
+        (r"'td\.script(?:TOP|CHOP|SOP|POP)' object has no attribute 'module'", None,
+         "`.module` belongs to a DAT. A Script operator's code is in its callbacks DAT: "
+         "`op('x').par.callbacks.eval().module`."),
+        (r"'td\.Connector' object has no attribute '(?!\w*[cC]onnect)", None,
+         "This is a connector, not an operator: the operator is its `.owner`. "
+         "`op('x').inputs` and `op('x').outputs` hold the operators themselves."),
+        (r"'td\.\w+(?:TOP|CHOP|SOP|POP|DAT|MAT|COMP)' object has no attribute 'owner'",
+         r"\.inputs\b",
+         "`op('x').inputs` holds operators already, and an operator has no `.owner`."),
+        (r"'builtin_function_or_method' object is not subscriptable", _POP_READS,
+         "On a POP these are calls: `points('P')`, `numPoints()`, `bounds()`."),
+        (r"'td\.\w+POP' object has no attribute '(?:point|vert|prim)\w*Attrib\w*'", None,
+         "A POP's attributes are `pointAttributes`, `vertAttributes` and `primAttributes`."),
+        # Read in TouchDesigner for an input's connector only, so the line must hold one.
+        (r"Invalid number or type of arguments\..*Type:<class 'td\.\w+COMP'>",
+         r"\.inputConnectors\[[^\]]*\]\.connect\(",
+         "A component has no output of its own: `inputConnectors[0].connect()` takes its "
+         "`outputConnectors[0]`, once it has an Out operator inside."),
+        (r"Object of type (?:[a-z]\w*(?:TOP|CHOP|SOP|POP|DAT|MAT|COMP)|Par|Cell) "
+         r"is not JSON serializable", None,
+         "JSON holds none of TouchDesigner's objects: give an operator's `.path`, a parameter's "
+         "`.eval()`, a cell's `.val`, or `str()` of it."),
+        (r"'td\.ParCollection' object has no attribute '(\w+)'", None,
+         "The operator has no parameter `{0}` now. `op('x').par['{0}']` gives None instead of an "
+         "error; `[p.name for p in op('x').pars('*part*')]` lists the names that hold a part."),
+    ))
+_SCRIPT_PLACE = re.compile(r" \(\w+ at line (\d+)(?: in [^()`]+\(\))?( of )?")
+
+
+def _failing_code(first: str, script: str):
+    """(what Python said, the code it failed on). Since MCP API 1.20.0 the error's first line
+    goes on with its place (ticket 193): the code is that line of the script, and "" when the
+    place is in other code, a DAT's module for example. An older component says no place, and
+    the code is the whole script."""
+    at = _SCRIPT_PLACE.search(first)
+    if not at:
+        return first, script
+    lines = re.split(r"\r\n|\r|\n", script)      # as Python counts them
+    own = not at[2] and int(at[1]) <= len(lines)
+    return first[:at.start()], lines[int(at[1]) - 1] if own else ""
+
+
+def _script_hint(first: str, script: str):
+    """(the row of ``_SCRIPT_HINTS`` that explains this error line, its sentence), or
+    (None, "")."""
+    said, code = _failing_code(first, script)
+    for row in _SCRIPT_HINTS:
+        error, word, says = row
+        m = error.search(said)
+        if m and (word is None or word.search(code)):
+            return row, says.format(*m.groups())
+    return None, ""
+
+
+def _script_failure(error: str, script: str = "") -> str:
+    """A failed script's error, with one line added under the first where it fails on
+    something we can explain: ``name 'X' is not defined`` (each script runs in a fresh
+    namespace, so a module imported by an earlier call is not there; seen as ``np`` used with
+    no ``import numpy as np``, ticket 70), or a row of ``_SCRIPT_HINTS``. Any other error is
+    returned unchanged."""
     first, nl, rest = error.partition("\n")
-    hint = (f"`{m[1]}` is not bound in this script. A script starts with only "
-            "TouchDesigner's own names (`op`, `td`, `app`, ...) and keeps nothing from an "
-            "earlier call: import a module at the top of the script (`import numpy as np`), "
-            "or check the spelling.")
-    return f"{first}\n{hint}{nl}{rest}"
+    m = _UNBOUND_NAME.match(error)
+    if m:
+        hint = (f"`{m[1]}` is not bound in this script. A script starts with only "
+                "TouchDesigner's own names (`op`, `td`, `app`, ...) and keeps nothing from an "
+                "earlier call: import a module at the top of the script (`import numpy as np`), "
+                "or check the spelling.")
+    else:
+        _row, hint = _script_hint(first, script)
+    return f"{first}\n{hint}{nl}{rest}" if hint else error
 
 
 class LiveFailure(list):
@@ -2818,7 +2899,7 @@ def _answer_wire_td_node(data: dict, arguments: dict, sent: dict):
 
 
 def _script_refused(data: dict, arguments: dict):
-    return _cut_answer(f"Failed: {_script_failure(_why(data))}")
+    return _cut_answer(f"Failed: {_script_failure(_why(data), str(arguments.get('script') or ''))}")
 
 
 def _answer_execute_python_script(data: dict, arguments: dict, sent: dict):
@@ -3686,19 +3767,19 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             "get_mutation_status(script_id=\"last\") (or the id the timeout message names) "
             "to collect the result and printed output.\n"
             "\n"
-            "PERFORMANCE: prefer bulk DAT-read methods over cell-by-cell iteration.\n"
-            "  Table DAT: op('/path').rows()    -> nested list of all rows\n"
-            "  Text DAT:  op('/path').text      -> full text\n"
-            "Measured (Wave 4 B31, 1000x24 float table):\n"
-            "  - rows()                  : ~0.75 ms  (recommended)\n"
-            "  - cell-by-cell 1000x24    : ~11 ms    (15x slower)\n"
-            "The 1000-row case is fine in isolation, but if you're chaining many such reads\n"
-            "in one script the total can compound — bulk is always safer.\n"
-            "\n"
-            "AVAILABLE GLOBALS (Wave 3 B16): op, ops, td, tdu, project, root, absTime, app, ui, "
-            "iop, ipar, ext, mod, families, monitors, licenses, sysinfo, result. "
-            "`me` and `parent` are sentinels in this context (scripts run outside any node) "
-            "and raise a clear RuntimeError on access pointing you to op('/abs/path').\n"
+            "WHERE MEMORY MISLEADS:\n"
+            "- findChildren(depth=2) finds exactly the second level. Down to it: maxDepth=2. "
+            "All levels: neither.\n"
+            "- Par.page is None for some built-in parameters.\n"
+            "- inputConnectors[0].connect(): of a component give its outputConnectors[0].\n"
+            "- op.inputs holds operators. inputConnectors[i].connections holds connectors; "
+            "the operator is their owner.\n"
+            "- On a POP numPoints() and points('P') are calls.\n"
+            "- op('x').par['Name'] is None when there is no such parameter; .par.Name raises.\n"
+            "- An operator's name in a parameter is looked up in the network the operator stands "
+            "in; ../ goes one network up from there, ./ is the operator itself: mat1 for the mat1 "
+            "beside it, not ../mat1.\n"
+            "- me and parent raise: use op('/path').\n"
             "\n"
             "SAVING: never ui.* (messageBox/chooseFile/chooseFolder/…), and never "
             "project.save() with no path or onto an existing file: a dialog opened by a "
@@ -4049,7 +4130,9 @@ ERROR_CHECK_TIMEOUT = 5.0                   # seconds for each read of the check
 ERROR_CHECK_SHOWN = 10                      # new problems listed; the rest are counted
 _ADDED_CHARS = 400                          # all that is said beside the new problems
 _NAMED = 3                                  # old problems and missing paths named; the rest counted
-_LOOKED_UP = 10                             # paths of a failed script that are looked up
+_LOOKED_UP = 10                             # paths, or the components around them, asked for
+_LISTED = 1_000                             # operators one component names when it is asked
+_PAIRED = 20_000                            # pairs of an old and a new problem compared, at most
 _TIMELINE_WAITS = (0.1, 0.23)               # seconds before the third and the fourth look
 _ERROR_CHECK_MESSAGE_CHARS = 300
 _INTERFACE_COMPS = ("ui", "sys")
@@ -4106,9 +4189,12 @@ def _check_reason(exc: BaseException) -> str:
     return f"{type(exc).__name__} in the check"
 
 
+def _text_of(entry: dict) -> str:
+    return " ".join(str(entry.get("message") or "").split())
+
+
 def _problem_key(entry: dict, severity: str):
-    message = " ".join(str(entry.get("message") or "").split())
-    return (severity, str(entry.get("nodePath") or ""), message)
+    return (severity, str(entry.get("nodePath") or ""), _text_of(entry))
 
 
 class _Scan(NamedTuple):
@@ -4180,6 +4266,89 @@ def _not_looked_at(entry: dict, scan: _Scan) -> bool:
     if entry.get("isGlslCompileFailure") and path in scan.unread:
         return True
     return scan.listed is not None and "/" + path.lstrip("/").split("/")[0] not in scan.read
+
+
+def _of_a_callback(entry: dict) -> bool:
+    """Whether a DAT's callback failed. The component sends an extension that was not built
+    the same way, but on its COMP; that one is built again when its DAT is written."""
+    return bool(entry.get("isCallbackError")) and not str(entry.get("opType")).endswith("COMP")
+
+
+_A_PATH = re.compile(r"(?<!\w)/\w[\w/]*")
+
+
+def _begins(word: str):
+    """The names a word can begin with, itself first. A docked DAT is called after its
+    operator: glsl1_pixel goes with glsl1."""
+    while word:
+        yield word
+        word = word.rpartition("_")[0]
+
+
+class _Told:
+    """A problem that is compared with many others: a name is taken out of its text once,
+    not again for each of them."""
+
+    def __init__(self, entry: dict):
+        self.entry, self.text = entry, _text_of(entry)
+        self.path = str(entry.get("nodePath")).split("/")
+        self.names = {name for word in re.findall(r"\w+", self.text) for name in _begins(word)}
+        self.bare: Dict[frozenset, str] = {}
+
+    def without(self, names: frozenset) -> str:
+        """The text once ``names`` are taken out of it, in a path or alone."""
+        names = names & self.names
+        if names not in self.bare:
+            self.bare[names] = re.sub(r"/?(\w+)", lambda word: next(
+                (word[1][len(name):] for name in _begins(word[1]) if name in names), word[0]), self.text)
+        return self.bare[names]
+
+
+def _names_changed(was: list, now: list) -> Tuple[frozenset, int]:
+    """The names in which two paths differ, and how many had to change to get from one to
+    the other: /a/b/c and /a/x/c give ``({"b", "x"}, 1)``."""
+    start, end, both = 0, 0, min(len(was), len(now))
+    while start < both and was[start] == now[start]:
+        start += 1
+    while end < both - start and was[-1 - end] == now[-1 - end]:
+        end += 1
+    return (frozenset(was[start:len(was) - end] + now[start:len(now) - end]),
+            max(len(was), len(now)) - start - end)
+
+
+def _moved_along(old: list, new: list) -> Tuple[set, set]:
+    """The ``id`` of each problem of ``old`` that one of ``new`` may be at another place: a
+    renamed operator takes its problems along (ticket 289). They are the same when their
+    texts are, but for the names in which the two operators' paths differ: a shader's text
+    names the DATs beside it and a traceback its file, by the new path or still by the old
+    one. A new one stands for the nearest old one, or for all that are as near.
+    Then the ids of those that were not compared: _PAIRED pairs are, the rarest texts first."""
+    alike: Dict[tuple, tuple] = {}
+    names = {name.partition("_")[0] for entry in (*old, *new)
+             for name in str(entry.get("nodePath")).split("/")}
+    for n, entries in enumerate((old, new)):
+        for one in map(_Told, entries):     # without any path or name; only these can be the same
+            words = re.sub(r"\w+", lambda word: "" if word[0].partition("_")[0] in names else word[0],
+                           _A_PATH.sub("", one.text))
+            alike.setdefault((one.entry["severity"], words), ([], []))[n].append(one)
+    moved, uncompared, pairs = set(), set(), 0
+    for were, are in sorted(alike.values(), key=lambda both: len(both[0]) * len(both[1])):
+        pairs += len(were) * len(are)
+        if pairs > _PAIRED:
+            uncompared.update(id(one.entry) for one in were)
+            continue
+        for now in are:
+            near: Dict[int, list] = {}
+            for one in were:
+                names, distance = _names_changed(one.path, now.path)
+                near.setdefault(distance, []).append((one, names))
+            for distance in sorted(near):
+                same = {id(one.entry) for one, names in near[distance]
+                        if one.without(names) == now.without(names)}
+                if same:
+                    moved |= same
+                    break
+    return moved, uncompared
 
 
 def _cut(text: str, room: int) -> str:
@@ -4254,42 +4423,76 @@ def _in_a_row(items: list, room: int, write, comma: str, last: str) -> str:
             return row(shown, each)
 
 
-def _what_else(head: str, scan_unread: dict, still: list, gone: list, timeline: str,
+_STILL = "Still there from before (as of the last cook): "
+_GONE = "Gone since this edit: "
+_CLEARED = "Not known to be repaired until the callback runs again: "
+_WENT = "Moved or deleted with its operator: "
+
+
+def _what_else(head: str, scan_unread: dict, past: dict, left_out: dict, timeline: str,
                nowhere: list) -> Tuple[str, str]:
     """``(the missing paths, the old problems)``: two texts that stay within _ADDED_CHARS
-    together with ``head`` and ``timeline``. Each list gets its share of the room; what
-    one does not need goes to the next."""
-    lists = []                          # (before it, the items, how it is written, after it)
+    together with ``head`` and ``timeline``. ``past`` has the old problems for each of the
+    four sentences above, ``left_out`` how many were not looked up or not compared. Each list
+    gets its share of the room; what one does not need goes to the next. The last two
+    sentences need room for 50 characters in each list; without it their problems are only
+    counted, with those that were left out."""
+    room = _ADDED_CHARS - len(head) - len(timeline) - 4
+    lists = []                          # [before it, the items, how it is written, after it]
     if nowhere:
-        after = " does not exist." if len(nowhere) == 1 else " do not exist."
-        if not all(path.startswith("/") for path in nowhere):
-            after += " Write paths from /: a script stands in no network."
-        lists.append(("", nowhere, (lambda path, room: f"op('{_cut_path(path, room - 6)}')",
-                                    ", ", " and "), after))
-    problems = (_briefly, "; ", "; and ")
-    if still:
-        lists.append(("Still there from before (as of the last cook): ", still, problems, "."))
-    if gone:
-        lists.append(("Gone since this edit: ", gone, problems, "."))
+        lists.append(["", nowhere, (lambda path, room: f"op('{_cut_path(path, room - 6)}')",
+                                    ", ", " and "),
+                      " does not exist." if len(nowhere) == 1 else " do not exist."])
+    lists += [[words, past[words], (_briefly, "; ", "; and "), "."]
+              for words in (_STILL, _GONE) if past.get(words)]
+    room -= sum(len(before) + len(after) + 1 for before, _, _, after in lists)
     unread = ""
-    room = (_ADDED_CHARS - len(head) - len(timeline) - 4
-            - sum(len(before) + len(after) + 1 for before, _, _, after in lists))
     if scan_unread:
         whys = list(dict.fromkeys(str(why) for why in scan_unread.values()))
         count = len(scan_unread)
         unread = f"{count} GLSL COMP{'s were' if count > 1 else ' was'} not checked"
+        room -= len(unread) + 2
+    counted = {what: n for what, n in left_out.items() if n}
+    others = [words for words in (_CLEARED, _WENT) if past.get(words)]
+    short = "{} old problem{} left out."
+    if counted or others:
+        room -= len(short) + 6
+    for words in others:
+        if room - len(words) - 2 >= 50 * (len(lists) + 1):
+            lists.append([words, past[words], (_briefly, "; ", "; and "), "."])
+            room -= len(words) + 2
+        else:
+            counted["named"] = counted.get("named", 0) + len(past[words])
+
+    def fits(more: int) -> bool:
+        """Whether that many characters more leave each list its 50; then they are taken."""
+        nonlocal room
+        more = more if room - more >= 50 * len(lists) else 0
+        room -= more
+        return more > 0
+
+    if counted:
+        count = sum(counted.values())
+        rest = short.format(count, "s are" if count > 1 else " is")
+        first = next(iter(counted.values()))
+        whole = ", ".join(f"{n} not {what}" for what, n in counted.items())
+        whole = f"Of the old problems, {whole.replace(' not', ' were not' if first > 1 else ' was not', 1)}."
+        rest = whole if fits(len(whole) - len(rest)) else rest
+    elif others:
+        room += len(short) + 6
+    if scan_unread:
         why = f" ({_cut(whys[0], 80)}{', and other reasons' if len(whys) > 1 else ''})"
-        if room - len(unread) - len(why) >= 50 * len(lists):
-            unread += why
-        unread += "."
-        room -= len(unread) + 1
+        unread += (why if fits(len(why)) else "") + "."
+    if not all(path.startswith("/") for path in nowhere):
+        advice = " Write paths from /: a script stands in no network."
+        lists[0][3] += advice if fits(len(advice)) else ""
     said = []
     for n, (before, items, how, after) in enumerate(lists):
         text = _in_a_row(items, room // (len(lists) - n), *how)
         room -= len(text)
         said.append(before + text + after)
-    first = said.pop(0) if nowhere else ""
-    return first, " ".join(said + ([unread] if unread else []))
+    missing = said.pop(0) if nowhere else ""
+    return missing, " ".join(said + ([rest] if counted else []) + ([unread] if unread else []))
 
 
 async def _timeline_line(before: Optional[dict], after: Optional[dict]) -> str:
@@ -4391,6 +4594,43 @@ def _paths_in(script: str, said: str) -> List[Tuple[str, bool]]:
     return list(paths.items())
 
 
+async def _lists_of(components: list, limit: int) -> list:
+    """What TouchDesigner answers when each component is asked for its operators: the body
+    of the answer, or {} where there is none."""
+    async with TDClient(read_timeout=ERROR_CHECK_TIMEOUT) as client:
+        answers = await asyncio.gather(*(
+            client.get("/api/nodes", params={"parentPath": path, "limit": limit})
+            for path in components), return_exceptions=True)
+    said = []
+    for answer in answers:
+        try:
+            said.append(dict(answer.json()))
+        except Exception:  # noqa: BLE001 - no answer, no word
+            said.append({})
+    return said
+
+
+def _is_nowhere(body: dict) -> bool:
+    # An operator that is no component has no children to list; it is there.
+    return not body.get("success") and "not found at path" in str(body.get("error")).lower()
+
+
+async def _still_there(paths) -> Dict[str, bool]:
+    """Whether an operator is at each path, by one read of the component around it: ten at
+    most, those around the most paths. A path that was not looked up is left out."""
+    around: Dict[str, set] = {}
+    for path in paths:
+        around.setdefault(_parent_scope(path), set()).add(path)
+    components = sorted(around, key=lambda component: -len(around[component]))[:_LOOKED_UP]
+    there: Dict[str, bool] = {}
+    for component, body in zip(components, await _lists_of(components, _LISTED)):
+        data = (body.get("data") or {}) if body.get("success") else {}
+        inside = {node.get("path") for node in data.get("nodes") or []}
+        whole = _is_nowhere(body) or bool(body.get("success")) and not data.get("truncated")
+        there.update((path, path in inside) for path in around[component] if whole or path in inside)
+    return there
+
+
 async def _paths_not_there(script, content) -> list:
     """The paths written in a script that failed on None that name no operator; only those
     where the script expects None when there are no others."""
@@ -4400,18 +4640,8 @@ async def _paths_not_there(script, content) -> list:
     paths = _paths_in(script, said)[:_LOOKED_UP]
     if not paths:
         return []
-    async with TDClient(read_timeout=ERROR_CHECK_TIMEOUT) as client:
-        answers = await asyncio.gather(*(
-            client.get("/api/nodes", params={"parentPath": path, "limit": 1}) for path, _ in paths
-        ), return_exceptions=True)
-    gone = []
-    for (path, expected), answer in zip(paths, answers):
-        try:
-            body = answer.json()
-            if not body.get("success") and "not found at path" in str(body.get("error")).lower():
-                gone.append((path, expected))
-        except Exception:  # noqa: BLE001 - no answer, no word
-            pass
+    answers = await _lists_of([path for path, _ in paths], 1)
+    gone = [item for item, body in zip(paths, answers) if _is_nowhere(body)]
     if not all(expected for _, expected in gone):
         gone = [(path, expected) for path, expected in gone if not expected]
     named = [path for path, _ in gone]
@@ -4420,13 +4650,30 @@ async def _paths_not_there(script, content) -> list:
             if not any(path.startswith(other.rstrip("/") + "/") for other in named)]
 
 
-async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> List[str]:
+def _deleted_by(tool_name: str, args: dict) -> Optional[str]:
+    """The operator this call deletes; None for any other call. A script does not say."""
+    if tool_name == "delete_td_node" or (
+            tool_name == "exec_node_method" and args.get("method") == "destroy"):
+        return str(args.get("node_path")).rstrip("/")
+    return None
+
+
+async def _error_check_after(scope: str, renames: bool, before, nowhere=(),
+                             deleted: Optional[str] = None) -> List[str]:
     """What to add after an edit that reached TouchDesigner, a text per block: the paths of
     ``nowhere``, which a failed script names and which do not exist, then what the check
     found, or one line when it could not run.
 
     An old problem is called gone only when the read after the edit looked where it was
-    and the operator has no new one: the next error of a shader is no repair.
+    and the operator has no new one: the next error of a shader is no repair. Nor is one
+    gone that moved with its operator to a place that was read. It can also have moved to
+    one that was not: out of the component that is checked, to where a cut top-level list
+    does not reach, or, for a shader, to a GLSL COMP left unchecked. Then it is gone only
+    when its operator is still at its path, and moved or deleted when it is not.
+    The failure of a callback is not called gone either (ticket 297): TouchDesigner drops it
+    as soon as the DAT's text is written, whatever was written, until the callback fails again.
+    What was in ``deleted``, the operator that the edit itself deletes, is gone. An old problem
+    that was not looked up or not compared with the new ones is counted.
     A GLSL COMP that is not checked is no problem (ticket 165). Those the read after the
     edit left out because its limit was reached are named in a line of their own: the
     edit may have broken them. A project with more operators at the top level than the
@@ -4436,7 +4683,7 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
     nowhere = list(nowhere)
 
     def only(line: str) -> List[str]:
-        first, _ = _what_else(line, {}, [], [], "", nowhere)
+        first, _ = _what_else(line, {}, {}, {}, "", nowhere)
         return [text for text in (first, "\n".join([line] + notes)) if text]
 
     if isinstance(before, BaseException):
@@ -4459,13 +4706,28 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
                  key=_worst_first)
     still = sorted((entry for key, entry in after.found.items() if key in before.found),
                    key=_worst_first)
-    # A renamed operator takes its problem along: the same message, now at another path.
-    changed = {entry.get("nodePath") for entry in new} | {
-        (entry["severity"], _message(entry)) for entry in new}
-    gone = sorted((entry for key, entry in before.found.items()
-                   if key not in after.found and not _not_looked_at(entry, after)
-                   and entry.get("nodePath") not in changed
-                   and (entry["severity"], _message(entry)) not in changed), key=_worst_first)
+    over = [entry for key, entry in before.found.items() if key not in after.found]
+    moved, uncompared = _moved_along(over, new)
+    changed = {entry.get("nodePath") for entry in new}
+    over = sorted((entry for entry in over
+                   if entry.get("nodePath") not in changed and not _not_looked_at(entry, after)
+                   and id(entry) not in moved), key=_worst_first)
+    gone = [entry for entry in over if id(entry) not in uncompared]
+    left_out = {"looked up": 0, "compared one by one": len(over) - len(gone)}
+    asked = dict.fromkeys(entry.get("nodePath") for entry in gone
+                          if scope != _PROJECT_SCOPE or after.listed or _of_a_callback(entry)
+                          or after.unread and entry.get("isGlslCompileFailure"))
+    there = await _still_there(asked) if asked else {}
+    past = {_STILL: still, _GONE: [], _CLEARED: [], _WENT: []}
+    for entry in gone:
+        path = entry.get("nodePath")
+        if path in asked and path not in there:
+            left_out["looked up"] += 1
+        elif not there.get(path, True):
+            by_the_edit = deleted and f"{path}/".startswith(f"{deleted}/")
+            past[_GONE if by_the_edit else _WENT].append(entry)
+        else:
+            past[_CLEARED if _of_a_callback(entry) else _GONE].append(entry)
     lines, head = [], ""
     if new:
         where = ("the project (TouchDesigner's own /ui and /sys left out)"
@@ -4485,7 +4747,7 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
     timeline = await _timeline_line(before.timeline, after.timeline)
     first, old = _what_else(
         head, {path: why for path, why in after.unread.items() if why != _GLSL_LEFT},
-        still, gone, timeline, nowhere)
+        past, left_out, timeline, nowhere)
     lines += [text for text in (" ".join(filter(None, (head, old))), *notes, timeline) if text]
     return [text for text in (first, "\n".join(lines)) if text]
 
@@ -4613,7 +4875,8 @@ async def call_live_tool(tool_name: str, arguments: dict):
             nowhere = []
             if tool_name == "execute_python_script" and isinstance(content, LiveFailure):
                 nowhere = await _paths_not_there(args.get("script"), content)
-            report = await _error_check_after(plan[0], plan[1], before, nowhere)
+            report = await _error_check_after(plan[0], plan[1], before, nowhere,
+                                              _deleted_by(tool_name, args))
         except Exception as exc:  # noqa: BLE001 - never let the check cost the edit's answer
             report = [f"Error check not run: {_check_reason(exc)} after the edit."]
         content = type(content)(list(content) + [TextContent(type="text", text=text)

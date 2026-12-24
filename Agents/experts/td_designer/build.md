@@ -149,6 +149,9 @@ Sweet 16 includes: noise, math, null, constant, analyze, filter, select, merge (
 | Position + UVs | `"P uv"` | tx, ty, tz, u, v |
 | Custom attributes | `"P customAttr"` | tx, ty, tz, customAttr |
 
+`attribscope` counts only with `custom: on`. Set `position: off` beside it, and give the channels
+their names in `renamescope` (`"tx ty tz"`).
+
 **HARD RULE**: Unless user explicitly asks for normals/UVs/other attributes, ALWAYS use `attribscope: "P"`.
 
 ---
@@ -464,6 +467,18 @@ design:
         rows: 5
         cols: 5
 
+    # Moves geo1 (see `expressions`). A build leaves a Slider COMP empty unless the design
+    # lists what it should show
+    - name: "slider1"
+      type: "sliderCOMP"
+      position: [-150, 150]
+      operators:
+        - name: "label1"
+          type: "textCOMP"
+          parameters:
+            text: "move"
+            clickthrough: true
+
   # Connection list: wires only. grid1 reaches geo1 through geo1's
   # `instanceop` parameter above, not through a connection.
   connections: []
@@ -503,9 +518,9 @@ design:
     validation_status: "validated"
     evidence:
       - source: "operator_types.json"
-        operators_validated: 3
+        operators_validated: 5
       - source: "param_catalog.json"
-        params_validated: 8
+        params_validated: 11
 ```
 
 ## Hierarchy Encoding
@@ -552,6 +567,7 @@ operators:
   - name: "geo1"
     type: "geoCOMP"
     parameters:
+      instancing: on        # without it TouchDesigner does not read instanceop
       instanceop: "grid1"   # the parameter that holds the reference
     operators:
       - {name: "sphere1", type: "sphereSOP", flags: {render: on, display: on}}
@@ -911,12 +927,18 @@ the CHOP output and confuse downstream processing):
 
 **CORRECT soptoCHOP configuration:**
 ```yaml
+- name: "sphere1"
+  type: "sphere"
+  family: "SOP"
 - name: "sopto1"
   type: "sopto"
   family: "CHOP"
   parameters:
     sop: "sphere1"
+    custom: on        # without it TouchDesigner does not read attribscope and renamescope
+    position: off     # its own tx, ty, tz would come as well
     attribscope: "P"  # Position only - DEFAULT
+    renamescope: "tx ty tz"
 ```
 
 ### 5. Text DAT Content (`content` field)
@@ -935,7 +957,7 @@ Text DAT content CAN be set using the `content` field in the operator specificat
 | DAT Type | Field | Example |
 |----------|-------|---------|
 | Text DAT | `content` | `"content": "Hello World"` |
-| Script DAT | `content` | `"content": "def onCook(dat):\n    pass"` |
+| Script DAT | `callbacks` | `"callbacks": "def onCook(dat):\n    pass"` |
 | Table DAT | `table_data` | See Table DAT section above |
 
 **Example - Text DAT with content:**
@@ -1004,17 +1026,22 @@ Wire the Out operator of one to the In operator of the other, at the level where
 
 ### Any Other Operator Inside a Component
 
-No wire reaches it. Use a Select operator:
+No wire reaches it. Use a Select operator, and wire from that:
 
 ```json
 {
-  "name": "select1",
-  "type": "select",
-  "family": "TOP",
-  "parameters": {"top": "../generator/out1"}
+  "operators": [
+    {"name": "generator", "type": "base", "family": "COMP",
+     "operators": [{"name": "noise1", "type": "noiseTOP"}]},
+    {"name": "effects", "type": "base", "family": "COMP",
+     "operators": [
+       {"name": "select1", "type": "select", "family": "TOP",
+        "parameters": {"top": "../generator/noise1"}},
+       {"name": "level1", "type": "levelTOP"}],
+     "connections": [{"from": "select1", "to": "level1"}]}
+  ]
 }
 ```
-Then wire: `select1 → level1` (same container connection works)
 
 ### Path Syntax
 - `./` is the operator itself: `"./instdata"` is a child of the component that holds the parameter. An operator in a container beside is `"container/op"`, not `"./container/op"`

@@ -23,8 +23,10 @@ from . import design as _design
 from . import design_parts as _design_parts
 from . import input_limits as _input_limits
 from . import menu_values as _menu_values
+from . import switched_off as _switched_off
 from . import wires as _wires
 from . import node_layout as _node_layout
+from . import dat_files as _dat_files
 from . import operator_flags as _operator_flags
 from .component_registry import (
     connectors as _registry_connectors,
@@ -47,6 +49,11 @@ _CARRIED = {
     "operator": ("name", "path", "type", "family", "flags", "position", "viewport", "tile",
                  "params", "inputs"),
 }
+# What neither direction of a conversion carries, in one set of words (tickets 239 and 293).
+_INTO = 'a "{}" into another component'
+_AT_THE_TOP = ', which the build puts at the top level, by "name"'
+_TWO_NAMES = 'a "name" that is not the end of its "path"'
+_THE_ROOT = "the root as an operator of its own"
 
 
 class DesignError(ValueError):
@@ -82,9 +89,30 @@ def _called(node: Dict[str, Any], default: Optional[str] = None):
     return name if _design.usable_name(name) else node.get("path") or name
 
 
+def _parts(path: Any) -> List[str]:
+    """The names in a path, from the root down."""
+    return [part for part in str(path or "").split("/") if part]
+
+
 def _above(node: Dict[str, Any]) -> List[str]:
     """What the ``path`` of an operator says it is in, from the root down."""
-    return [part for part in str(node.get("path") or "").split("/") if part][:-1]
+    return _parts(node.get("path"))[:-1]
+
+
+def _in_a_component(above: List[str], root_comp: str) -> bool:
+    """Whether the names above an operator say it is in another component than the root. A
+    build puts every one of a design's own operators in the root."""
+    return len(above) > 1 or bool(above) and above[0] not in (_design.PROJECT_ROOT, root_comp)
+
+
+def _phrases(lost: Dict[str, List[str]], advice: Dict[str, str]) -> str:
+    """What is not carried, each part with the nodes that have it and what to do."""
+    phrases = []
+    for what, names in lost.items():
+        shown = ", ".join(names[:5]) + (
+            f" and {len(names) - 5} more" if len(names) > 5 else "")
+        phrases.append(what + (f" ({shown})" if shown else "") + advice.get(what, ""))
+    return "; ".join(phrases)
 
 
 def _key_not_text(node: Dict[str, Any]) -> Optional[str]:
@@ -261,12 +289,15 @@ class FormatConverter:
         missing_ends: List[dict] = []
         misfits: List[dict] = []
         reached: set = set()
+        counted: List[dict] = []
+        joined: List[dict] = []
         problems.extend(part_problems)
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
-            docked=docked, as_tox=as_tox, misfits=misfits, reached=reached))
+            docked=docked, as_tox=as_tox, misfits=misfits, reached=reached, joined=joined,
+            counted=counted))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -322,6 +353,22 @@ class FormatConverter:
             {"families": m["families"], "sentence": m["sentence"], "place":
                 f"/{metadata.root_comp}/{m['entry']}" if m["nested"] else m["entry"]}
             for m in misfits]
+        # ... and the numbers that reach another In op of a component than its list has in
+        # that place: a warning, in the words of the build's (ticket 277).
+        network.counted_findings = [
+            {"sentence": c["sentence"], "place": _wires.place_of(
+                f"/{metadata.root_comp}/{c['entry']}" if c["nested"] else c["entry"], "to")}
+            for c in counted]
+        # ... and where the parent wires between two components stand, which take no Out op
+        # (ticket 231): the component-wiring stage does not ask for one.
+        network.parent_wires = {j["entry"] for j in joined}
+        # ... and those that may have been meant for data, or that nobody could check: that
+        # stage warns, as the build does.
+        network.parent_wire_warnings = [
+            {"code": "COMPONENT_NOT_CHECKED" if j["unseen"] else "PARENT_WIRE_CARRIES_NO_DATA",
+             "sentence": j["sentence"], "place": _wires.place_of(
+                f"/{metadata.root_comp}/{j['entry']}" if j["nested"] else j["entry"], "to")}
+            for j in joined if j["sentence"]]
         # Only the top-level operators become Operators above. Every other node the builder
         # writes (core/design.py reads them: containers and what is inside them, at any
         # depth) is kept for the reference stage (its path) and the semantic stage (its
@@ -357,11 +404,17 @@ class FormatConverter:
         # Parameters given more than once: the build writes the last one, and says so in
         # the same words (core/menu_values.py, ticket 211).
         network.twice_findings = _menu_values.given_twice(parts.design) if parts else []
+        # A value under a name that stands for several parameters, with no place there
+        # (core/param_groups.py, ticket 248): the build leaves it out with these words.
+        network.several_findings = _menu_values.stands_for_several(parts) if parts else []
         # A component's extension asked for as an expression (ticket 246), said the same way.
         network.extension_findings = _menu_values.extension_findings(parts) if parts else []
         # A table "table_data" gives null (core/design_parts.py, ticket 215): the build
         # writes an empty one, with the same warning.
         network.table_findings = parts.notes if parts else []
+        # A parameter that names a helper DAT and holds a space or a bracket (ticket 270):
+        # the same, a warning in the build's own words.
+        network.link_text_findings = parts.link_texts if parts else []
         # A list with more values than its operator has fields (ticket 242): the same.
         network.left_over_findings = parts.left_over if parts else []
         # The keys at the top of the design that nothing reads (ticket 164): a warning.
@@ -374,6 +427,9 @@ class FormatConverter:
         # Geometry COMPs with nothing in them to draw, flags that have no effect
         # (core/operator_flags.py, ticket 212).
         network.flag_findings = _operator_flags.design_flag_findings(builder_json, as_tox)
+        # DATs whose text the design leaves to a file, a "file" nothing reads
+        # (core/dat_files.py, ticket 237).
+        network.dat_file_findings = _dat_files.findings(parts)
         # Nodes the builder would put on top of each other, docked helper DATs included,
         # placed by the builder's own numbers and read by its own rules (core/node_layout.py:
         # the token the builder writes, the helpers it docks): advice, never an error.
@@ -382,6 +438,9 @@ class FormatConverter:
         # A size that counts for nothing, in the words the build warns in (ticket 214).
         network.size_findings = _menu_values.size_findings(
             _design.read(builder_json, as_tox=as_tox), reached)
+        # Values of parameters a switch beside them leaves off (core/switched_off.py, ticket 220).
+        network.switched_off_findings = _switched_off.findings(
+            parts.design, reached) if parts else []
 
         return network
 
@@ -411,7 +470,7 @@ class FormatConverter:
         }
 
         for operator in network.operators:
-            node = self._operator_to_builder_node(operator)
+            node = self._operator_to_builder_node(operator, self._params_given(network, operator))
             builder["operators"].append(node)
 
         # Wires an operator's own `inputs` do not already carry (top-level connections,
@@ -495,14 +554,7 @@ class FormatConverter:
         name = _called(node, "container" if entry else None)
         if not _design.usable_name(name):
             return _design_parts.no_name(where)
-        label = f"{where} ('{name}')"
-        if _is_component_node(node):
-            for key in ("palette", "external_tox", "externaltox"):
-                if node.get(key) and not isinstance(node.get(key), str):
-                    return (f"{label}: \"{key}\" must be a string: a registered component name "
-                            f"for \"palette\" (e.g. {_design_parts.COMPONENT_FORM}), a .tox file path for "
-                            f"\"external_tox\".")
-        return None
+        return _design_parts.component_not_text(f"{where} ('{name}')", node)
 
     def _type_problem(self, node: Dict[str, Any], where: str) -> Optional[str]:
         """What is wrong with the type a builder node states, for a node whose form is
@@ -843,8 +895,22 @@ class FormatConverter:
             custom_data=custom_data,
         )
 
-    def _operator_to_builder_node(self, operator: Operator) -> Dict[str, Any]:
-        """Convert Operator to builder node."""
+    @staticmethod
+    def _params_given(network: TDNetwork, operator: Operator) -> Dict[str, Any]:
+        """The parameters of ``operator`` as a design gives them. Those of a network read out
+        of a file (it knows the file's own list of contents) say what the file leaves out
+        where a design that leaves it out means something else (ticket 290)."""
+        params = operator.parameters
+        if not (params and network.lossless_data and network.lossless_data.toc_order):
+            return params
+        return _menu_values.with_menu_of_a_file(params, _design.token(
+            {"type": operator.type, "family": operator.family.value}))
+
+    def _operator_to_builder_node(self, operator: Operator,
+                                  parameters: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Convert Operator to builder node, with ``parameters`` (``_params_given``) in place
+        of its own."""
+        parameters = operator.parameters if parameters is None else parameters
         # Use path as-is (already absolute)
         node = {
             "path": operator.path,
@@ -904,8 +970,8 @@ class FormatConverter:
                 node["extra_files"] = extra
 
         # Add parameters if any (non-defaults only in builder)
-        if operator.parameters:
-            node["params"] = self._serialize_parameters(operator.parameters)
+        if parameters:
+            node["params"] = self._serialize_parameters(parameters)
 
         # Add inputs if any
         if operator.inputs:
@@ -943,7 +1009,7 @@ class FormatConverter:
         """(In op names in connector order, index authority, tox, Out op names) of a
         registered palette node, for the shared wire rules; None when unknown here (an
         external .tox is read only by the build)."""
-        if not node.get("palette"):
+        if not node.get("palette") or not isinstance(node["palette"], str):
             return None
         if "registry" not in registry_cache:
             try:
@@ -1087,7 +1153,7 @@ class FormatConverter:
                 operator.position.viewport if operator.position else None,  # 5: viewport
                 operator.position.tile if operator.position else None,      # 6: tile
                 self._flags_to_bitmask(operator.flags),   # 7: flags bitmask
-                self._serialize_parameters(operator.parameters)  # 8: parameters
+                self._serialize_parameters(self._params_given(network, operator))  # 8: parameters
             ]
             compressed_nodes.append(node_record)
 
@@ -1317,11 +1383,22 @@ class FormatConverter:
         lost = self.not_carried(builder_json)
         if lost:
             raise DesignError(["The canonical form cannot hold this design whole, so nothing "
-                               f"was converted. Not carried: {'; '.join(lost)}. "
+                               f"was converted. Not carried: {lost}. "
                                "td_build_project builds the design as it is."])
+        # An operator called like the root gets the root in front: "/project1" beside
+        # "/project1/a" is what a file says that lists its root (ticket 293, ``not_said``).
+        root = f"/{network.metadata.root_comp}"
+        placed = {f"/{name}": f"{root}/{name}" for name in (
+            _design.PROJECT_ROOT, network.metadata.root_comp)}
+        for operator in network.operators:
+            if operator.path in placed:
+                operator.path, operator.parent = placed[operator.path], root
+        for wire in network.connections:
+            wire.source = placed.get(wire.source, wire.source)
+            wire.target = placed.get(wire.target, wire.target)
         return self.to_canonical(network)
 
-    def not_carried(self, builder_json: Dict[str, Any]) -> List[str]:
+    def not_carried(self, builder_json: Dict[str, Any]) -> str:
         """The parts of a design the canonical form does not carry (ticket 186), a phrase
         for each with the nodes that have it and, where the form has a place for the same
         thing, how to write it there. The design is read by its reader (core/design.py):
@@ -1347,7 +1424,7 @@ class FormatConverter:
             lose(f'"{key}" of the design', "",
                  '"meta": ' + json.dumps({"project_name": value}) if key == "project" else "")
         meta = tree.network.get("meta")
-        roots = (_design.PROJECT_ROOT, _root_comp(meta if isinstance(meta, dict) else {}))
+        root_comp = _root_comp(meta if isinstance(meta, dict) else {})
         for key, _ in left_over(meta if isinstance(meta, dict) else {}, "meta"):
             lose(f'"{key}" of "meta"', "")
         for node in tree.top:
@@ -1363,9 +1440,8 @@ class FormatConverter:
                     name, text = next(iter(value.items()))
                     instead = '"params": ' + json.dumps({name: {"expr": text}})
                 lose(f'"{key}"', node.name, instead)
-            above = _above(raw)
-            if len(above) > 1 or above and above[0] not in roots:
-                lose('a "path" into another component', f"{node.name} at {raw['path']}")
+            if _in_a_component(_above(raw), root_comp):
+                lose(_INTO.format("path"), f"{node.name} at {raw['path']}")
             family, kind = self._top_level_type(raw)
             if not _is_component_node(raw) and node.token != _design.token(
                     dict(raw, family=family, type=kind), node.container_path, node.is_container):
@@ -1380,14 +1456,48 @@ class FormatConverter:
                 lose('"position"', node.name,
                      '"position": ' + json.dumps({"tile": got}) if got else "")
         advice['"containers"'] = " with what is inside them"
-        advice['a "path" into another component'] = (
-            ', which the build puts at the top level, by "name"')
-        phrases = []
-        for what, names in lost.items():
-            shown = ", ".join(names[:5]) + (
-                f" and {len(names) - 5} more" if len(names) > 5 else "")
-            phrases.append(what + (f" ({shown})" if shown else "") + advice.get(what, ""))
-        return phrases
+        advice[_INTO.format("path")] = _AT_THE_TOP
+        return _phrases(lost, advice)
+
+    def canonical_to_builder(self, canonical_json: Dict[str, Any]) -> Dict[str, Any]:
+        """Direct conversion: Canonical → Builder. Raises DesignError for a file that says
+        more of where its operators are than a design's own list can (``not_said``)."""
+        network = self.from_canonical(canonical_json)
+        lost = self.not_said(network)
+        if lost:
+            raise DesignError(["The builder design of this file would not build what the file "
+                               f"says, so nothing was converted. Not carried: {lost}."])
+        return self.to_builder(network)
+
+    @staticmethod
+    def not_said(network: TDNetwork) -> str:
+        """What a canonical file says of its operators that the builder design does not
+        (ticket 293), in the words of ``not_carried``. The design is one list, and a build
+        writes each operator of it into the root, by its ``name``: a file whose ``path``,
+        ``parent`` and ``name`` say anything else built other files without a word."""
+        root_comp = _root_comp({"root_comp": network.metadata.root_comp})
+        lost: Dict[str, List[str]] = {}
+        # what is listed as an operator and has others in it, where that is the root itself
+        roots = {(root,) for root in (_design.PROJECT_ROOT, root_comp)} & {
+            tuple(above) for op in network.operators
+            for above in (_parts(op.path)[:-1], _parts(op.parent))}
+        for op in network.operators:
+            path, parent = _parts(op.path), _parts(op.parent)
+            if _in_a_component(path[:-1], root_comp):
+                lost.setdefault(_INTO.format("path"), []).append(f"{op.name} at {op.path}")
+            elif _in_a_component(parent, root_comp):
+                lost.setdefault(_INTO.format("parent"), []).append(f"{op.name} in {op.parent}")
+            elif op.path and not path or tuple(path) in roots:
+                lost.setdefault(_THE_ROOT, []).append(f"{op.name} at {op.path}")
+            elif path and path[-1] != op.name:
+                lost.setdefault(_TWO_NAMES, []).append(f"{op.name} at {op.path}")
+        instead = _AT_THE_TOP + ('. Write a builder design with each of these in the '
+                                 '"operators" of its component')
+        return _phrases(lost, {
+            _INTO.format("path"): instead, _INTO.format("parent"): instead,
+            _TWO_NAMES: ', where a build reads the "name" and a wire the "path": '
+                        'write the same name in both',
+            _THE_ROOT: ', which every build writes itself: leave it out'})
 
     def convert(self, network_json: Dict[str, Any], source: str, target: str) -> Dict[str, Any]:
         """The conversion between the two JSON layers ("builder", "canonical") that the
@@ -1397,4 +1507,4 @@ class FormatConverter:
             return network_json
         if source == "builder":
             return self.builder_to_canonical(network_json)
-        return self.to_builder(self.from_canonical(network_json))
+        return self.canonical_to_builder(network_json)

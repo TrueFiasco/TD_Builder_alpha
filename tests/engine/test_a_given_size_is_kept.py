@@ -103,6 +103,7 @@ SIZES = {
     "in another letter case": {"Resolution": [64, 32]},
     "the two names": {"resolutionw": 64, "resolutionh": 32},
     "the two names in another letter case": {"resolutionW": 64, "resolutionH": 32},
+    "a list in an object": {"resolution": {"value": [64, 32]}},             # ticket 290
 }
 
 
@@ -301,7 +302,9 @@ def test_a_wire_counts_however_it_is_written(server, tmp_path, monkeypatch, labe
     verdict, answer, _parm = _through_the_tools(server, monkeypatch, tmp_path / "out",
                                                 WIRED[label])
     said, = _said(verdict)
-    assert _said(answer) == [said] and "'l1': resolutionw counts for nothing" in said
+    place = "c/l1" if label == "in a component" else "l1"
+    assert _said(answer) == [said]
+    assert said.startswith(f"'{place}': resolutionw counts for nothing"), said
 
 
 def test_only_a_wire_on_the_first_input_counts(server, tmp_path, monkeypatch):
@@ -339,7 +342,8 @@ def test_one_name_in_two_parents_is_judged_by_its_own_wire(server, tmp_path, mon
                                                 "tox")
     assert answer["status"] == "SUCCESS", answer
     said, = _said(verdict)
-    assert _said(answer) == [said] and said.startswith("'c1': resolution counts for nothing")
+    assert _said(answer) == [said]
+    assert said.startswith(f"'{wired}/c1': resolution counts for nothing"), said
 
 
 # ---------------------------------------------------------------------------
@@ -442,7 +446,10 @@ def test_a_type_whose_size_works_another_way_is_built_as_before(server, tmp_path
         "resolutionh 0 32", "resolutionw 0 64"]
     for name in ("render1", "flex1", "box", "win", "sop1", "chop1"):
         assert not [line for line in parms[name] if line.startswith("outputresolution")], name
-    assert _said(answer) == []
+    # nothing about a size; the SOP and the CHOP have no such parameters (ticket 242)
+    assert [said.partition(", and the knowledge base")[0] for said in _said(answer)] == [
+        f"'{name}': parameter 'resolution' is written as resolutionw, resolutionh"
+        for name in ("sop1", "chop1")]
 
 
 def test_without_a_kb_nothing_is_added(monkeypatch):
@@ -494,3 +501,121 @@ def test_a_file_read_back_keeps_the_size_it_holds(tmp_path):
     TOEBuilder(network, verbose=False).build(tmp_path / "again" / "p.toe", mode="toe")
     back, = (tmp_path / "again").rglob("l1.parm")
     assert back.read_text(encoding="utf-8") == parm.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Ticket 290: what a review of the rule found
+# ---------------------------------------------------------------------------
+def test_a_size_in_an_object_is_judged_like_the_list(server, tmp_path, monkeypatch):
+    design = _behind(resolution={"value": [64, 32]}, outputresolution="useinput")
+    verdict, answer, _parm = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    said, = _said(verdict)
+    assert _said(answer) == [said] and said.startswith("'l1': resolution counts for nothing")
+
+
+ONE_VALUE = {"a text": "64x32", "an expression": {"expr": "[64, 32]"}, "one number": 512,
+             "a text in an object": {"value": "64x32"}}
+
+
+@BOTH_MODES
+@pytest.mark.parametrize("deep", [False, True], ids=["at the top", "in a component"])
+@pytest.mark.parametrize("label", list(ONE_VALUE))
+def test_a_size_that_is_no_list_is_refused_with_the_names(server, tmp_path, monkeypatch, label,
+                                                          deep, mode):
+    """It was written as a line for "resolution", which no TOP has: 16 x 16 again."""
+    design = _behind(resolution=ONE_VALUE[label])
+    if deep:
+        design = {"operators": [_op("c", "base", "COMP", **design)]}
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out", design, mode)
+    said, = [e["message"] for e in verdict["errors"]]
+    assert verdict["valid"] is False and answer["status"] == "ERROR" and said in answer["message"]
+    assert said.startswith("'l1': parameter 'resolution' is ") and not parms
+    assert "resolutionw" in said and "resolutionh" in said and '"resolution": [1280, 720]' in said
+
+
+def test_a_parameter_that_is_called_resolution_keeps_its_value(server, tmp_path, monkeypatch):
+    """The ZED SOP and the ZED POP have one, a single number; so may a component's own page."""
+    design = {"operators": [_op("z1", "zed", "SOP", parameters={"resolution": 0.2}),
+                            _op("c", "base", "COMP", parameters={"Resolution": 5},
+                                custom_parameters=[{"name": "Resolution", "style": "Int"}])]}
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    assert "resolution 0 0.2" in parms["z1"]
+
+
+def test_the_same_loss_is_said_once_with_the_places(server, tmp_path, monkeypatch):
+    """Of a design read out of a file there can be many."""
+    lost = {"resolution": [64, 32], "outputresolution": "useinput"}
+    inside = _op("c", "base", "COMP", operators=[_op("in1", "constant"), _op(
+        "l1", inputs=["in1"], parameters=lost)])
+    design = {"operators": [_op("in1", "constant"), inside, _op("n1", "null", parameters={
+        "resolution": [64, 32]})] + [_op(f"l{i}", inputs=["in1"], parameters=lost)
+                                     for i in range(1, 7)]}
+    verdict, answer, _parm = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    assert _said(answer) == _said(verdict) and len(_said(verdict)) == 2, _said(verdict)
+    menu, = [t for t in _said(verdict) if '"useinput"' in t]
+    assert menu.startswith("'c/l1', 'l1', 'l2', 'l3', 'l4' and 2 more: resolution counts for "
+                           "nothing. outputresolution is"), menu
+
+
+def _read_from_a_file(folder, kind, lines, wired=True):
+    """The network read out of a built project whose TOP ``l1`` has ``lines`` for parameters."""
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from parsers.lossless_parser import parse_toe_lossless
+    design = _behind(kind=kind, resolution=[64, 32])
+    if not wired:
+        del design["connections"]
+    builder = ToeBuilderBridge(str(folder), verbose=False)
+    builder._collapse = lambda name: None
+    builder.build_from_design(design, "p")
+    parm, = folder.rglob("l1.parm")
+    parm.write_text("\n".join(["?", *lines, "?", ""]), encoding="utf-8")
+    return parse_toe_lossless(folder / "p.toe.dir", verbose=False)
+
+
+NUMBERS = ["resolutionh 0 32", "resolutionw 0 64"]
+
+
+@pytest.mark.parametrize("wired", [True, False], ids=["wired", "no wire"])
+@pytest.mark.parametrize("way", ["builder", "canonical"])
+@pytest.mark.parametrize("kind, lines, menu", [
+    ("level", NUMBERS, "useinput"),
+    ("fit", NUMBERS, "useinput"),       # a new one starts at "custom", one in a file does not
+    ("level", NUMBERS + ["outputresolution 0 half"], "half"),
+    ("level", NUMBERS + ["outputresolution 0 custom"], "custom"),
+    ("level", NUMBERS[1:], None),       # one number: a build writes no menu either
+    ("null", NUMBERS, None),            # no size of its own
+    ("render", NUMBERS, None),          # at "custom" when it is left out
+], ids=str)
+def test_a_design_made_from_a_file_builds_what_the_file_meant(tmp_path, kind, lines, menu, way,
+                                                              wired):
+    """TouchDesigner leaves a menu at its start out of the file. The build's rule for a design
+    took the two numbers beside it for a wish, and wrote the menu as "custom"."""
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    converter = FormatConverter()
+    network = _read_from_a_file(tmp_path / "file", kind, lines,
+                                wired and kind != "render")     # it takes no wire
+    held = [dict(op.parameters or {}) for op in network.operators]
+    if way == "canonical":
+        network = converter.from_canonical(json.loads(json.dumps(converter.to_canonical(network))))
+    made = converter.to_builder(network)
+    top, = [op for op in made["operators"] if op["name"] == "l1"]
+    assert top["params"].get("outputresolution") == menu, top
+    if way == "builder":            # what was read says what the file holds, no more
+        assert [dict(op.parameters or {}) for op in network.operators] == held
+    builder = ToeBuilderBridge(str(tmp_path / "again"), verbose=False)
+    builder._collapse = lambda name: None
+    builder.build_from_design({"operators": [top, *(
+        op for op in made["operators"] if op["name"] == "in1")]}, "p")
+    assert _size(_parms(tmp_path / "again")["l1"]) == sorted(
+        lines + [f"outputresolution 0 {menu}"] * (menu == "useinput"))
+
+
+def test_a_design_a_person_wrote_is_not_changed_by_a_conversion():
+    """Only a file leaves the menu out because it is at its start."""
+    converter = FormatConverter()
+    design = {"operators": [_op("in1", "constant"),
+                            _op("l1", inputs=["in1"], params={"resolution": [64, 32]})]}
+    back = converter.convert(converter.convert(design, "builder", "canonical"),
+                             "canonical", "builder")
+    assert [op.get("params") for op in back["operators"]] == [None, {"resolution": [64, 32]}]

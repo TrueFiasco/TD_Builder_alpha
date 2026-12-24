@@ -65,7 +65,8 @@ For each control:
 
 Standard wiring chain:
 ```
-Widget → selectCHOP → renameCHOP → mergeCHOP → outCHOP
+Palette widget (its output valueOut) → renameCHOP → mergeCHOP → outCHOP
+Native Slider or Button COMP ← read by a panelCHOP → mergeCHOP → outCHOP
 ```
 
 Include lag/smoothing if needed for parameter changes.
@@ -73,13 +74,15 @@ Include lag/smoothing if needed for parameter changes.
 ### 5. Validate Widget Availability
 
 Prefer a registered palette widget when one fits (see "Palette widgets are supported"
-above); TD's native panel gadget COMPs are the fallback for anything not in the registry:
+above); TD's native panel gadget COMPs are the fallback for anything not in the registry. A
+build leaves a Slider or Button COMP empty unless the design lists something inside it, such
+as a Text COMP for the label:
 
 | Control | Native operator |
 |---------|-----------------|
 | Slider / fader / XY pad | `sliderCOMP` (X, Y, or XY mode) |
 | Button (toggle, momentary, radio) | `buttonCOMP` |
-| Text / numeric entry | `fieldCOMP` |
+| Text / numeric entry | `textCOMP` (it replaced the Field COMP) |
 | List / menu | `listCOMP` |
 | Grouping / panel background | `containerCOMP` |
 | Parameter editing | `parameterCOMP` |
@@ -105,17 +108,13 @@ ui_plan:
 
   widgets:
     - name: "widget_name"
-      type: "sliderCOMP"          # Native gadget COMP (verified via get_operator_info)
+      palette: "sliderVert"       # or a native gadget: type: "sliderCOMP"
       position: [x, y]
       outputs: ["channel_name"]
-      parameters:
-        label: "Display Label"
-        valuerange0l: 0
-        valuerange0h: 1
 
   wiring:
     - from: "widget1"
-      through: ["select1", "rename1", "merge1"]
+      through: ["rename1", "merge1"]
       final_output: "out1"
 
   external_inputs:
@@ -125,7 +124,7 @@ ui_plan:
 
   output_channels:
     - name: "brightness"
-      source: "slider1"
+      source: "widget1"
       range: [0, 1]
 ```
 
@@ -177,15 +176,15 @@ ui_plan:
 
   widgets:
     - name: "brightness"
-      type: "sliderCOMP"
+      palette: "sliderVert"
       outputs: ["master"]
 
     - name: "fx1"
-      type: "sliderCOMP"
+      palette: "sliderVert"
       outputs: ["fx1"]
 
     - name: "scene1"
-      type: "buttonCOMP"        # toggle mode
+      palette: "buttonToggle"
       outputs: ["scene1"]
 
   output_channels:

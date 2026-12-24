@@ -116,13 +116,13 @@ def _tool(server, design, source="builder", target="canonical"):
         "target_layer": target}))[0].text)
 
 
-def _command(tmp_path, monkeypatch, design, *more):
+def _command(tmp_path, monkeypatch, design, *more, source="builder", target="canonical"):
     """(exit code, stdout, stderr, whether it wrote its --output) of the command line."""
     from cli import td_convert
     given, out = tmp_path / "design.json", tmp_path / "out.json"
     given.write_text(json.dumps(design), encoding="utf-8")
-    monkeypatch.setattr(sys, "argv", ["td_convert", str(given), "--from", "builder",
-                                      "--to", "canonical", *more])
+    monkeypatch.setattr(sys, "argv", ["td_convert", str(given), "--from", source,
+                                      "--to", target, *more])
     said, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(said), contextlib.redirect_stderr(err):
         code = td_convert.main()
@@ -273,7 +273,9 @@ def _built(design, folder, tox):
 def _there_and_back(design):
     converter = FormatConverter()
     canonical = json.loads(json.dumps(converter.convert(design, "builder", "canonical")))
-    return json.loads(json.dumps(converter.convert(canonical, "canonical", "builder")))
+    back = json.loads(json.dumps(converter.convert(canonical, "canonical", "builder")))
+    assert json.loads(json.dumps(converter.convert(back, "builder", "canonical"))) == canonical
+    return back
 
 
 @pytest.mark.requires_kb
@@ -327,3 +329,133 @@ def test_one_rule_takes_the_root_off():
     assert wires.below_root(["project1"], ()) == ["project1"]
     assert wires.below_root(["box", "a"], {"a"}, "outer/box") == ["a"]
     assert wires.below_root(["project1", "a"], {"a"}, "outer/box") == ["project1", "a"]
+
+
+# ---------------------------------------------------------------------------
+# Ticket 293: a canonical file is converted whole, or refused, in this direction too
+# ---------------------------------------------------------------------------
+def _file(*operators, wires=(), root="project1"):
+    """A canonical file with ``operators`` as (path, parent, name, family, type)."""
+    table = []
+
+    def at(text):
+        if text not in table:
+            table.append(text)
+        return table.index(text)
+
+    nodes = [[*map(at, five), None, None, 0, {}] for five in operators]
+    wires = [{"from": at(a), "to": at(b), "to_input": 0} for a, b in wires]
+    return {"format_version": "2.0.0", "format_layer": "canonical",
+            "metadata": {"project_name": "p", "mode": "toe", "root_comp": root},
+            "string_table": table, "compressed_nodes": nodes, "connections": wires}
+
+
+BOX = ("/project1/b", "/project1", "b", "COMP", "base")
+IN_BOX = (("/project1/b/n", "/project1/b", "n", "TOP", "noise"),
+          ("/project1/b/m", "/project1/b", "m", "TOP", "null"))
+FLAT = (("/project1/n", "/project1", "n", "TOP", "noise"),
+        ("/project1/m", "/project1", "m", "TOP", "null"))
+INTO = '"path" into another component (n at /project1/b/n, m at /project1/b/m)'
+
+# Files whose design would build something else than the file says. The first two are the
+# ticket's; the others were found beside them.
+NOT_FLAT = {
+    "operators inside a component": (_file(BOX, *IN_BOX), [INTO, "at the top level"]),
+    "... and a wire between them": (
+        _file(BOX, *IN_BOX, wires=[("/project1/b/n", "/project1/b/m")]), [INTO]),
+    "... that is not in the file": (_file(*IN_BOX), [INTO]),
+    "... of a root of its own": (
+        _file(("/show/b/n", "/show/b", "n", "TOP", "noise"), root="show"), ["n at /show/b/n"]),
+    "... that only the parent names": (
+        _file(BOX, ("/project1/n", "/project1/b", "n", "TOP", "noise")),
+        ['"parent" into another component (n in /project1/b)']),
+    "a root that is not the file's": (
+        _file(("/show/n", "/show", "n", "TOP", "noise")), ["n at /show/n"]),
+    # the wire leaves the noise, which a build calls n; m is the ramp there
+    "a name that is not the end of the path": (
+        _file(("/project1/m", "/project1", "n", "TOP", "noise"),
+              ("/project1/n", "/project1", "m", "TOP", "ramp"),
+              ("/project1/k", "/project1", "k", "TOP", "null"),
+              wires=[("/project1/m", "/project1/k")]),
+        ["n at /project1/m, m at /project1/n", 'the end of its "path"']),
+    "the root as an operator": (
+        _file(("/project1", "/", "project1", "COMP", "base"), *FLAT),
+        ["project1 at /project1", "leave it out"]),
+    "... that only the parents name": (
+        _file(("/project1", "", "project1", "COMP", "base"),
+              *((name, "/project1", name, *more) for _, _, name, *more in FLAT)),
+        ["project1 at /project1", "leave it out"]),
+    "what is above the root": (
+        _file(("/", "", "top", "COMP", "base"), *FLAT), ["top at /", "leave it out"]),
+}
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("case", list(NOT_FLAT))
+def test_a_file_a_design_cannot_say_is_refused_and_its_operators_named(
+        server, case, tmp_path, monkeypatch):
+    given, words = NOT_FLAT[case]
+    was = copy.deepcopy(given)
+    with pytest.raises(DesignError) as refused:
+        FormatConverter().convert(given, "canonical", "builder")
+    said = str(refused.value)
+    assert all(word in said for word in words), said
+    assert given == was
+    assert _tool(server, given, "canonical", "builder") == {"error": f"Conversion error: {said}"}
+    for more in ((), ("--output", str(tmp_path / "out.json"))):
+        code, out, err, wrote = _command(
+            tmp_path, monkeypatch, given, *more, source="canonical", target="builder")
+        assert (code, out, wrote) == (2, "", False)
+        assert said in err and "Traceback" not in err
+
+
+@pytest.mark.requires_kb
+@pytest.mark.usefixtures("no_packing")
+@pytest.mark.parametrize("given", [
+    _file(*FLAT, wires=[("/project1/n", "/project1/m")]),
+    _file(*((path, "", *more) for path, _, *more in FLAT)),
+    _file(*((f"/{name}", "", name, *more) for _, _, name, *more in FLAT), wires=[("/n", "/m")]),
+    _file(*((name, "/project1", name, *more) for _, _, name, *more in FLAT)),
+    _file(*((f"/show/{name}", "/show", name, *more) for _, _, name, *more in FLAT),
+          wires=[("/show/n", "/show/m")], root="show"),
+], ids=["path and parent", "no parent", "no root", "a relative path", "another root"])
+def test_a_file_of_top_level_operators_is_read_as_before(given, tmp_path):
+    design = FormatConverter().convert(given, "canonical", "builder")
+    files = _built(design, tmp_path / "out", False)
+    assert {name for name in files if name.count("/") == 2 and name.endswith(".n")} == \
+        {"p.toe.dir/project1/n.n", "p.toe.dir/project1/m.n"}
+    wires = files["p.toe.dir/project1/m.n"].count(b"inputs")
+    assert wires == (1 if given["connections"] else 0)
+
+
+@pytest.mark.requires_kb
+@pytest.mark.usefixtures("no_packing")
+def test_the_advice_followed_builds_what_the_file_says(tmp_path):
+    with pytest.raises(DesignError, match='each of these in the "operators" of its component'):
+        FormatConverter().convert(NOT_FLAT["operators inside a component"][0],
+                                  "canonical", "builder")
+    files = _built({"operators": [_op("b", "base", "COMP", operators=[
+        _op("n"), _op("m", "null")])]}, tmp_path / "nested", False)
+    assert {"p.toe.dir/project1/b/n.n", "p.toe.dir/project1/b/m.n"} <= set(files)
+    # and the root left out
+    root, *rest = NOT_FLAT["the root as an operator"][0]["compressed_nodes"]
+    design = FormatConverter().convert(
+        dict(NOT_FLAT["the root as an operator"][0], compressed_nodes=rest),
+        "canonical", "builder")
+    assert [o["name"] for o in design["operators"]] == ["n", "m"]
+
+
+@pytest.mark.requires_kb
+def test_an_operator_called_like_the_root_is_not_written_as_the_root():
+    """"/project1" beside "/project1/a" is a file that lists its root. The design had an
+    operator of that name in the root, so the file says "/project1/project1"."""
+    for root in ("project1", "show"):
+        for called in {"project1", root}:
+            design = {"meta": {"root_comp": root}, "operators": [
+                _op(called), _op("a", path=f"/{called}/a")]}
+            file = FormatConverter().convert(design, "builder", "canonical")
+            paths = [file["string_table"][node[0]] for node in file["compressed_nodes"]]
+            assert paths == [f"/{root}/{called}", f"/{called}/a"]
+            # in the file only: td_validate reads a design by the same class, and as before
+            assert FormatConverter().from_builder(design).operators[0].path == f"/{called}"
+            _there_and_back(design)

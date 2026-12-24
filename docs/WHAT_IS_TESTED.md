@@ -365,7 +365,11 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
   - `attribscope` on a SOP to CHOP counts only with the operator's switch `custom` on, made by hand and
     built alike. With `N` and `custom` off, the channels are `tx`, `ty`, `tz` with the position; with
     `custom` on, `n0`, `n1`, `n2` with the normal come beside them, and stand alone with `position`
-    off. `renamescope` `nx ny nz` gives them those names.
+    off. `renamescope` `nx ny nz` gives them those names. Built and loaded: `custom` on, `position`
+    off and `attribscope` `P` with `tx ty tz`, `P N` with six names and `P uv` with `u v w` (from a
+    Texture SOP) give those channels; without `renamescope` they are `p0 p1 p2 n0 n1 n2`; with
+    `position` on as well the position comes twice (`tx1 ty1 tz1`). `P uv` with `u v` only is an error
+    and gives no channel. One name too many, and `Cd`, were not loaded.
   - Wires from a DAT that carries its link's name (ticket 204, pull request 278): beside a
     `pixel_shader` text, `"pixeldat": "shade"` on a GLSL TOP gives a DAT `shade` with that text and no
     `g_pixel`. The shader compiles and draws its colour, and a wire from `shade` arrives, at the top

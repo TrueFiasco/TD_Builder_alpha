@@ -852,10 +852,11 @@
     that another machine needs it in that folder too. Only TouchDesigner's own palette is
     left out.
   - A component file is named with its place (beside the `.toe` that loads it), a path that
-    is not relative apart, as a movie was.
-  - A File or Folder parameter on an expression is named as one nobody looked at: `none
+    is not relative apart, as a movie was, and one at a web address without a place.
+  - A File or Folder parameter on an expression is named as one nobody looked at: `no file
     named by a plain value; player file runs on an expression and was not looked at, so it
-    may need a file beside show.toe`. The sentence for no file at all says "self-contained as
+    may need a file beside show.toe`. An operator inside a component is named with its path
+    (`deck/player file`). The sentence for no file at all says "self-contained as
     far as its plain values say".
   - A Web Render TOP's `url` without a scheme (`www.example.com`, `about:blank`) is an
     address and no longer called a file. `file:` addresses and paths of this machine are.

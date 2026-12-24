@@ -12,6 +12,7 @@ import asyncio
 import copy
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -144,6 +145,21 @@ def test_a_component_out_of_touchdesigners_own_folder_needs_no_file(tmp_path, to
 
 
 @pytest.mark.requires_kb
+@pytest.mark.usefixtures("no_packing")
+@BOTH
+def test_a_component_at_a_web_address_is_named_without_a_place(tmp_path, tox):
+    """Nothing is carried, and still the built file is not complete without it: it is
+    named, and no folder is claimed for it."""
+    ops = [{"name": "a", "external_tox": "https://example.com/a.tox"},
+           {"name": "b", "external_tox": "comps/b.tox"}]
+    web = ("the component file(s) it loads from a web address, which the machine that opens "
+           "it must reach: https://example.com/a.tox")
+    assert _build(tmp_path, ops[:1], tox).files_needed() == web
+    assert _build(tmp_path, ops, tox).files_needed() == (
+        f"the component file(s) it loads by relative path, {_where(tox)}: comps/b.tox; {web}")
+
+
+@pytest.mark.requires_kb
 @pytest.mark.usefixtures("can_pack")
 def test_a_linked_build_names_its_registered_component_too(tmp_path, register):
     register("myfx", "project", "assets/myfx.tox")
@@ -191,8 +207,49 @@ def test_a_file_parameter_on_an_expression_is_named(tmp_path, tox, op, owner):
     listed already, or TouchDesigner's own samples."""
     b = _build(tmp_path, [PLAYLIST, op], tox)
     assert b.files_needed() == (
-        f"none named by a plain value; {owner} runs on an expression and was not looked at, "
+        f"no file named by a plain value; {owner} runs on an expression and was not looked at, "
         f"so it may need a file {_where(tox)}")
+
+
+@pytest.mark.requires_kb
+@pytest.mark.usefixtures("no_packing")
+@BOTH
+def test_only_a_file_that_needs_nothing_gets_none(tmp_path, tox):
+    """The builder expert's page leaves the line out by the word the sentence begins with.
+    The word is read off the page, so the two cannot part."""
+    page = (Path(__file__).resolve().parents[2] / "Agents" / "experts" / "network_builder"
+            / "build.md").read_text(encoding="utf-8")
+    word = re.search(r'\{files_needed, unless it begins with "([^"]+)"\}', page).group(1)
+
+    def answer(value):
+        return _build(tmp_path, [PLAYLIST, {
+            "name": "player", "type": "moviefilein", "family": "TOP",
+            "parameters": {"file": value}}], tox).files_needed()
+    assert answer("$TT/Map/Banana.tif").startswith(word)
+    for value in ({"expr": FROM_THE_TABLE}, "media/a.mov"):
+        assert not answer(value).startswith(word), answer(value)
+
+
+@pytest.mark.requires_kb
+@pytest.mark.usefixtures("no_packing")
+@BOTH
+def test_operators_of_one_name_in_two_components_stay_two(tmp_path, tox):
+    """Each is named with its path in the design: an operator's own parameter, a custom one,
+    and the owners of a file that is named."""
+    def deck(name, value):
+        return {"name": name, "type": "base", "family": "COMP", "operators": [
+            {"name": "m", "type": "moviefilein", "family": "TOP",
+             "parameters": {"file": value}},
+            {"name": "c", "type": "base", "family": "COMP",
+             "customPars": [{"name": "Clip", "type": "file", "page": "Deck"}],
+             "parameters": {"Clip": value}}]}
+    runs = {"expr": "project.folder + '/media/a.mov'"}
+    assert _build(tmp_path, [deck("a", runs), deck("b", runs)], tox).files_needed() == (
+        f"no file named by a plain value; a/m file, a/c Clip, b/m file, b/c Clip run on an "
+        f"expression and were not looked at, so they may need files {_where(tox)}")
+    assert _build(tmp_path, [deck("a", "x.mov"), deck("b", "x.mov")], tox).files_needed() == (
+        f"the 1 file(s) and folder(s) its parameters name by relative path, {_where(tox)}: "
+        f"'x.mov' (a/m file, a/c Clip, b/m file, b/c Clip)")
 
 
 @pytest.mark.requires_kb

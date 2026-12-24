@@ -1227,7 +1227,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         # Write container .parm file (apply the container's own parameters via the shared loop)
         # Custom parameters (.cparm) and their values are split off first (BUG-K).
         custom, container_params, custom_lines = self._custom_pars(
-            container, name, td_type, self._parameters(container))
+            container, name, td_type, self._parameters(container), container_path)
         parm_lines = ["?"]
         parm_lines += self._param_lines(self._writer_params(container, container_params),
                                         td_type, container.get("type", "container"),
@@ -1298,6 +1298,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         it is written under, whether it runs on an expression) is decided by the walk in
         core/menu_values.py, which a check of a design's menu values walks too (ticket
         104). What is written for each is decided here."""
+        owner = self._in_design(full_path)
         lines = []
 
         # resolve_param_name is looked up here, at call time: the KB-derived resolver
@@ -1374,10 +1375,10 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                                 else resolve_menu_value(part, param_value))
                     if entry.expression:
                         lines.append(_parm_line(part, 49, td_value, entry.expression))
-                        self._note_expression(name, td_type, part)
+                        self._note_expression(owner, td_type, part)
                     else:
                         lines.append(_parm_line(part, 0, td_value))
-                        self._note_named_file(name, td_type, part, td_value)
+                        self._note_named_file(owner, td_type, part, td_value)
                 revalued = (not entry.expression and not isinstance(param_value, bool)
                             and str(td_value).lower() != str(param_value).lower())
                 self._adjusted[
@@ -1404,11 +1405,11 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             if expression:
                 # Mode 49 = Python expression (mode 17 is for CHOP expressions).
                 lines.append(_parm_line(td_param_name, 49, td_value, expression))
-                self._note_expression(name, td_type, td_param_name)
+                self._note_expression(owner, td_type, td_param_name)
             else:
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
-                self._note_named_file(name, td_type, td_param_name, td_value)
+                self._note_named_file(owner, td_type, td_param_name, td_value)
             if isinstance(param_value, (list, tuple)) and not expression:
                 self._warn(_MENU.list_left_as_text(name, param_name, td_type, td_param_name,
                                                    td_value))
@@ -1549,7 +1550,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
 
         # Custom parameters (.cparm) and their values in `parameters`: checked by the rule
         # set td_validate shares; values leave `params` and are written below.
-        custom, params, custom_lines = self._custom_pars(op, name, td_type, params)
+        custom, params, custom_lines = self._custom_pars(op, name, td_type, params,
+                                                         f"{container_path}/{name}")
         list_cparm, params, list_lines = self._item_list(name, td_type, params)
 
         # Live create() auto-docks an op's helper DATs (GLSL shader/info DATs, callback
@@ -1823,8 +1825,15 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # Ticket 269: each such parameter that runs on an expression, as "operator parameter".
         self._not_looked_at = []
 
+    @staticmethod
+    def _in_design(full_path: str) -> str:
+        """An operator's path in the design ("deck/movie1"): the written path without its
+        root, which files_needed names an operator by (ticket 269)."""
+        return full_path.split("/", 1)[-1]
+
     def _note_named_file(self, name: str, td_type: str, code: str, value, style=None):
-        """Ticket 128: record a constant the design gives a File or Folder parameter.
+        """Ticket 128: record a constant the design gives a File or Folder parameter of the
+        operator at `name`, its path in the design (_in_design).
         Called with the design's own values only: an expression, a parameter the design
         leaves out (and so ticket 101's starting values) and the lines the builder writes
         itself (a DAT's file link, an external_tox) never come here. A built-in
@@ -1845,9 +1854,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             owners.append(f"{name} {code}")
 
     def _note_expression(self, name: str, td_type: str, code: str, style=None):
-        """Ticket 269: record a File or Folder parameter that runs on an expression. What it
-        names is known only when it runs, so the answer says that nobody looked. A custom
-        parameter passes the style it was declared with."""
+        """Ticket 269: record a File or Folder parameter that runs on an expression, of the
+        operator at `name` (_in_design). What it names is known only when it runs, so the
+        answer says that nobody looked. A custom parameter passes the style it was declared
+        with."""
         if style or _FILES.style(td_type, code):
             self._not_looked_at.append(f"{name} {code}")
 
@@ -1856,10 +1866,12 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         TouchDesigner's own palette, {how it finds them: [path, ...]}. A component the user
         registered is loaded by its path like an `external_tox`, or from the palette folder
         of the user who opens the file."""
-        found = {"relative": set(), "not relative": set(), "user": set()}
+        found = {"relative": set(), "not relative": set(), "user": set(), "web": set()}
         for c in self.external_components:
             if c["source"] == "user":
                 found["user"].add(c["file"])
+            elif c["source"] == "project" and _FILES.on_the_web(c["file"]):
+                found["web"].add(c["file"])
             elif c["source"] == "project":
                 named = _FILES.named("File", c["file"])
                 if named is not None:
@@ -1893,7 +1905,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                               "another machine does not find (copy them into the project "
                               "folder and name them by relative path)",
               "user": "from the user's palette folder, where another machine needs them as "
-                      "well"}
+                      "well",
+              "web": "from a web address, which the machine that opens it must reach"}
         parts = []
         if linked:
             folders = sorted({p.split("/")[0] + "/" if "/" in p else p for p in linked})
@@ -1914,7 +1927,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                          + ", to be put in the output folder before the next build")
         if unread:
             if not parts:
-                parts.append("none named by a plain value")
+                # never "none" in front: the builder expert's page leaves such a line out
+                parts.append("no file named by a plain value")
             parts.append(f"{', '.join(unread)} "
                          + ("runs on an expression and was not looked at, so it may need a file"
                             if len(unread) == 1 else
@@ -3415,7 +3429,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             raise ValueError(_WIRES.no_out_ops(consumer, source))
         raise ValueError(_WIRES.which_out_op(consumer, source, names))
 
-    def _custom_pars(self, op: dict, name: str, td_type: str, params: dict):
+    def _custom_pars(self, op: dict, name: str, td_type: str, params: dict, full_path: str):
         """Check an operator's custom parameters (customPars / custom_pars / customPages)
         with the rules td_validate shares (engine/core/custom_pars.py) and split their
         values out of `params` (a local copy). Returns (custom, params, value_lines):
@@ -3437,6 +3451,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # Ticket 128: a custom parameter declared with style file or folder names a file
         # with the value the design gives it, else with the default the design declares;
         # an expression names none known before it runs (_note_expression).
+        owner = self._in_design(full_path)
         for p in pars:
             style = {"file": "File", "folder": "Folder"}.get(p["style"])
             if style is None:
@@ -3444,9 +3459,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             given = [(value, expr) for code, _mode, value, expr in entries if code == p["name"]]
             value, expr = given[0] if given else (p["defaults"][0][1], None)
             if expr is None:
-                self._note_named_file(name, td_type, p["name"], value, style)
+                self._note_named_file(owner, td_type, p["name"], value, style)
             else:
-                self._note_expression(name, td_type, p["name"], style)
+                self._note_expression(owner, td_type, p["name"], style)
         return (pars, pages), rest, lines
 
     def _write_custom_parameters(self, comp_path: str, pars: list, pages: list):

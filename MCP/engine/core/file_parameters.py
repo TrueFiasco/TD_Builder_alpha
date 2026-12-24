@@ -10,6 +10,7 @@ writers TouchDesigner gives the style File are FileSave in the list (its ``_abou
 
   ``style(token, code)``   "File", "Folder" or None.
   ``has(token, code)``     the operator has that parameter, a file it writes included.
+  ``on_the_web(path)``     it is a web address (``https://...``), which nothing carries.
   ``is_address(code)``     that built-in parameter takes an address (Web Render TOP ``url``).
   ``named(style, value, default=None, address=False)``
       what a constant a design gives a parameter of that style names: None when it names
@@ -80,6 +81,11 @@ def style(token: str, code: str) -> Optional[str]:
 
 def has(token: str, code: str) -> bool:
     return str(code).lower() in _listed().get(str(token), {})
+
+
+def on_the_web(path) -> bool:
+    """Whether TouchDesigner fetches it from a web address (``https://...``)."""
+    return bool(_WEB.match(str(path).strip()))
 
 
 def is_address(code: str) -> bool:

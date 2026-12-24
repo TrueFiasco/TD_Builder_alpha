@@ -119,7 +119,8 @@ flags =  {self._flags_tokens(parent_op, td_type)}parlanguage 0
                     # Apply the parent container's own parameters (instancing/material/...),
                     # its custom parameters split off first (BUG-K).
                     custom, parent_params, custom_lines = self._custom_pars(
-                        parent_op, parent_name, td_type, self._parameters(parent_op))
+                        parent_op, parent_name, td_type, self._parameters(parent_op),
+                        container_path)
                     parm_lines = ["?"]
                     parm_lines += self._param_lines(
                         self._writer_params(parent_op, parent_params), td_type,

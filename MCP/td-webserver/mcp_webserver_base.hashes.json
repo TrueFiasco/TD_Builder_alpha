@@ -1,7 +1,7 @@
 {
  "about": "Written by build_standalone_tox.py beside the .tox it built: sha256 of the .tox and of each file it embeds (CRLF folded to LF). Checked by tests/unit/test_webserver_standalone_boot.py.",
- "built_from": "MCP API 1.22.0 @ b9682659",
- "tox_sha256": "78c2ffd88216edb7373dd060c0970ac7a64af41d4eb874b14d152879285051f7",
+ "built_from": "MCP API 1.23.0 @ 9a683749",
+ "tox_sha256": "986c1ccbecd585a503a6a77e2b611406a58e8e1f84e970660f7c33c17aaca63a",
  "files": {
   "import_modules.py": "50591ff6698c4a747802aa791ca70397b86481b7f56202d131be6773d356c45c",
   "modules/bootstrap_mcp.py": "ef6dda4b08a17a5f6e41ffa570b0971dd2d771215ec56f1c4aaaa91b4e47f6cd",
@@ -18,8 +18,8 @@
   "modules/mcp/services/capture_service.py": "c1ed90e3301b046a156c13399d9ab01cf8ddbc8f65c72f546526d2f16adb83f3",
   "modules/mcp/services/error_monitor.py": "a791709cf7a45d0a1b20cc491576e9160216577264a5c632190d6a8bb780e3b7",
   "modules/mcp/services/glsl_status.py": "6c28eef0bc8682cb8886023c249cade7bdc3bc55af1c1be4f9d6ac97f87f640a",
-  "modules/td_server/openapi_server/openapi/openapi.yaml": "86117cb7c390be7122ccb12e9d063ee658098af83559505fe56ed375c640fd0e",
-  "modules/utils/auth.py": "3ad09555ce2e362463c447ccb0a0c01e3553413ebc1b7229c7a015cbcfdd6d02",
+  "modules/td_server/openapi_server/openapi/openapi.yaml": "795b5a56b10e71fb3124ed4ddbcf98e18f58c5808f76cdef5f3b7ede29300985",
+  "modules/utils/auth.py": "a3985d603f19f67d15aa330b14dd702411c555a2a14304caa8b75ad1240cb8dd",
   "modules/utils/config.py": "eaa6c5b1a3a218b91e6a1397b0701c9ad0aab1849122b483ff9466a84494b1d3",
   "modules/utils/error_handling.py": "7c6797a1a598e21323afd01e7097baa798a687e3b8dfe7cc90adbb8b06315ee1",
   "modules/utils/follow.py": "dfe3afedfc8549056e6248cb4c389e12f5a00d9d6c8138b2e981c6c5baad4d6f",
@@ -36,7 +36,7 @@
   "modules/utils/types.py": "d5da07f582bf83b89a3325f4c202e07002f83a810114986fe09f88c82519a8c2",
   "modules/utils/undo.py": "d1ac5dbdeaf50a86fb619188d5bb2b08bd5450ae5b10b08d3c95bf3629508551",
   "modules/utils/utils_logging.py": "efba2dc3394071a8f0002bde76d9461f94895701cad67112f02ddc13b6c57a49",
-  "modules/utils/version.py": "e483064b42f388dfa0fcbcae0ae831384b715fc129fd9408efc5c64b294392a4",
+  "modules/utils/version.py": "6d903f26ce52f9147e5d5442d5945c15dc1a7ff6e7f040c8c7c100f3c981bde8",
   "webserver_callbacks.py": "af9820ef89a4d40684974bff322c5dc1c10acc9968b512fcb6fceaadf1c24ed8"
  }
 }

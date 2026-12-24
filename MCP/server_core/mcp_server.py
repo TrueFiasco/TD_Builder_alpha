@@ -71,7 +71,7 @@ from output_budget import _cap as _budget_cap, sized as _sized  # noqa: E402
 from stdio_input import take_stdin  # noqa: E402
 import guide_pages  # noqa: E402  (ticket 56: the KB's wiki pages, by name; pure)
 import python_classes  # noqa: E402  (ticket 224: the KB's Python class records, by name; pure)
-import repeating_blocks  # noqa: E402  (ticket 224: block N of a repeating block; pure)
+from core import repeating_blocks  # noqa: E402  (ticket 224: block N of a repeating block; pure)
 
 # One budget for a DEFAULT answer a session must be able to read in full
 # (bytes, measured with output_budget.sized like the other budgets). In a long
@@ -2579,9 +2579,9 @@ async def list_tools() -> list[Tool]:
                 "or `find_parameter_usage` rather than guessing. A type that does not "
                 "exist is refused, in the sentence `td_validate` gives for it.\n"
                 "3. Pre-built components: give an operator a `palette` field naming a "
-                "registered component (e.g. {\"name\": \"glow\", \"palette\": \"bloom\"}) — "
+                "registered component (e.g. {\"name\": \"an\", \"palette\": \"audioAnalysis\"}) — "
                 "it loads from the user's own TD install at open time, arrives fully wired "
-                "(wire to/from it like any op; `\"from\": \"glow/out2\"` selects a second "
+                "(wire to/from it like any op; `\"from\": \"an/out2\"` selects a second "
                 "output), and exposes its real custom parameter pages. 277 Derivative "
                 "palette items are registered in KB/palette_components.json; unknown names "
                 "fail with the registered-name hint. For an unregistered .tox file use "
@@ -2596,7 +2596,7 @@ async def list_tools() -> list[Tool]:
                 "(text embedded in its DATs, no files linked); design-level "
                 "`\"standalone\": false` links files by relative path instead, and the "
                 "answer's `files_needed` lists them. GLSL ops take the shader in "
-                "`shader`/`pixel_shader`, `compute_shader`, `vertex_shader` (unknown names "
+                "`shader`/`pixel_shader`, `compute_shader`, a GLSL MAT `vertex_shader` (unknown names "
                 "get the stub shader). Custom parameters of a COMP go in `customPars`. A Text, Table or Execute DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true` "
                 "(linked only with `\"standalone\": false`, else its text is embedded); "
                 "absolute, drive or `..` paths are refused. Any other DAT's `file` (File In, "
@@ -2609,7 +2609,7 @@ async def list_tools() -> list[Tool]:
                 "properties": {
                     "design": {
                         "type": "object",
-                        "description": "Network design with 'operators', 'connections', and optional 'containers'. Operators have: name, type, family (optional), position (optional), parameters (optional), uniforms (for GLSL). Example: {\"operators\": [{\"name\": \"noise1\", \"type\": \"noise\", \"family\": \"CHOP\"}], \"connections\": [{\"from\": \"noise1\", \"to\": \"null1\"}]}"
+                        "description": "Network design with 'operators', 'connections', and optional 'containers'. Operators have: name, type, family (optional), position (optional), parameters (optional), uniforms (for GLSL). Example: {\"operators\": [{\"name\": \"noise1\", \"type\": \"noise\", \"family\": \"CHOP\"}, {\"name\": \"null1\", \"type\": \"nullCHOP\"}], \"connections\": [{\"from\": \"noise1\", \"to\": \"null1\"}]}"
                     },
                     "network_design": {
                         "type": "object",
@@ -2784,8 +2784,10 @@ async def list_tools() -> list[Tool]:
                 "Expand a TouchDesigner .toe/.tox file (via toeexpand.exe) and parse it OFFLINE. "
                 "mode='summary' (default) returns each node's op_type plus its NON-DEFAULT parameters "
                 "with value + mode (constant/expression/reference/bind), how many custom parameters "
-                "it has (component='<path>' lists them), and the connection list — "
-                "ideal for understanding/explaining an existing network. A summary over the ~24 KB answer "
+                "it has (component='<path>' lists them), and the connection list (`in_op`: the "
+                "wire goes into a component, to that In operator inside it) — "
+                "ideal for understanding/explaining an existing network. `incomplete` beside `data`, "
+                "when it is there, says what of the file the answer is without. A summary over the ~24 KB answer "
                 "budget comes back as an overview instead (counts, component tree with operator counts, "
                 "interface manifest); then pass component='<path>' to open one component at a time. "
                 "mode='full' returns the complete "

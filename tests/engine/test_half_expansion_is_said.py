@@ -150,6 +150,16 @@ def test_an_expanded_folder_is_held_against_the_list_beside_it(probe, expanded):
     assert "incomplete" not in _ask(probe, expanded.folder), "no list, nothing to hold it against"
 
 
+@pytest.mark.parametrize("mode", ["summary", "full"])
+def test_a_damaged_list_does_not_make_the_answer_too_long(probe, expanded, mode):
+    """The sentence repeats a name of the list; one of 40,000 letters came whole."""
+    expanded.toc.write_text("\n".join([*expanded.entries, "p/" + "x" * 40_000]) + "\n")
+    answer = _ask(probe, expanded.folder, mode=mode)
+    said = answer["incomplete"]
+    assert "the first is 'p/xxx" in said and len(said) < 700
+    assert len(json.dumps(answer)) <= 24 * 1024
+
+
 def test_words_the_console_cannot_spell_do_not_stop_the_answer(
         probe, monkeypatch, expanded, packed):
     """toeexpand answers in UTF-8; the console's code page lacks some of its bytes."""

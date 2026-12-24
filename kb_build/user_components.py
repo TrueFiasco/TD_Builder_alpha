@@ -65,6 +65,7 @@ from core.component_manifest import (  # noqa: E402
 from core.component_manifest import offline_entry as _offline_entry  # noqa: E402
 from core import parm_text as _parm_text  # noqa: E402
 from core.custom_pars import STYLES as _STYLES, style_of as _style_of  # noqa: E402
+from core.unpacking import in_short as _in_short  # noqa: E402
 
 USER_COLLECTION = "td_unified"
 
@@ -365,7 +366,7 @@ def _cparm_records(text: str) -> Tuple[List[str], List[dict], List[str]]:
             pages = vals[2:] if len(vals) >= 3 else []
             continue
         if len(vals) < 5 or not _INT_RE.match(vals[0]):
-            warnings.append(f"{_UNPARSEABLE}: {' '.join(vals[:3])} …")
+            warnings.append(f"{_UNPARSEABLE}: {_in_short(' '.join(line.split()))}")
             continue
         typecode = int(vals[0])
         rec: dict = {"name": vals[1], "label": vals[2], "_typecode": typecode}

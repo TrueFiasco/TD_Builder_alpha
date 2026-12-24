@@ -177,10 +177,9 @@ def test_kb_parameter_default_with_no_kb(monkeypatch, tmp_path):
 def test_every_token_is_one_the_builder_knows():
     """Each token is the one the builder writes for an operator of the KB in use: its
     ``build_token``, or the family and name of a record without one."""
-    from core import starting_values
-    from paths import KB_OPERATORS
-    kb = json.loads(Path(KB_OPERATORS).read_text(encoding="utf-8"))
-    known = {starting_values.token_of(r) for r in kb["operators"] if r.get("type") == "operator"}
+    from core import kb_operators, starting_values
+    known = {starting_values.token_of(r._asdict()) for r in kb_operators.entries()
+             if r.type == "operator"}
     unknown = sorted(set(fp.table()) - known)
     assert not unknown, unknown
 
@@ -383,14 +382,13 @@ def _start(folder):
 
 
 @pytest.mark.requires_kb
-def test_the_answer_carries_it(server, tmp_path):
+def test_the_answer_carries_it(server, can_pack, tmp_path):
     if not getattr(server, "EXPERT_WORKFLOW_ENABLED", False):
         pytest.skip("EXPERT_WORKFLOW_ENABLED is False")
     for mode in ("toe", "tox"):
         r = asyncio.run(server._run_build({"operators": [_movie()]}, None, {}, "clip",
                                           str(tmp_path / mode), mode))
-        if r.get("status") != "SUCCESS":
-            pytest.skip(f"no collapsed file on this machine: {r.get('message')}")
+        assert r.get("status") == "SUCCESS", r
         where = "beside the .toe that loads clip.tox" if mode == "tox" else "beside clip.toe"
         assert r["files_needed"] == (f"the 1 file(s) and folder(s) its parameters name by "
                                      f"relative path, {where}: 'media/clip.mov' "

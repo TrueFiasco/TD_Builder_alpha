@@ -265,11 +265,13 @@ def test_a_component_with_no_in_operator_is_still_refused():
         "it has no inputs. Add an In op inside 'c1' and wire to it."]
 
 
-def test_an_empty_component_is_left_alone():
+def test_an_empty_component_takes_no_wire_of_another_family():
+    """It was left alone, and TouchDesigner drops the wire (ticket 216)."""
     comp = _comp("operators")
     design = {"operators": [comp, {"name": "c2", "type": "base", "family": "COMP"}],
               "connections": [{"from": "c1", "to": "c2"}]}
-    assert LogicalValidator().validate(FormatConverter().from_builder(design)).errors == []
+    said, = LogicalValidator().validate(FormatConverter().from_builder(design)).errors
+    assert said.message.startswith("Cannot connect TOP to COMP: 'c1' (Out op ")
 
 
 # ---------------------------------------------------------------------------

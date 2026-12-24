@@ -682,8 +682,9 @@ def two_families(source: Tuple[str, str], target: Tuple[str, str]) -> str:
     TouchDesigner 2025.33550 keeps a wire between operators of one family only, and through
     a component's In op it drops any other without an error (all 35 pairs were read)."""
     (sf, s), (tf, t) = source, target
-    way = ("A COMP is wired through an In or Out op inside it; one that is only named (the "
-           "Geometry COMP of a Render TOP) goes into a parameter, without a wire.") \
+    way = ("A COMP is wired through an In or Out op listed inside it, or in the .tox its "
+           "\"external_tox\" field loads; one that is only named (the Geometry COMP of a "
+           "Render TOP) goes into a parameter, without a wire.") \
         if "COMP" in (sf, tf) else (
             f"Connect {sf} -> {sf} (or {tf} -> {tf}), converting between the families with an "
             f"operator made for it if needed.")

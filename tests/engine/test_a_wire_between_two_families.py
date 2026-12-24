@@ -248,6 +248,22 @@ def test_the_parent_form_of_a_tox():
         assert f"{source} feeds " in found["sentence"]
 
 
+@BOTH
+@pytest.mark.parametrize("target", ["c", "c/in1"])
+@pytest.mark.parametrize("own", [{"parameters": {"externaltox": "x.tox"}},
+                                 {"expressions": {"clone": "op('../master')"}}],
+                         ids=["externaltox", "clone"])
+def test_a_component_a_parameter_fills_takes_no_wire_here(tmp_path, own, target, mode):
+    """The build writes the wire onto the component itself, where TouchDesigner drops it
+    (BUG-3). The "external_tox" field is the form whose In ops the build reads."""
+    design = {"operators": [N, _op("c", "base", "COMP", **own)], "connections": [_wire("n", target)]}
+    said, = _found(design)
+    assert said["families"] == ("TOP", "COMP") and '"external_tox" field' in said["sentence"]
+    with pytest.raises(ValueError):
+        _write(tmp_path, design, mode)
+    assert not list(tmp_path.rglob("*.n"))
+
+
 def test_one_name_in_two_parents_is_no_reason_to_refuse():
     """``a`` in ``p`` is a TOP, ``a`` in ``q`` a CHOP (ticket 217): both wires are right."""
     ops = [_op("p", "base", "COMP"), _op("q", "base", "COMP"),

@@ -71,7 +71,7 @@ def pytest_collection_modifyitems(items):
 @pytest.fixture(scope="session", autouse=True)
 def _user_dir_pin(tmp_path_factory):
     """W7 hermeticity (belt-and-suspenders): no test may read or write the
-    maintainer's real ~/.td_builder OR their real TD palette root. Two
+    maintainer's real ~/.td_builder OR their real TD palette root. Three
     independent env overrides, both resolved at CALL time, so this session-wide
     pin covers tests/unit + tests/engine too (the measure/_server loader
     force-pins TD_BUILDER_USER_DIR again before the server import):
@@ -83,12 +83,16 @@ def _user_dir_pin(tmp_path_factory):
         real Documents/Derivative/Palette; register_component(save_to_palette=
         true) mkdirs a folder there before it copies, so an unpinned test that
         fails mid-commit orphans an empty folder in a real user's palette.
+      * TD_RESTORE_DIR -> where the webserver component's code copies the project
+        file before the first edit, and removes copies older than 30 days
+        (~/.td_builder/restore_points without it; ticket 230).
 
     Tests that need their own dir monkeypatch.setenv over this; the pin is the
     safety net for the ones that forget (tests/unit/test_hermeticity_pins.py
     holds the line structurally rather than by convention)."""
     os.environ["TD_BUILDER_USER_DIR"] = str(tmp_path_factory.mktemp("td_user_pin"))
     os.environ["TD_USER_PALETTE_DIR"] = str(tmp_path_factory.mktemp("td_palette_pin"))
+    os.environ["TD_RESTORE_DIR"] = str(tmp_path_factory.mktemp("td_restore_pin"))
 
 
 def _stand_in_tools():

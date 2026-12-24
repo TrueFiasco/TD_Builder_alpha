@@ -383,6 +383,104 @@ def test_properties_and_methods_keep_their_own_description(service):
     assert methods["create"]["description"] == "Create a child."
 
 
+# ---- a live object is listed, never read (ticket 197) -------------------------
+
+class UI:
+    """The user interface."""
+
+    __slots__ = ()          # TouchDesigner's own objects have no __dict__ (read live)
+    read = []
+
+    @property
+    def clipboard(self):
+        """Get or set the text of the operating system clipboard."""
+        self.read.append("clipboard")
+        return "a private text"
+
+    @property
+    def panes(self):
+        self.read.append("panes")
+        raise RuntimeError("no window is open")
+
+    def openMIDIDeviceMapper(self):
+        """Open the MIDI device mapper."""
+
+
+@pytest.fixture
+def live_ui(service, monkeypatch):
+    monkeypatch.setattr(api, "td", types.SimpleNamespace(**vars(_FAKE_TD), UI=UI, ui=UI()))
+    monkeypatch.setattr(UI, "read", [])
+    return service
+
+
+@pytest.mark.parametrize("mode", ["own", "chain", "full"])
+def test_a_live_object_is_listed_without_being_read(live_ui, mode):
+    """``get_td_class_details("ui")`` put the text of the clipboard into the answer."""
+    d = live_ui.get_td_python_class_details("ui", mode=mode)["data"]
+    assert UI.read == [] and "a private text" not in json.dumps(d)
+    assert d["type"] == "UI" and d["description"] == "The user interface."
+    assert "not read" in d["more"] and "execute_python_script" in d["more"]
+    if mode == "chain":
+        assert d["members_by_class"] == [{"class": "ui", "methods": ["openMIDIDeviceMapper"],
+                                          "properties": ["clipboard", "panes", "read"]}]
+        return
+    props = {p["name"]: p for p in d["properties"]}
+    assert props["clipboard"] == {
+        "name": "clipboard", "type": "property",
+        "description": "Get or set the text of the operating system clipboard."}
+    assert props["read"] == {"name": "read", "type": "list", "description": ""}
+    assert _names(d["methods"]) == ["openMIDIDeviceMapper"]
+    assert d["methods"][0]["description"] == "Open the MIDI device mapper."
+
+
+def test_a_text_or_number_a_live_object_holds_is_not_shown(service, monkeypatch):
+    held = types.SimpleNamespace(token="abc", count=3)
+    monkeypatch.setattr(api, "td", types.SimpleNamespace(**vars(_FAKE_TD), held=held))
+    d = service.get_td_python_class_details("held")["data"]
+    assert [(p["name"], p["type"]) for p in d["properties"]] == [("count", "int"), ("token", "str")]
+    assert "abc" not in json.dumps(d) and all("value" not in p for p in d["properties"])
+
+
+def test_a_member_that_only_the_object_knows_is_named(service, monkeypatch):
+    """A component's own names can be made up on demand: ``dir()`` lists them, and no class
+    holds them."""
+    class Rig:
+        def __dir__(self):
+            return ["Speed"]
+
+        def __getattr__(self, name):
+            raise AssertionError(f"{name} was read")
+
+    monkeypatch.setattr(api, "td", types.SimpleNamespace(**vars(_FAKE_TD), rig=Rig()))
+    d = service.get_td_python_class_details("rig")["data"]
+    assert d["properties"] == [{"name": "Speed", "type": "unknown", "description": ""}]
+
+
+def test_a_function_is_not_called_a_live_object(service, monkeypatch):
+    monkeypatch.setattr(api, "td", types.SimpleNamespace(**vars(_FAKE_TD), run=len))
+    d = service.get_td_python_class_details("run")["data"]
+    assert d["type"] == "builtin_function_or_method" and "more" not in d
+
+
+@pytest.mark.parametrize("mode", ["summary", "full"])
+def test_the_help_about_a_text_is_the_help_of_its_type(live_ui, mode):
+    """``get_td_module_help("td.ui.clipboard", mode="full")`` answered "No Python
+    documentation found for" and the text of the clipboard: ``pydoc`` takes a text for a
+    name, and looks for a module of that name."""
+    r = live_ui.get_module_help("td.ui.clipboard", mode=mode)
+    assert "a private text" not in json.dumps(r)
+    assert r["success"] is True and "str" in r["data"]["helpText"]
+
+
+def test_a_module_of_constants_still_shows_its_values(service, monkeypatch):
+    module = types.ModuleType("tdu")
+    module.version, module.clamp = "1.0", (lambda v: v)
+    monkeypatch.setattr(api, "td", types.SimpleNamespace(**{**vars(_FAKE_TD), "tdu": module}))
+    d = service.get_td_python_class_details("tdu")["data"]
+    assert d["properties"] == [{"name": "version", "type": "str", "value": "1.0"}]
+    assert "more" not in d
+
+
 # ---- names scripts have from tdutils.TDDefinitions (ParMode) ------------------
 
 import enum

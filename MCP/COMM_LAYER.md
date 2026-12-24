@@ -112,6 +112,9 @@ cross-origin responses or complete a preflight for the `Authorization` header.
 - **Resolve order (both TD and client):** `TD_API_TOKEN` env → `TD_API_TOKEN_FILE`
   env (path override) → the default file above.
 - **Same machine:** zero config — the client reads the same file automatically.
+- **A file you write yourself:** one line of plain ASCII text. The client reads UTF-8 with
+  and without a byte order mark and UTF-16 (`>` in Windows PowerShell 5.1). When it cannot
+  use the file, its answer names the file and says what to do.
 - **Remote client (client and TD on different machines):** copy the token *value*
   from the TD machine's `~/.td_builder/api_token` and set `TD_API_TOKEN` in the
   MCP client config's `env` block. (You could also point both at a shared

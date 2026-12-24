@@ -9,6 +9,7 @@ This module provides utilities to:
 """
 
 from dataclasses import dataclass, field
+import inspect
 import traceback
 from typing import Any, NamedTuple, Optional, Protocol
 
@@ -16,6 +17,7 @@ from mcp import openapi_schema
 from utils.error_handling import ErrorCategory, categorize_error, format_error
 from utils.logging import log_message
 from utils.result import error_result
+from utils.serialization import exception_words
 from utils.types import LogLevel, Result
 
 
@@ -154,6 +156,20 @@ def match_route(
 		if match and len(pattern_parts) <= len(path_parts):
 			return RouteMatch(route=route, path_params=path_params)
 
+	return None
+
+
+def _misfit(handler, params: dict[str, Any]) -> Optional[str]:
+	"""Why the arguments do not fit the handler, or None. Asked before the call, because a
+	TypeError out of the call can as well come from inside the handler."""
+	try:
+		signature = inspect.signature(handler)
+	except (TypeError, ValueError):  # a callable that does not tell what it takes
+		return None
+	try:
+		signature.bind(**params)
+	except TypeError as e:
+		return str(e)
 	return None
 
 
@@ -308,18 +324,19 @@ class OpenAPIRouter:
 			if method.upper() in ["POST", "PUT", "PATCH"] and body:
 				params["body"] = body
 
+			misfit = _misfit(handler, params)
+			if misfit is not None:
+				error_msg = f"Handler argument mismatch: {misfit}"
+				log_message(error_msg, LogLevel.ERROR)
+				return error_result(
+					format_error(error_msg, ErrorCategory.VALIDATION),
+					{"errorCategory": ErrorCategory.VALIDATION},
+				)
+
 			return handler(**params)
 
-		except TypeError as e:
-			error_msg = f"Handler argument mismatch: {str(e)}"
-			log_message(error_msg, LogLevel.ERROR)
-			log_message(traceback.format_exc(), LogLevel.DEBUG)
-			return error_result(
-				format_error(error_msg, ErrorCategory.VALIDATION),
-				{"errorCategory": ErrorCategory.VALIDATION},
-			)
 		except Exception as e:
-			error_msg = f"Handler execution error: {str(e)}"
+			error_msg = f"Handler execution error: {exception_words(e)}"
 			error_category = categorize_error(e)
 			log_message(error_msg, LogLevel.ERROR)
 			log_message(traceback.format_exc(), LogLevel.DEBUG)

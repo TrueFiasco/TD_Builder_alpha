@@ -2004,8 +2004,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # that name itself, that DAT takes the text (_given) and none is docked.
         parts = getattr(self, "_parts", None)
         beside = parts.beside(op) if parts is not None else None
-        docked = dict(_LAYOUT.docked_children(op, host_name, td_type, _load_docked_dats(),
-                                              self._design_exprs.get(id(op)), beside))
+        docked = dict(_LAYOUT.docked_children(
+            op, host_name, td_type, _load_docked_dats(), self._design_exprs.get(id(op)),
+            beside, anywhere=parts.names() if parts is not None else None))
         given = self._parameters(op)
         codes = _NAMES.codes_given(given, td_type)      # a link may be set by its label too
         for i, spec in enumerate(specs):
@@ -2026,13 +2027,16 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 continue
             child_rel = f"{container_path}/{child}"
             # The design's own node of the helper's name, wherever it stands in the list:
-            # a DAT is the helper and is linked, anything else is not (tickets 160, 167),
-            # but for an operator of the helper's own kind (the Info CHOP of an Engine
-            # COMP). No helper is written then, not even one the design's node would
-            # replace: its .text, or in a linked build its file, would stay behind.
+            # a DAT is the helper and is linked, anything else is not (tickets 160, 167).
+            # A helper that holds no text (the Info CHOP of an Engine COMP, the DMX Map
+            # DAT of a DMX Out POP) is only an operator of its own kind. No helper is
+            # written then, not even one the design's node would replace: its .text, or
+            # in a linked build its file, would stay behind.
             helper = _LAYOUT.helper_token(spec)
             own = parts.token_beside(op, child) if parts is not None else None
-            no_dat = parts.no_dat_beside(op, child) if own not in (None, helper) else None
+            no_dat = parts.no_dat_beside(
+                op, child, helper if _LAYOUT.own_kind_only(spec) else "") \
+                if own is not None else None
             if no_dat:
                 self._warn_no_helper(host_name, child, no_dat, spec)
                 continue
@@ -2155,8 +2159,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         """Say that an operator has no helper DAT because its name is taken (ticket 167)."""
         hp, dat = spec.get("host_param"), spec["dat"]
         kind = {"DAT:text": "Text DAT", "DAT:table": "Table DAT", "DAT:info": "Info DAT",
-                "CHOP:info": "Info CHOP"}.get(_LAYOUT.helper_token(spec),
-                                              f"helper of type {dat}")
+                "CHOP:info": "Info CHOP", "DAT:dmxmap": "DMX Map DAT"}.get(
+                    _LAYOUT.helper_token(spec), f"helper of type {dat}")
         what = f"{kind} for \"{hp}\"" if hp else kind
         self._warn(
             f"'{host_name}' has no {what}: the build names it '{child}', and the design "

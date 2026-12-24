@@ -1902,6 +1902,50 @@ def _helpers_of_the_right_kind():
         out[f"own name/a link that is {label}"] = {"operators": [
             op("timer1", "timer", "CHOP", parameters={"callbacks": value})]}
 
+    # A node of the helper's name on another level: the link means that one, the build
+    # docks no second DAT, and both tools go on saying which path finds it.
+    def timer(**kw):
+        return op("timer1", "timer", "CHOP", parameters=dict(own), **kw)
+
+    def dat(**kw):
+        return op("timer1_callbacks", "text", "DAT", content=script, **kw)
+
+    def box(name, *ops):
+        return op(name, "base", "COMP", operators=list(ops))
+
+    out["own name/elsewhere, one level up"] = {"operators": [box("fx", timer()), dat()]}
+    out["own name/elsewhere, one level down"] = {"operators": [timer(), box("fx", dat())]}
+    out["own name/elsewhere, two levels up"] = {"operators": [
+        box("a", box("b", timer())), dat()]}
+    out["own name/elsewhere, out of a container"] = {
+        "containers": [{"name": "c1", "operators": [timer()]}], "operators": [dat()]}
+    out["own name/elsewhere, parent, the timer inside"] = {"operators": [
+        op("fx", "base", "COMP"), timer(parent="fx"), dat()]}
+    out["own name/elsewhere, parent, the script inside"] = {"operators": [
+        op("fx", "base", "COMP"), timer(), dat(parent="fx")]}
+    out["own name/elsewhere, an operator that is no DAT"] = {"operators": [
+        box("fx", timer()), op("timer1_callbacks", "noise", "CHOP")]}
+    out["own name/elsewhere, in another box"] = {"operators": [
+        box("a", timer()), box("b", dat())]}
+    # one value written three ways
+    for label, value in (("raw", {"raw": "timer1_callbacks"}),
+                         ("a value", {"value": "timer1_callbacks"}),
+                         ("a constant value", {"value": "timer1_callbacks",
+                                               "mode": "constant"}),
+                         ("a value that is an expression", {"value": "op('timer1_callbacks')",
+                                                            "mode": "expression"})):
+        out[f"own name/written as {label}"] = {"operators": [
+            op("timer1", "timer", "CHOP", parameters={"callbacks": value})]}
+    out["own name/written as raw, the name elsewhere"] = {"operators": [
+        box("fx", op("timer1", "timer", "CHOP",
+                     parameters={"callbacks": {"raw": "timer1_callbacks"}})), dat()]}
+    out["own name/written as raw beside the text"] = {"operators": [
+        op("timer1", "timer", "CHOP", callbacks=script,
+           parameters={"callbacks": {"raw": "timer1_callbacks"}})]}
+    out["own name/written as a value beside the text"] = {"operators": [
+        op("timer1", "timer", "CHOP", callbacks=script,
+           parameters={"callbacks": {"value": "timer1_callbacks"}})]}
+
     out["helper kind/a DMX Out POP"] = {"operators": [op("dmxout1", "dmxout", "POP")]}
     out["helper kind/a DMX Out POP one level down"] = {"operators": [
         op("b1", "base", "COMP", operators=[op("dmxout1", "dmxout", "POP")])]}
@@ -1916,6 +1960,16 @@ def _helpers_of_the_right_kind():
                                                         "infotype": "enginestatus"})]}
     out["helper kind/a GLSL Select POP"] = {"operators": [
         op("g1", "glsl", "POP", shader=shader), op("sel1", "glslselect", "POP")]}
+    # a DAT of another kind under the name of a helper that holds no text
+    out["helper kind/an Engine COMP with an Info DAT of that name"] = {"operators": [
+        op("engine1", "engine", "COMP"),
+        op("engine1_info1", "info", "DAT", parameters={"op": "engine1"})]}
+    out["helper kind/an Engine COMP with a Text DAT of that name"] = {"operators": [
+        op("engine1", "engine", "COMP"), op("engine1_info1", "text", "DAT", content="x")]}
+    out["helper kind/a DMX Out POP with a Text DAT of that name"] = {"operators": [
+        op("dmxout1", "dmxout", "POP"), op("dmxout1_dmxmap", "text", "DAT", content="x")]}
+    out["helper kind/a GLSL TOP with a Text DAT named as its Info DAT"] = {"operators": [
+        op("g1", "glsl", "TOP"), op("g1_info", "text", "DAT", content="x")]}
 
     out["glsl pop output/a GLSL Advanced POP"] = {"operators": [op("g1", "glsladv", "POP")]}
     out["glsl pop output/a GLSL Advanced POP with a shader"] = {"operators": [

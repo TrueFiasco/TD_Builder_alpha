@@ -327,9 +327,11 @@ class Parts:
         self._links_judged: set = set()     # {(id(node), link parameter)} of link_texts
         self.retired: List[str] = []
         self._beside: Dict[int, dict] = {}
+        self._names: set = set()
         try:
             for nodes in design.scopes().values():
                 named = {n.name: n for n in nodes}
+                self._names.update(named)
                 for n in nodes:
                     self._beside[id(n.raw)] = named
         except Exception:  # noqa: BLE001 -- a design no reader can walk
@@ -341,6 +343,10 @@ class Parts:
         named = self._beside.get(id(raw))
         return None if named is None else set(named)
 
+    def names(self) -> set:
+        """The names of all nodes of the design, at every level (not to be changed)."""
+        return self._names
+
     def token_beside(self, raw, name) -> Optional[str]:
         """What the build writes for the design's node called ``name`` on the level of the
         node ``raw``: its token ("DAT:text", "CHOP:constant"), "" for a palette component,
@@ -348,15 +354,19 @@ class Parts:
         node = (self._beside.get(id(raw)) or {}).get(name)
         return None if node is None or node.raw is raw else written_token(node)
 
-    def no_dat_beside(self, raw, name) -> Optional[str]:
+    def no_dat_beside(self, raw, name, only: str = "") -> Optional[str]:
         """What stands in the place of the helper DAT ``name`` of the operator ``raw``
         ("CHOP:constant", "palette component"), or None when nothing or a DAT does.
 
         A helper DAT of an operator is called ``<operator><suffix>``. The design's own DAT
         of that name is the helper; with any other node of that name the operator has no
-        such helper, wherever the two stand in the list (tickets 160 and 167)."""
+        such helper, wherever the two stand in the list (tickets 160 and 167).
+
+        ``only`` is the token of a helper that only an operator of its own kind is
+        (``node_layout.own_kind_only``, ticket 280): the Info CHOP of an Engine COMP, the
+        DMX Map DAT of a DMX Out POP. A DAT of another kind is then no such helper."""
         token = self.token_beside(raw, name)
-        if token is None or token.startswith("DAT:"):
+        if token is None or token == only or (not only and token.startswith("DAT:")):
             return None
         return token or "palette component"
 
@@ -1369,7 +1379,7 @@ def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:
     if not specs.get(token):
         return []
     docked = dict(_layout.docked_children(node.raw, node.name, token, specs, node.listed,
-                                          parts.beside(node.raw)))
+                                          parts.beside(node.raw), anywhere=parts.names()))
     codes = _param_names.codes_given(given, token)
     return [spec["host_param"] for slot, spec in enumerate(specs[token])
             if spec.get("host_param") and not _design.value_of(given, spec["host_param"], codes)

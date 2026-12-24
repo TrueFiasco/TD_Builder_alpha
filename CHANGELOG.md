@@ -1207,18 +1207,18 @@
   new one. `td_validate` warns about an old name instead of refusing it; a name
   TouchDesigner never had is still an error. Needs KB 0.2.2.
 - **Three lookups answer from data the KB file already held** (ticket 224; server only, no
-  KB build, no text of the search changes). Found by counting real calls whose answer was
-  "not found" or "no example" although the file had it.
+  KB build, no text of the search changes). The answer was "not found" or "no example"
+  although the file had it.
   - *Python classes by name.* `get_operator_info` now reads the 591 class records of
     `KB/operators.json`, which no server code used: `Matrix`, `Channel Class`, `tdu.Matrix`
-    or `class:Project` give each member with its type and one sentence. The short answer
-    holds what a class adds to the classes above it and names those; `compact=false` gives
-    every member with the class it comes from. An operator keeps its name, and so does a
-    guide page worth reading; both name the class. Where the page is marked "not useful"
-    and the class has members, the class now answers and names the page: `Channel`, `COMP`,
-    `OP`, `Pane`, `Network Editor`. So it does for a redirect page without text (`NatNet In
-    CHOP`). The file has no class record for 176 operators; asked for one of those classes,
-    the answer points to the family's class.
+    or `class:Project` give each recorded member with its type and one sentence. No record
+    is the whole class: none has a read-only member (`owner` of a Channel, `path` of an OP).
+    Every such answer says so and names `get_td_class_details`, which reads the class in an
+    open TouchDesigner. The short answer holds what a class adds to the classes above it
+    and names those; `compact=false` gives every recorded member with the class it comes
+    from. An operator keeps its name, and so does a guide page; both name the class
+    (`Channel` is the page, `Channel Class` the class). The file has no class record for 176
+    operators; asked for one of those classes, the answer points to the family's class.
   - *Block N of a repeating block.* The file describes block 0 (`const0value`). Asked for
     `const3value`, `sampler1top` or `vec1valuex`, `get_parameter_detail` answers from that
     entry and says so, with how to give the operator that many blocks

@@ -110,9 +110,6 @@ def test_an_operator_name_that_is_also_a_page_says_so(kg, pages):
             continue
         d = _ask(operator_name=p.page)
         if _shell(info) and len(kg.documented_without_spaces(p.page)) != 1:
-            if "members" in d:                            # ... or its class, and points (224)
-                assert "guide:" in d["guide_page"] and d["members"], p.page
-                continue
             assert d.get("page") == p.page, p.page        # no documentation: the page answers
         else:
             assert "guide:" in d["guide_page"], p.page    # the operator answers, and points
@@ -125,15 +122,11 @@ def test_an_operator_name_that_is_also_a_page_says_so(kg, pages):
 # documented operator has the name without its spaces. Keyed as the page index keys them
 # (lower case, letters and digits only). A KB rebuild that moves a name in or out fails
 # here: look at each name that moved, then write the new list.
-# Ticket 224 moved four, each a page marked "not useful" beside a Python class with
-# members: channel (215 characters), comp (10), op (108), pane (how a person uses panes).
-# The class answers, and names the page.
 PAGE_ALONE = sorted("""
-    3d ableton chop dat dmx flex frame generator h import link mat midi mqtt
-    multitouch oakd osc pargroup pipe polygon pop renderstream sample socket sop
+    3d ableton channel chop comp dat dmx flex frame generator h import link mat midi mqtt
+    multitouch oakd op osc pane pargroup pipe polygon pop renderstream sample socket sop
     spline sync tag tog top tuio viewer vst wire
 """.split())
-CLASS_ALONE = ["channel", "comp", "op", "pane"]
 
 
 @pytest.fixture(scope="module")
@@ -150,16 +143,13 @@ def reached(kg, pages):
 
 
 def test_the_names_the_no_documentation_rule_answers_with_a_page_alone(reached):
-    alone, a_class = [], []
+    alone = []
     for key, info in reached:
         if _shell(info):
             d = _ask(operator_name=key)
             if "page" in d and "operators" not in d:
                 alone.append(key)
-            elif "members" in d:
-                a_class.append(key)
     assert sorted(alone) == PAGE_ALONE
-    assert sorted(a_class) == CLASS_ALONE
 
 
 def test_no_operators_name_without_spaces_is_answered_by_a_page_alone(kg, pages, reached):

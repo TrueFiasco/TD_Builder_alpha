@@ -21,6 +21,7 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
+from meta_agentic.execution import packing  # noqa: E402
 from meta_agentic.execution import tox_builder as tb  # noqa: E402
 
 
@@ -39,7 +40,7 @@ def test_collapse_tox_times_out_gracefully(tmp_path, monkeypatch):
         raise _sp.TimeoutExpired(cmd="toecollapse", timeout=kwargs["timeout"])
 
     monkeypatch.setattr(
-        tb, "subprocess",
+        packing, "subprocess",
         types.SimpleNamespace(run=fake_run, TimeoutExpired=_sp.TimeoutExpired),
     )
 

@@ -125,7 +125,7 @@ def _rules(design, notes=None):
 # An empty source parameter
 # ---------------------------------------------------------------------------
 
-EMPTY = {"no text": "", "blanks": "  ", "null": None, "an object with no text": {"value": ""},
+EMPTY = {"no text": "", "blanks": "  ", "an object with no text": {"value": ""},
          "as td_convert writes it": {"value": "", "mode": "constant"}}
 
 
@@ -140,6 +140,16 @@ def test_an_empty_source_parameter_is_left_to_the_wire(tmp_path, mode, family, k
         root = _write(tmp_path / str(i), design, mode)
         for at in ("s", "x/s"):
             assert _lines(root, at, parameter) == [f"{parameter} 49 0 op('b')"], (label, at)
+
+
+@BOTH
+@pytest.mark.parametrize("given", [None, {"value": None}], ids=["null", "an object with null"])
+def test_null_is_no_empty_value_and_stays_refused(tmp_path, mode, given):
+    """``null`` says that no value was given, on every parameter (ticket 207)."""
+    design = _levels(_op("b", "SOP", "box"), _op("s", "CHOP", "CHOP:sopto", parameters={"sop": given}),
+                     conns=[("b", "s")])
+    with pytest.raises(ValueError, match="'s': parameter 'sop' is .*null|'sop' is {'value': None}"):
+        _write(tmp_path, design, mode)
 
 
 @BOTH

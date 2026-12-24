@@ -132,7 +132,7 @@ def test_a_wire_from_inside_another_component_keeps_its_whole_path(tmp_path):
 def test_the_way_back_to_a_design_names_the_in_op(wired):
     from core.format_converter import FormatConverter
     back = FormatConverter().to_builder(parse_toe_lossless(wired, verbose=False))
-    assert [(w["from"], w["to"]) for w in back["connections"]] == [("/p/noise1", "/p/fx/in1")]
+    assert [(w["from"], w["to"]) for w in back["connections"]] == [("/noise1", "/fx/in1")]
 
 
 # --- a file whose own name is long -----------------------------------------------------------

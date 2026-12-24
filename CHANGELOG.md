@@ -978,6 +978,17 @@
   - In the other direction one path changes: an operator called like the root is written with the root
     in front (`/project1/project1`), since `/project1` beside `/project1/a` is a file that lists its
     root. An older file with both is refused; any other `td_convert` wrote is read as before.
+- **`td_validate` knows the root of a path by both of its names** (ticket 298). A build never reads
+  an operator's `path`, and its root is `project1` whatever `meta.root_comp` says. A design with
+  `"root_comp": "show"` and `"path": "/project1/a"` builds and converts, and was refused: "Parent
+  '/project1' does not exist".
+  - The stage that judges the wires of components had the same fault, hidden behind the first: it said
+    nothing of a connector a palette component does not have, and took a wire from one for a wire from
+    the component itself.
+  - A component called like the root gets the same answers as any other. Its path was taken for the
+    root.
+  - `td_validate` and `td_convert` ask one rule, `below_root` and `in_the_root` in `core/wires.py`. A
+    `path` into a component that is not there is refused as before.
 - **The skill's `offline.md` names the right script for an expanded folder** (ticket 187):
   `td_validate_expanded.py`, not `td_validate.py`, which takes a design and answered "Permission
   denied" for a folder. It has a row of its own for checking a design.

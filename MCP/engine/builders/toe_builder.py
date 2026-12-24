@@ -27,10 +27,10 @@ import base64
 import os
 from typing import Dict, Any
 
-from core import project_name
-from core.models import TDNetwork, Operator
 from meta_agentic.execution import working_folder
 from meta_agentic.execution.output_guard import OutputGuard
+from core import project_name
+from core.models import TDNetwork, Operator
 
 
 def _td_quote_token(token: str) -> str:

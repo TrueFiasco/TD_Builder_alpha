@@ -1017,6 +1017,30 @@ def designs() -> dict:
         op("w1", "webserver", "DAT", parameters={"minprotocol": "tls13", "MinProtocol": "tls11"})]}
     out["letter case/an empty link to a helper DAT"] = {"operators": [
         op("g1", "glsl", "TOP", parameters={"pixeldat": ""})]}
+    # a note: what comes with TouchDesigner's own clone, and its size (ticket 282)
+    said = {"Titletext": "Audio part", "Bodytext": "Reads the microphone"}
+    clone = {"expr": "op.TDAnnotate.op('annotate', includeUtility=True)"}
+    for what, more in {
+            "nothing": {}, "title and text": {"parameters": said}, "params": {"params": said},
+            "a mode and a colour": {"parameters": {"Mode": "networkbox", "Backcolorr": 0.2}},
+            "TouchDesigner's own clone": {"parameters": {"clone": clone, **said}},
+            "declared parameters": {"parameters": said, "customPars": [
+                {"name": "Titletext", "style": "Str"}, {"name": "Bodytext", "style": "Str"}]},
+            "a size": {"position": [0, 0, 600, 400]},
+            "a size in tile": {"position": {"tile": [0, 0, 600, 400]}},
+            "a size of nothing": {"position": [0, 0, 0, 0]},
+            "operators inside": {"position": [0, 0, 600, 400], "parameters": said,
+                                 "operators": [op("t1", "text", "DAT", content="x")]}}.items():
+        note = op("a1", "annotate", "COMP", **more)
+        out[f"a note/{what}"] = {"operators": [note, op("n1", "noise", "TOP", position=[50, 50])]}
+        out[f"a note/{what}, in a component"] = {"operators": [
+            op("box", "base", "COMP", operators=[note])]}
+    out["a note/round two nodes that overlap"] = {"operators": [
+        op("a1", "annotate", "COMP", position=[0, 0, 600, 400]),
+        op("n1", "noise", "TOP", position=[50, 50]), op("n2", "noise", "TOP", position=[60, 60])]}
+    out["a note/a parent of the parent form"] = {"operators": [
+        op("a1", "annotate", "COMP", position=[0, 0, 600, 400], parameters=said),
+        op("n1", "noise", "TOP", parent="a1")]}
     out["letter case/the two viewers of an Annotate COMP"] = {"operators": [
         op("a1", "annotate", "COMP", parameters={"opviewer": "a", "Opviewer": "b"})]}
     # --- ticket 163: what a point holds that the design gives no value for ----------------

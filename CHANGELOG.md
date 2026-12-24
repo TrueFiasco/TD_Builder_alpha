@@ -2196,6 +2196,21 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A note says what a build of it loses, and gets the size the design gives it** (ticket 282).
+  The KB lists `Titletext`, `Bodytext`, `Mode`, `Backcolorr` ... as parameters of the Annotate
+  COMP. TouchDesigner has them only with the inside it clones into a new one, and a build writes
+  no `clone` line: the design was valid, the build said SUCCESS, and the note was empty (read in
+  2025.33550; only its log had a line). A design with a `clone` of its own is built as before.
+  - Both tools warn in one sentence (`COMPONENT_BUILT_EMPTY`, beside the six types of ticket
+    249): which notes are empty, which values are lost, and that the words go in a Text DAT or
+    the note in a `.tox` that TouchDesigner saved. A value the design declares in `customPars` is
+    not called lost.
+  - The third and fourth number of `position` (`[x, y, width, height]`, the same in `tile`, or
+    `w` and `h`) are the size of an Annotate COMP in the built file; it was 130 x 90, or 200 x 150
+    with operators inside. Every other operator keeps its usual tile.
+  - A note overlaps nothing: laid round nodes, it was reported with the advice to move it.
+  - The rules: `notes` in `MCP/engine/core/built_empty.py`, `tile_size` and `Frame` in
+    `MCP/engine/core/node_layout.py`.
 - **A type TouchDesigner retired is named by both tools, with what replaced it** (ticket 278).
   The KB marks 19 operators with `lifecycle` (renamed, replaced or deprecated) and, for 14,
   a `successor`. Only the lookup tools read it: `{"name": "f1", "type": "force", "family":

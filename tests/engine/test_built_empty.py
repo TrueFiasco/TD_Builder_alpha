@@ -201,7 +201,7 @@ SILENT = {
         for kind in ("field", "table", "animation", "time")]},
     "types that need nothing inside, or are to be filled": {"operators": [
         _comp(kind, kind) for kind in ("text", "container", "base", "list", "geo", "cam",
-                                       "light", "bone", "annotate", "null", "widget")]},
+                                       "light", "bone", "null", "widget")]},
     "operators of another family": {"operators": [
         {"name": "t", "type": "table", "family": "DAT"},
         {"name": "p", "type": "panel", "family": "CHOP"}]},

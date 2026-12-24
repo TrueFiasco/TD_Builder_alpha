@@ -34,22 +34,23 @@ def _said(*operators):
     return menu_values.in_a_files_form(reader.read({"operators": list(operators)}))
 
 
-@pytest.mark.parametrize("value, text", [
-    ('"Play Sound"', "Play Sound"),
-    ('""', ""),
-    ('"tx"', "tx"),                                    # needs no quotes even in a file
-    ('"say \\"hi\\""', 'say "hi"'),
-    ('dir(sys.modules[\\"io\\"])', 'dir(sys.modules["io"])'),
-    ("C:\\\\media\\\\a.mov", "C:\\media\\a.mov"),
-    ('\\"Hello\\"', '"Hello"'),
-    ('\ufeff"10 °C"', "10 °C"),
+@pytest.mark.parametrize("value, text, signs", [
+    ('"Play Sound"', "Play Sound", "quotation marks"),
+    ('""', "", "quotation marks"),
+    ('"tx"', "tx", "quotation marks"),                 # needs none even in a file
+    ('"say \\"hi\\""', 'say "hi"', "quotation marks and backslashes"),
+    ('dir(sys.modules[\\"io\\"])', 'dir(sys.modules["io"])', "quotation marks and backslashes"),
+    ("C:\\\\media\\\\a.mov", "C:\\media\\a.mov", "backslashes"),
+    ('\\"Hello\\"', '"Hello"', "quotation marks and backslashes"),
+    ('\ufeff"10 °C"', "10 °C", "quotation marks and byte order mark \\ufeff"),
+    ("\ufeff°C", "°C", "byte order mark \\ufeff"),
 ])
-def test_a_value_in_the_form_of_a_file_is_named_with_the_text_it_stands_for(value, text):
-    said = _said(_op("t", text=value))
-    assert said == (
-        f"This value is written letter for letter, its quotation marks and backslashes too: "
-        f"t.text {json.dumps(value, ensure_ascii=False)}. If it was copied from a file, give "
-        f"the text itself: {json.dumps(text, ensure_ascii=False)}.")
+def test_a_value_in_the_form_of_a_file_is_named_with_the_text_it_stands_for(value, text, signs):
+    """The sentence names the signs the value has, and shows the one nobody sees."""
+    shown = json.dumps(value, ensure_ascii=False).replace("\ufeff", "\\ufeff")
+    assert _said(_op("t", text=value)) == (
+        f"This value is written letter for letter, its {signs} too: t.text {shown}. If it was "
+        f"copied from a file, give the text itself: {json.dumps(text, ensure_ascii=False)}.")
 
 
 @pytest.mark.parametrize("value", [

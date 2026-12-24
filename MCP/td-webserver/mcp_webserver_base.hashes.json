@@ -1,7 +1,7 @@
 {
  "about": "Written by build_standalone_tox.py beside the .tox it built: sha256 of the .tox and of each file it embeds (CRLF folded to LF). Checked by tests/unit/test_webserver_standalone_boot.py.",
- "built_from": "MCP API 1.19.0 @ ea7e2cb5",
- "tox_sha256": "0c30e1f3d1464f72785c282cd01c500d1dd4e86ebf7e68bbfa371b27ff32c4f0",
+ "built_from": "MCP API 1.20.0 @ c4f49d7a",
+ "tox_sha256": "51cd393eeeb532eba5eeb29c07e9ceaf98fccf431e1af19be3632007316f8357",
  "files": {
   "import_modules.py": "1dc4b48352f7e8899d891b3870597aed50545f5ece35a2c36c1ea7cfff2ddac8",
   "modules/bootstrap_mcp.py": "ef6dda4b08a17a5f6e41ffa570b0971dd2d771215ec56f1c4aaaa91b4e47f6cd",
@@ -14,11 +14,11 @@
   "modules/mcp/controllers/session_handlers.py": "f62624bcd1f2547f5dbac8226f709617b98d7f0d405e964ffe072ad16272a4ca",
   "modules/mcp/controllers/tier_policy.py": "3daa17a2a2ca70b3833d0885a0ccd8def0b3ad4508eabc9ab3808d738ebce945",
   "modules/mcp/services/__init__.py": "aaf6189009c7e6043230c7d692af9e30ee07f44dcea307a189d19ffe2d7b4c5c",
-  "modules/mcp/services/api_service.py": "35e2090f4547d3c7a3b90120091eb54511bb2118977be18e7881f8aaa0b78d5f",
+  "modules/mcp/services/api_service.py": "59f5bb3cc9fdb35d252d9b2f369b8980bb29dbfb5985571bd435d5cf3e1ee90f",
   "modules/mcp/services/capture_service.py": "a943a9458945dd619c839f28a4ec76a50f46259213479f3b4b85d5d2cf953e72",
   "modules/mcp/services/error_monitor.py": "a791709cf7a45d0a1b20cc491576e9160216577264a5c632190d6a8bb780e3b7",
   "modules/mcp/services/glsl_status.py": "6c28eef0bc8682cb8886023c249cade7bdc3bc55af1c1be4f9d6ac97f87f640a",
-  "modules/td_server/openapi_server/openapi/openapi.yaml": "8182b654b8beb1cc7598cb3e45194f109c13675d6d9be0512806f8de60dd21b3",
+  "modules/td_server/openapi_server/openapi/openapi.yaml": "a97fe7fd7e01ef1b0c754d5aefc6e9e5581c33119d74bbd40bcdb58b8b89a575",
   "modules/utils/auth.py": "579819b0ade495efcb1f6a67120b44d152f2bb59e8b2e16859afdbd43dd8382d",
   "modules/utils/config.py": "eaa6c5b1a3a218b91e6a1397b0701c9ad0aab1849122b483ff9466a84494b1d3",
   "modules/utils/error_handling.py": "7c6797a1a598e21323afd01e7097baa798a687e3b8dfe7cc90adbb8b06315ee1",
@@ -35,7 +35,7 @@
   "modules/utils/types.py": "d5da07f582bf83b89a3325f4c202e07002f83a810114986fe09f88c82519a8c2",
   "modules/utils/undo.py": "d1ac5dbdeaf50a86fb619188d5bb2b08bd5450ae5b10b08d3c95bf3629508551",
   "modules/utils/utils_logging.py": "efba2dc3394071a8f0002bde76d9461f94895701cad67112f02ddc13b6c57a49",
-  "modules/utils/version.py": "c0ac8cb212a633c02dad8c5e052640a3cc04f12af42c30432c478168d3cdb809",
+  "modules/utils/version.py": "022baa370cb8e3438b9622ce5be201b26c02babb6324e10c39bfb98fd9836957",
   "webserver_callbacks.py": "af9820ef89a4d40684974bff322c5dc1c10acc9968b512fcb6fceaadf1c24ed8"
  }
 }

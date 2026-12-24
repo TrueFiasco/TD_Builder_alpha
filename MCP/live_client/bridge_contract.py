@@ -885,6 +885,13 @@ _ROWS = (
               "older component refuses the right token like a wrong one",
         readme="refuses every call when the token file is saved as UTF-16 or with a byte order "
                "mark"),
+    Capability(
+        key="script_saves_folder_limit", since="1.22.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: an older component answers the same, only later, after it has asked the "
+              "disk in every folder on TouchDesigner's main thread",
+        readme="reads a relative `project.save` path in every folder the project can be in, "
+               "however many"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

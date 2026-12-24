@@ -229,10 +229,13 @@ cannot be written. It does not name the open project in an edit's answer, so the
 tell that another one was opened. It lets a method like `clear` through on its own nodes, which
 cuts the connection, and takes `args` given as a text letter by letter. It does not name or
 record a node that was made before something failed, nor record a wire that changed in an edit
-that failed. It refuses every call
-when the token file is saved as UTF-16 or with a byte order mark, and writes a new token over a
-file it cannot read for a moment at start (see `MCP/COMM_LAYER.md`). Except for the capture
-nothing in the client says so: swap the component.
+that failed. It reads a relative `project.save` path in every folder the project can be in,
+however many (see "`project.save()` in a script"): each save that may not have run and goes into
+a subfolder of its own doubles them, so a script with twenty such saves can stop TouchDesigner
+for minutes before it runs. Until the component is swapped, give such saves their full path. It
+refuses every call when the token file is saved as UTF-16 or with a byte order mark, and writes
+a new token over a file it cannot read for a moment at start (see `MCP/COMM_LAYER.md`). Except
+for the capture nothing in the client says so: swap the component.
 
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
@@ -830,6 +833,13 @@ each save against the disk as it was then):
   and 1.17.0 kept one folder, that of the last save they had read: a save in a
   `try` body or a handler moved it for good, and one in a branch, a loop or a
   function did not count.)
+- **At most 32 folders.** The guard runs before the script, on TouchDesigner's main
+  thread, and asks the disk in each of those folders. Since MCP API 1.22.0, when the
+  project can be in more than 32, a relative path is refused without asking, and the
+  refusal says to give the full path: that is read in one place, however many saves
+  there are. Before, saves that may not have run and go into a subfolder of their own
+  each doubled the folders: ten of them asked the disk 1,023 times, twice that with the
+  preference on. A script without a save is read once and left alone.
 - **Which saves have run.** Since MCP API 1.21.0 the same rule holds at every depth:
   the statements of one block run one after the other, so a save has run by the time
   the next one in its block does. A block that may not run, or not to its end, leaves
@@ -854,6 +864,9 @@ each save against the disk as it was then):
   project.save in this script writes` the file. A save that may not have run, or ran
   under a preference that is not known, may have written nothing or another name: the
   refusal says `another project.save in this script may write` it.
+- **A chain of hundreds of `elif` or `case` arms that save** is refused with that
+  reason: the guard reads each arm inside the one before it and stops at Python's
+  recursion limit. (1.21.0 ended in an internal error there, before the script ran.)
 - **`project.save(None)`** and `path=None` are refused as a save with no path.
   That TouchDesigner takes `None` as no path is **not measured**: if it does, the
   measurement is the save this guard exists to stop.

@@ -14,6 +14,7 @@ import hashlib
 import importlib
 import inspect
 import io
+import itertools
 import json
 import os
 import pickle
@@ -1070,6 +1071,9 @@ _PREFERENCE_CHANGERS = frozenset({"load", "resetToDefaults", "__setitem__", "upd
 # read before the script, None when it could not be read), ("script", the number
 # the script sets), or not followed.
 _NOT_FOLLOWED = ("not_followed", None)
+# The most folders a relative path is read in (ticket 221). Each save that may not have run
+# can double them, and every reading asks the disk on TouchDesigner's main thread.
+_MOST_FOLDERS = 32
 _TRY = (ast.Try,) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
@@ -1215,13 +1219,16 @@ def _file_key(path: str) -> str:
 
 def _folders(folders) -> list:
 	"""``folders`` in order, each once. None stands for the folder the project is in
-	before the script."""
+	before the script. One more than ``_MOST_FOLDERS`` is all that is kept: from there on
+	a relative path is refused, whichever the others are."""
 	kept, seen = [], set()
 	for folder in folders:
 		key = None if folder is None else _file_key(folder)
 		if key not in seen:
 			seen.add(key)
 			kept.append(folder)
+			if len(kept) > _MOST_FOLDERS:
+				break
 	return kept or [None]
 
 
@@ -1306,7 +1313,8 @@ class _ScriptSaves:
 	* The folder the project is in, for a later relative path: the folder of the last
 	  save that has run, and the folder of each save since then that may have run. A
 	  relative path is read in each of them, and a file that is there in either
-	  refuses it (ticket 135).
+	  refuses it (ticket 135). With more than ``_MOST_FOLDERS`` it is refused unread:
+	  the guard runs on TouchDesigner's main thread (ticket 221).
 
 	Which saves have run (ticket 184: the same rule at every depth). The statements of
 	one block run one after the other. A block that may not run to its end is read the
@@ -1329,8 +1337,11 @@ class _ScriptSaves:
 
 	def __init__(self, tree: ast.Module):
 		self.tree = tree
-		self.names = _Names(tree)
+		self.refusal = None
 		self.saves = [node for node in ast.walk(tree) if _is_project_save(node)]
+		if not self.saves:
+			return                  # most scripts: read once, and nothing to judge
+		self.names = _Names(tree)
 		self.holds_save = self._around(self.saves)
 		self.inside = 0             # blocks around the walk in which no preference is followed
 		self.script_changes_preference = _changes_preference(tree)
@@ -1342,10 +1353,18 @@ class _ScriptSaves:
 		self.moved_to = []          # every folder a save moved the project to, in order
 		self.written = set()        # by saves that have run by now
 		self.may_be_written = set()
-		self.refusal = None
 
 	def check(self) -> Optional[str]:
-		self._block(self.tree.body)
+		if self.saves:
+			try:
+				self._block(self.tree.body)
+			except RecursionError:
+				self.refusal = (
+					"The project.save calls of this script sit too deeply in its branches for the "
+					"check that reads them before a script runs: in a chain of elif or case arms "
+					"each arm counts as one inside the arm before it. Nothing was run. Move the "
+					"saves out of the chain. " + _SAVE_ADVICE
+				)
 		return self.refusal
 
 	def _around(self, nodes) -> set:
@@ -1380,8 +1399,11 @@ class _ScriptSaves:
 				self._follow_no_change_in(statement)
 			self._visit(statement)
 
+	def _change_in(self, nodes) -> bool:
+		return self.script_changes_preference and any(_changes_preference(node) for node in nodes)
+
 	def _follow_no_change_in(self, *nodes) -> None:
-		if any(_changes_preference(node) for node in nodes):
+		if self._change_in(nodes):
 			self.preference = _NOT_FOLLOWED
 
 	def _visit(self, node) -> None:
@@ -1471,24 +1493,25 @@ class _ScriptSaves:
 					 *(d for d in arguments.kw_defaults if d is not None)):
 			self._visit(part)
 		folders, preference, seen = list(self.folders), self.preference, len(self.moved_to)
-		self.folders = _folders(folders + self._every_folder())
+		self.folders = _folders(folders + self._every_folder)
 		if self.script_changes_preference:
 			self.preference = _NOT_FOLLOWED
 		self._arms(node.body)
 		self.preference = preference
 		self.folders = _folders(folders + self.moved_to[seen:])
 
+	@functools.cached_property
 	def _every_folder(self) -> list:
 		"""The folders the script's saves move the project to, wherever they stand. A
 		relative path with a folder in it is read once in each of the others."""
 		asked = [given.value for given in map(_saved_path, self.saves)
 				 if isinstance(given, ast.Constant) and isinstance(given.value, str)]
-		whole = [None] + [os.path.dirname(path) for path in asked if os.path.isabs(path)]
-		return _folders(whole + [
+		whole = _folders([None] + [os.path.dirname(path) for path in asked if os.path.isabs(path)])
+		return _folders(itertools.chain(whole, (
 			os.path.dirname(path) for name in asked
 			if not os.path.isabs(name) and os.path.dirname(name)
 			for path in self._paths(name, whole)
-		])
+		)))
 
 	def _with(self, items, body) -> None:
 		"""A context manager that is not known to let errors through may swallow the one
@@ -1512,10 +1535,7 @@ class _ScriptSaves:
 		folder it was in before the body or in any folder a save of the body moved
 		it to. With handlers, the body may have stopped anywhere and only one of
 		``else`` and the handlers runs: what each writes may be written."""
-		changes = any(
-			_changes_preference(part)
-			for part in (*statement.body, *statement.handlers, *statement.orelse)
-		)
+		changes = self._change_in((*statement.body, *statement.handlers, *statement.orelse))
 		ran_to_its_end = None
 		if not statement.handlers:
 			folders, seen = list(self.folders), len(self.moved_to)
@@ -1564,6 +1584,14 @@ class _ScriptSaves:
 			)
 			return
 		if not isinstance(first.value, str):
+			return
+		if len(self.folders) > _MOST_FOLDERS and not os.path.isabs(first.value):
+			self.refusal = (
+				f"project.save({first.value!r}) is given a relative path, and the project can be "
+				f"in more than {_MOST_FOLDERS} folders by then: the other saves of this script go "
+				"to different folders, and whether they have run is open. Give the full path. "
+				+ _SAVE_ADVICE
+			)
 			return
 		paths = self._paths(first.value, self.folders)
 		if self.preference is None:

@@ -246,13 +246,14 @@ class FormatConverter:
         docked = _node_layout.docked_paths(builder_json, as_tox=as_tox)
         input_notes: List[str] = []
         missing_ends: List[dict] = []
+        misfits: List[dict] = []
         reached: set = set()
         problems.extend(part_problems)
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
-            docked=docked, as_tox=as_tox, reached=reached))
+            docked=docked, as_tox=as_tox, misfits=misfits, reached=reached))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -303,6 +304,11 @@ class FormatConverter:
             {"end": m["end"], "sentence": m["sentence"], "place": _wires.place_of(
                 f"/{metadata.root_comp}/{m['entry']}" if m["nested"] else m["entry"], m["end"])}
             for m in missing_ends]
+        # ... and the wires that join two families, for the logical stage (ticket 216).
+        network.two_family_wires = [
+            {"families": m["families"], "sentence": m["sentence"], "place":
+                f"/{metadata.root_comp}/{m['entry']}" if m["nested"] else m["entry"]}
+            for m in misfits]
         # Only the top-level operators become Operators above. Every other node the builder
         # writes (core/design.py reads them: containers and what is inside them, at any
         # depth) is kept for the reference stage (its path) and the semantic stage (its
@@ -949,7 +955,8 @@ class FormatConverter:
         io = _registry_connectors(spec)
         tox = str(spec.get("tox_path") or f"{node.get('palette')}.tox").replace("\\", "/")
         return ([d["name"] for d in io["inputs"]], io["index_authority"], tox,
-                [d["name"] for d in io["outputs"]])
+                [d["name"] for d in io["outputs"]],
+                *({d["name"]: d["family"] for d in io[side]} for side in ("inputs", "outputs")))
 
     def _place_top_level_wires(self, top_level, nodes, operators, root_comp: str,
                                registry_cache: Dict[str, Any], written_at,

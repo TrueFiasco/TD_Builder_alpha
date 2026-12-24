@@ -701,7 +701,8 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                     said.append(f"'{node.name}': parameter '{pname}' is {str(given)[:80]}. {one}")
                 continue
             split = menu_values.split_list(pname, value, token)
-            if expr and split is not None and split.kind != menu_values.ONE:
+            if expr and split is not None and (split.kind != menu_values.ONE
+                                               or not isinstance(expr, str)):
                 said.append(f"'{node.name}': parameter '{pname}' "
                             + menu_values.beside_one_expression(pname, value, expr))
                 continue

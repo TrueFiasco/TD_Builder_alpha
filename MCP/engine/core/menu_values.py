@@ -269,7 +269,12 @@ def _what_to_write(param_name, value, fields, token: str) -> str:
         return (f" Give one name, {{\"{param_name}\": {shown(names[0])}}}; where the "
                 f"parameter takes several, give them in one text with a space between: "
                 f"{{\"{param_name}\": {shown(' '.join(names))}}}.")
-    return f" Give it one value: {{\"{param_name}\": {shown(value[0])}}}."
+    one = value[0]
+    while isinstance(one, (list, tuple)) and one:     # followed, it must be no list again
+        one = one[0]
+    if isinstance(one, (list, tuple)):
+        return " Give it one value in place of the list."
+    return f" Give it one value: {{\"{param_name}\": {shown(one)}}}."
 
 
 # The alpha of a colour, where the operator has it under a name of its own.
@@ -384,7 +389,16 @@ def beside_one_expression(param_name, value, expression) -> str:
     same name in ``expressions``): the build split the list and lost the expression, silently
     (ticket 245). Both tools refuse it where the list goes to several fields
     (``design_parts``). For a parameter of one field the expression is that field's
-    (``_walk``), as the build wrote it before."""
+    (``_walk``), as the build wrote it before. A list of expressions beside the list, one for
+    each field, is refused wherever it stands: the advice puts each in its field's place."""
+    if isinstance(expression, (list, tuple)):
+        example = [{"expr": e} if isinstance(e, str) and e.strip() else v
+                   for v, e in zip(value, list(expression) + [None] * len(value))]
+        return (f"is a list, {_short(list(value), 80)}, with a list of expressions beside it, "
+                f"{json.dumps(list(expression), ensure_ascii=False, default=str)[:120]}, and no "
+                f"build writes both. Put each expression in the list in the place of its "
+                f"field, as in {json.dumps(example, ensure_ascii=False, default=str)}, or leave "
+                f"out one of the two.")
     shown = json.dumps(str(expression), ensure_ascii=False)
     example = [{"expr": str(expression)}, *list(value)[1:3]] + (["..."] if len(value) > 3 else [])
     return (f"is a list, {_short(list(value), 80)}, with one expression for all of it, {shown}, "
@@ -459,7 +473,7 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             # named by left_over). One expression for the list is the one field's, and the
             # first value is the constant beside it.
             first, beside = param_value[0], inline_expression
-            raw = _values.is_raw(first) and beside is None
+            raw = _values.is_raw(first) and not isinstance(beside, str)
             try:
                 param_value, inline_expression, promote = _values.value_and_expr(
                     owner, param_name, first)
@@ -467,7 +481,7 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
                 if strict:
                     raise
                 continue
-            if beside is not None:
+            if isinstance(beside, str):
                 inline_expression, promote = beside, False
         elif split is not None and split.kind == BLOCKS:
             yield Entry(BLOCKS, param_name, split.code, param_value, inline_expression,

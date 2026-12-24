@@ -397,6 +397,48 @@ def test_a_list_beside_one_expression_is_refused(tmp_path, fake_kb, mode, deep, 
     assert said in str(stopped.value)
 
 
+# A list of expressions beside the list, one for each field: (parameters, expressions, said)
+EXPRESSIONS_BESIDE = [
+    ({"t": [1, 2, 3]}, {"t": ["absTime.seconds", "0", "0"]},
+     "'n1': parameter 't' is a list, [1, 2, 3], with a list of expressions beside it, "
+     "[\"absTime.seconds\", \"0\", \"0\"], and no build writes both. Put each expression in "
+     "the list in the place of its field, as in [{\"expr\": \"absTime.seconds\"}, {\"expr\": "
+     "\"0\"}, {\"expr\": \"0\"}], or leave out one of the two."),
+    ({"t": [1, 2, 3]}, {"t": ["absTime.seconds", None, ""]},
+     "'n1': parameter 't' is a list, [1, 2, 3], with a list of expressions beside it, "
+     "[\"absTime.seconds\", null, \"\"], and no build writes both. Put each expression in "
+     "the list in the place of its field, as in [{\"expr\": \"absTime.seconds\"}, 2, 3], or "
+     "leave out one of the two."),
+    ({"period": [1, 2]}, {"period": ["absTime.seconds", "0"]},
+     "'n1': parameter 'period' is a list, [1, 2], with a list of expressions beside it, "
+     "[\"absTime.seconds\", \"0\"], and no build writes both. Put each expression in the "
+     "list in the place of its field, as in [{\"expr\": \"absTime.seconds\"}, {\"expr\": "
+     "\"0\"}], or leave out one of the two."),
+]
+
+
+@both
+@pytest.mark.parametrize("params, exprs, said", EXPRESSIONS_BESIDE,
+                         ids=["three", "one and two empty", "one field"])
+def test_a_list_of_expressions_beside_a_list_is_refused(tmp_path, fake_kb, mode, params, exprs,
+                                                        said):
+    """It was built with the constants and no expression, silently."""
+    design = _design(_op("n1", "TOP", "noise", parameters=params, expressions=exprs))
+    with pytest.raises(DesignError) as refused:
+        _converted(design)
+    assert said in refused.value.problems
+    with pytest.raises(ValueError) as stopped:
+        _build(tmp_path, design, mode)
+    assert said in str(stopped.value)
+
+
+@both
+def test_the_advice_for_a_list_of_expressions_builds(tmp_path, fake_kb, mode):
+    root, _b = _build(tmp_path, _design(_op("n1", "TOP", "noise", parameters={
+        "t": [{"expr": "absTime.seconds"}, {"expr": "0"}, {"expr": "0"}]})), mode)
+    assert _parm(root, "n1")[:3] == ["tx 49 0 absTime.seconds", "ty 49 0 0", "tz 49 0 0"]
+
+
 @both
 def test_one_expression_beside_a_list_for_one_field_is_that_field_s(tmp_path, fake_kb, mode):
     """``period`` has one field: the expression is written on it, as before, with the first
@@ -410,6 +452,18 @@ def test_one_expression_beside_a_list_for_one_field_is_that_field_s(tmp_path, fa
     root, b = _build(tmp_path, design, mode)
     assert _parm(root, "n1") == ["period 49 1 absTime.seconds"]
     assert [w for w in b.build_warnings if "period" in w] == said
+
+
+@pytest.mark.parametrize("given, advice", [
+    ([[1, 2], 3], 'Give it one value: {"period": 1}.'),
+    ([[[0.5]], 3], 'Give it one value: {"period": 0.5}.'),
+    ([[], 3], "Give it one value in place of the list."),
+], ids=["a list first", "a list in a list first", "an empty list first"])
+def test_the_advice_for_one_field_is_never_a_list(fake_kb, given, advice):
+    """Followed, the advice must not give a list again."""
+    said = _converted(_design(_op("n1", "TOP", "noise", parameters={"period": given})))
+    assert [s.rsplit(". ", 1)[-1] if s.endswith("list.") else s[s.index("Give"):]
+            for s in said.left_over_findings] == [advice]
 
 
 def test_an_expression_inside_the_list_is_written(tmp_path, fake_kb):

@@ -16,6 +16,10 @@ as one. So the walk is here once (ticket 104), moved as it is out of the builder
       for a node of a design: every (name as given, name as written, value) that reaches
       the menu step. The parameters are the ones the writer gets
       (``design_parts.writer_params``).
+  ``left_out_sentence(owner, token, entry)`` and ``stands_for_several(parts)``
+      the warning for a value given under a name that stands for several parameters and
+      left out (``core/param_groups.py``, ticket 248): the build says it as it walks the
+      parameters, td_validate for every node beforehand, in the same words
 
 This module judges nothing. The menu step itself and the two value maps are where they
 were, in the builder.
@@ -30,6 +34,7 @@ from . import custom_pars as _custom_pars
 from . import design_parts as _parts
 from . import item_lists as _item_lists
 from . import menu_index as _menu_index
+from . import param_groups as _groups
 from . import param_names as _names
 from . import param_values as _values
 
@@ -41,6 +46,9 @@ VECTOR = "vector"            # ``t: [1, 2, 3]`` -> tx, ty, tz
 INDEXED = "indexed"          # ``fromrange: [0, 1]`` -> fromrange1, fromrange2
 NO_LABEL = "no_label"        # a name with a space that is no label: left out, with a warning
 TWICE = "twice"              # given again further on: left out (``given_twice`` names it)
+# A name that stands for several parameters (core/param_groups.py, ticket 248):
+PARTS = _groups.PARTS        # ``rad: 0.5`` -> radx, rady, radz; ``expr: "..."`` -> expr0expr
+NO_PLACE = _groups.NO_PLACE  # ``t: 0.5``: left out (``stands_for_several`` names the parts)
 
 # Vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
 VECTOR_PARAMS = {
@@ -81,13 +89,21 @@ class Entry(NamedTuple):
     ``kind``        which way it goes (``STEP`` ...; ``RAW``: past the menu step)
     ``given``       its name as the design gives it
     ``written``     the name it is written under (``STEP``, ``RAW``, ``TWICE``; for
-                    ``NO_LABEL`` the name that was refused), else ""
+                    ``NO_LABEL`` the name that was refused; for ``PARTS`` and ``NO_PLACE``
+                    the group's or the counter's own name, ``rad`` for ``radius``, under
+                    which nothing is written), else ""
     ``value``       its value, read (``param_values.value_and_expr``). ``STEP``: what the
                     menu step gets, which beside an expression is the constant written
-                    with it (0 unless the design gives one)
+                    with it (0 unless the design gives one). ``PARTS``, ``NO_PLACE``: one
+                    value, never a list (a list is ``RESOLUTION``, ``VECTOR``, ``INDEXED``
+                    or ``STEP``); ``PARTS`` writes it, or ``expression``, to each of
+                    ``names``, ``NO_PLACE`` nowhere
     ``expression``  the expression it runs on, or None
     ``names``       ``RESOLUTION``, ``VECTOR``: the names of its components, in order;
-                    ``INDEXED``: the name the numbers are put behind
+                    ``INDEXED``: the name the numbers are put behind; ``PARTS``: the
+                    parameters the one value is written to; ``NO_PLACE``: the parameters
+                    to give values instead
+    ``raw``         ``PARTS``: given as ``{"raw": X}``, so written as it is
     """
     kind: str
     given: Any
@@ -95,6 +111,7 @@ class Entry(NamedTuple):
     value: Any
     expression: Optional[str]
     names: tuple = ()
+    raw: bool = False
 
 
 def is_resolution(param_name) -> bool:
@@ -126,6 +143,17 @@ def list_needs(param_name, value) -> Optional[str]:
         return (f"A list for it needs at least one value: they are written as {base}1, "
                 f"{base}2 and so on.")
     return None
+
+
+def size_in_one(param_name, token: str) -> Optional[str]:
+    """What is wrong with one value (a text, a number, an expression) given for the size of
+    a TOP, as the end of a sentence, or None. No TOP has a parameter called "resolution": the
+    value would be a line TouchDesigner drops (ticket 290). A ZED SOP and a ZED POP have one."""
+    if not is_resolution(param_name) or not str(token).startswith("TOP:"):
+        return None
+    return ("The size of a TOP is two numbers, the parameters resolutionw and resolutionh. Write "
+            "a list, \"resolution\": [1280, 720], or give each under its own name; that is "
+            "also the place for an expression.")
 
 
 def _fields_here(param_name, names, token: str) -> tuple:
@@ -278,10 +306,6 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             yield Entry(NO_LABEL, param_name, td_param_name, param_value, inline_expression)
             continue
 
-        if raw:         # {"raw": X}: written as it is (ticket 105)
-            yield Entry(RAW, param_name, td_param_name, param_value, None)
-            continue
-
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):
             # Auto-detect expression strings containing TD Python patterns; both the
@@ -290,6 +314,17 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             if _values.is_expression(param_value, param_name, td_param_name):
                 inline_expression = param_value
                 param_value = 0  # Default value for expression parameters
+
+        # A name that stands for several parameters: a group's or a counter's (ticket 248).
+        where = _groups.place(td_type, td_param_name, param_value, inline_expression)
+        if where is not None:
+            yield Entry(where.kind, param_name, td_param_name, param_value, inline_expression,
+                        where.names, raw)
+            continue
+
+        if raw:         # {"raw": X}: written as it is (ticket 105)
+            yield Entry(RAW, param_name, td_param_name, param_value, None)
+            continue
 
         yield Entry(STEP, param_name, td_param_name, param_value, inline_expression)
 
@@ -318,7 +353,8 @@ def given_twice(design, *, resolve=None) -> List[str]:
             for entry in entries(given, token, op_type, node.name, resolve=resolve, strict=False):
                 names = (component_names(entry.given, entry.value, token)[:len(entry.value)]
                          if entry.kind in (RESOLUTION, VECTOR, INDEXED)
-                         else () if entry.kind == NO_LABEL else (entry.written,))
+                         else entry.names if entry.kind == PARTS
+                         else () if entry.kind in (NO_LABEL, NO_PLACE) else (entry.written,))
                 for name in names:
                     by_name.setdefault(name, []).append(entry.given)
         except OSError:
@@ -332,6 +368,40 @@ def given_twice(design, *, resolve=None) -> List[str]:
             said.append(f"'{node.name}': the parameter{'s' if len(codes) > 1 else ''} "
                         f"{', '.join(codes)} {'are' if len(codes) > 1 else 'is'} given more "
                         f"than once: {shown}. Only the last, \"{names[-1]}\", counts.")
+    return said
+
+
+def left_out_sentence(owner: str, td_type: str, entry: Entry) -> str:
+    """The sentence for a ``NO_PLACE`` entry of the operator at ``owner``, its place below the
+    root (``c/n1``; of the type ``td_type``), the words both builders say as they leave it out
+    and td_validate says beforehand (``stands_for_several``), from ``param_groups.sentence``
+    (ticket 248)."""
+    where = _groups.place(td_type, entry.written, entry.value, entry.expression)
+    return _groups.sentence(owner, entry.given, entry.written, entry.value, entry.expression,
+                            where)
+
+
+def stands_for_several(parts, *, resolve=None) -> List[str]:
+    """td_validate's sentence for each value of the design (``parts.design``) given under a
+    name that stands for several parameters where it has no place (``param_groups.place``):
+    the build leaves it out and says the same as it walks the parameters (ticket 248). The
+    parameters are the ones the writer gets (``design_parts.writer_params``), walked as the
+    writer walks them; a palette component has no type the build writes, and its parameters
+    are not written, so not judged. A value that goes to the parts is written there and named in the build's
+    ``adjusted`` lines, as a name written another way is."""
+    said = []
+    for node in parts.design.walk():
+        token = node.token if node.parent_form else _parts.written_token(node)
+        op_type = design_type(node)
+        if not token or not isinstance(op_type, str):
+            continue
+        try:
+            for entry in entries(_parts.writer_params(node, parts), token, op_type, node.name,
+                                 resolve=resolve, strict=False):
+                if entry.kind == NO_PLACE:
+                    said.append(left_out_sentence(node.rel_path, token, entry))
+        except OSError:
+            return said
     return said
 
 
@@ -364,7 +434,7 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
         if isinstance(op_type, str):
             out |= {e.given for e in entries(_parts.writer_params(node, parts), token, op_type,
                                              node.name, resolve=resolve, strict=False)
-                    if e.kind in (NO_LABEL, TWICE)}
+                    if e.kind in (NO_LABEL, TWICE, NO_PLACE)}
         names += [f"{node.name}.{k}" for k in asked if k not in out]
     return names
 
@@ -419,6 +489,9 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     for entry in entries(params, token, op_type, node.name, resolve=resolve, strict=False):
         if entry.kind == STEP:
             yield Step(entry.given, entry.written, entry.value, entry.expression)
+        elif entry.kind == PARTS and not entry.raw:     # each part as its own parameter
+            for part in entry.names:
+                yield Step(entry.given, part, entry.value, entry.expression)
 
 
 # An expression that reaches a class through a DAT's module (op('./MyExt').module.MyExt(me),
@@ -512,12 +585,17 @@ def _size_menu(td_type: str) -> Optional[tuple]:
 def _given_size(params: dict) -> tuple:
     """(the names ``params`` give a size by, the numbers of it they give, the name they give
     the menu by or None). Of two spellings the last counts, as in the file (``given_twice``
-    names the other)."""
+    names the other). A list may stand in an object, ``{"value": [64, 32]}``."""
     by, menu = {}, None             # {number: the name that gives it}
     for name, value in params.items():
         code = str(name).lower()
-        if is_resolution(name) and isinstance(value, (list, tuple)):
-            by.update(dict.fromkeys(SIZE, name))
+        if is_resolution(name):
+            try:
+                value = _values.value_and_expr("", name, value)[0]
+            except ValueError:      # no value: the build refuses it
+                continue
+            if isinstance(value, (list, tuple)):
+                by.update(dict.fromkeys(SIZE, name))
         elif code in SIZE:
             by[code] = name
         elif "".join(code.split()) == SIZE_MENU:
@@ -540,9 +618,30 @@ def with_size_menu(params: dict, td_type: str) -> dict:
     return params if known is None or known[0] == CUSTOM else {**params, SIZE_MENU: CUSTOM}
 
 
+def with_menu_of_a_file(params: dict, td_type: str) -> dict:
+    """``params``, read out of a file, as a design gives them: with the menu at its declared
+    default where the file leaves it out beside both numbers. A file leaves out what stands at
+    its default, so there it says that the TOP keeps its input's size; in a design the same
+    two numbers alone ask for the size (``with_size_menu``)."""
+    if with_size_menu(params, td_type) is params:       # a build writes no menu either
+        return params
+    return {**params, SIZE_MENU: _size_menu(td_type)[0]}
+
+
+def _the_same_once(said: List[tuple], most: int = 5) -> List[str]:
+    """One sentence for each thing said, (place, rest) in ``said``, after the places it holds
+    for: a design read out of a file can have it many times."""
+    places: dict = {}
+    for place, rest in said:
+        places.setdefault(rest, []).append(f"'{place}'")
+    return [", ".join(at[:most]) + (f" and {len(at) - most} more" if len(at) > most else "")
+            + f": {rest}" for rest, at in places.items()]
+
+
 def size_findings(design, wired) -> List[str]:
-    """One sentence for each TOP of ``design`` (``design.read``) whose size counts for
-    nothing in TouchDesigner. td_validate and both builders say it in these words.
+    """What to say of the TOPs of ``design`` (``design.read``) whose size counts for nothing
+    in TouchDesigner, the same thing once with the places of the TOPs. td_validate and both
+    builders say it in these words.
 
     ``wired`` holds the ``id`` of each design object with a wire on its first input
     (``wires.design_wire_problems``): without one the numbers of most TOPs count at any menu
@@ -559,21 +658,21 @@ def size_findings(design, wired) -> List[str]:
         both, source = len(numbers) == len(SIZE), token in _SOURCE_DECIDES
         from_input = source or id(node.raw) in wired
         whose = "its source's size" if source else "the input's size"
-        lost = (f"'{node.name}': {' and '.join(map(str, names))} "
+        lost = (f"{' and '.join(map(str, names))} "
                 f"{'count' if len(names) > 1 else 'counts'} for nothing. ")
         if token in _NO_SIZE:
-            said.append(f"{lost}This type ({token}) has no size of its own: TouchDesigner "
-                        f"switches the numbers off there, whatever {SIZE_MENU} is. Give the "
-                        f"size to a TOP before or after it.")
+            said.append((node.rel_path, f"{lost}This type ({token}) has no size of its own: "
+                         f"TouchDesigner switches the numbers off there, whatever {SIZE_MENU} "
+                         f"is. Give the size to a TOP before or after it."))
             continue
         if menu is None:
             known = _size_menu(token)
             if both or not from_input or known is None or known[1] == CUSTOM:
                 continue
             other, = set(SIZE) - numbers
-            said.append(f"{lost}It is one number of a size, so {SIZE_MENU} stays at "
-                        f"\"{known[1]}\", and the TOP has {whose}. "
-                        f"Give {other} too, or \"resolution\": [width, height].")
+            said.append((node.rel_path, f"{lost}It is one number of a size, so {SIZE_MENU} "
+                         f"stays at \"{known[1]}\", and the TOP has {whose}. "
+                         f"Give {other} too, or \"resolution\": [width, height]."))
             continue
         try:
             value, expression, _promote = _values.value_and_expr(node.name, menu, params[menu])
@@ -583,9 +682,10 @@ def size_findings(design, wired) -> List[str]:
         if expression or not (word in _FROM_PANEL or (word in _FROM_INPUT and from_input)):
             continue
         whose = "the parent panel's size" if word in _FROM_PANEL else whose
-        said.append(f"{lost}{SIZE_MENU} is \"{value}\", so TouchDesigner works from {whose}. "
-                    + (f"For the size given, set {SIZE_MENU} to \"{CUSTOM}\" or leave it out "
-                       f"(the build then writes \"{CUSTOM}\")." if both else
-                       f"For a size of its own, set {SIZE_MENU} to \"{CUSTOM}\" and give both "
-                       f"numbers."))
-    return said
+        said.append((node.rel_path,
+                     f"{lost}{SIZE_MENU} is \"{value}\", so TouchDesigner works from {whose}. "
+                     + (f"For the size given, set {SIZE_MENU} to \"{CUSTOM}\" or leave it out "
+                        f"(the build then writes \"{CUSTOM}\")." if both else
+                        f"For a size of its own, set {SIZE_MENU} to \"{CUSTOM}\" and give both "
+                        f"numbers.")))
+    return _the_same_once(said)

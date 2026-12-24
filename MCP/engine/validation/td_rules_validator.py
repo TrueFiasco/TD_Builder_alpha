@@ -147,6 +147,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="TEXT_WHERE_A_DAT_IS_NAMED", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # A value under a name that stands for several parameters, with no place there
+            # (core/param_groups.py, ticket 248): the build leaves it out.
+            for note in getattr(network_json, "several_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="VALUE_HAS_NO_PLACE", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # A component's extension asked for as an expression that gives the object, which
             # TouchDesigner does not build (core/menu_values.py, ticket 246): written as asked.
             for note in getattr(network_json, "extension_findings", None) or []:

@@ -21,7 +21,9 @@ The pulse-enable toggle on the Execute DAT is named `onpulse`, not `pulse` — e
 wrong-named par leaves `onPulse` dark with no error.
 
 A new Panel Execute DAT has Off to On switched on, and Value Change, On to Off, While On
-and While Off switched off. Switch on the one your callback needs.
+and While Off switched off. Switch on the one your callback needs. In a callback all panel
+values are new already: in the one of `u`, `v` is too. The old value of the changed one is
+`prev`; keep the others yourself (seen on 2025.33550 only).
 
 Pulse/callback effects are not visible until the **next frame** — verify with a separate
 call/read, not inline in the same script that fired the pulse. Exception: a
@@ -54,6 +56,11 @@ that DAT and the op it is docked to; `get_td_node_errors` on the Script CHOP rea
 callbacks DAT too. A Script operator that cooks once and never again, cooks every frame
 or needs state between cooks: see the Script operator rows of
 [errors-and-symptoms.md](errors-and-symptoms.md).
+
+What `onCook` reads makes the operator cook again when it changes: a TOP's `.width`, a
+channel, a parameter's value, a DAT's `.text`, `fetch()`. `passive(op(...))` did not
+prevent it. To read a stored value without that, use `storage['k']` (seen on 2025.33550
+only).
 
 ### Time, name patterns and class members in a script
 

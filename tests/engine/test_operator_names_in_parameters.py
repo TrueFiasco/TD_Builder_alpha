@@ -288,6 +288,83 @@ def test_the_inside_of_what_the_design_does_not_write_is_not_judged():
     assert warnings({"operators": inside_unknown + users}) == []
 
 
+def test_what_a_parameter_fills_is_not_judged_though_something_is_listed_in_it():
+    """Ticket 290: a component with "externaltox" among its parameters, or a clone, gets more
+    than the design lists. One rule with the wires and the flags (``wires.filled_elsewhere``)."""
+    shape = _op("n1", "noise", "TOP")
+    for params in ({"externaltox": "made/comp.tox"}, {"Clone": "master"}):
+        filled = {**_op("b", "base", "COMP", **params), "operators": [shape]}
+        user = _op("sel1", "select", "TOP", top="b/out1")
+        assert warnings({"operators": [filled, user]}) == [], params
+        inside = {**_op("c", "base", "COMP"), "operators": [filled, user]}
+        assert warnings({"operators": [inside]}) == [], params
+    plain = {**_op("b", "base", "COMP"), "operators": [shape]}
+    said, = warnings({"operators": [plain, _op("sel1", "select", "TOP", top="b/out1")]})
+    assert "finds no operator" in said
+
+
+@pytest.mark.parametrize("name", ["clone", "externaltox"])
+@pytest.mark.parametrize("empty", ["", " ", {"value": ""}, {"value": "", "mode": "constant"},
+                                   {"raw": ""}], ids=str)
+def test_a_parameter_with_nothing_in_it_fills_nothing(empty, name):
+    """However the empty value is written: the wires, the flags and the names ask one rule."""
+    from core import design as reader, operator_flags, wires
+    comp = {**_op("g", "geo", "COMP", **{name: empty}), "operators": [_op("box1", "box", "SOP")]}
+    design = {"operators": [comp, _op("sel1", "select", "TOP", top="g/out1")]}
+    assert not wires.filled_elsewhere(comp)
+    said, = warnings(design)
+    assert "'g/out1', which finds no operator" in said
+    drawn, = operator_flags.draws_nothing(reader.read(design))
+    assert "'g'" in drawn
+
+
+# ---------------------------------------------------------------------------
+# Ticket 290: the copies a Replicator COMP makes when the project runs
+# ---------------------------------------------------------------------------
+def _copies(top, toe=True, deep=False, **replicator):
+    """What is said about a Select TOP that names ``top`` beside a Replicator COMP."""
+    master = {**_op("m", "base", "COMP"), "operators": [_op("out1", "out", "TOP")]}
+    ops = [_op("r", "replicator", "COMP", template="t", master="m", **replicator),
+           {**_op("t", "table", "DAT"), "rows": [["a"], ["b"]]}, master,
+           _op("s", "select", "TOP", top=top), _op("box", "base", "COMP")]
+    ops[-1]["operators"] = [_op("n1", "noise", "TOP")]
+    if deep:
+        ops = [{**_op("c", "base", "COMP"), "operators": ops}]
+    return warnings({"operators": ops}, toe=toe)
+
+
+@pytest.mark.parametrize("deep", [False, True], ids=["at the top", "in a component"])
+@pytest.mark.parametrize("toe", [True, False, None])
+@pytest.mark.parametrize("top, replicator", [
+    ("item1/out1", {}),
+    ("item1", {}),
+    ("cell1/out1", {"opprefix": "cell"}),
+    ("a/out1", {"opprefix": ""}),                           # any name begins so
+    ("whatever/out1", {"opprefix": {"expr": "me.name"}}),
+    ("whatever/out1", {"namefromtable": {"expr": "me.name"}}),
+    ("r/item1/out1", {"destination": "."}),                 # inside itself
+    ("box/item1/out1", {"destination": "box"}),
+    ("box/item1/out1", {"destination": "../box"}),          # by either way to read it
+    ("box/item1/out1", {"destination": {"expr": "op('box')"}}),
+    ("item1/out1", {"destination": {"expr": "op('box')"}}),
+], ids=str)
+def test_a_copy_of_a_replicator_is_not_judged(top, replicator, toe, deep):
+    assert _copies(top, toe, deep, **replicator) == []
+
+
+@pytest.mark.parametrize("deep", [False, True], ids=["at the top", "in a component"])
+@pytest.mark.parametrize("top, replicator", [
+    ("itme1/out1", {}),
+    ("item1/out1", {"opprefix": "cell"}),
+    ("item1/out1", {"destination": "box"}),
+    ("box/item1/out1", {}),
+    ("m/item1", {}),
+], ids=str)
+def test_another_name_beside_a_replicator_is_judged_as_before(top, replicator, deep):
+    said, = _copies(top, True, deep, **replicator)
+    assert f"\"top\" is '{top}', which finds no operator" in said
+
+
 def test_a_helper_dat_the_build_docks_is_there():
     glsl = _op("g", "glsl", "TOP")
     linked = {**_op("g2", "glsl", "TOP", pixeldat="myshader"), "shader": "void main(){}"}

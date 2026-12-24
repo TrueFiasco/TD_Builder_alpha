@@ -2718,7 +2718,10 @@
     The table docked to an operator (the `keys` of a Ramp TOP) takes text or rows, embedded
     or linked, and `table_data` under that table's name (`ramp1_keys`) fills it. Refused:
     rows given as objects, and a cell with a tab or a line end in a table that a build with
-    `"standalone": false` keeps in a tab-separated file.
+    `"standalone": false` keeps in a tab-separated file. On a DAT that is no Table DAT a flat
+    list may as well be the lines of a script (`"content": ["def onStart():", "\treturn"]`),
+    so both tools refuse it and say how to write either; the build stopped on it and blamed
+    itself.
   - *A carriage return is in no cell* (35). `\r\n` and a lone `\r` end a row. They stayed in
     the cells, and the check did not see it because it split the text with the writer's
     own code.
@@ -2759,6 +2762,12 @@
     a `containers` entry of one name were one component whatever their `"parent"`s said; in
     two places they are two. Where only one of the two names a parent and the entry tells
     what the operator leaves out, they are read as one, and both tools say so.
+  - *A node is not inside itself.* An operator `geo1` and a `containers` entry `geo1` with
+    `"parent": "geo1"` are one component with the entry's inside; the `.tox` was written with
+    a second `geo1` in the first. A `containers` entry that gives a `"parent"` and nothing
+    else of itself, not even a name, is the inside of that component; it was a Container COMP
+    called `container` beside it, and the component stayed empty. Both tools say how such a
+    design was read.
   - *A number as the text of a DAT* is that text (review finding 90). `"content": 5` left
     the DAT empty behind SUCCESS; a number as a shader ended the build in a Python error and
     is refused. `true` is no text: the DAT is built empty and both tools say so.
@@ -2766,7 +2775,8 @@
     to write it. The build ended in a Python error.
   - *Given where no build reads it* is refused with the place it belongs in; it was left out
     behind SUCCESS: an object as the text of a DAT or a number as its rows, operators inside
-    a `containers` entry that is no component (`"type": "noise"`), and wires listed in an
+    a `containers` entry that is no component (`"type": "noise"`; for `"type": "null"`, which
+    without a family is read as CHOP:null, the sentence asks for the family), and wires listed in an
     operator that is no component, in a component with nothing inside, or in a second list
     under `"network"`. The build names a number or an object in a text field of an operator
     that has no DAT for it in a warning.

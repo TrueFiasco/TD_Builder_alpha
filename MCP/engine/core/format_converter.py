@@ -1304,8 +1304,10 @@ class FormatConverter:
             lose(f'"{key}" of "meta"', "")
         for raw in (raw for key in ("containers", "operators") for raw in flat.get(key) or []):
             node = tree.node_of(tree.own(raw))
-            if node is None:
-                continue                    # no object: from_builder refuses it
+            if node is None:                # no object: from_builder refuses it. An entry
+                if isinstance(raw, dict):   # that only lists what is in its "parent"
+                    lose('"containers"', str(raw.get("parent")))
+                continue
             if node.kind != "operator":
                 lose('"containers"', node.name)
                 continue

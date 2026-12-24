@@ -41,7 +41,7 @@ What ``settle`` refuses:
   a text with no DAT to hold it
       a text field on a node that has no DAT for it, one text or one table given in two
       places with two contents, rows in ``table_data`` for a name no Table DAT has, rows
-      given as objects.
+      given as objects, a list of lines for a DAT that is no Table DAT.
   two texts for one file
       two operators whose links name one DAT, two DATs of a linked build that name one
       ``file``; a cell a linked table's file cannot hold.
@@ -198,13 +198,16 @@ def table_places(op: dict, table_data, name) -> List[Tuple[str, Any]]:
 def dat_rows(op: dict, table_data, name) -> Tuple[Optional[str], Any]:
     """(field, value) of the rows of a DAT that is no Table DAT: the first of ``content``,
     ``rows``, ``data``, ``tableData`` that holds anything, else the design's
-    ``table_data`` entry of its name (the field is then ``"table_data"``)."""
-    for field in ROWS_FIELDS:
-        value = op.get(field)
-        if _says(value):
-            return field, value
-    value = table_data.get(name) if isinstance(table_data, dict) else None
-    return ("table_data", value) if value else (None, None)
+    ``table_data`` entry of its name (the field is then ``"table_data"``).
+
+    A list with no list in it is passed over, and ``settle`` refuses it: on a Table DAT it is
+    one row (``table_rows``), here it is the lines of a script as likely as not, and a script
+    written as a row of a table was gone behind SUCCESS."""
+    given = [(field, op.get(field)) for field in ROWS_FIELDS]
+    given.append(("table_data", table_data.get(name) if isinstance(table_data, dict) else None))
+    return next(((field, value) for field, value in given if _says(value) and not (
+        isinstance(value, list) and not any(isinstance(row, list) for row in value))),
+        (None, None))
 
 
 def plain_name(value) -> bool:
@@ -713,10 +716,17 @@ def _unread_problems(tree) -> List[str]:
     out: List[str] = []
 
     def not_a_component(node, unread):
-        return (f"'{node.name}' is a {node.token or 'node'}, not a component, so what it "
-                f"lists inside it would not be built: {_names(unread)}. Make "
-                f"'{node.name}' a component (e.g. \"type\": \"base\", \"family\": "
-                f"\"COMP\") or list them beside it.")
+        kind, family = node.raw.get("type"), node.raw.get("family")
+        what, better = f"is a {node.token or 'node'}", (
+            f"Make '{node.name}' a component (e.g. \"type\": \"base\", \"family\": \"COMP\")")
+        if isinstance(kind, str) and not family and ":" not in kind \
+                and not _op_types.family_suffix(kind)[0]:    # the family is the tools' word
+            what = f"gives \"type\": \"{kind}\" and no \"family\", which is read as {node.token}"
+            if f"COMP:{kind}" in _op_types.OP_TYPE_MAP.values() \
+                    or _op_types.grounded_token(kind, "COMP"):
+                better = "Give it \"family\": \"COMP\""
+        return (f"'{node.name}' {what}, not a component, so what it lists inside it would not "
+                f"be built: {_names(unread)}. {better} or list them beside it.")
 
     def another_type(node):
         """The type of a ``containers`` entry is one and is no component's. (One nobody can

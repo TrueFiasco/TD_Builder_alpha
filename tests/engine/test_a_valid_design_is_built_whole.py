@@ -289,6 +289,23 @@ REFUSED = {
     "rows given as a number": (
         {"operators": [_op("t3", "DAT:table", rows=3)]},
         ["'t3' gives \"rows\" as a number", "a list of rows"]),
+    # one row of a table for the writer, lines of a text for the author: the script was gone
+    # behind SUCCESS
+    "a script given as a list of its lines": (
+        {"operators": [_op(f"s{i}", kind, **{field: ["def onStart():", "\treturn"]})
+                       for i, (kind, field) in enumerate((
+                           ("DAT:execute", "content"), ("DAT:text", "rows"), ("DAT:text", "data"),
+                           ("DAT:chopexec", "tableData"), ("DAT:text", "text"),
+                           ("DAT:text", "script")))]},
+        [f"'s{i}' gives \"{field}\" as a list, and no build writes it there: the text of a DAT "
+         f"goes in \"content\" as one string" for i, field in enumerate(
+             ("content", "rows", "data", "tableData", "text", "script"))]),
+    "one line of a script in a list, and rows as objects": (
+        {"operators": [_op("s7", "DAT:text", content=["one"]), _op("s8", "DAT:text", rows=[{"a": 1}])]},
+        ["'s7' gives \"content\" as a list", "'s8' gives \"rows\" as a list"]),
+    "a script given as a list of its lines in table_data": (
+        {"operators": [_op("s9", "DAT:text")], "table_data": {"s9": ["a = 1", "b = 2"]}},
+        ["\"table_data\" gives rows for 's9', which is a DAT:text and holds a text"]),
     "a text given as an object": (
         {"operators": [_op("t4", "DAT:text", content={"a": 1})]},
         ["'t4' gives \"content\" as an object", "one string"]),
@@ -302,6 +319,11 @@ REFUSED = {
         {"containers": [{"name": "k1", "type": "noise", "family": "TOP",
                          "operators": [_op("k2", "TOP:null")]}]},
         ["'k1' is a TOP:noise, not a component", "'k2'"]),
+    # (the design names no family: the sentence says which one was read, and what to give)
+    "operators inside an entry whose type is also an operator's": (
+        {"containers": [{"name": "k0", "type": "null", "operators": [_op("k01", "TOP:null")]}]},
+        ["'k0'", "\"type\": \"null\"", "no \"family\"", "read as CHOP:null", "'k01'",
+         "Give it \"family\": \"COMP\""]),
     "wires in an operator that is no component": (
         {"operators": [_op("k3", "TOP:noise"),
                        _op("k4", "TOP:null", connections=[{"from": "k3", "to": "k4"}])]},
@@ -385,6 +407,7 @@ def test_both_tools_refuse_all_of_it_in_one_go(server, tmp_path):
     for one, _words in REFUSED.values():
         design["operators"] += copy.deepcopy(one.get("operators", []))
         design["containers"] += copy.deepcopy(one.get("containers", []))
+        design.setdefault("table_data", {}).update(one.get("table_data", {}))
     said = refused(server, tmp_path, design)
     for case, (_design, words) in REFUSED.items():
         assert all(word in said for word in words), (case, said)

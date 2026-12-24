@@ -122,6 +122,79 @@ PAIRS = {
         {"operators": [{**_op("x", "COMP:base"), "operators": [{**BASE, "operators": [
             {**GEO, "operators": [IN1, SPHERE]}, EXTRA]}]}],
          "connections": [{"from": "x/g/extra", "to": "x/g/geo1"}]}),
+    # a node is not inside itself (the note of ticket 175's session: a Geometry COMP came out
+    # as an empty Base COMP with another one in it)
+    "a component whose inside gives the component's own name": (
+        {"operators": [GEO, C], "containers": _in("geo1", {"name": "geo1", "operators": [IN1, SPHERE]})},
+        {"operators": [{**GEO, "operators": [IN1, SPHERE]}, C]}),
+    "a component that gives its own name, its inside does not": (
+        {"operators": _in("/project1/geo1", GEO), "containers": [{"name": "geo1", "operators": [IN1]}]},
+        {"operators": [{**GEO, "operators": [IN1]}]}),
+    "both give it": (
+        {"operators": _in("geo1", GEO), "containers": _in("/geo1", {"name": "geo1", "operators": [IN1]})},
+        {"operators": [{**GEO, "operators": [IN1]}]}),
+    "a component that gives its own name, and what names it": (
+        {"operators": [*_in("g", BASE, A, B)], "connections": A_TO_B},
+        {"operators": [{**BASE, "operators": [A, B]}], "connections": A_TO_B_IN_G}),
+    "a component that gives its own path": (
+        {"operators": [_op("viz", "COMP:base"), *_in("viz/g", BASE), *_in("g", A)]},
+        {"operators": [{**_op("viz", "COMP:base"), "operators": [{**BASE, "operators": [A]}]}]}),
+    "a component elsewhere, its inside gives its own name": (
+        {"operators": [_op("viz", "COMP:base"), *_in("viz", GEO)],
+         "containers": _in("geo1", {"name": "geo1", "operators": [IN1]})},
+        {"operators": [{**_op("viz", "COMP:base"), "operators": [{**GEO, "operators": [IN1]}]}]}),
+    "a component another one lists, its inside gives its own name": (
+        {"operators": [{**_op("viz", "COMP:base"), "operators": [GEO]}],
+         "containers": _in("geo1", {"name": "geo1", "operators": [IN1]})},
+        {"operators": [{**_op("viz", "COMP:base"), "operators": [{**GEO, "operators": [IN1]}]}]}),
+    "a component in one of its name, told in two lists": (        # (both say the same place)
+        {"operators": [BASE, *_in("g", BASE)], "containers": _in("g", {"name": "g", "operators": [A]})},
+        {"operators": [{**BASE, "operators": [{**BASE, "operators": [A]}]}]}),
+    "an operator that gives its own name": (
+        {"operators": [*_in("a", A), B], "connections": A_TO_B},
+        {"operators": [A, B], "connections": A_TO_B}),
+    "a component told in two lists, its inside beside both": (
+        {"operators": [BASE, *_in("g", A)], "containers": _in("g", _op("g", "COMP:base"))},
+        {"operators": [{**BASE, "operators": [A]}]}),
+    # (two of one name in one list are two)
+    "an entry in one of its name": (
+        {"operators": [], "containers": [{"name": "g", "operators": [C]},
+                                         *_in("g", {"name": "g", "operators": [A]})]},
+        {"operators": [], "containers": [{"name": "g", "operators": [C], "containers": [
+            {"name": "g", "operators": [A]}]}]}),
+    "an operator of the name of a component nobody describes": (
+        {"operators": _in("a", A, B), "connections": A_TO_B},
+        {"operators": [], "containers": [{**_op("a", "COMP:base"), "operators": [A, B]}],
+         "connections": [{"from": "a/a", "to": "a/b"}]}),
+    # an entry that says nothing but where it is: the inside of that component
+    "an entry with a parent and no name": (
+        {"operators": [GEO, C], "containers": _in("geo1", {
+            "operators": [EXTRA, IN1], "connections": [{"from": "in1", "to": "extra"}]})},
+        {"operators": [{**GEO, "operators": [EXTRA, IN1],
+                        "connections": [{"from": "in1", "to": "extra"}]}, C]}),
+    "the same beside a list of the component's own and a node that names it": (
+        {"operators": [{**GEO, "operators": [IN1]}, *_in("geo1", EXTRA)], "containers": _in("geo1", {
+            "operators": [SPHERE], "containers": [{"name": "deep", "operators": [SPHERE]}],
+            "connections": [{"from": "in1", "to": "extra"}]}, {"operators": [_op("s2", "SOP:sphere")]})},
+        {"operators": [{**GEO, "operators": [IN1, EXTRA, SPHERE, _op("s2", "SOP:sphere")],
+                        "containers": [{"name": "deep", "operators": [SPHERE]}],
+                        "connections": [{"from": "in1", "to": "extra"}]}]}),
+    "the same, its wires listed at the top": (
+        {"operators": [BASE], "containers": _in("g", {"operators": [A, B]}), "connections": A_TO_B},
+        {"operators": [{**BASE, "operators": [A, B]}], "connections": A_TO_B_IN_G}),
+    "the same for a component inside another, and a node that names what it lists": (
+        {"operators": [{**_op("outer", "COMP:base"), "operators": [C, BASE]}, *_in("h", B)],
+         "containers": _in("outer/g", {"operators": [A, _op("h", "COMP:base")]})},
+        {"operators": [{**_op("outer", "COMP:base"), "operators": [C, {**BASE, "operators": [
+            A, {**_op("h", "COMP:base"), "operators": [B]}]}]}]}),
+    "the same for a component nobody describes": (
+        {"operators": [C], "containers": _in("g", {"operators": [A, B], "connections": A_TO_B})},
+        {"operators": [C], "containers": [{**BASE, "operators": [A, B], "connections": A_TO_B}]}),
+    "an entry with a parent and a type, and no name": (           # a component of its own
+        {"operators": [BASE],
+         "containers": _in("g", {"type": "base", "family": "COMP", "operators": [A]})},
+        {"operators": [{**BASE, "containers": [{"type": "base", "family": "COMP",
+                                                "operators": [A]}]}]}),
     # one name in two places is two nodes, whichever list they stand in
     "two components of one name, the first with the root as its parent": (
         {"operators": [BASE, *_in("/project1", _op("q", "COMP:base")), *_in("q", A)],
@@ -173,6 +246,13 @@ PAIRS = {
                        *_in("h", A, {**B, "inputs": ["a"]})]},
         {"operators": [{**BASE, "operators": [A, {**B, "inputs": ["a"]}]},
                        {**_op("h", "COMP:base"), "operators": [A, {**B, "inputs": ["a"]}]}]}),
+    "two components that list one of the two themselves": (
+        {"operators": [{**BASE, "operators": [A]}, {**_op("h", "COMP:base"), "operators": [A]},
+                       {**_op("q", "COMP:base"), "operators": [C]},
+                       *_in("g", B), *_in("h", B), *_in("q", B)], "connections": A_TO_B},
+        {"operators": [{**BASE, "operators": [A, B]}, {**_op("h", "COMP:base"), "operators": [A, B]},
+                       {**_op("q", "COMP:base"), "operators": [C, B]}],
+         "connections": [*A_TO_B_IN_G, {"from": "h/a", "to": "h/b"}]}),
     # (review of December 2026, finding 85: every target got the wires of both)
     "nodes of one name at the top level and in a component": (
         {"operators": [A, B, BASE, *_in("g", A, B)], "connections": A_TO_B},
@@ -266,7 +346,9 @@ EACH_PAIR = pytest.mark.parametrize("pair", with_kb(
     PAIRS, "a component with parameters", "an expression listed apart",
     "a palette component and its wires", "a source above two conversion operators of one name",
     "a source above, and two components of the name the target is given in"))
-MADE_UP = "the design describes no component"      # said of a parent nobody describes
+# how a "parent" is read is said: one nobody describes, one that is the node itself, one that is
+# all an entry says of itself
+READ_AS = ("the design describes no component", "its own name", 'and no "name"')
 # what is built of each, below the top level (without the helper DATs)
 TREES = {
     "a name": {"geo1": "COMP:geo", "geo1/in1": "SOP:in", "geo1/sphere1": "SOP:sphere", "c": "TOP:noise"},
@@ -292,7 +374,8 @@ def test_it_is_the_design_that_lists_the_nodes_inside(tmp_path, pair, tox):
     _top, other = run(tmp_path / "nested", nested, tox)
     assert files_in(one.project_dir) == files_in(other.project_dir)
     assert one.wires_written == other.wires_written
-    assert [w for w in one.build_warnings if MADE_UP not in w] == other.build_warnings
+    assert [w for w in one.build_warnings if not any(words in w for words in READ_AS)] \
+        == other.build_warnings
     if pair in TREES:
         assert tree_of(top) == TREES[pair]
 
@@ -384,13 +467,16 @@ def _of_few_names(rnd):
         return found
 
     nodes = []
+    in_its_name = {path[-1] for path in kinds if path[-2:-1] == path[-1:]}
     for path, kind in kinds.items():
         node = _op(path[-1], "COMP:base" if kind == "base" else "TOP:composite")
         if len(path) > 1:
             named = [p for p, k in kinds.items() if k == "base" and p[-1] == path[-2]]
             node["parent"] = rnd.choice(["/".join(path[:-1]), "/project1/" + "/".join(path[:-1])]
                                         + [path[-2]] * (len(named) == 1))
-        nodes.append((node, "containers" if kind == "base" and rnd.random() < 0.3 else "operators"))
+        # (an entry g and an operator g with the parent g are one component)
+        nodes.append((node, "containers" if kind == "base" and path[-1] not in in_its_name
+                      and rnd.random() < 0.3 else "operators"))
     rnd.shuffle(nodes)
     design = {key: [n for n, at in nodes if at == key] for key in ("operators", "containers")}
     design["connections"] = [dict(zip(("from", "to"), rnd.choice(ways(*w)))) for w in wires]
@@ -450,6 +536,15 @@ REFUSED = {
     "two that are inside each other": (
         {"operators": [*_in("h", BASE), *_in("g", _op("h", "COMP:base")), A]},
         ["'g' and 'h'", "inside each other"]),
+    "two lists of what is in a component, one with its own name as the parent": (
+        {"operators": [{**BASE, "operators": [C]}],
+         "containers": _in("g", {"name": "g", "operators": [A]})},
+        ["'g' is described twice", "both descriptions list what is inside it"]),
+    "an entry with no name, its parent a name two components have": (
+        {"operators": [{**_op("p", "COMP:base"), "operators": [BASE]},
+                       {**_op("q", "COMP:base"), "operators": [BASE]}],
+         "containers": _in("g", {"operators": [A]})},
+        ["containers[0]", "'p/g'", "'q/g'"]),
     "a value that is not text": (
         {"operators": [BASE, {**A, "parent": 5}]}, ["operators[1] ('a')", '"parent" is a number']),
 }
@@ -494,6 +589,17 @@ REMARKED = {
          "containers": _in("g", {"name": "c1", "operators": [A]})},
         "g/c1/a", ["'c1' is described twice", "operators[1]", "containers[0]",
                    "read as one component", "'g'", '"parent": "/project1"']),
+    "a component that gives its own name": (
+        {"operators": [BASE], "containers": _in("g", {"name": "g", "operators": [A]})},
+        "g/a", ["'g' gives its own name", "built at the top level"]),
+    "a component that gives its own path": (
+        {"operators": [_op("viz", "COMP:base"), *_in("viz/g", BASE), *_in("g", A)]},
+        "viz/g/a", ["'g' gives its own name", "'viz/g'", "built in 'viz'"]),
+    "an operator that gives its own name": (
+        {"operators": _in("/project1/a", A)}, "a", ["'a' gives its own name", "top level"]),
+    "an entry with a parent and no name": (
+        {"operators": [BASE], "containers": _in("g", {"operators": [A]})},
+        "g/a", ["containers[0]", "'g'", 'no "name"', "in 'g' itself"]),
     "a component nobody describes": (           # the name may be written wrong
         {"operators": [GEO, *_in("geo", A)]},
         "geo/a", ["'a': the design describes no component 'geo'", "a Base COMP is made for it"]),
@@ -523,9 +629,9 @@ def test_the_wires_inside_are_between_the_nodes_there(tmp_path, tox):
 # Through the two tools, all of it in a few designs
 # ---------------------------------------------------------------------------
 def _all(side):
-    """Every pair in one design. Those with a ``containers`` list go first: a component made
-    up for a parent stands after the ones the design lists, and gets the place after them."""
-    pairs = sorted(enumerate(PAIRS), key=lambda one: "containers" not in PAIRS[one[1]][0])
+    """Every pair in one design. Those with a component made up for a parent go last: it
+    stands after the ones the design lists, and gets the place after them."""
+    pairs = sorted(enumerate(PAIRS), key=lambda one: bool(reader.read(PAIRS[one[1]][0]).made))
     return joined({f"k{i}_": PAIRS[pair][side] for i, pair in pairs})
 
 

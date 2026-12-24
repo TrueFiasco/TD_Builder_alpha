@@ -23,7 +23,7 @@ from collections import Counter
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from paths import resolve_td_tool
+from paths import resolve_td_tool, td_tool_flags
 
 from . import working_folder
 
@@ -55,7 +55,7 @@ def pack(toecollapse, toc: Path, log, warn) -> Optional[Path]:
         # Bytes, not text: the programs answer in UTF-8, which the console's code page
         # cannot always decode.
         done = subprocess.run([str(toecollapse), str(toc)], capture_output=True,
-                              timeout=TIMEOUT_S)
+                              timeout=TIMEOUT_S, creationflags=td_tool_flags())
     except subprocess.TimeoutExpired:
         # A genuinely stuck toecollapse -- fail cleanly instead of blocking forever.
         log(f"[ERROR] toecollapse exceeded {TIMEOUT_S}s and was aborted. "
@@ -178,7 +178,7 @@ def _read_back(toecollapse, packed: Path, asked: List[str]) -> Tuple[Optional[Li
             shutil.copyfile(packed, copy)
             # Its return code says nothing: it is 1 after a good run as well.
             done = subprocess.run([str(toeexpand), copy.name], cwd=folder, capture_output=True,
-                                  timeout=TIMEOUT_S)
+                                  timeout=TIMEOUT_S, creationflags=td_tool_flags())
             listed = copy.with_name(copy.name + ".toc")
             if listed.is_file():
                 back = _entries(listed)

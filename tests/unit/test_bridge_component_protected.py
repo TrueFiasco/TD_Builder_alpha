@@ -125,6 +125,25 @@ def test_exec_node_method_destroy_or_change_type_is_refused(world, method):
     assert not ops[BRIDGE].destroyed and ops[BRIDGE].changed == []
 
 
+@pytest.mark.parametrize("method", [
+    "clear", "write", "load", "copy", "setSize", "appendRow", "appendRows", "appendCol",
+    "appendCols", "insertRow", "insertCol", "replaceRow", "replaceCol", "deleteRow",
+    "deleteRows", "deleteCol", "deleteCols",                       # what a DAT holds
+    "create", "copyOPs", "loadTox", "loadByteArray", "reload", "collapseSelected",
+    "destroyCustomPars", "copyParameters", "resetPars", "setInputs", "unload",
+    "progressiveUnload"])
+def test_a_method_that_changes_one_of_its_nodes_is_refused(world, method):
+    """``clear`` on the bridge's own callbacks DAT went through (ticket 201, F12)."""
+    svc, ops = world
+    called = []
+    for path in (BRIDGE + "/webserver1", "/project1/noise1"):
+        setattr(ops[path], method, lambda *a, _path=path, **k: called.append(_path))
+    _refused(svc.exec_node_method(BRIDGE + "/webserver1", method, [], {}), BRIDGE + "/webserver1")
+    assert called == []
+    assert svc.exec_node_method("/project1/noise1", method, [], {})["success"] is True
+    assert called == ["/project1/noise1"], "any other node is free"
+
+
 def test_reads_still_work(world, monkeypatch):
     svc, _ = world
     monkeypatch.setattr(svc, "_get_node_properties", lambda n: ({"port": 9981}, {}))

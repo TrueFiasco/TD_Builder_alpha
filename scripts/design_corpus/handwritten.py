@@ -459,6 +459,18 @@ def designs() -> dict:
                         ("no rows", {"t": []}), ("an empty object as rows", {"t": {}})):
         out[f"table_data/{label}"] = {"operators": [{"name": "t", "type": "DAT:table"}],
                                       "table_data": rows}
+    # rows of a table that are null or text (ticket 215), alone and beside rows of its own
+    for label, rows in (("null", None), ("an empty text", ""), ("tab-separated text", "a\tb")):
+        for own in ({}, {"rows": [["a", "b"]]}):
+            beside = " beside rows of its own" if own else ""
+            table = {"name": "t", "type": "table", "family": "DAT", **own}
+            out[f"table_data/rows as {label}{beside}"] = {
+                "operators": [table], "table_data": {"t": rows}}
+            out[f"table_data/rows as {label}{beside}, one level down"] = {
+                "operators": [box("c", table)], "table_data": {"t": rows}}
+    out["table_data/rows as null for a name no operator has"] = {
+        "operators": [{"name": "t", "type": "table", "family": "DAT"}],
+        "table_data": {"nope": None}}
     # --- docked DATs -----------------------------------------------------------------
     out["docked/glsl top with uniforms"] = {"operators": [
         _glsl("g1", uniforms={"uTime": {"expr": "absTime.seconds"}, "uCol": [1, 0.5, 0, 1]},
@@ -967,6 +979,32 @@ def designs() -> dict:
             "attr0name": "color", "attr0value0": 1, "attr0value1": 0.5, "attr0value3": 0.5, **named})]}
     out["point defaults/four components of its own"] = {"operators": [
         op("l1", "line", "POP", parameters={"attr0customname": "foo", "attr0numcomps": "4", **named})]}
+    # The flags a new operator has on (ticket 212), and a Geometry COMP with nothing to draw
+    on, ball = {"render": True, "display": True}, {"name": "sphere1", "type": "SOP:sphere"}
+    scene = [op("cam1", "cam", "COMP"), op("light1", "light", "COMP"),
+             op("render1", "render", "TOP", parameters={"geometry": "geo1", "camera": "cam1",
+                                                        "lights": "light1"})]
+    for name, geo in {
+            "a scene without flags": {"operators": [ball]},
+            "a scene whose sphere is on": {"operators": [dict(ball, flags=on)]},
+            "a scene switched off": {"operators": [dict(ball, flags=on)],
+                                     "flags": {"render": False}},
+            "one flag given": {"operators": [dict(ball, flags=on)], "flags": {"viewer": True}},
+            "nothing inside": {}, "words for on and off": {"flags": {"render": "off"}},
+            "no value of a flag": {"flags": {"render": "banana", "display": 2}},
+            "not picked and not shown": {"flags": {"pickable": False, "expose": False}}}.items():
+        out[f"operator flags/{name}"] = {"operators": [op("geo1", "geo", "COMP", **geo), *scene]}
+    out["operator flags/inside a component"] = {"operators": [
+        op("outer", "base", "COMP", operators=[op("geo1", "geo", "COMP", operators=[ball])])]}
+    out["operator flags/the parent form"] = {"operators": [
+        op("geo1", "geo", "COMP"), dict(ball, parent="geo1", flags=on)]}
+    out["operator flags/on what is loaded from a file"] = {"operators": [
+        {"name": "t1", "palette": "teapotExample", "flags": {"render": False}},
+        op("x1", "base", "COMP", external_tox="x.tox", flags={"viewer": True})]}
+    out["operator flags/every component type"] = {"operators": [
+        op(f"{kind}1", kind, "COMP") for kind in (
+            "actor annotate base blend bone bulletsolver button camera camerablend container "
+            "environmentlight fbx geotext gltfin gltfout handle light null slider usd").split()]}
     out["writer/list items beside another parameter"] = {"operators": [
         op("l1", "line", "POP", parameters={"pt0pos": [1, 2, 3], "pt1posx": 4, "numpts": 2})]}
     out["writer/a list field by its label"] = {"operators": [
@@ -1354,6 +1392,29 @@ def _component_wire_shapes():
         out[f"same name/a component named {name}"] = {
             "operators": [dict(box, name=name), op("z")],
             "connections": [{"from": name, "to": "z"}]}
+    # a node without a name that lists inputs, and a word of the builder's alias table with
+    # its family (ticket 215)
+    source, level = op("s", kind="noise"), {"type": "level", "family": "TOP", "inputs": ["s"]}
+    filled = {"operators": [op("in1", kind="in")], "inputs": ["s"]}
+    for label, given in (("no name", {}), ("an empty name", {"name": ""}),
+                         ("a number as name", {"name": 5}), ("a list as name", {"name": ["x"]})):
+        for what, node, key in (("operator", level, "operators"), ("entry", filled, "containers"),
+                                ("palette entry", {"palette": "bloom", "inputs": ["s"]},
+                                 "containers")):
+            here = {"operators": [source]}
+            here[key] = [*here.get(key, []), {**given, **node}]
+            out[f"nameless with inputs/{what}, {label}"] = here
+            out[f"nameless with inputs/{what}, {label}, one level down"] = {
+                "operators": [{"name": "c", "type": "base", "family": "COMP", **here}]}
+    for word, family in (("audioosc", "CHOP"), ("glsl_top", "TOP"), ("dattochop", "CHOP"),
+                         ("createtable", "DAT"), ("hsvAdjust", "TOP"), ("audioosc", "TOP")):
+        for label, node in (("a field", {"type": word, "family": family}),
+                            ("a prefix", {"type": f"{family}:{word}"}),
+                            ("an ending", {"type": word + family})):
+            node = {"name": "a", **node}
+            out[f"alias word/{word}, {family} as {label}"] = {"operators": [node]}
+            out[f"alias word/{word}, {family} as {label}, one level down"] = {
+                "operators": [comp("c", [node])]}
     # one name in two parents of the "parent" form: two operators in a .tox, one name
     # twice at the top level in a .toe (ticket 217)
     two = [{"name": "p", "type": "base", "family": "COMP"},
@@ -1374,6 +1435,17 @@ def _component_wire_shapes():
                  "customPars": [{"name": "Size"}], "params": {"Size": 3}}]}
     out["parent form/one name twice in one parent"] = {"operators": two + [
         _null("a", parent="p"), _null("a", parent="p")]}
+    # a palette reference below the top level: a name nobody registered, and parameter
+    # values the build does not apply (ticket 217)
+    for label, value in (("an unregistered name", {"palette": "nosuchthing"}),
+                         ("parameter values", {"palette": "audioAnalysis",
+                                               "parameters": {"Gain": 2}})):
+        pal = {"name": "pal", **value}
+        out[f"palette below the top/{label}, one level down"] = {"operators": [
+            {"name": "c", "type": "base", "family": "COMP", "operators": [pal]}]}
+        out[f"palette below the top/{label}, two levels down in containers"] = {
+            "containers": [{"name": "box", "containers": [
+                {"name": "inner", "operators": [pal]}]}]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

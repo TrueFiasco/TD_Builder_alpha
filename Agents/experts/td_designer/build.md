@@ -22,10 +22,10 @@ This is the #1 cause of build failures — menu/enum params take string tokens, 
 | WRONG | CORRECT |
 |-------|---------|
 | `"firstrow": 1` | `"firstrow": "names"` |
-| `"firstcolumn": 0` | `"firstcolumn": "values"` |
-| `"output": 1` | `"output": "chanpercol"` |
-| `"operand": 0` | `"operand": "over"` |
-| `"dataformat": 1` | `"dataformat": "rgb"` |
+| `"firstcolumn": 2` | `"firstcolumn": "values"` |
+| `"output": 2` | `"output": "chanpercol"` |
+| `"operand": 31` | `"operand": "over"` |
+| `"dataformat": 2` | `"dataformat": "rgb"` |
 
 **If you don't know the string token, call `find_parameter_usage` BEFORE building.**
 
@@ -55,9 +55,9 @@ find_parameter_usage("composite operand")
 
 ### Step 3: Verify String Values
 Confirm you have STRING values (not integers) for ALL menu params:
-- [ ] All `firstrow`/`firstcolumn` values are strings ("names", "values", "ignore")
+- [ ] All `firstrow`/`firstcolumn` values are strings ("names", "values", "ignored")
 - [ ] All `output` mode values are strings ("chanpercol", "chanperrow", etc.)
-- [ ] All `dataformat` values are strings ("rgb", "rgba", "mono", etc.)
+- [ ] All `dataformat` values are strings ("r", "rgb", "rgba", etc.)
 - [ ] All `operand` values are strings ("over", "under", "add", etc.)
 
 ### Step 4: Cross-Reference User Requirements
@@ -392,11 +392,10 @@ Example: If plan matched `audio_reactive_visuals`, create:
    - Expressions: `{param: "op('name')['channel']", mode: expression}`
    - Menu values: use string value from menu
 
-4. **Set flags**
-   - `display`: on/off - show in network editor
-   - `render`: on/off - include in render
-   - `bypass`: on/off - skip processing
-   - `viewer`: on/off - show viewer active
+4. **Set flags** (see *Flag Reference*)
+   - `render` and `display` on the SOP or POP to draw inside a Geometry COMP: it starts with
+     both off, and then nothing is drawn
+   - Others only where you want something else than a new operator has
 
 5. **Generate spec**
    - Output YAML format compatible with the builder (td_build_project)
@@ -546,18 +545,24 @@ operators:
 
 ## Flag Reference
 
-| Flag | Meaning | Default |
-|------|---------|---------|
-| `display` | Show in network editor | on |
-| `render` | Include in 3D render | off |
-| `bypass` | Skip processing | off |
-| `viewer` | Show viewer active | off |
-| `current` | Currently selected | off |
-| `expose` | Expose as parameter | off |
+A flag you leave out starts as on a new operator in TouchDesigner:
 
-**Critical for instancing:**
-- Internal SOP in geoCOMP needs `render: on`
-- geoCOMP itself needs `display: on`
+| Flag | Meaning | When left out |
+|------|---------|---------------|
+| `render` | Drawn by a Render TOP | on for a Geometry COMP, off for a SOP or POP |
+| `display` | Seen in the geometry viewer | on for Geometry, Camera, Light and Null COMP, off for a SOP or POP |
+| `pickable` | Can be picked in a render or the geometry viewer | on for the same components |
+| `bypass` | Skip processing | off |
+| `viewer` | Viewer shown on the node | on for a Button or Slider COMP, else off |
+| `current` | Selected in its network | off |
+| `expose` | Shown in its network | on |
+
+**Critical for every render, instancing included:**
+- The SOP or POP to draw inside a Geometry COMP needs `"flags": {"render": true, "display": true}`:
+  the last one of a chain. Without it the picture is empty; `td_validate` and the build warn.
+- The Geometry COMP itself needs no flags. `"flags": {"render": false}` on it hides it.
+- `"flags"` on a palette component or an `external_tox` has no effect: it takes the ones saved in
+  its own file.
 
 ## Expression Syntax
 
@@ -648,10 +653,10 @@ For each, ask what it actually contains:
 |------------|----------|---------|
 | Row 0 | Column headers/names ("x", "y", "name", "value", "label") | `firstrow: "names"` |
 | Row 0 | Actual data values ("1.5", "hello", "42") | `firstrow: "values"` |
-| Row 0 | Garbage to skip | `firstrow: "ignore"` |
+| Row 0 | Garbage to skip | `firstrow: "ignored"` |
 | Column 0 | Row labels ("wave1", "speed", "channel_a", "*", "") | `firstcolumn: "names"` |
 | Column 0 | Actual data values ("1.5", "0", "-42.7") | `firstcolumn: "values"` |
-| Column 0 | Garbage to skip | `firstcolumn: "ignore"` |
+| Column 0 | Garbage to skip | `firstcolumn: "ignored"` |
 
 **THE KEY INSIGHT**: if column 0 has ANY text labels identifying what each row
 represents, use `firstcolumn: "names"`; only use `"values"` when column 0 holds actual
@@ -969,7 +974,7 @@ Then wire: `select1 → level1` (same container connection works)
 
 ### Path Syntax
 - NO `./` prefix: Use `"container/op"` not `"./container/op"`
-- Parent reference: `"../sibling/op"`
+- One network up: `"../sibling/op"` from inside a container. An operator beside this one is its bare name (`"mat1"`), never `"../mat1"`, which finds nothing
 
 ---
 

@@ -4,8 +4,7 @@
 #
 # Checked 2026-12-18 (ticket 26): every name, menu word and default below against the
 # KB, and live on TouchDesigner 2025.33550. None of these operators changed between
-# 2025.33070 (the KB's build) and 2025.33550. Entries that only repeated the KB were
-# removed (Noise CHOP, Grid SOP, Transform SOP, the Noise TOP noise type).
+# 2025.33070 (the KB's build) and 2025.33550.
 
 schema_version: "1.1"
 last_updated: "2026-12-18"
@@ -65,6 +64,8 @@ wrong_names:
   "Composite TOP operation": "operand"
   "Noise TOP / GLSL TOP resolution": "outputresolution ('custom') with resolutionw, resolutionh; resolution is only their parameter group (parGroup.resolution), par.resolution does not exist"
   "Analyze CHOP threshold": "none; Analyze CHOP has no threshold"
+
+operator_paths: "'mat1' finds the mat1 beside the operator, not '../mat1': '../' is one network up, './' the operator itself (2025.33550)"
 
 # Expression patterns (Python parameter expressions; each evaluated live)
 expression_patterns:

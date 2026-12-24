@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -56,6 +57,21 @@ def _floor() -> int:
     return int(value)
 
 
+@pytest.fixture(scope="module")
+def programs(tmp_path_factory):
+    """Every program these tests look at, four at a time, each in a folder of its own: name ->
+    its future result. A step in the shell is some eight small programs, and starting them is
+    nearly all of its time (ticket 178)."""
+    bash = _posix_bash()
+    with ThreadPoolExecutor(4) as pool:
+        started = {"collection": pool.submit(_collect_eval_tests)}
+        if bash:
+            for name, step, log, rc in _outcomes():
+                folder = tmp_path_factory.mktemp("step")
+                started[name] = pool.submit(_run_step, bash, step, folder, log, rc)
+        yield started
+
+
 # ---------------------------------------------------------------------------
 # what the files say
 # ---------------------------------------------------------------------------
@@ -77,16 +93,20 @@ def test_both_steps_run_under_bash(step):
     assert step().get("shell") == "bash"
 
 
-def test_the_floor_is_what_a_runner_without_touchdesigner_passes():
+def _collect_eval_tests() -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", EVAL_TESTS, "--collect-only", "-q",
+         "-m", "not requires_toecollapse", "-p", "no:cacheprovider"],
+        cwd=REPO, capture_output=True, text=True, timeout=300)
+
+
+def test_the_floor_is_what_a_runner_without_touchdesigner_passes(programs):
     """The floor is the number of harness tests collected without the
     requires_toecollapse marker: on a hosted runner the rest skip. A pull
     request that adds or removes a harness test changes EVAL_TESTS_FLOOR in
     .github/workflows/ci.yml in the same pull request; this test fails until
     it does, so the floor can neither fall behind nor be lowered."""
-    out = subprocess.run(
-        [sys.executable, "-m", "pytest", EVAL_TESTS, "--collect-only", "-q",
-         "-m", "not requires_toecollapse", "-p", "no:cacheprovider"],
-        cwd=REPO, capture_output=True, text=True, timeout=300)
+    out = programs["collection"].result()
     assert out.returncode == 0, out.stdout[-2000:] + out.stderr[-2000:]
     collected = sum(1 for line in out.stdout.splitlines() if "::" in line)
     assert collected > 0, out.stdout[-2000:]
@@ -112,50 +132,67 @@ def _posix_bash() -> str | None:
     return None
 
 
-def _run_step(step: dict, tmp_path: Path, log: str, rc: int) -> subprocess.CompletedProcess:
-    """The step's run text, with `python` answering `log` and exiting `rc`."""
-    bash = _posix_bash()
-    if not bash:
-        pytest.skip("no POSIX bash on this machine")
-    (tmp_path / "stub.log").write_text(log, encoding="utf-8", newline="\n")
+def _run_step(bash: str, step: dict, folder: Path, log: str, rc: int):
+    """The step's run text, with `python` answering `log` and exiting `rc`: what the shell
+    said, and the folder it ran in."""
+    (folder / "stub.log").write_text(log, encoding="utf-8", newline="\n")
     script = (f'python() {{ cat stub.log; return {rc}; }}\n' + step["run"])
-    (tmp_path / "step.sh").write_text(script, encoding="utf-8", newline="\n")
+    (folder / "step.sh").write_text(script, encoding="utf-8", newline="\n")
     env = dict(os.environ, GITHUB_STEP_SUMMARY="summary.md", GITHUB_RUN_ID="1")
     env.update({k: str(v) for k, v in (step.get("env") or {}).items()})
     return subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "step.sh"],
-                          cwd=tmp_path, env=env, capture_output=True, text=True,
-                          timeout=60)
+                          cwd=folder, env=env, capture_output=True, text=True,
+                          timeout=60), folder
 
 
-@pytest.mark.parametrize("log, rc, green", [
-    ("{floor} passed, 5 skipped in 1.00s\n", 0, True),
-    ("{floor} passed, 5 skipped, 2 warnings in 1.00s\n", 0, True),
-    ("{below} passed, 6 skipped in 1.00s\n", 0, False),
+# How pytest can end in the pull request step: what it prints, its exit code, is that green?
+PYTEST_ENDS = {
+    "at-floor": ("{floor} passed, 5 skipped in 1.00s\n", 0, True),
+    "warnings": ("{floor} passed, 5 skipped, 2 warnings in 1.00s\n", 0, True),
+    "below": ("{below} passed, 6 skipped in 1.00s\n", 0, False),
     # Nit 15: an earlier line with "N passed" in it must not stand in for the
     # summary, which is the last line.
-    ("test_x.py::test_y {above} passed checks\n{below} passed in 1.00s\n", 0, False),
-    ("3 failed, {floor} passed in 1.00s\n", 1, False),
-    ("ERROR collecting test_x.py\n1 error in 0.10s\n", 2, False),
-], ids=["at-floor", "warnings", "below", "earlier-line", "failed", "collection-error"])
-def test_the_pull_request_step_is_red_below_the_floor_or_on_a_failure(
-        tmp_path, log, rc, green):
+    "earlier-line": ("test_x.py::test_y {above} passed checks\n{below} passed in 1.00s\n",
+                     0, False),
+    "failed": ("3 failed, {floor} passed in 1.00s\n", 1, False),
+    "collection-error": ("ERROR collecting test_x.py\n1 error in 0.10s\n", 2, False),
+}
+# The exit codes of the nightly harness, with the title of the annotation.
+LANE_R_ENDS = [
+    (0, None), (1, "Lane R regression"), (2, "Lane R error"), (3, "Lane R refused"),
+    (4, "Lane R compared too few"), (137, "Lane R crashed")]
+
+
+def _outcomes():
+    """(name, step, what the harness prints, its exit code) of every run in the shell."""
     floor = _floor()
-    log = log.format(floor=floor, below=floor - 1, above=floor + 1)
-    out = _run_step(_eval_step(), tmp_path, log, rc)
+    for name, (log, rc, _green) in PYTEST_ENDS.items():
+        yield name, _eval_step(), log.format(floor=floor, below=floor - 1, above=floor + 1), rc
+    for rc, _title in LANE_R_ENDS:
+        yield rc, _lane_r_step(), "compared 5, skipped 15, regressions 0\n", rc
+
+
+def _shell_said(programs, name):
+    if name not in programs:
+        pytest.skip("no POSIX bash on this machine")
+    return programs[name].result()
+
+
+@pytest.mark.parametrize("end", list(PYTEST_ENDS))
+def test_the_pull_request_step_is_red_below_the_floor_or_on_a_failure(programs, end):
+    green = PYTEST_ENDS[end][2]
+    out, _folder = _shell_said(programs, end)
     assert (out.returncode == 0) is green, out.stdout + out.stderr
 
 
-@pytest.mark.parametrize("rc, title", [
-    (0, None), (1, "Lane R regression"), (2, "Lane R error"), (3, "Lane R refused"),
-    (4, "Lane R compared too few"), (137, "Lane R crashed")])
-def test_the_nightly_step_exits_with_the_harness_code(tmp_path, rc, title):
+@pytest.mark.parametrize("rc, title", LANE_R_ENDS)
+def test_the_nightly_step_exits_with_the_harness_code(programs, rc, title):
     """Every non-zero code of the harness turns the step red, with its annotation."""
-    log = "compared 5, skipped 15, regressions 0\n"
-    out = _run_step(_lane_r_step(), tmp_path, log, rc)
+    out, folder = _shell_said(programs, rc)
     assert out.returncode == rc, out.stdout + out.stderr
     if title:
         assert f"::error title={title}::" in out.stdout, out.stdout
     else:
         assert "::error" not in out.stdout, out.stdout
-    assert "Agent-eval Lane R (replay-gate)" in (tmp_path / "summary.md").read_text(
+    assert "Agent-eval Lane R (replay-gate)" in (folder / "summary.md").read_text(
         encoding="utf-8")

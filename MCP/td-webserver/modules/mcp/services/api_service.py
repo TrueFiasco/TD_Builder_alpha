@@ -14,6 +14,7 @@ import hashlib
 import importlib
 import inspect
 import io
+import itertools
 import json
 import os
 import pickle
@@ -143,8 +144,19 @@ def _bridge_component_path() -> Optional[str]:
 	return component_path(_safe_parent())
 
 
-# exec_node_method methods that delete or replace the operator they are called on.
-_BRIDGE_UNSAFE_METHODS = frozenset({"destroy", "changeType"})
+# exec_node_method methods the component's own nodes are not open to (names from
+# TouchDesigner's class help): those that delete or replace the operator, those that
+# change what a DAT holds, and those that do what the other node tools refuse there.
+# Reading ones (``cell``, ``findChildren``, ``errors``) go through.
+_BRIDGE_UNSAFE_METHODS = frozenset({
+	"destroy", "changeType",
+	"clear", "write", "load", "copy", "setSize",
+	"appendRow", "appendRows", "appendCol", "appendCols", "insertRow", "insertCol",
+	"replaceRow", "replaceCol", "deleteRow", "deleteRows", "deleteCol", "deleteCols",
+	"create", "copyOPs", "loadTox", "loadByteArray", "reload", "collapseSelected",
+	"unload", "progressiveUnload", "destroyCustomPars", "copyParameters", "resetPars",
+	"setInputs",
+})
 
 
 def _bridge_refusal(path, action: str, around: bool = False) -> Optional[Result]:
@@ -832,6 +844,62 @@ def _file_state(path: str):
 		return False, None, None
 
 
+def _saved_file() -> Optional[tuple]:
+	"""The open project's file as it was last saved: its path and ``_file_state``."""
+	try:
+		path = os.path.join(td.project.folder, td.project.name)
+		return (path, *_file_state(path))
+	except Exception:  # noqa: BLE001 - a project without a name
+		return None
+
+
+def _cannot_write_in(folder: str) -> str:
+	"""Why no file can be made in the folder; "" when one can (ticket 201, F18). An empty
+	file is made and removed: ``os.access`` does not see the rights of a Windows folder,
+	and ``tempfile`` would hang TouchDesigner in one that refuses new files (it goes on
+	trying names). One name for all, so a TouchDesigner that ends in between leaves one
+	file at most; the next check takes it away."""
+	probe = os.path.join(folder, ".tdbuilder-can-write.tmp")
+
+	def make():
+		os.close(os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
+	try:
+		try:
+			make()
+		except FileExistsError:
+			with contextlib.suppress(FileNotFoundError):
+				os.remove(probe)
+			make()
+	except OSError as e:
+		return e.strerror or type(e).__name__
+	with contextlib.suppress(OSError):
+		os.remove(probe)
+	return ""
+
+
+# Restore copies: ``<project>.<16 hex digits>.toe`` in the restore folder, as
+# ``_restore_point_path`` names them, and the ``.tmp`` of one that was cut short. A
+# checkpoint that went there (``.tdbuilder-restore.toe``) was asked for and stays.
+_RESTORE_COPY = re.compile(r".+\.[0-9a-f]{16}\.toe(\.tmp)?")
+RESTORE_COPIES_KEPT_DAYS = 30
+
+
+def _remove_old_restore_copies(folder: str) -> int:
+	"""Remove the restore copies older than RESTORE_COPIES_KEPT_DAYS and return how many
+	(ticket 201, F16): each is a whole project file, one for every numbered save an agent
+	worked on. Anything else in the folder is not the component's. Never raises."""
+	oldest, removed = time.time() - RESTORE_COPIES_KEPT_DAYS * 24 * 3600, 0
+	with contextlib.suppress(OSError):
+		for entry in list(os.scandir(folder)):
+			with contextlib.suppress(OSError):
+				if (_RESTORE_COPY.fullmatch(entry.name)
+						and entry.is_file(follow_symlinks=False)
+						and entry.stat(follow_symlinks=False).st_mtime < oldest):
+					os.remove(entry.path)
+					removed += 1
+	return removed
+
+
 def _storage_bytes(storage) -> int:
 	"""Approximate saved size of an operator's storage (pickled, as TD saves it)."""
 	try:
@@ -1003,6 +1071,9 @@ _PREFERENCE_CHANGERS = frozenset({"load", "resetToDefaults", "__setitem__", "upd
 # read before the script, None when it could not be read), ("script", the number
 # the script sets), or not followed.
 _NOT_FOLLOWED = ("not_followed", None)
+# The most folders a relative path is read in (ticket 221). Each save that may not have run
+# can double them, and every reading asks the disk on TouchDesigner's main thread.
+_MOST_FOLDERS = 32
 _TRY = (ast.Try,) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
@@ -1148,13 +1219,16 @@ def _file_key(path: str) -> str:
 
 def _folders(folders) -> list:
 	"""``folders`` in order, each once. None stands for the folder the project is in
-	before the script."""
+	before the script. One more than ``_MOST_FOLDERS`` is all that is kept: from there on
+	a relative path is refused, whichever the others are."""
 	kept, seen = [], set()
 	for folder in folders:
 		key = None if folder is None else _file_key(folder)
 		if key not in seen:
 			seen.add(key)
 			kept.append(folder)
+			if len(kept) > _MOST_FOLDERS:
+				break
 	return kept or [None]
 
 
@@ -1239,7 +1313,8 @@ class _ScriptSaves:
 	* The folder the project is in, for a later relative path: the folder of the last
 	  save that has run, and the folder of each save since then that may have run. A
 	  relative path is read in each of them, and a file that is there in either
-	  refuses it (ticket 135).
+	  refuses it (ticket 135). With more than ``_MOST_FOLDERS`` it is refused unread:
+	  the guard runs on TouchDesigner's main thread (ticket 221).
 
 	Which saves have run (ticket 184: the same rule at every depth). The statements of
 	one block run one after the other. A block that may not run to its end is read the
@@ -1262,8 +1337,11 @@ class _ScriptSaves:
 
 	def __init__(self, tree: ast.Module):
 		self.tree = tree
-		self.names = _Names(tree)
+		self.refusal = None
 		self.saves = [node for node in ast.walk(tree) if _is_project_save(node)]
+		if not self.saves:
+			return                  # most scripts: read once, and nothing to judge
+		self.names = _Names(tree)
 		self.holds_save = self._around(self.saves)
 		self.inside = 0             # blocks around the walk in which no preference is followed
 		self.script_changes_preference = _changes_preference(tree)
@@ -1275,10 +1353,18 @@ class _ScriptSaves:
 		self.moved_to = []          # every folder a save moved the project to, in order
 		self.written = set()        # by saves that have run by now
 		self.may_be_written = set()
-		self.refusal = None
 
 	def check(self) -> Optional[str]:
-		self._block(self.tree.body)
+		if self.saves:
+			try:
+				self._block(self.tree.body)
+			except RecursionError:
+				self.refusal = (
+					"The project.save calls of this script sit too deeply in its branches for the "
+					"check that reads them before a script runs: in a chain of elif or case arms "
+					"each arm counts as one inside the arm before it. Nothing was run. Move the "
+					"saves out of the chain. " + _SAVE_ADVICE
+				)
 		return self.refusal
 
 	def _around(self, nodes) -> set:
@@ -1313,8 +1399,11 @@ class _ScriptSaves:
 				self._follow_no_change_in(statement)
 			self._visit(statement)
 
+	def _change_in(self, nodes) -> bool:
+		return self.script_changes_preference and any(_changes_preference(node) for node in nodes)
+
 	def _follow_no_change_in(self, *nodes) -> None:
-		if any(_changes_preference(node) for node in nodes):
+		if self._change_in(nodes):
 			self.preference = _NOT_FOLLOWED
 
 	def _visit(self, node) -> None:
@@ -1404,24 +1493,25 @@ class _ScriptSaves:
 					 *(d for d in arguments.kw_defaults if d is not None)):
 			self._visit(part)
 		folders, preference, seen = list(self.folders), self.preference, len(self.moved_to)
-		self.folders = _folders(folders + self._every_folder())
+		self.folders = _folders(folders + self._every_folder)
 		if self.script_changes_preference:
 			self.preference = _NOT_FOLLOWED
 		self._arms(node.body)
 		self.preference = preference
 		self.folders = _folders(folders + self.moved_to[seen:])
 
+	@functools.cached_property
 	def _every_folder(self) -> list:
 		"""The folders the script's saves move the project to, wherever they stand. A
 		relative path with a folder in it is read once in each of the others."""
 		asked = [given.value for given in map(_saved_path, self.saves)
 				 if isinstance(given, ast.Constant) and isinstance(given.value, str)]
-		whole = [None] + [os.path.dirname(path) for path in asked if os.path.isabs(path)]
-		return _folders(whole + [
+		whole = _folders([None] + [os.path.dirname(path) for path in asked if os.path.isabs(path)])
+		return _folders(itertools.chain(whole, (
 			os.path.dirname(path) for name in asked
 			if not os.path.isabs(name) and os.path.dirname(name)
 			for path in self._paths(name, whole)
-		])
+		)))
 
 	def _with(self, items, body) -> None:
 		"""A context manager that is not known to let errors through may swallow the one
@@ -1445,10 +1535,7 @@ class _ScriptSaves:
 		folder it was in before the body or in any folder a save of the body moved
 		it to. With handlers, the body may have stopped anywhere and only one of
 		``else`` and the handlers runs: what each writes may be written."""
-		changes = any(
-			_changes_preference(part)
-			for part in (*statement.body, *statement.handlers, *statement.orelse)
-		)
+		changes = self._change_in((*statement.body, *statement.handlers, *statement.orelse))
 		ran_to_its_end = None
 		if not statement.handlers:
 			folders, seen = list(self.folders), len(self.moved_to)
@@ -1497,6 +1584,14 @@ class _ScriptSaves:
 			)
 			return
 		if not isinstance(first.value, str):
+			return
+		if len(self.folders) > _MOST_FOLDERS and not os.path.isabs(first.value):
+			self.refusal = (
+				f"project.save({first.value!r}) is given a relative path, and the project can be "
+				f"in more than {_MOST_FOLDERS} folders by then: the other saves of this script go "
+				"to different folders, and whether they have run is open. Give the full path. "
+				+ _SAVE_ADVICE
+			)
 			return
 		paths = self._paths(first.value, self.folders)
 		if self.preference is None:
@@ -1811,6 +1906,9 @@ class TouchDesignerApiService(IApiService):
 		self._dirty_since_snapshot = False  # >=1 API mutation since last EXPLICIT snapshot
 		self._last_snapshot = None         # {path, source_mtime, at_seq} — save_td_project
 		self._restore_point_meta = None    # {source_mtime, at_seq} — implicit restore point
+		self._restore_retry_at = 0.0       # not before this (time.monotonic), after a failure
+		# (the project file as saved when they were made, how many edits since then)
+		self._edits_since_save = (None, 0)
 
 		# Kept script results: the last SCRIPT_RESULTS_KEPT scripts that ran, oldest
 		# first, by id (the client's, or one made here). Per-process, like the above.
@@ -1819,6 +1917,7 @@ class TouchDesignerApiService(IApiService):
 
 	def _ensure_session_restore_point(self) -> None:
 		"""Copy the last-saved .toe to a restore point once, before the first mutation.
+		A copy that failed is tried again at the next edit (ticket 201, F17).
 
 		TD's auto-backup only fires on save, and the undo steps API mutations make
 		(MCP API 1.9.0) are gone when TouchDesigner closes, so we capture a
@@ -1842,9 +1941,10 @@ class TouchDesignerApiService(IApiService):
 		Best-effort: any failure is recorded in _restore_point_status (surfaced via
 		get_td_info) and logged; the mutation always proceeds.
 		"""
-		if self._session_saved:
+		if self._session_saved or time.monotonic() < self._restore_retry_at:
 			return
-		# Set the flag first: once-per-session regardless of outcome.
+		started = time.monotonic()
+		# Set the flag first: whatever comes, one attempt per call. A failure takes it back.
 		self._session_saved = True
 		try:
 			src = os.path.join(td.project.folder, td.project.name)
@@ -1869,8 +1969,20 @@ class TouchDesignerApiService(IApiService):
 				f"(unsaved in-session edits are NOT captured).",
 				LogLevel.INFO,
 			)
+			removed = _remove_old_restore_copies(os.path.dirname(dst))
+			if removed:
+				log_message(
+					f"Restore copies older than {RESTORE_COPIES_KEPT_DAYS} days removed "
+					f"from {os.path.dirname(dst)}: {removed}.",
+					LogLevel.INFO,
+				)
 		except Exception as e:  # noqa: BLE001 — safety net must not block work
 			self._restore_point_status = f"unavailable: {e}"
+			# The next edit tries again. One that took long to fail (a full disk, a big
+			# project) waits twenty times as long, so that it never slows every edit.
+			self._session_saved = False
+			now = time.monotonic()
+			self._restore_retry_at = now + 20 * (now - started)
 			log_message(
 				f"Session restore-point copy failed (continuing): {e}",
 				LogLevel.WARNING,
@@ -2061,9 +2173,9 @@ class TouchDesignerApiService(IApiService):
 		copyfile does not preserve mtime, so the implicit restore point's source
 		mtime exists only at copy time — capture it here (pre-copy) so the recovery
 		contract can disclose how stale the DEFAULT rollback target is. Records
-		_restore_point_meta {source_mtime, at_seq: 0} iff the copy landed (status
-		'ok'); at_seq is 0 by construction (the copy fires before the first mutation
-		commit). Never blocks the mutation. The §11 spy targets the underlying
+		_restore_point_meta {source_mtime, at_seq} iff the copy landed (status
+		'ok'); at_seq is 0 unless an earlier try failed (the copy fires before the
+		first mutation commit). Never blocks the mutation. The §11 spy targets the underlying
 		_ensure_session_restore_point, which this invokes transitively.
 		"""
 		if self._session_saved:
@@ -2077,7 +2189,15 @@ class TouchDesignerApiService(IApiService):
 			src_mtime = None
 		self._ensure_session_restore_point()  # FROZEN primitive (best-effort)
 		if self._restore_point_status.startswith("ok"):
-			self._restore_point_meta = {"source_mtime": src_mtime, "at_seq": 0}
+			self._restore_point_meta = {"source_mtime": src_mtime, "at_seq": self._mutation_seq}
+
+	def _count_edit(self) -> None:
+		"""Count an edit since the last save of the project file, by whoever saved it. The
+		file as it was at the edit is compared, not the time: a network drive has a clock
+		of its own. A script that saves at its end counts as one."""
+		saved = _saved_file()
+		since, edits = self._edits_since_save
+		self._edits_since_save = (saved, edits + 1 if saved == since else 1)
 
 	def _record_mutation(self, tool: str, target: str, outcome: str = "ok") -> None:
 		"""Single commit-point increment: bump the seq receipt, record the last
@@ -2093,6 +2213,7 @@ class TouchDesignerApiService(IApiService):
 			"outcome": outcome,
 		}
 		self._dirty_since_snapshot = True
+		self._count_edit()
 
 	def _record_failed_mutation(self, tool: str, target: str) -> None:
 		"""R1 (review rider): an effectful call raised IN-BAND (script/method
@@ -2105,6 +2226,7 @@ class TouchDesignerApiService(IApiService):
 		recovery reader sees WHAT failed rather than a stale prior mutation.
 		"""
 		self._dirty_since_snapshot = True
+		self._count_edit()
 		self._last_mutation = {
 			"seq": self._mutation_seq,  # unchanged: receipt of the last COMMIT, not this failure
 			"tool": tool,
@@ -2118,10 +2240,15 @@ class TouchDesignerApiService(IApiService):
 	) -> dict:
 		"""OBS-1: record the mutation, then stamp mutation_seq + restorePoint into the
 		mutator's response data so a client that never calls get_td_info still sees a
-		skipped/unavailable restore point. Returns data for inline use."""
+		skipped/unavailable restore point. ``openProject`` (ticket 201, F20) lets it see
+		that another project has opened behind the port. Returns data for inline use."""
 		self._record_mutation(tool, target, outcome)
 		data["mutation_seq"] = self._mutation_seq
 		data["restorePoint"] = self._restore_point_triple()
+		proj = getattr(td, "project", None)
+		folder, name = getattr(proj, "folder", None), getattr(proj, "name", None)
+		data["openProject"] = (f"{folder}/{name}" if isinstance(folder, str)
+							   and isinstance(name, str) and name else None)
 		return data
 
 	@staticmethod
@@ -2186,7 +2313,8 @@ class TouchDesignerApiService(IApiService):
 		identity (no TD API call at all).
 
 		Captures LAST-MANUAL-SAVE state only — there is no dialog-safe way to flush
-		in-memory edits — so source_mtime discloses exactly how stale the copy is.
+		in-memory edits — so source_mtime discloses exactly how stale the copy is, and
+		``edits_not_in_copy`` how many edits made here since that save it misses.
 		"""
 		mode = (mode or "checkpoint").strip().lower()
 		if mode == "increment":
@@ -2212,6 +2340,8 @@ class TouchDesignerApiService(IApiService):
 		except OSError as e:
 			return error_result(f"Cannot stat the project file: {e}")
 		source_mtime = self._iso_mtime(pre_mtime)
+		saved, edits = self._edits_since_save
+		missing = edits if saved == _saved_file() else 0
 
 		last_err = None
 		dst_used = None
@@ -2247,6 +2377,7 @@ class TouchDesignerApiService(IApiService):
 			"path": dst_used,
 			"source_mtime": source_mtime,
 			"at_seq": self._mutation_seq,
+			"edits_not_in_copy": missing,
 		}
 		if warning:
 			# R2: persist the torn-copy caveat PAST the one-shot response — in the
@@ -2256,9 +2387,19 @@ class TouchDesignerApiService(IApiService):
 			self._last_snapshot["warning"] = warning
 		# KEEP clearing even on a torn copy: this flag tracks post-snapshot API
 		# mutations, NOT snapshot quality — the quality caveat lives in
-		# last_snapshot["warning"] above.
+		# last_snapshot["warning"] above, and what the copy misses in
+		# last_snapshot["edits_not_in_copy"].
 		self._dirty_since_snapshot = False
 
+		not_in_copy = ""
+		if missing:
+			not_in_copy = (f"{_count(missing, 'edit')} made with these tools since that save "
+						   f"{'is' if missing == 1 else 'are'} not in it.")
+		elif _modified_flag(td.project):
+			not_in_copy = "The open project has unsaved work that is not in it."
+		if not_in_copy:
+			not_in_copy += (" save_td_project with mode=\"increment\" saves the project as it "
+							"is now.")
 		data = {
 			"saved": True,
 			"captured": "last_saved",          # the only value — no in-memory flush
@@ -2269,9 +2410,12 @@ class TouchDesignerApiService(IApiService):
 			"mutation_seq": self._mutation_seq,  # receipt only, never a gate
 			"message": (
 				f"Checkpoint written to {dst_used} (captures the last-saved state as "
-				f"of {source_mtime})."
+				f"of {source_mtime}). {not_in_copy}".rstrip()
 			),
+			"edits_not_in_copy": missing,
 		}
+		if not_in_copy:
+			data["not_in_copy"] = not_in_copy
 		if warning:
 			data["warning"] = warning
 		return success_result(data)
@@ -2282,8 +2426,8 @@ class TouchDesignerApiService(IApiService):
 		Saves the open project, unsaved work included, to the next free numbered file
 		beside it, and the project moves to that file (owner ruling: intended). Only a
 		save that cannot raise a dialog is attempted: an explicit path that does not
-		exist, with the next number up free too. Refuses an untitled project, a missing
-		folder, and a target that exists. Pre-save checks only warn. The viewers of
+		exist, with the next number up free too. Refuses an untitled project, a folder that
+		is missing or cannot be written, and a target that exists. Pre-save checks only warn. The viewers of
 		captures still going on are taken out first, so they are not saved. After
 		saving, the file really written is read back from project.name/project.folder;
 		if it is not on disk, the save failed.
@@ -2319,6 +2463,13 @@ class TouchDesignerApiService(IApiService):
 			return error_result(
 				f"{target} already exists; saving onto it could open TouchDesigner's "
 				"overwrite dialog. Nothing was saved."
+			)
+		reason = _cannot_write_in(folder)
+		if reason:
+			return error_result(
+				f"No file can be made in the project folder {folder} ({reason}). Nothing was "
+				"saved. Ask the user to save the project to another folder (File > Save As), "
+				"then retry."
 			)
 
 		temp_viewers.remove_all()
@@ -2992,6 +3143,11 @@ class TouchDesignerApiService(IApiService):
 					f"{label} must be a whole number (network-editor units), got {value!r}. "
 					"Nothing was created."
 				)
+			if not -2**31 <= whole < 2**31:
+				return error_result(
+					f"{label} must be from -2147483648 to 2147483647, got {value!r}: "
+					"TouchDesigner holds no other. Nothing was created."
+				)
 			coords[label] = whole
 
 		self._ensure_restore_point_tracked()
@@ -3039,29 +3195,48 @@ class TouchDesignerApiService(IApiService):
 					f"Failed to create node of type {node_type} under {parent_path}"
 				)
 
+			# From here on the node is there: whatever fails, the answer names it.
 			param_report = None
 			glsl_receipt = None
-			if parameters is not None:
-				# Every name not set is reported with its reason, never only logged.
-				menus = _MenuWrites(menu_hints, menu_raw)
-				set_names, failed, differs = self._write_properties(new_node, parameters, menus)
-				param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs,
-								# Ticket 09 (MCP API 1.11.0): the same read-back count
-								# as update_td_node_parameters.
-								"readBackChecked": len(set_names),
-								# Ticket 108 (MCP API 1.17.0): the same menu report.
-								**menus.report()}
-				# The same GLSL compile receipt as update_td_node_parameters.
-				if set_names and isinstance(parameters, dict):
-					glsl_receipt = _run_glsl_receipt(new_node, parameters)
+			raised = None
+			try:
+				if parameters is not None:
+					# Every name not set is reported with its reason, never only logged.
+					menus = _MenuWrites(menu_hints, menu_raw)
+					set_names, failed, differs = self._write_properties(new_node, parameters, menus)
+					param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs,
+									# Ticket 09 (MCP API 1.11.0): the same read-back count
+									# as update_td_node_parameters.
+									"readBackChecked": len(set_names),
+									# Ticket 108 (MCP API 1.17.0): the same menu report.
+									**menus.report()}
+					# The same GLSL compile receipt as update_td_node_parameters.
+					if set_names and isinstance(parameters, dict):
+						glsl_receipt = _run_glsl_receipt(new_node, parameters)
 
-			if coords:
-				place(
-					new_node,
-					coords.get("nodeX", new_node.nodeX),
-					coords.get("nodeY", new_node.nodeY),
-				)
+				if coords:
+					place(
+						new_node,
+						coords.get("nodeX", new_node.nodeX),
+						coords.get("nodeY", new_node.nodeY),
+					)
+			except Exception as e:  # noqa: BLE001 - answered below, when the undo step is closed
+				raised = e
 
+		if raised is None:
+			try:
+				result = self._created_answer(new_node, param_report, glsl_receipt, undo_report,
+											  placed=bool(coords), name_checked=node_name is not None)
+			except Exception as e:  # noqa: BLE001 - made, and cannot be read back
+				raised = e
+		if raised is not None:
+			return self._made_then_failed(new_node, f"{parent_shown}/{node_name or '?'}", raised,
+										  param_report, undo_report)
+		return self._done_edit(result, "create_td_node", new_node.path, new_node)
+
+	def _created_answer(self, new_node, param_report, glsl_receipt, undo_report,
+						placed: bool, name_checked: bool) -> dict:
+		"""What create_td_node answers: the node as it is now."""
 		node_info = self._get_node_summary(new_node)
 		# W6.3 (B36) — surface path/name/type at top-level data so existing
 		# clients (td_live_client.py:436-438 reads data['path']) get a useful
@@ -3075,10 +3250,10 @@ class TouchDesignerApiService(IApiService):
 			# Read back from the node, never echoed from the request.
 			"nodeX": new_node.nodeX,
 			"nodeY": new_node.nodeY,
-			"placed": bool(coords),
+			"placed": placed,
 			# Since MCP API 1.10.0 a taken name is refused before create(), so a name
 			# that differs from the one asked was changed for its characters only.
-			"nameChecked": node_name is not None,
+			"nameChecked": name_checked,
 		}
 		if param_report is not None:
 			result["parameters"] = param_report
@@ -3088,7 +3263,27 @@ class TouchDesignerApiService(IApiService):
 		if sidecars is not None:
 			result["glsl_sidecars"] = sidecars
 		result["undo"] = undo_report
-		return self._done_edit(result, "create_td_node", new_node.path, new_node)
+		return result
+
+	def _made_then_failed(self, node, asked_path: str, raised, param_report, undo_report) -> Result:
+		"""Ticket 194: the node was made and something after that raised. The answer names it,
+		so that nobody makes it twice, and the edit is recorded like a script that failed part
+		way (``_record_failed_mutation``)."""
+		path = _path_now(node, asked_path)
+		self._record_failed_mutation("create_td_node", path)
+		op_type = str(getattr(node, "OPType", "") or type(node).__name__)
+		text = (f"{path} ({op_type}) was created, but what came after it raised "
+				f"{exception_words(raised)}. "
+				+ ("Do not create it again: it is in the project." if getattr(node, "valid", True)
+				   else "It is not there any more."))
+		with contextlib.suppress(Exception):
+			text += f" Its position is ({node.nodeX}, {node.nodeY})."
+		if param_report is not None:
+			text += f" Parameters set: {', '.join(param_report['set']) or 'none'}."
+			if param_report["failed"]:
+				text += " Not set: " + "; ".join(
+					f"{f['name']} ({f['reason']})" for f in param_report["failed"]) + "."
+		return error_result(text + undo_steps.failure_note(undo_report))
 
 	@staticmethod
 	def _name_taken(taken, node_name: str) -> Result:
@@ -3214,8 +3409,18 @@ class TouchDesignerApiService(IApiService):
 			if not before:
 				return success_result(self._wire_answer(
 					target, action, i_in, None, None, False, [], None))
+			raised = None
 			with undo_steps.step(td.ui, "wire_td_node", f"disconnect {target_path}[{i_in}]") as undo_report:
-				conn_in.disconnect()
+				try:
+					conn_in.disconnect()
+				except Exception as e:  # noqa: BLE001 - the wire can be gone all the same
+					raised = e
+			if raised is not None:
+				return error_result(
+					f"Disconnecting input {i_in} of {target_path} raised {exception_words(raised)}. "
+					+ self._input_after_a_failure(target_path, i_in, conn_in, before, undo_report,
+												  same="Nothing changed"),
+					{"inputs": _wired_inputs(target), "undo": undo_report})
 			return self._done_edit(self._wire_answer(
 				target, action, i_in, None, None, True, before, undo_report),
 				"wire_td_node", target_path, target)
@@ -3267,30 +3472,44 @@ class TouchDesignerApiService(IApiService):
 				raised = e
 		if raised is not None:
 			said = str(raised).split(" See help")[0].strip().rstrip(".")
-			now = _wires_on(conn_in)
-			held = ", ".join(f"{w['from']} (output {w['output']})" for w in now) or "nothing"
-			kept = "Nothing was wired" if now == before else "The input CHANGED"
-			step = ""
-			if undo_report.get("recorded"):
-				step = (f" TouchDesigner still recorded an undo step "
-						f"({undo_report.get('step')}); Ctrl+Z on it changes nothing here.")
 			return error_result(
 				f"TouchDesigner refused to connect output {i_out} of {source_shown} "
 				f"({src_family or '?'}) into input {i_in} of {target_path} "
-				f"({dst_family or '?'}): {said}. {kept}: input {i_in} holds {held}."
-				f"{step}",
+				f"({dst_family or '?'}): {said}. "
+				+ self._input_after_a_failure(target_path, i_in, conn_in, before, undo_report),
 				{"sourceFamily": src_family, "targetFamily": dst_family,
 				 "inputs": _wired_inputs(target), "undo": undo_report})
 		made = any(w["from"] == source_shown and w["output"] == i_out for w in _wires_on(conn_in))
 		if not made:
+			changed = ""
+			if _wires_on(conn_in) != before:
+				changed = " " + self._input_after_a_failure(
+					target_path, i_in, conn_in, before, undo_report)
 			return error_result(
 				f"TouchDesigner did not make the wire from output {i_out} of {source_shown} "
 				f"({src_family or '?'}) into input {i_in} of {target_path} ({dst_family or '?'}); "
-				"it raised no error. The families may not connect.",
+				f"it raised no error. The families may not connect.{changed}",
 				{"inputs": _wired_inputs(target), "undo": undo_report})
 		return self._done_edit(self._wire_answer(
 			target, action, i_in, source_shown, i_out, True, before, undo_report),
 			"wire_td_node", target_path, target)
+
+	def _input_after_a_failure(self, target_path: str, i_in: int, connector, before: list,
+							   undo_report: dict, same: str = "Nothing was wired") -> str:
+		"""What the input holds after a wire edit that failed. A wire that changed all the same
+		is recorded, like a script that failed part way (ticket 194)."""
+		def shown(wires):
+			return ", ".join(f"{w['from']} (output {w['output']})" for w in wires) or "nothing"
+		now = _wires_on(connector)
+		if now != before:
+			self._record_failed_mutation("wire_td_node", target_path)
+			return (f"The input CHANGED: input {i_in} holds {shown(now)}, before {shown(before)}."
+					+ undo_steps.failure_note(undo_report))
+		step = ""
+		if undo_report.get("recorded"):
+			step = (f" TouchDesigner still recorded an undo step "
+					f"({undo_report.get('step')}); Ctrl+Z on it changes nothing here.")
+		return f"{same}: input {i_in} holds {shown(now)}.{step}"
 
 	@staticmethod
 	def _wire_answer(target, action, i_in, source, i_out, changed, before, undo_report) -> dict:
@@ -3315,6 +3534,17 @@ class TouchDesignerApiService(IApiService):
 	) -> Result:
 		"""Call method on the specified node"""
 
+		args = [] if args is None else args
+		kwargs = {} if kwargs is None else kwargs
+		if not isinstance(args, (list, tuple)):
+			# A text would be taken letter by letter (ticket 201, F22).
+			return error_result(
+				"`args` must be a list of the method's arguments, e.g. [\"abc\", 1], not a "
+				f"{type(args).__name__}. {method}() was not called.")
+		if not isinstance(kwargs, dict):
+			return error_result(
+				"`kwargs` must be an object of the method's named arguments, e.g. "
+				f"{{\"name\": 1}}, not a {type(kwargs).__name__}. {method}() was not called.")
 		self._ensure_restore_point_tracked()
 		node, refused = _node_to_edit(node_path)
 		if refused is not None:

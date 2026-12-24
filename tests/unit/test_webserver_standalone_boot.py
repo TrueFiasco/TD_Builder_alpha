@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import types
 from pathlib import Path
 
 import pytest
@@ -37,7 +38,7 @@ WEBSERVER = REPO / "MCP" / "td-webserver"
 MODULES = WEBSERVER / "modules"
 README = WEBSERVER / "README.md"
 # The webserver's MCP API version (modules/utils/version.py); bump both together.
-MCP_API_VERSION = "1.21.0"
+MCP_API_VERSION = "1.22.0"
 
 
 def _load(name: str, path: Path):
@@ -341,6 +342,37 @@ def _run_lock(body: str, tmp_path: Path) -> dict:
 	return _run(_LOCK_HELPERS + textwrap.dedent(body), tmp_path)
 
 
+def test_a_body_that_is_not_json_is_called_that(tmp_path):
+	"""It was taken for an empty one: "Missing required parameter: nodePath" (ticket 201, F25)."""
+	out = _run_lock(
+		"""
+		c = boot_embedded()["controller"]
+		def post(path, data, method="POST"):
+			req = {"method": method, "uri": path, "pars": {}, "data": data,
+				   "clientAddress": LOCAL, **TOKEN}
+			return json.loads(c.onHTTPRequest(None, req, {})["data"])["error"]
+		routes = [("/api/nodes", "POST"), ("/api/nodes/detail", "PATCH"),
+				  ("/api/td/server/exec", "POST"), ("/api/feedback/capture/top", "POST"),
+				  ("/api/td/server/save", "POST")]
+		print(json.dumps({
+			"cut": [post(p, '{"nodePath": "/project1/a", "secret', m) for p, m in routes],
+			"list": post("/api/nodes", b'[1, 2]'),
+			"text": post("/api/nodes", '"{}"'),
+			"none": post("/api/nodes", ""),
+			"object": post("/api/nodes", b'{"parentPath": "/project1"}'),
+		}))
+		""",
+		tmp_path,
+	)
+	for error in out["cut"]:
+		assert "The request body is not JSON" in error and "Nothing was done" in error
+		assert "Missing" not in error and "secret" not in error
+	assert "The request body must be a JSON object, not a list" in out["list"]
+	assert "The request body must be a JSON object, not a str" in out["text"]
+	assert "Missing required parameter: parentPath" in out["none"]
+	assert "Missing required parameter: nodeType" in out["object"]
+
+
 def test_without_the_lock_a_network_caller_is_treated_as_before(tmp_path):
 	"""Variable unset (the default): where the caller is makes no difference."""
 	out = _run_lock(
@@ -559,6 +591,78 @@ def test_broken_disk_module_answers_503_with_the_error(tmp_path):
 	assert out["result"]["ok"] is False
 	assert status == 503
 	assert f"from {broken}" in body["error"] and "SyntaxError" in body["error"]
+
+
+def test_only_the_modules_own_files_are_read(tmp_path):
+	"""One stray file stopped the component: "'utf-8' codec can't decode" (ticket 201, F13)."""
+	(tmp_path / "sub").mkdir()
+	(tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+	(tmp_path / "sub" / "openapi.yaml").write_text("openapi: 3\n", encoding="utf-8")
+	for stray in (".DS_Store", "Thumbs.db", "sub/desktop.ini", "a.py.orig", "._a.py", "a.pyc"):
+		(tmp_path / stray).write_bytes(b"\x00\xff\xfe")
+	assert boot_mod.read_folder(str(tmp_path)) == {"a.py": "x = 1\n", "sub/openapi.yaml": "openapi: 3\n"}
+
+
+def test_every_file_of_the_modules_folder_is_one_that_is_read():
+	"""A new kind of file there would not reach the packed component, nor a disk boot."""
+	there = {p.relative_to(MODULES).as_posix() for p in MODULES.rglob("*")
+			 if p.is_file() and "__pycache__" not in p.parts and not p.name.startswith(".")}
+	assert there == set(boot_mod.read_folder(str(MODULES)))
+
+
+def test_no_module_of_the_component_uses_tempfile():
+	"""In a folder that refuses new files Python's tempfile takes the refusal for a taken name
+	on Windows and tries up to 2,147,483,647 more: on TouchDesigner's main thread that is a
+	hang (review of ticket 177, for ticket 201, F18)."""
+	files = {**boot_mod.read_folder(str(MODULES)),
+			 **{n: (WEBSERVER / n).read_text(encoding="utf-8")
+				for n in ("import_modules.py", "webserver_callbacks.py")}}
+	users = []
+	for name, text in files.items():
+		if name.endswith(".py"):
+			for node in ast.walk(ast.parse(text)):
+				names = ([a.name for a in node.names] if isinstance(node, ast.Import)
+						 else [node.module] if isinstance(node, ast.ImportFrom) else [])
+				users += [name for n in names if n == "tempfile"]
+	assert len(files) > 20 and users == []
+
+
+def test_a_module_file_that_cannot_be_read_is_named(tmp_path):
+	broken = tmp_path / "modules"
+	shutil.copytree(MODULES, broken, ignore=shutil.ignore_patterns("__pycache__"))
+	target = broken / "utils" / "result.py"
+	target.write_bytes(b"name = '\xe9'\n")
+	out = _run(
+		f"""
+		r = im.boot([("beside", {str(broken)!r})], {{"x.py": ""}}, {{}}, "unused")
+		print(json.dumps({{"result": ours(r), "route": request(r["controller"])}}))
+		""",
+		tmp_path,
+	)
+	status, body = out["route"]
+	assert out["result"]["ok"] is False and status == 503
+	assert str(target) in body["error"] and "UTF-8" in body["error"]
+
+
+def test_the_old_entry_script_answers_where_touchdesigner_reads(monkeypatch):
+	"""It wrote its error under "body"; TouchDesigner sends what is under "data"
+	(ticket 201, F23). Components from before the standalone build load this file."""
+	class Fails:
+		def onHTTPRequest(self, *args):
+			raise RuntimeError("no controller")
+	for name, attributes in (("import_modules", {"setup": lambda: None}),
+							 ("mcp", {"__path__": []}), ("mcp.controllers", {"__path__": []}),
+							 ("mcp.controllers.api_controller", {"api_controller_openapi": Fails()})):
+		module = types.ModuleType(name)
+		vars(module).update(attributes)
+		monkeypatch.setitem(sys.modules, name, module)
+	spec = importlib.util.spec_from_file_location("old_entry_script", MODULES / "mcp_webserver_script.py")
+	script = importlib.util.module_from_spec(spec)
+	spec.loader.exec_module(script)
+	response = script.onHTTPRequest(None, {}, {})
+	body = json.loads(response["data"])
+	assert response["statusCode"] == 500 and "body" not in response
+	assert body["success"] is False and "failed to handle the request" in body["error"]
 
 
 def test_callbacks_dat_serves_its_own_components_controller(tmp_path):

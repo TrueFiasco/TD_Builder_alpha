@@ -338,8 +338,9 @@ def with_table_data(design_like, table_data):
     beside ``network_design`` the argument never reached the builder and the Table DAT
     was built empty; beside ``design`` it replaced the design's own entries. Now both are
     kept, on either route. The design passed in is not written to. Ticket 153: rows that
-    are no ``{table name: rows}``, in either place, are refused and not left out."""
-    from core.design_parts import cell_text, table_data_problem
+    are no ``{table name: rows}``, in either place, are refused and not left out. Ticket
+    215: ``null`` for a table in one place gives no rows, so the rows of the other stand."""
+    from core.design_parts import cell_text, no_rows, table_data_problem
     if not table_data or not isinstance(design_like, dict):
         return design_like, None
     wrong = table_data_problem(table_data) or table_data_problem(design_like.get("table_data"))
@@ -350,7 +351,10 @@ def with_table_data(design_like, table_data):
         def rows(value):
             return [[cell_text(c) for c in (r if isinstance(r, list) else [r])]
                     for r in (value if isinstance(value, list) else [value])]
-        clash = sorted(n for n in table_data if n in own and rows(own[n]) != rows(table_data[n]))
+        table_data = {n: own[n] if n in own and no_rows(value) else value
+                      for n, value in table_data.items()}
+        clash = sorted(n for n in table_data if n in own and not no_rows(own[n])
+                       and rows(own[n]) != rows(table_data[n]))
         if clash:
             return None, {
                 "status": "ERROR",
@@ -396,6 +400,30 @@ def no_live_bridge(network_design, file_name: str) -> Optional[str]:
             return None
     return (f"none: {file_name} holds no bridge, so the td-builder-live tools cannot reach it. "
             f"To work on it live, open it in TouchDesigner and drag in {_BRIDGE}.")
+
+
+def lists_beside_an_empty_design(arguments) -> Optional[dict]:
+    """The ERROR envelope for a call of td_build_project whose design lists no operators
+    and no containers while the call gives some of the lists as arguments of their own, or
+    None (ticket 215). It answered SUCCESS with 0 operators and the warning of
+    ``lists_beside_the_design``: nothing the caller sent was built. An empty design with
+    nothing beside it is built."""
+    from core import design as design_reader
+    loose = [key for key in design_reader.DESIGN_LISTS if arguments.get(key)]
+    key = "network_design" if arguments.get("network_design") else "design"
+    network, refused = the_design_itself(arguments.get(key))
+    if not loose or refused or not isinstance(network, dict) \
+            or network.get("operators") or network.get("containers"):
+        return None
+    names = " and ".join(f'"{name}"' for name in loose)
+    return {
+        "status": "ERROR",
+        "message": (f'"{key}" lists no operators, and the call gives {names} beside it, where '
+                    f'td_build_project does not read {"it" if len(loose) == 1 else "them"}, so '
+                    f'nothing would be built. Put {"it" if len(loose) == 1 else "them"} into '
+                    f'"{key}": {design_reader.DESIGN_FORM}.'),
+        "hint": "td_validate takes the same design as its `network` argument.",
+    }
 
 
 async def run_build(network_design, design, table_data, project_name, output_dir, mode,

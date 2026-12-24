@@ -30,10 +30,10 @@ from typing import Dict, List, Optional, Tuple
 
 from . import param_groups as _groups
 from . import param_names as _names
+from . import param_values as _values
 from . import repeating_blocks as _blocks
 
 SWITCH, NUMBERS, TEXTS = "toggle", ("float", "int"), ("string", "op")
-_WORDS = {"on": "on", "true": "on", "yes": "on", "off": "off", "false": "off", "no": "off"}
 _MOST = 3                   # labels named as sounding alike
 
 _made: dict = {}            # {token: (its records in the KB, the parameters among them)}
@@ -73,26 +73,10 @@ def _label(token, code) -> str:
     return str(_record(token, code)[0].get("display_name") or "")
 
 
-def _number(value) -> Optional[float]:
-    try:
-        return float(value) if isinstance(value, (int, float, str)) else None
-    except (ValueError, OverflowError):
-        return None
-
-
-def _on_or_off(value):
-    """How a value that is on or off is written, or None for one that is neither."""
-    if isinstance(value, bool):
-        return "on" if value else "off"
-    if isinstance(value, str) and value.strip().lower() in _WORDS:
-        return _WORDS[value.strip().lower()]
-    return value if _number(value) in (0, 1) else None
-
-
 def is_wrong(token, code, value) -> bool:
     """Whether ``code`` is a switch of the operator ``token`` and ``value`` neither on nor
-    off."""
-    return _on_or_off(value) is None and _type(token, code) == SWITCH
+    off (``param_values.on_or_off``)."""
+    return _values.on_or_off(value) is None and _type(token, code) == SWITCH
 
 
 def is_true_on_a_number(token, code, value) -> bool:
@@ -103,8 +87,8 @@ def written(token, code, value):
     """``value`` as the file gets it under ``code``."""
     if is_true_on_a_number(token, code, value):
         return int(value)
-    if isinstance(value, str) and value.strip().lower() in _WORDS and _type(token, code) == SWITCH:
-        return _on_or_off(value)
+    if isinstance(value, str) and _values.on_or_off(value) and _type(token, code) == SWITCH:
+        return _values.on_or_off(value)
     return value
 
 
@@ -138,7 +122,7 @@ def _wanted(value) -> tuple:
     """The types of the parameters that take ``value``."""
     if isinstance(value, bool):
         return (SWITCH,)
-    if _number(value) is not None:
+    if _values.number(value) is not None:
         return NUMBERS
     return TEXTS if isinstance(value, str) and value.strip() else ()
 

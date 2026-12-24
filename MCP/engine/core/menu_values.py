@@ -39,8 +39,8 @@ from . import item_lists as _item_lists
 from . import menu_index as _menu_index
 from . import param_groups as _groups
 from . import param_names as _names
-from . import param_values as _values
 from . import switch_values as _switches
+from . import param_values as _values
 
 # The ways a parameter goes (``Entry.kind``).
 STEP = "step"                # through the name step, then the menu step
@@ -457,40 +457,6 @@ def stands_for_several(parts, *, resolve=None) -> List[str]:
     return said
 
 
-def switch_sentence(owner: str, td_type: str, entry: Entry) -> Optional[str]:
-    """The sentence for an entry of the operator at ``owner``, its place below the root
-    (``c/n1``; of the type ``td_type``), whose value is neither on nor off on a switch
-    (``NO_SWITCH``, left out) or true or false on a number (written as 1 or 0), else None. The
-    build says it as it walks the parameters, td_validate for every node beforehand
-    (``switch_findings``; ``core/switch_values.py``, ticket 275)."""
-    code = entry.names[0] if entry.kind == PARTS else entry.written
-    if entry.kind != NO_SWITCH and (
-            entry.kind not in (STEP, PARTS) or entry.raw or entry.expression is not None
-            or not _switches.is_true_on_a_number(td_type, code, entry.value)):
-        return None
-    return _switches.sentence(owner, td_type, entry.given, code, entry.value)
-
-
-def switch_findings(parts, *, resolve=None) -> List[str]:
-    """td_validate's ``switch_sentence`` for each value of the design (``parts``,
-    ``design_parts.settle``) that has one. The parameters are the ones the writer gets, walked
-    as the writer walks them; a palette component's are not written, so not judged."""
-    said = []
-    for node in parts.design.walk():
-        token = node.token if node.parent_form else _parts.written_token(node)
-        op_type = design_type(node)
-        if not token or not isinstance(op_type, str) \
-                or (node.is_palette and not node.parent_form):
-            continue
-        try:
-            given = list(entries(_parts.writer_params(node, parts), token, op_type, node.name,
-                                 resolve=resolve, strict=False))
-        except OSError:
-            return said
-        said += filter(None, (switch_sentence(node.rel_path, token, entry) for entry in given))
-    return said
-
-
 def _short(value, most: int = 60) -> str:
     """A value as the design writes it, cut to ``most`` letters."""
     text = json.dumps(value, ensure_ascii=False, default=str)
@@ -531,6 +497,40 @@ def unchecked_sentence(names, most: int = 8) -> Optional[str]:
         return None
     more = f", and {len(names) - most} more" if len(names) > most else ""
     return f"Written unchecked, as asked: {', '.join(names[:most])}{more}."
+
+
+def switch_sentence(owner: str, td_type: str, entry: Entry) -> Optional[str]:
+    """The sentence for an entry of the operator at ``owner``, its place below the root
+    (``c/n1``; of the type ``td_type``), whose value is neither on nor off on a switch
+    (``NO_SWITCH``, left out) or true or false on a number (written as 1 or 0), else None. The
+    build says it as it walks the parameters, td_validate for every node beforehand
+    (``switch_findings``; ``core/switch_values.py``, ticket 275)."""
+    code = entry.names[0] if entry.kind == PARTS else entry.written
+    if entry.kind != NO_SWITCH and (
+            entry.kind not in (STEP, PARTS) or entry.raw or entry.expression is not None
+            or not _switches.is_true_on_a_number(td_type, code, entry.value)):
+        return None
+    return _switches.sentence(owner, td_type, entry.given, code, entry.value)
+
+
+def switch_findings(parts, *, resolve=None) -> List[str]:
+    """td_validate's ``switch_sentence`` for each value of the design (``parts``,
+    ``design_parts.settle``) that has one. The parameters are the ones the writer gets, walked
+    as the writer walks them; a palette component's are not written, so not judged."""
+    said = []
+    for node in parts.design.walk():
+        token = node.token if node.parent_form else _parts.written_token(node)
+        op_type = design_type(node)
+        if not token or not isinstance(op_type, str) \
+                or (node.is_palette and not node.parent_form):
+            continue
+        try:
+            given = list(entries(_parts.writer_params(node, parts), token, op_type, node.name,
+                                 resolve=resolve, strict=False))
+        except OSError:
+            return said
+        said += filter(None, (switch_sentence(node.rel_path, token, entry) for entry in given))
+    return said
 
 
 class Step(NamedTuple):

@@ -273,8 +273,6 @@ ALIKE = [
     ("CHOP:trail", "setrate", 30, "If a number was meant, see rate (Sample Rate)."),
     ("DAT:folder", "foldercol", "media/clips",
      "If a text was meant, see rootfolder (Root) and folders (Folders)."),
-    ("DAT:folder", "folder", "media/clips",
-     "If a text was meant, see rootfolder (Root) and folders (Folders)."),
     ("DAT:folder", "foldercol", 3, "If a number was meant, see maxdepth (Folder Depth)."),
     ("MAT:phong", "darknessemit", 0.5,
      "If a number was meant, see darknessemitcolorr, darknessemitcolorg and "
@@ -294,9 +292,9 @@ def test_the_sentence_names_what_sounds_like_it_and_takes_the_value(tmp_path, fa
         case[3] for case in ALIKE]
 
 
-def test_another_name_the_design_gives_is_named_with_the_switch_it_is(tmp_path, fake_kb):
-    [said] = _checked(_design(_op("DAT:folder", {"folder": "media"})), "toe")
-    assert said.startswith("'n1': \"folder\" (foldercol) is a switch (Folder), and \"media\" is")
+def test_another_name_the_design_gives_is_named_with_the_switch_it_is(fake_kb):
+    [said] = _checked(_design(_op("DAT:folder", {"FolderCol": "media"})), "toe")
+    assert said.startswith("'n1': \"FolderCol\" (foldercol) is a switch (Folder), and \"media\" is")
 
 
 def test_a_name_that_stands_for_one_switch_is_judged_as_that_switch(tmp_path, fake_kb):
@@ -380,7 +378,7 @@ REAL = [
     ("trail", "CHOP", "setrate", 30, "rate (Sample Rate)"),
     ("beat", "CHOP", "beat", 4, None),
     ("text", "SOP", "extrude", 0.2, "extrudedepth"),
-    ("folder", "DAT", "folder", "media/clips", "rootfolder"),
+    ("folder", "DAT", "foldercol", "media/clips", "rootfolder"),
 ]
 
 
@@ -398,8 +396,17 @@ def test_td_validate_and_both_builds_say_it_of_every_example_of_the_ticket(tmp_p
         root, built, _adjusted = _build(tmp_path / mode, design, mode)
         assert built == said
         for i, case in enumerate(REAL):
-            assert not [line for line in _parm(root, f"n{i}")
-                        if line.split()[0] in (case[2], "foldercol")], case
+            assert not [line for line in _parm(root, f"n{i}") if line.split()[0] == case[2]], case
+
+
+@kb
+@both
+def test_the_label_of_a_switch_with_a_path_is_no_switch(tmp_path, mode):
+    """``folder`` of a Folder DAT is the label of ``foldercol``. How a label leads to a
+    parameter is ticket 273's; whatever it says, the path does not go on the switch."""
+    design = _design(_op("DAT:folder", {"folder": "media/clips"}))
+    root = _build(tmp_path, design, mode)[0]
+    assert not [line for line in _parm(root) if line.startswith("foldercol")]
 
 
 @kb

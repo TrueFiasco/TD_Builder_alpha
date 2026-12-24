@@ -2371,14 +2371,13 @@
   its owner only from the start (the rights were narrowed afterwards). A token shorter than 16
   characters gets one warning on the textport.
 - **Two TouchDesigners that start together on an empty token file use one token** (ticket 198,
-  the rest of it; MCP API 1.23.0, rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner
-  yet). When the file was there and empty, each wrote its own token over it without looking
+  the rest of it; MCP API 1.23.0, rebuilt `mcp_webserver_base.tox`). When the file was there and empty, each wrote its own token over it without looking
   again: two starts could end with two tokens, and a token somebody saved into the file at that
   moment was lost. Now one at a time may fill it, and looks again right before it writes. The
   same holds on a drive that can neither move nor link a file. On one that knows no file locks,
   the last look alone has to do.
 - **A stored value that cannot be saved is found before the save** (ticket 230; MCP API 1.24.0,
-  rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner yet). An operator's storage is
+  rebuilt `mcp_webserver_base.tox`). An operator's storage is
   saved in the file, and a value in it that cannot be (a lock, a thread, an open file) opens a
   dialog that stops every later request until someone clicks it. `save_td_project` with
   `mode="increment"` and every `project.save` in a script now look first. When there is such a

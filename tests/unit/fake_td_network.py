@@ -8,6 +8,7 @@ TouchDesigner 2025.33550 was measured to (readings of 24 December 2026, tickets 
   the text stays in ``.expr``
 * ``connect()`` with something it cannot take raises and makes no wire; between two
   families it makes none and says nothing
+* a new operator's parameter can follow an expression from the start (162 of 11,080 do)
 * a parameter of a deleted operator raises when it is read
 * ``evalOPs()`` of a reference that finds nothing is an empty list
 
@@ -41,6 +42,9 @@ class Par:
     def __init__(self, owner, name, default=""):
         self.owner, self.name, self.default = owner, name, default
         self._val, self._expr, self._bind, self._mode = default, "", "", ParMode.CONSTANT
+        self._own = ""
+        if str(default).startswith("me."):      # some parameters follow one from the start
+            self._val, self._own, self.expr = 0, default, default
 
     @property
     def mode(self):
@@ -79,6 +83,8 @@ class Par:
 
     @property
     def isDefault(self):  # noqa: N802
+        if self._own:
+            return self._mode is ParMode.EXPRESSION and self._expr == self._own
         return self._mode is ParMode.CONSTANT and self._val == self.default
 
     def evalOPs(self):  # noqa: N802
@@ -162,6 +168,7 @@ PARS = {
     "parameterexecuteDAT": {"op": ""},
     "selectTOP": {"top": ""},
     "noiseTOP": {"period": 1.0, "amp": 0.5, "seed": 1.0},
+    "noiseCHOP": {"rate": "me.time.rate", "period": 1.0},
     "glslTOP": {"pixeldat": "", "computedat": "", "mode": "vertexpixel"},
     "textDAT": {"file": ""},
 }

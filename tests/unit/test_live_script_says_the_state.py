@@ -106,6 +106,13 @@ def test_nothing_is_said_when_no_expression_ended(td, noticed, line):
     assert noticed(P + "n = p.op('noise1')\n" + line) is None
 
 
+def test_an_expression_a_new_operator_starts_with_is_not_missed(td, noticed):
+    """162 of 11,080 parameters of new operators follow one, the rate of a CHOP for one."""
+    assert noticed(P + "p.create('noiseCHOP', 'c').par.rate = 30") is None
+    td.op("/project1/c").par.rate.expr = "op('clock')['rate']"
+    assert noticed(P + "p.op('c').par.rate = 30")["endedExpressions"][0]["parameter"] == "rate"
+
+
 def test_a_parameter_of_an_operator_the_script_deleted_is_not_named(td, noticed):
     td.op("/project1").create("noiseTOP", "noise1").par.period.expr = "absTime.seconds"
     assert noticed(P + "n = p.op('noise1')\nn.par.period = 2\nn.destroy()") is None
@@ -119,6 +126,19 @@ def test_a_connect_that_makes_no_wire_is_named(td, noticed):
     said = noticed(P + "a = p.op('noise2').outputConnectors[0]\n"
                        "a.connect(p.op('level1').inputConnectors[1])")
     assert said == {"noWire": [{"from": "/project1/noise2", "to": "/project1/level1"}]}
+
+
+def test_a_connect_that_left_the_old_wire_in_place_is_named(td, noticed):
+    p = td.op("/project1")
+    p.create("noiseTOP", "noise1"), p.create("noiseCHOP", "noise2"), p.create("levelTOP", "level1")
+    p.create("nullTOP", "null1")
+    p.op("level1").inputConnectors[0].connect(p.op("noise1"))
+    said = noticed(P + "p.op('level1').inputConnectors[0].connect(p.op('noise2'))")
+    assert said == {"noWire": [{"from": "/project1/level1", "to": "/project1/noise2"}]}
+    said = noticed(P + "p.op('noise1').outputConnectors[0].connect(p.op('noise2'))")
+    assert said == {"noWire": [{"from": "/project1/noise1", "to": "/project1/noise2"}]}
+    assert noticed(P + "p.op('noise1').outputConnectors[0].connect(p.op('null1'))\n"
+                       "p.op('level1').inputConnectors[0].connect(p.op('null1'))") is None
 
 
 @pytest.mark.parametrize("line", [
@@ -283,6 +303,19 @@ def test_an_error_read_names_where_cooking_is_off(td, service):
         assert data["cookingOff"] == where, asked
         assert "last cook" in data["cookingOffNote"]
     assert "cookingOff" not in service.get_node_errors("/", recurse=False)["data"]
+
+
+def test_the_two_project_wide_error_tools_name_it_in_their_notes(td, monkeypatch):
+    module = load_webserver_module(
+        os.path.join(MODULES_DIR, "mcp", "services", "error_monitor.py"),
+        "td_webserver_error_monitor_says_the_state", monkeypatch, td_stub=td)
+    monitor = module.ErrorMonitorService()
+    for read in (monitor.get_cook_errors, monitor.get_error_summary):
+        assert "cooking_off" not in read()["data"]["notes"]
+        td.op("/project1").allowCooking = False
+        notes = read()["data"]["notes"]
+        assert notes["cooking_off"] == ["/project1"] and "last cook" in notes["cooking_off_note"]
+        td.op("/project1").allowCooking = True
 
 
 # =============================================================================

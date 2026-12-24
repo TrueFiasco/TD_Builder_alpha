@@ -1003,7 +1003,7 @@ names first, then whole kinds left out and counted.
 | In `noticed` | Said by | When |
 |---|---|---|
 | `shaders`, `shadersNotRead` | a script | for every GLSL operator whose shader the script changed: `compiled`, `failed`, `missing`, `cooking_off`, `not_run` (its `mode` runs another DAT), `no_result` or `no_info_dat` |
-| `endedExpressions` | a script | a parameter followed an expression, a bind or an export before, and holds a plain value now. Not when the script set the mode or the expression itself |
+| `endedExpressions` | a script | a parameter followed an expression, a bind or an export before, and holds a plain value now. Not when the script set the mode or the expression itself, and not for an expression a new operator starts with (the `rate` of a CHOP) |
 | `noWire` | a script | a `connect()` ran without an error and made no wire, as between a CHOP and a TOP |
 | `deadReferences` | a script, `create_td_node`, `update_td_node_parameters`, and whatever deletes or renames | a reference finds no operator, and TouchDesigner gives no warning for it |
 | `cookingOff` | a script | cooking is off on a component the script worked in or asked for an operator of, unless the script switched it itself |
@@ -1019,7 +1019,7 @@ operator is in, or those below it.
   error is the script's own, and what the script leaves behind (`run(...)`) runs without it.
 - **What it does not see:** operators reached through `children`, `findChildren` or `ops` that are
   only read, an item assigned through a name (`p = n.par; p['tx'] = 5`), and what a callback or a
-  `run(...)` does later. After 1,000 looks the rest of the script runs unwatched, and the answer
+  `run(...)` does later. A script that fails gets its error alone. After 1,000 looks the rest of the script runs unwatched, and the answer
   says so.
 - **A shader** is cooked by force and read as `get_glsl_status` reads it, at most ten in one answer
   and no further one after a second. The others are named as not read. No Info DAT is made: an

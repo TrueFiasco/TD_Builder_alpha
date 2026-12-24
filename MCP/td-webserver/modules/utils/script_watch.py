@@ -28,7 +28,7 @@ after ``MOST_SECONDS``: then nothing is said about them.
 
 **What it does not see.** Operators a script reaches by ``children``, ``findChildren`` or
 ``ops`` and only reads; an item assigned through a name (``p = X.par; p["tx"] = 5``); what a
-callback or a ``run(...)`` does later.
+callback or a ``run(...)`` does later. A script that fails gets no report.
 
 Imports nothing from ``td``: the classes come in with ``Watch(td)``.
 """
@@ -349,6 +349,8 @@ class Watch:
 				self._shader_ops[owner.id] = owner
 		if key not in self._ended:
 			mode = _mode(par)
+			if mode != "CONSTANT" and getattr(par, "isDefault", False) is True:
+				mode = "CONSTANT"   # what a new operator follows, like the rate of a CHOP
 			self._ended[key] = (par, mode, par.expr if mode == "EXPRESSION"
 								else par.bindExpr if mode == "BIND" else "")
 		return None
@@ -395,7 +397,7 @@ class Watch:
 		if name == "connect":
 			if not isinstance(of, self._connector):   # a method of an operator, not of an input
 				return None
-			before = len(of.connections)
+			before = self._wired_to(of)
 			self._changed(of.owner)
 			return lambda _given: self._connected(of, args, before)
 		if name in ("write", "clear") or name == "copy" and op_type_of(of).endswith("DAT"):
@@ -420,18 +422,19 @@ class Watch:
 		if around is not None:
 			self._inside[around.id] = around
 
-	def _connected(self, connector: Any, args: tuple, before: int) -> None:
-		"""Note a ``connect(target)`` after which the connector holds no wire to the target
-		and no more wires than before."""
+	@staticmethod
+	def _wired_to(connector: Any) -> List[str]:
+		return [str(wire.owner.path) for wire in connector.connections]
+
+	def _connected(self, connector: Any, args: tuple, before: List[str]) -> None:
+		"""Note a ``connect(target)`` after which the connector has no wire to the target, and
+		none that it did not have before."""
 		if not args:
 			return
 		to = args[0].owner if self._connector and isinstance(args[0], self._connector) else args[0]
-		wires = list(connector.connections)
-		if any(str(wire.owner.path) == str(to.path) for wire in wires) or len(wires) > before:
-			return
-		if wires and connector.isInput:   # it holds one wire, and that is a new one or the old
-			return
-		self._no_wire.append({"from": str(connector.owner.path), "to": str(to.path)})
+		wires, target = self._wired_to(connector), str(to.path)
+		if target not in wires and (not wires or wires == before):
+			self._no_wire.append({"from": str(connector.owner.path), "to": target})
 
 	@staticmethod
 	def _quietly(look: Callable, *args) -> Any:

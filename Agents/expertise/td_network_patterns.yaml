@@ -58,8 +58,8 @@ workflows:
       - highestpeakvalue
       - rmspower
       notes: highestpeakvalue for transients, rmspower for energy (menu tokens, not labels)
-    - operator: beat
-      param: threshold
+    - operator: trigger
+      param: threshup
       typical_range:
       - 0.3
       - 0.7

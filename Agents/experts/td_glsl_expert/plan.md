@@ -12,10 +12,11 @@ Treat these tool results as the only source of truth (KB-first is a TD Builder n
 
 **Docked DATs are the builder's job.** When `get_operator_info` lists a `docked_dats` block
 for a GLSL op, the **builder** auto-creates, docks, fills, and wires the `*_pixel` /
-`*_compute` / `*_vertex` shader DATs and the `*_info` DAT. Plan to author only the shader
+`*_compute` shader DATs (on a GLSL MAT also `*_vertex`) and the `*_info` DAT. Plan to author only the shader
 *content* (embedded in the built file; in `shaders/<op>_*.glsl` only with `"standalone":
 false`); never plan to hand-create those DATs or set
-`pixeldat`/`computedat`/`vertexdat` — that wiring is automatic.
+`pixeldat`/`computedat` — that wiring is automatic. (Only a vertex shader on a GLSL TOP or COMP needs
+a Text DAT of its own, named in `vertexdat`.)
 
 Deliverable by intent (if a build is requested): a whole **project** → `.toe` (mode="toe"); a reusable **component** → `.tox` (mode="tox"). Text DAT / instructions are a genuine fallback only if a build actually errors.
 

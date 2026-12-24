@@ -34,6 +34,7 @@ What ``settle`` refuses:
   an operator with no name
       The build wrote it as ``op0``, a name no wire of the design can know. A
       ``containers`` entry that leaves the name out is named ``container``.
+  a number, true or false, or an object where a text belongs (ticket 242)
   a text with no DAT to hold it
       a text field on a node that has no DAT for it, the same text given in two fields
       with two contents, rows in ``table_data`` for a name no DAT has. The sentence names
@@ -134,6 +135,24 @@ def script_in_callbacks(token: str, specs: Optional[dict]) -> bool:
         for spec in (specs or {}).get(token) or ())
 
 
+def is_no_text(value) -> bool:
+    """``value`` is given and can be neither text nor rows: a number (also 0), true, an
+    object. No build writes it as a text, so ``settle`` refuses it (ticket 242). ``false``
+    says that there is none, as ``null`` and an empty text do."""
+    return isinstance(value, (int, float)) and value is not False \
+        or isinstance(value, dict) and bool(value)
+
+
+def _first_text(op: dict, fields) -> Tuple[Optional[str], Any]:
+    """(field, value) of the first of ``fields`` that holds text or a list, or (None, None).
+    What ``is_no_text`` does not hide the text beside it."""
+    for field in fields:
+        value = op.get(field)
+        if value and not is_no_text(value):
+            return field, value
+    return None, None
+
+
 def role_fields(role: str, allow_generic: bool = False, in_callbacks: bool = False) -> List[str]:
     fields = list(ROLE_FIELDS.get(role, [role]))
     if allow_generic and role == "compute":
@@ -152,7 +171,7 @@ def named_field(role: str) -> str:
 def docked_text(op: dict, role: str, allow_generic: bool = False,
                 in_callbacks: bool = False) -> Tuple[Optional[str], Any]:
     """(field, value) of the text ``op`` carries for the docked DAT of ``role``: the
-    first of the role's fields that holds anything, or (None, None).
+    first of the role's fields that holds text or a list, or (None, None).
 
     ``allow_generic``: the compute role also reads ``shader`` / ``content`` / ``text``.
     That is the GLSL POP, a compute-only operator whose shader a design writes under
@@ -163,35 +182,29 @@ def docked_text(op: dict, role: str, allow_generic: bool = False,
     ``textContent`` and ``content``, after its own fields and only as one string: a list
     there stays the operator's rows."""
     named = role_fields(role, allow_generic)
-    for field in role_fields(role, allow_generic, in_callbacks):
-        value = op.get(field)
-        if value and (field in named or isinstance(value, str)):
-            return field, value
-    return None, None
+    fields = role_fields(role, allow_generic, in_callbacks)
+    return _first_text({field: op.get(field) for field in fields
+                        if field in named or isinstance(op.get(field), str)}, fields)
 
 
 def dat_script(op: dict, in_callbacks: bool = False) -> Tuple[Optional[str], Any]:
     """(field, value) of a DAT's own text: the first of ``script``, ``text``,
-    ``textContent``, ``content`` that holds anything.
+    ``textContent``, ``content`` that holds text or a list.
 
     ``in_callbacks`` (``script_in_callbacks``): of a DAT that keeps its script in a
     callbacks DAT only ``script`` is its own text as well, as it always was; the other three
     belong to the callbacks DAT (``docked_text``)."""
-    for field in SCRIPT_FIELDS:
-        value = op.get(field)
-        if value and not (in_callbacks and field in OWN_TEXT_FIELDS):
-            return field, value
-    return None, None
+    return _first_text(op, [field for field in SCRIPT_FIELDS
+                            if not (in_callbacks and field in OWN_TEXT_FIELDS)])
 
 
 def dat_rows(op: dict, table_data, name) -> Tuple[Optional[str], Any]:
     """(field, value) of a DAT's rows: the first of ``content``, ``rows``, ``data``,
-    ``tableData`` that holds anything, else the design's ``table_data`` entry of its
+    ``tableData`` that holds text or a list, else the design's ``table_data`` entry of its
     name (the field is then ``"table_data"``)."""
-    for field in ROWS_FIELDS:
-        value = op.get(field)
-        if value:
-            return field, value
+    field, value = _first_text(op, ROWS_FIELDS)
+    if field:
+        return field, value
     value = table_data.get(name) if isinstance(table_data, dict) else None
     return ("table_data", value) if value else (None, None)
 
@@ -279,6 +292,8 @@ class Parts:
                    the design with them, a build stops on them
     ``notes``      one sentence for each entry of ``table_data`` that is ``null`` or an
                    empty text and leaves a table empty: a warning in both tools
+    ``left_over``  one sentence for each list with more values than its operator has fields
+                   (``menu_values.left_over``, ticket 242): a warning in both tools
     ``texts``      every text and every set of rows, with the DAT that holds it
     ``given``      {id(a DAT of the design): text or rows}: the text of the operator that
                    links this DAT, which carries none of its own; or the helper's default
@@ -298,6 +313,7 @@ class Parts:
         self.design = design
         self.problems: List[str] = []
         self.notes: List[str] = []
+        self.left_over: List[str] = []
         self.texts: List[Text] = []
         self.given: Dict[int, Any] = {}
         self.defaulted: Dict[int, str] = {}
@@ -659,7 +675,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend(_same_name_problems(tree))
         parts.problems.extend(_unread_problems(tree))
         parts.problems.extend(_parent_problems(tree))
-        parts.problems.extend(_value_problems(tree))
+        parts.problems.extend(_value_problems(tree, parts.left_over))
         _settle_texts(parts, _layout.load_docked_specs() if specs is None else specs)
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
         pass
@@ -671,13 +687,14 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     return parts
 
 
-def _value_problems(tree) -> List[str]:
+def _value_problems(tree, left_over: List[str]) -> List[str]:
     """One sentence for each parameter value no build reads (core/param_values.py), also as
     a component of a list. Said here, so that td_validate says it whichever key the value
     stands under (ticket 166) and the build refuses it before it writes anything.
 
     So is ``null``, for a parameter or in a list of components, and a list that has too few
-    values for a parameter of several fields (tickets 207 and 213).
+    values for a parameter of several fields (tickets 207 and 213), or too many (ticket 242:
+    ``menu_values.left_over``; where that is a warning, the sentence goes to ``left_over``).
 
     ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
     rest a value is left alone where the build does not write the parameter from it: a
@@ -721,7 +738,13 @@ def _value_problems(tree) -> List[str]:
                 said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
                             f"{needs}")
                 continue
-            names = menu_values.component_names(pname, value)
+            more = menu_values.left_over(pname, value, token)
+            if more:
+                (said if more[1] else left_over).append(
+                    f"'{node.name}': parameter '{pname}' {more[0]}")
+                if more[1]:
+                    continue
+            names = menu_values.component_names(pname, value, token)
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):
                 continue
@@ -877,6 +900,18 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
             given = _design.value_of(params, link_par, codes) if link_par else None
             fields = role_fields(role, not has_pixel, in_callbacks)
             field, text = docked_text(node.raw, role, not has_pixel, in_callbacks)
+            kind = "table" if spec.get("dat") == "table" else "text"
+            wrong = (field if kind == "text" and isinstance(text, list) else
+                     None if is_text(text) else
+                     next((f for f in fields if is_no_text(node.raw.get(f))), None))
+            if wrong:
+                field = wrong
+                chose(node, fields, field)
+                parts.problems.append(
+                    f"'{node.name}' gives the text of its {role or 'helper'} DAT in "
+                    f"\"{field}\" as {_design.kind_of(node.raw[field])}: no build writes it. "
+                    f"Give it as {'one string' if kind == 'text' else 'a list of rows'}.")
+                continue
             if not is_text(text) and given is not None:
                 # no text for the helper, and the link set: a text in the link's place
                 given_as = [name for name in params
@@ -894,12 +929,6 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     without_text.append((own, node, spec["stub"]))
                 continue
             chose(node, fields, field)
-            kind = "table" if spec.get("dat") == "table" else "text"
-            if kind == "text" and not isinstance(text, str):
-                parts.problems.append(
-                    f"'{node.name}' gives the text of its {role or 'helper'} DAT in "
-                    f"\"{field}\" as a list: no build writes it. Give it as one string.")
-                continue
             link = _values.plain(given)
             what = (f"'{node.name}' carries the text of its {role or 'helper'} DAT in "
                     f"\"{field}\"")
@@ -992,9 +1021,10 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
         mine, instead = used.get(id(node), set()), rivals.get(id(node), {})
         for field in TEXT_FIELDS:
             value = node.raw.get(field)
-            if not is_text(value) or field in mine or \
+            if not (is_text(value) or is_no_text(value)) or field in mine or \
                     any(same_text(value, node.raw.get(u)) for u in mine):
                 continue
+            held = _design.kind_of(value) if is_no_text(value) else "text"
             if field in instead:
                 parts.problems.append(
                     f"'{node.name}' gives one text twice, in \"{instead[field]}\" and in "
@@ -1003,7 +1033,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
             elif _read_before(node, field, specs):
                 first = _read_before(node, field, specs)
                 parts.problems.append(
-                    f"'{node.name}' carries text in \"{field}\", and no build writes it: "
+                    f"'{node.name}' carries {held} in \"{field}\", and no build writes it: "
                     f"\"{first}\" is read before it for the same DAT and holds no text. "
                     f"Take \"{first}\" out, or give the text there.")
             elif is_dat(node):
@@ -1018,8 +1048,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     goes = ("the text of a DAT goes in \"content\" as one string, the rows "
                             "of a table in \"rows\" as a list of rows.")
                 parts.problems.append(
-                    f"'{node.name}' gives \"{field}\" as "
-                    f"{'a list' if isinstance(value, list) else 'text'}, and no build "
+                    f"'{node.name}' gives \"{field}\" as {_design.kind_of(value)}, and no build "
                     f"writes it there: {goes}")
             else:
                 # The helper DATs of its type, and the parameter `callbacks`, are asked
@@ -1033,7 +1062,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                 if kept:
                     one = len(kept) == 1
                     parts.problems.append(
-                        f"'{node.name}' carries text in \"{field}\", and no build writes it "
+                        f"'{node.name}' carries {held} in \"{field}\", and no build writes it "
                         f"from there: {what} keeps {_listed(kept)}, "
                         f"{'a field' if one else 'fields'} of the operator beside \"name\". "
                         f"Give it {'there if it is that text' if one else 'in the one it is for'}"
@@ -1042,11 +1071,11 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                 elif helpers and isinstance(value, str) and _names_callbacks(token) \
                         and field in SCRIPT_MEANT:
                     parts.problems.append(
-                        f"'{node.name}' carries text in \"{field}\", and {what} has no DAT "
+                        f"'{node.name}' carries {held} in \"{field}\", and {what} has no DAT "
                         f"for it: no build writes it. {_NAME_A_TEXT_DAT}")
                 else:
                     parts.problems.append(
-                        f"'{node.name}' carries text in \"{field}\", and {what} has no DAT "
+                        f"'{node.name}' carries {held} in \"{field}\", and {what} has no DAT "
                         f"for it: no build writes it. Put it in a Text DAT (\"content\"); "
                         f"if it is the value of a parameter, give it under \"parameters\".")
 

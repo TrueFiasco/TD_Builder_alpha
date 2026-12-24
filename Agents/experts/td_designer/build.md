@@ -117,13 +117,13 @@ When you call `find_parameter_usage` and retrieve examples, extract **ALL** para
 
 The **Sweet 16** below are the most used operators, by name only: look up their parameters like any other. The KB covers 650 of TouchDesigner 2025.33550's 655 operators (the 5 new in 2025.33550 come with the next KB rebuild). It also keeps 19 retired operators: `get_operator_info` gives each of those a `lifecycle` such as `deprecated` or `renamed`, says it cannot be created, and names its successor where there is one. A retired operator does not create.
 
-**For every operator:** Query `get_operator_info(operator="OPNAME")` (and `get_parameter_detail` / `hybrid_search`) before use.
+**For every operator:** Query `get_operator_info(operator_name="OPNAME")` (and `get_parameter_detail` / `hybrid_search`) before use.
 
 **Docked DATs (the `docked_dats` block in `get_operator_info`):** some ops carry helper DATs
 (GLSL `*_pixel`/`*_compute`/`*_info`, `*_callbacks` script DATs, table DATs, …). The builder
-auto-creates, docks, file-backs, and wires these — do **not** add them as separate operators
-or set their link params (`pixeldat`/`callbacks`/`dat`/…). Supply only the content (shader →
-`shader`, callbacks → `callbacks`/`script`); hand-adding the DATs creates duplicates.
+creates, docks and wires these and embeds their text, so do **not** add them as separate operators
+or set their link params (`pixeldat`/`callbacks`/`dat`/…). Supply only the content: a shader in
+`shader`, a compute shader on a GLSL TOP in `compute_shader`, callbacks in `callbacks`/`script`.
 
 Sweet 16 includes: noise, math, null, constant, analyze, filter, select, merge (CHOP) | noise, level, composite, blur, transform, feedback, render (TOP) | grid, sphere, box, transform, merge, copy (SOP) | text, table, select, execute (DAT)
 
@@ -155,7 +155,7 @@ Sweet 16 includes: noise, math, null, constant, analyze, filter, select, merge (
 
 ### DAT ↔ CHOP Conversion (BUG-005)
 
-When your design includes ANY of: `dattoCHOP`, `choptodatDAT`, or DAT→CHOP data flow:
+When your design includes ANY of: `dattoCHOP`, `choptoDAT`, or DAT→CHOP data flow:
 
 1. **MUST consult** the Cross-Family Data Conversion section below
 2. **Determine table layout** before building:
@@ -192,7 +192,7 @@ When your design includes ANY GLSL shader (`glslTOP`, `glslMAT`, `glslmultiTOP`)
 | Check | Requirement | Common Mistake |
 |-------|-------------|----------------|
 | 1. Source animated? | Expression or CHOP-driven | Static `t: [0.1, 0.1, 0]` |
-| 2. Feedback WIRED? | Wire from chain output | Only setting `top` param |
+| 2. Feedback WIRED? | Wire from the START of the chain, `top` = its END | Only setting `top` param |
 | 3. Pixel format? | `rgba16float` on ALL TOPs | Using 8-bit default |
 | 4. Decay < 1.0? | Level opacity 0.9-0.98 | opacity: 1 = no fade |
 | 5. Composite operand? | Try `over` before `add` | `add` blows out faster |
@@ -272,6 +272,27 @@ operators:
       top: "level1"  # END of chain - what gets fed back
       format: "rgba16float"
 
+  - name: "noise1"
+    type: "noise"
+    family: "TOP"
+    parameters:
+      tx: {"expr": "absTime.seconds * 0.1"}
+      format: "rgba16float"
+
+  - name: "comp1"
+    type: "composite"
+    family: "TOP"
+    parameters:
+      operand: "over"
+      format: "rgba16float"
+
+  - name: "level1"
+    type: "level"
+    family: "TOP"
+    parameters:
+      opacity: 0.95
+      format: "rgba16float"
+
 connections:
   # Init source BEFORE feedback (not end of chain!)
   - from: "constant1"
@@ -318,12 +339,14 @@ The `operand` parameter controls layer ordering. **First input is the reference 
 connections:
   - from: "text1"
     to: "comp1"
-    toIndex: 0
+    to_input: 0
   - from: "background1"
     to: "comp1"
-    toIndex: 1
+    to_input: 1
 
 operators:
+  - {name: "text1", type: "text", family: "TOP"}
+  - {name: "background1", type: "constant", family: "TOP"}
   - name: "comp1"
     type: "composite"
     family: "TOP"
@@ -336,12 +359,14 @@ operators:
 connections:
   - from: "background1"
     to: "comp1"
-    toIndex: 0
+    to_input: 0
   - from: "text1"
     to: "comp1"
-    toIndex: 1
+    to_input: 1
 
 operators:
+  - {name: "text1", type: "text", family: "TOP"}
+  - {name: "background1", type: "constant", family: "TOP"}
   - name: "comp1"
     type: "composite"
     family: "TOP"
@@ -389,7 +414,7 @@ Example: If plan matched `audio_reactive_visuals`, create:
 
 3. **Set parameters**
    - Constant values: `{param: value}`
-   - Expressions: `{param: "op('name')['channel']", mode: expression}`
+   - Expressions: `{"param": {"expr": "op('name')['channel']"}}`
    - Menu values: use string value from menu
 
 4. **Set flags** (see *Flag Reference*)
@@ -411,7 +436,7 @@ design:
   created_by: "td_designer"
   timestamp: "{{ISO8601}}"
 
-  # Flat operator list (for the builder)
+  # What stands inside a component is listed in that component's own `operators`
   operators:
     - name: "geo1"
       type: "geoCOMP"
@@ -419,18 +444,16 @@ design:
       parameters:
         instancing: on
         instanceop: grid1
-
-    - name: "sphere1"
-      type: "sphereSOP"
-      position: [0, 0]
-      parent: "geo1"  # Indicates hierarchy
-      flags:
-        display: on
-        render: on
-      parameters:
-        radx: 0.2
-        rady: 0.2
-        radz: 0.2
+      operators:
+        - name: "sphere1"
+          type: "sphereSOP"
+          flags:
+            display: on
+            render: on
+          parameters:
+            radx: 0.2
+            rady: 0.2
+            radz: 0.2
 
     - name: "grid1"
       type: "gridSOP"
@@ -449,7 +472,7 @@ design:
   expressions:
     - operator: "geo1"
       param: "tx"
-      expression: "op('slider1')['v1']"
+      expression: "op('slider1').panel.u"
 
   # VALIDATION SUMMARY (REQUIRED)
   validation_summary:
@@ -487,21 +510,21 @@ design:
 
 ## Hierarchy Encoding
 
-For operators that should be children of COMPs, use `parent` field:
+List what stands inside a COMP in that component's own `operators`, and the wires between
+those in its own `connections`:
 
 ```yaml
 operators:
   - name: "geo1"
     type: "geoCOMP"
     position: [0, 0]
-
-  - name: "sphere1"
-    type: "sphereSOP"
-    parent: "geo1"        # This SOP is INSIDE geo1
-    position: [0, 0]      # Position relative to parent
-    flags:
-      display: on
-      render: on
+    operators:
+      - name: "sphere1"       # This SOP is INSIDE geo1
+        type: "sphereSOP"
+        position: [0, 0]      # In geo1's own network
+        flags:
+          display: on
+          render: on
 ```
 
 ## Connection Types
@@ -509,7 +532,7 @@ operators:
 Only `wire` connections go into the `connections` of a `td_build_project` design; the build
 refuses the other two there. A reference or an export is a parameter of the target operator:
 write it in that operator's `parameters`, e.g. `"instanceop": "grid1"` or
-`"amp": {"expr": "op('slider1')['v1']"}`.
+`"amp": {"expr": "op('slider1').panel.u"}`.
 
 ### Wire Connections
 Direct data flow between operators.
@@ -530,6 +553,10 @@ operators:
     type: "geoCOMP"
     parameters:
       instanceop: "grid1"   # the parameter that holds the reference
+    operators:
+      - {name: "sphere1", type: "sphereSOP", flags: {render: on, display: on}}
+  - name: "grid1"
+    type: "gridSOP"
 ```
 
 ### Exports (a parameter expression, not a connection)
@@ -540,7 +567,9 @@ operators:
   - name: "noise1"
     type: "noiseCHOP"
     parameters:
-      amp: {"expr": "op('slider1')['v1']"}
+      amp: {"expr": "op('lfo1')['chan1']"}
+  - name: "lfo1"
+    type: "lfoCHOP"
 ```
 
 ## Flag Reference
@@ -577,7 +606,7 @@ expressions:
   # Read parameter value
   - operator: "blur1"
     param: "size"
-    expression: "op('slider1').par.v1"
+    expression: "op('slider1').par.value0"
 
   # Use frame number
   - operator: "noise1"
@@ -587,8 +616,11 @@ expressions:
   # Relative reference
   - operator: "math1"
     param: "gain"
-    expression: "op('../control/slider1')['v1']"
+    expression: "op('../control/slider1').panel.u"
 ```
+
+A Slider or Button COMP is a component and cannot be indexed like a CHOP. Read its panel:
+`op('slider1').panel.u`, `op('button1').panel.state`.
 
 ### Container CHOP Access (BUG-E)
 
@@ -675,6 +707,7 @@ Table DAT content:
   "4.0"   "5.0"  "6.0"    ← Row 2: ALL numeric data
 
 CORRECT dattoCHOP parameters:
+  output: "chanpercol"  ← one channel per column (a new dattoCHOP makes one per row)
   firstrow: "names"     ← Row 0 has column names (x, y, z)
   firstcolumn: "values" ← Column 0 has numeric data (1.0, 4.0), NOT labels
 
@@ -801,9 +834,9 @@ When generating `table_data`, the structure MUST be:
 
 | Table Layout | dattoCHOP Setting | Reason |
 |--------------|-------------------|--------|
-| Headers in row 0 | `firstrow: "names"` | Row 0 = channel names |
-| Headers in col 0 | `firstcolumn: "names"` | Column 0 = channel names |
-| No headers | `firstrow: "values"` | All rows are data |
+| Headers in row 0 only | `output: "chanpercol"`, `firstrow: "names"`, `firstcolumn: "values"` | One channel per column, named by row 0 |
+| Headers in col 0 only | `output: "chanperrow"`, `firstrow: "values"`, `firstcolumn: "names"` | One channel per row, named by column 0 (as on a new dattoCHOP) |
+| No headers | `firstrow: "values"`, `firstcolumn: "values"` | All cells are data |
 
 **EXAMPLE - Correct Table + dattoCHOP pairing:**
 ```json
@@ -811,7 +844,8 @@ When generating `table_data`, the structure MUST be:
   "operators": [
     {"name": "data_table", "type": "table", "family": "DAT"},
     {"name": "datto1", "type": "datto", "family": "CHOP",
-     "parameters": {"dat": "data_table", "firstrow": "names"}}
+     "parameters": {"dat": "data_table", "output": "chanpercol",
+                    "firstrow": "names", "firstcolumn": "values"}}
   ],
   "table_data": {
     "data_table": [
@@ -836,16 +870,16 @@ These are the ONLY valid values - do NOT invent others:
 | `rows` | int | any integer |
 | `cols` | int | any integer |
 
-**INVALID values that will fail**:
+**These values do not exist**:
 - `sizecontents` → use `setsizeandcontents`
 - `colrow` → `includenames` is boolean, not menu
 - `size_contents` → use `setsizeandcontents`
 
 ### 2. Conversion Operator Shorthand
 
-Use these shorthand names (NOT the full names):
+Both names work. The short one needs its `family` beside it:
 
-| Full Name | Use This Instead |
+| Full Name | Short |
 |-----------|------------------|
 | soptoCHOP | `sopto` |
 | dattoCHOP | `datto` |
@@ -934,11 +968,11 @@ Text DAT content CAN be set using the `content` field in the operator specificat
 
 ---
 
-## Connection Scope Rules (Builder Limitation)
+## Connection Scope Rules
 
-### What Works: Same Container
+### Same Container
 
-Direct wire connections work within the same container:
+Wire the operators by name:
 
 ```json
 {
@@ -950,18 +984,27 @@ Direct wire connections work within the same container:
 }
 ```
 
-### What Doesn't Work: Cross-Container Direct Wires
+### From Component to Component
 
-The builder writes only **local names** to .n files. Cross-container wires get misresolved.
+Wire the Out operator of one to the In operator of the other, at the level where both stand:
 
-**WRONG** (will break):
 ```json
-"connections": [{"from": "comp1/out1", "to": "comp2/in1"}]
+{
+  "operators": [
+    {"name": "comp1", "type": "base", "family": "COMP",
+     "operators": [{"name": "noise1", "type": "noiseTOP"}, {"name": "out1", "type": "outTOP"}],
+     "connections": [{"from": "noise1", "to": "out1"}]},
+    {"name": "comp2", "type": "base", "family": "COMP",
+     "operators": [{"name": "in1", "type": "inTOP"}, {"name": "level1", "type": "levelTOP"}],
+     "connections": [{"from": "in1", "to": "level1"}]}
+  ],
+  "connections": [{"from": "comp1/out1", "to": "comp2/in1"}]
+}
 ```
 
-### Solution: Use Select Operators
+### Any Other Operator Inside a Component
 
-For cross-container data access, use Select operators:
+No wire reaches it. Use a Select operator:
 
 ```json
 {
@@ -987,13 +1030,13 @@ Then wire: `select1 → level1` (same container connection works)
 
 | Priority | Source | Use For |
 |----------|--------|---------|
-| 1 | `get_parameter_detail(operator, parameter)` | Menu values, parameter types, defaults |
+| 1 | `get_parameter_detail(operator_name, parameter_name)` | Menu values, parameter types, defaults |
 | 2 | `get_operator_info` / `hybrid_search` | Parameter existence, descriptions |
 | 3 | `find_operator_examples` / `find_similar_networks` | Real-world examples |
 
 ### Before Writing Any Menu Parameter
 
-1. Call `get_parameter_detail(operator="[OpName]", parameter="[param]")`
+1. Call `get_parameter_detail(operator_name="[OpName]", parameter_name="[param]")`
 2. Find the `menuNames` array (internal TD values) it returns
 3. Use ONLY values from that array
 4. Display names (`menuLabels`) are for UI only - never write them to .parm
@@ -1019,6 +1062,7 @@ operators:
   - name: "src"
     type: "audiodevicein"
     family: "CHOP"
+  - {name: "trail1", type: "trail", family: "CHOP"}
 connections:
   - {from: "src", to: "analysis"}        # wire in/out like any op
   - {from: "analysis/out2", to: "trail1"}  # a 2nd output by inner out-op name
@@ -1091,6 +1135,7 @@ a message that lists the supported types.
 {
   "name": "myComponent",
   "type": "base",
+  "family": "COMP",
   "customPars": [
     {"name": "Speed", "type": "float", "default": 1.0, "min": 0, "max": 10, "page": "Controls"},
     {"name": "Active", "type": "toggle", "default": true, "page": "Controls"},
@@ -1100,7 +1145,7 @@ a message that lists the supported types.
   "parameters": {"Speed": 2.5, "Mode": "hard"},
   "operators": [
     {"name": "lfo1", "type": "lfo", "family": "CHOP",
-     "parameters": {"frequency": "parent().par.Speed"}}
+     "parameters": {"frequency": {"expr": "parent().par.Speed"}}}
   ]
 }
 ```
@@ -1152,7 +1197,7 @@ me.par.Speed              # In component scripts
 Before generating final spec:
 1. [ ] All operators have valid types
 2. [ ] All connections reference existing operators
-3. [ ] All parent references point to COMPs
+3. [ ] What stands inside a COMP is listed in that COMP's `operators`
 4. [ ] All expressions use valid op() paths
 5. [ ] Flags are set correctly for pattern requirements
 
@@ -1182,15 +1227,14 @@ Before final output:
 1. Validate with the `td_validate` MCP tool (runs the 7-stage pipeline) on the design's network JSON
 2. Check result:
    - If `valid: true` → proceed to output
-   - If `valid: false` → fix all `blocking` issues
-   - If `score_cap < 0.65` → cannot pass critic, fix first
+   - If `valid: false` → fix every entry of `errors`; read `warnings` too
 3. Include validation result in output
 
 ```
-result = td_validate(network_json=design)
+result = td_validate(network=design)
 if not result['valid']:
-    for issue in result['blocking']:
-        # BLOCKING: issue['type']
+    for issue in result['errors']:
+        # issue['message'] says what is wrong and what to write
         ...
     # FIX ISSUES BEFORE PROCEEDING
 ```

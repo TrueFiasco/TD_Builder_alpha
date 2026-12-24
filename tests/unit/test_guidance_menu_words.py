@@ -6,9 +6,11 @@ CHOP's section taught ``chanop=7`` as "normalize": the menu has no such entry, a
 number 7 is ``max``. Neither td_validate nor the build objects to such a value yet (tickets
 106 and 107), so the text alone decides what reaches the file.
 
-Two checks. The first reads the text, for the few parameters whose name means one menu
+Three checks. The first reads the text, for the few parameters whose name means one menu
 wherever our texts use it; it needs no KB. The second reads every value that a YAML file or
-a code block gives an operator, and asks the KB's menu lists.
+a code block gives an operator, and asks the KB's menu lists. The third (ticket 262) asks the
+KB whether the operator has a parameter of that name at all: a build writes `bgr` on a
+Container COMP with SUCCESS, and the colour is lost without a word.
 """
 from __future__ import annotations
 
@@ -109,8 +111,8 @@ def test_the_guidance_gives_menu_words(path):
 
 def values_given(node, where="$"):
     """(place, operator, family or None, parameter, value) for every value that a mapping
-    gives an operator: ``{operator, param, value}``, a node with ``parameters``, and an
-    operator's ``<name>_parameter`` with the ``values`` it can have."""
+    gives an operator: ``{operator, param, value}`` (or ``typical_values``), a node with
+    ``parameters``, and an operator's ``<name>_parameter`` with the ``values`` it can have."""
     if isinstance(node, list):
         for i, item in enumerate(node):
             yield from values_given(item, f"{where}[{i}]")
@@ -119,6 +121,9 @@ def values_given(node, where="$"):
         return
     if {"operator", "param", "value"} <= set(node):
         yield where, node["operator"], None, node["param"], node["value"]
+    if {"operator", "param"} <= set(node):
+        for value in [*(node.get("typical_values") or []), *(node.get("typical_range") or [])]:
+            yield where, node["operator"], None, node["param"], value
     kind = node.get("type") or node.get("canonical_type")
     for key in ("parameters", "params"):
         if isinstance(kind, str) and isinstance(node.get(key), dict):
@@ -154,9 +159,23 @@ def _documents():
             yield _name(path), text[:block.start()].count("\n") + 1, data
 
 
+def names_only(node, where="$"):
+    """The parameters an operator's entry names without a value (``required_param``,
+    ``optional_params``), in the form of ``values_given``."""
+    if isinstance(node, dict) and isinstance(node.get("td_type"), str):
+        for param in [node.get("required_param"), *(node.get("optional_params") or [])]:
+            if param:
+                yield where, node["td_type"], None, param, None
+    children = (node.items() if isinstance(node, dict)
+                else enumerate(node) if isinstance(node, list) else ())
+    for key, item in children:
+        yield from names_only(item, f"{where}.{key}")
+
+
 @pytest.fixture(scope="module")
-def kb_menus():
-    """find(operator, family, parameter) -> the menu's words, or None: not a menu the KB has."""
+def kb_operators():
+    """records(operator, family) -> the KB's records the texts can mean: one, or for a bare
+    name ("analyze") one per family that has such an operator."""
     path = REPO / "KB" / "operators.json"
     if not path.exists():
         pytest.skip("KB/operators.json is not in this checkout")
@@ -168,13 +187,27 @@ def kb_menus():
         for name in names:
             by_name.setdefault(name.replace(" ", "").lower(), op)
 
-    def find(operator, family, param):
+    def records(operator, family=None):
         name = str(operator).replace(" ", "").lower()
-        op = by_name.get(name) or by_name.get(f"{name}{str(family or '').lower()}")
-        for record in (op or {}).get("parameters") or []:
-            if record["code"].lower() == str(param).lower():
-                return record.get("menuNames")
-        return None
+        families = [family] if family else ["CHOP", "TOP", "SOP", "POP", "DAT", "MAT", "COMP"]
+        found = [by_name.get(name)] if name in by_name else [
+            by_name.get(f"{name}{f.lower()}") for f in families]
+        return [op for op in found if op]
+    return records
+
+
+def _parameter(op, param):
+    return next((p for p in op.get("parameters") or []
+                 if p["code"].lower() == str(param).lower()), None)
+
+
+@pytest.fixture(scope="module")
+def kb_menus(kb_operators):
+    """find(operator, family, parameter) -> the menu's words, or None: not a menu the KB has."""
+    def find(operator, family, param):
+        ops = kb_operators(operator, family)
+        record = _parameter(ops[0], param) if len(ops) == 1 else None
+        return (record or {}).get("menuNames")
     return find
 
 
@@ -221,3 +254,52 @@ def test_every_menu_value_given_to_an_operator_is_a_word_of_its_menu(kb_menus):
         read += n
     assert read >= 100, f"the check read only {read} menu values: it has gone quiet"
     assert bad == [], "\n  ".join(["not what the menu takes:", *bad])
+
+
+# --- the parameters themselves (ticket 262) -------------------------------------
+
+# The one block that shows a parameter because there is none: "This will NOT work".
+SHOWN_AS_WRONG = {("Agents/experts/td_glsl_expert/build.md", "code")}
+
+
+def name_faults(data, records, page="") -> tuple[list[str], int]:
+    """(the parameters their operator does not have, or that are a switch and are given a
+    level; how many were read). A name with a capital is a custom parameter."""
+    bad, read = [], 0
+    for where, operator, family, param, value in [*values_given(data), *names_only(data)]:
+        ops = records(operator, family)
+        if not ops or str(param)[:1].isupper() or (page, param) in SHOWN_AS_WRONG:
+            continue
+        read += 1
+        found = [p for p in (_parameter(op, param) for op in ops) if p]
+        if not found:
+            bad.append(f"{where}: {operator} has no parameter {param!r}")
+        elif isinstance(value, float) and all(isinstance(p.get("default"), bool) for p in found):
+            bad.append(f"{where}: {operator} {param} is a switch, not a level ({value})")
+    return bad, read
+
+
+@pytest.mark.requires_kb
+def test_the_name_check_catches_the_old_lines(kb_operators):
+    data = {"parameters": [{"operator": "mathCHOP", "param": "range1", "value": "0"},
+                           {"operator": "beat", "param": "threshold", "typical_range": [0.3]},
+                           {"operator": "trigger", "param": "threshold", "typical_range": [0.3]},
+                           {"operator": "trigger", "param": "threshup", "typical_range": [0.3]}],
+            "choptoTOP": {"td_type": "TOP:chopto", "required_param": "chop",
+                          "optional_params": ["dataformat", "rchan"]},
+            "operators": [{"name": "p", "type": "containerCOMP", "parameters": {
+                "w": 400, "bgr": 0.1, "bgcolorr": 0.1, "Speed": 2}}]}
+    bad, read = name_faults(data, kb_operators)
+    assert read == 10 and [b.rpartition(" ")[2] for b in bad] == [
+        "'range1'", "'threshold'", "(0.3)", "'bgr'", "'rchan'"], bad
+
+
+@pytest.mark.requires_kb
+def test_every_parameter_given_to_an_operator_is_one_it_has(kb_operators):
+    bad, read = [], 0
+    for name, line, data in _documents():
+        faults, n = name_faults(data, kb_operators, name)
+        bad += [f"{name}:{line} {fault}" for fault in faults]
+        read += n
+    assert read >= 180, f"the check read only {read} parameters: it has gone quiet"
+    assert bad == [], "\n  ".join(["a build writes these, and TouchDesigner drops them:", *bad])

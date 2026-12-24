@@ -26,7 +26,6 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 from core import parm_text  # noqa: E402
-from core.component_manifest import parameter_line  # noqa: E402
 
 M = "\ufeff"
 
@@ -113,6 +112,7 @@ def test_an_older_built_file_is_read_as_touchdesigner_reads_it():
 def test_a_single_quote_opens_nothing():
     """The reader went on from one single quote to the next: these two lines came back as one,
     and b was no parameter any more."""
+    from core.component_manifest import parameter_line
     lines = parm_text.lines("a 0 'open\nb 0 x' \nc 0 40\n")
     assert [parameter_line(line)[:3] for line in lines] == \
         [("a", 0, "'open"), ("b", 0, "x'"), ("c", 0, "40")]

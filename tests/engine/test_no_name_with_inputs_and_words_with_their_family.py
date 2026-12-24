@@ -204,6 +204,14 @@ def test_a_word_that_is_a_name_of_the_kb_stays_as_the_design_wrote_it():
     assert node_layout.split_family({"type": "audioosc", "family": "chop"}) == ("CHOP", "audioosci")
 
 
+@pytest.mark.parametrize("word", ["composite", "audiodevicein", "audioosc", "glsl_top"])
+def test_without_the_kb_the_type_check_reads_the_word_as_written(no_kb, word):
+    """Nothing says then which words the operator list at hand holds: ``composite`` is one
+    of a list without build tokens, ``comp`` is not."""
+    assert node_layout.split_family({"type": word, "family": _family(word)}) \
+        == (_family(word), word)
+
+
 @pytest.mark.parametrize("word, family", WRONG_FAMILY + NOT_IN_THE_TABLE)
 def test_no_other_word_and_no_other_family_is_read_as_an_alias(word, family):
     assert node_layout.split_family({"type": word, "family": family}) == (family, word)

@@ -440,11 +440,13 @@ def type_judged(word: str, family: str) -> str:
     ``glsl_top``, ``dattochop``) the type of the token the builder writes for it.
 
     Only such a word, and only with the table's family: ``audioosc`` as a TOP is refused by
-    the name the design wrote, as every type is that no operator has."""
+    the name the design wrote, as every type is that no operator has. Without the KB's
+    tokens nothing says which words are names, and each stays as it is written."""
     token = in_family(word, family)
     if token == f"{family}:{word}":
         return word
-    if word == alnum(word) and (family, word) in load_build_token_index():
+    known = load_build_token_index()
+    if not known or (word == alnum(word) and (family, word) in known):
         return word
     return resolve(token).partition(":")[2]
 

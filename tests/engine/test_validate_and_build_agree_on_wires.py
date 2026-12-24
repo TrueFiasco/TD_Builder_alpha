@@ -272,8 +272,8 @@ def test_one_wire_written_twice_is_one_sentence(server, tmp_path):
 
 def test_a_component_with_nothing_inside_is_left_to_the_stage_that_knows_it(server, tmp_path):
     """A Geometry COMP with no children the design lists is not a component the design
-    defines: the wire rules above say nothing of it. td_validate's component stage still
-    refuses the wire out of it, the build still writes it (not tried in TouchDesigner)."""
+    defines: the wire rules above say nothing of it. td_validate's component stage refuses
+    the wire out of it; the build refuses it as a wire between two families (ticket 216)."""
     design = {"operators": [_op("geo1", "COMP", "geo"), _op("cam1", "COMP", "cam"),
                             _op("r", "TOP", "render",
                                 parameters={"geometry": "geo1", "camera": "cam1"})],
@@ -281,7 +281,8 @@ def test_a_component_with_nothing_inside_is_left_to_the_stage_that_knows_it(serv
     verdict = _validate(server, design)
     assert verdict["valid"] is False
     assert any("has no inner out operator" in m for m in _messages(verdict)), _messages(verdict)
-    assert _build(server, tmp_path, design)["status"] == "SUCCESS"
+    assert any(m.startswith("Cannot connect COMP to TOP: ") for m in _messages(verdict))
+    assert "Cannot connect COMP to TOP: " in _build(server, tmp_path, design)["message"]
 
 
 # ---------------------------------------------------------------------------
@@ -329,7 +330,8 @@ def test_a_wire_of_another_family_into_a_conversion_operator_stays_refused(serve
               "connections": [_wire("src", "conv")]}
     verdict = _validate(server, design)
     assert verdict["valid"] is False
-    assert "Cannot connect TOP to CHOP" in _messages(verdict)
+    said, = _messages(verdict)
+    assert said.startswith("Cannot connect TOP to CHOP: 'src' (TOP) feeds 'conv' (CHOP).")
 
 
 def test_a_wire_between_two_families_into_any_other_operator_stays_refused(server):
@@ -337,7 +339,8 @@ def test_a_wire_between_two_families_into_any_other_operator_stays_refused(serve
               "connections": [_wire("src", "lvl")]}
     verdict = _validate(server, design)
     assert verdict["valid"] is False
-    assert "Cannot connect CHOP to TOP" in _messages(verdict)
+    said, = _messages(verdict)
+    assert said.startswith("Cannot connect CHOP to TOP: 'src' (CHOP) feeds 'lvl' (TOP).")
 
 
 def test_the_second_wire_into_a_conversion_operator_is_refused_by_both(server, tmp_path):

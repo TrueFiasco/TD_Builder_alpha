@@ -661,6 +661,23 @@ def no_out_ops(consumer, comp: str, written: Optional[str] = None) -> str:
             f"inside '{comp}' and wire from it, e.g. \"from\": \"{written or comp}/out1\".")
 
 
+def families_fit(source: str, target: str) -> bool:
+    """Whether a wire may join operators of these two families: of one family, or a
+    material into a TOP or SOP."""
+    return source == target or (source == "MAT" and target in ("TOP", "SOP"))
+
+
+def two_families(source: Tuple[str, str], target: Tuple[str, str]) -> str:
+    """A wire between two families. Each end is (its family, how the sentence names it)."""
+    (sf, s), (tf, t) = source, target
+    way = ("A COMP is wired through an In or Out op inside it; one that is only named (the "
+           "Geometry COMP of a Render TOP) goes into a parameter, without a wire.") \
+        if "COMP" in (sf, tf) else (
+            f"Connect {sf} -> {sf} (or {tf} -> {tf}), converting between the families with an "
+            f"operator made for it if needed.")
+    return f"Cannot connect {sf} to {tf}: {s} feeds {t}. {way}"
+
+
 def into_itself(lbl: str, comp: str) -> str:
     return f"Connection {lbl} wires component '{comp}' into itself."
 
@@ -821,14 +838,16 @@ def design_wire_problems(design: dict,
                          docked_specs: Optional[dict] = None,
                          docked: Optional[Dict[str, str]] = None,
                          written_at: Optional[Callable[[dict, int], Optional[str]]] = None,
-                         as_tox: bool = False) -> List[str]:
+                         as_tox: bool = False,
+                         misfits: Optional[List[dict]] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
     two wires on one input, an input number a component does not have, a wire that
     enters or leaves a component the design defines other than through its In and Out
     ops (see the module text), an input an ordinary operator does not have, a wire and a
     source parameter of a conversion operator that name two operators.
     ``component_inputs(node)`` -> (In op names in connector order, index authority, tox,
-    Out op names) for a palette / external_tox node, or None when they are not known here.
+    Out op names, the families of the In ops and of the Out ops by name) for a palette /
+    external_tox node, or None when they are not known here.
     With it the wires of such a component are judged below the top level
     (``into_loaded``, ``out_of_loaded``); those of the design's own list are the
     component-wiring stage's.
@@ -849,7 +868,11 @@ def design_wire_problems(design: dict,
     (core/node_layout.py ``docked_paths``); with it a source that only looks like one
     (``noise1_pixel``) is missing too. ``written_at``: ``inputs_at`` of the design
     as the caller wrote it, for the wires written on a top-level operator. ``as_tox``: an
-    operator that names a ``"parent"`` stands in it, as the ``.tox`` build reads it."""
+    operator that names a ``"parent"`` stands in it, as the ``.tox`` build reads it.
+    ``misfits``, when given, receives each wire, at any depth, that joins two families:
+    {"entry", "nested"} as in ``missing``, "families": (source's, target's), "sentence":
+    ``two_families``}. The build stops on them too; td_validate's logical stage reports
+    them (ticket 216)."""
     problems: List[str] = []
     if not isinstance(design, dict):
         return problems
@@ -903,9 +926,11 @@ def design_wire_problems(design: dict,
         def in_out(name):
             """(In op names, Out op names) of a component the design defines, in
             connector order: the builder's own reading (core/design.py)."""
+            return tuple([e["name"] for e in found] for found in ends_of(name))
+
+        def ends_of(name):
             if name not in io:
-                io[name] = tuple([e["name"] for e in found]
-                                 for found in _design.connectors(nodes[name], listed))
+                io[name] = _design.connectors(nodes[name], listed)
             return io[name]
 
         def connectors_of(name):
@@ -926,6 +951,56 @@ def design_wire_problems(design: dict,
             outs = [e for e in _design.connectors(source, listed)[1]
                     if len(s) == 1 or e["name"] == s[1]]
             return outs[0]["family"] if outs else "", outs
+
+        def out_end(s):
+            """(family, how to name it, whether it is an Out op of a component the design
+            defines) of a wire's source; None when that is not known, or said elsewhere."""
+            if s[0] == "..":
+                known = ups(s) <= len(outer) and ups(s) < len(s)
+                family = source_family(s)[0] if known else ""
+                return family, f"'{'/'.join(s)}' ({family})", False
+            node, inner, own = nodes.get(s[0]) or {}, "/".join(s[1:]), False
+            if s[0] in parents:
+                name, family, own = inner, _family(nodes.get(inner) or {}, scope_name), True
+            elif s[0] in defined:
+                name, family = next(((e["name"], e["family"]) for e in ends_of(s[0])[1]
+                                     if not inner or e["name"] == inner), ("", ""))
+                own = True
+            elif connectors_of(s[0]):
+                known = connectors_of(s[0])
+                name = out_of_loaded(s[0], "", known[3], known[1], inner or None, "")[0]
+                family = known[5].get(name)
+            elif is_reference(node):
+                return None
+            else:
+                name, family = "", _family(node, scope_name) if node else (
+                    "DAT" if s[0] in helpers else "")
+                if inner and (family == "COMP" or not out_suffix(inner)):
+                    return None
+            return family, (f"'{path_of(s[0])}' (Out op '{name}' is {family})" if name else
+                            f"'{path_of(s[0])}' ({family})"), own
+
+        def in_end(name, in_op):
+            """``out_end`` for an In op of the component a wire goes into."""
+            family = connectors_of(name)[4].get(in_op) if name not in defined else next(
+                (e["family"] for e in ends_of(name)[0] if e["name"] == in_op), "")
+            return (family, f"'{path_of(name)}' (In op '{in_op}' is {family})",
+                    name in defined)
+
+        def judge_families(w, s, target, reads=None):
+            """``reads``: the family a conversion operator takes its first wire from."""
+            source = out_end(s) if misfits is not None else None
+            if not source or not source[0] or not target[0] or source[0] == reads \
+                    or families_fit(source[0], target[0]):
+                return
+            # A component the design defines, wired with a COMP that has nothing inside it:
+            # an empty one, or two joined as COMPs. Which is not known, so nothing is said.
+            if "COMP" in (source[0], target[0]) and (source[2] or target[2]):
+                return
+            said = two_families(source[:2], target[:2])
+            if all(m["sentence"] != said for m in misfits):    # a wire written twice: once
+                misfits.append({"entry": w.get("entry"), "nested": w.get("nested", False),
+                                "families": (source[0], target[0]), "sentence": said})
 
         def sets_a_parameter(w, lim):
             """Whether the build sets a conversion operator's source parameter from this
@@ -1160,11 +1235,11 @@ def design_wire_problems(design: dict,
                                                  written(w, d[0])))
                     continue
                 elif enters and len(d) == 1:
-                    bare.setdefault(d[0], []).append(w)
+                    bare.setdefault(d[0], []).append(dict(w, path=s))
                 plain = len(s) == 2 and out_suffix(s[1]) and s[0] not in inside \
                     and not is_reference(nodes.get(s[0]) or {})     # noise1/out1 is noise1
-                w = dict(w, source=s[0] if plain else "/".join(s))
-                if judged_here(d[0]):
+                w = dict(w, source=s[0] if plain else "/".join(s), path=s)
+                if connectors_of(d[0]) is not None:
                     into.setdefault(d[0], []).append(
                         dict(w, in_op=named or "/".join(d[1:]) or None))
                 if named:  # an In op takes one wire
@@ -1204,18 +1279,22 @@ def design_wire_problems(design: dict,
             # (a Render TOP's "geometry", a CHOP to POP's "chop") changes nothing when
             # TouchDesigner drops it, so it is not refused.
             most = (max(lim[2], 1) if lim[3] else lim[2]) if lim else len(placed)
-            problems.extend(
-                with_place(from_above(w["label"], "/".join(w["source"]), scope_label),
-                           w.get("entry"), "from")
-                for slot, w in placed if (slot < most or not lim) and w["source"][0] == ".."
-                and not sets_a_parameter(w, lim))
-            if lim is None:
-                continue
-            over = [(slot, w) for slot, w in placed if slot >= most]
+            above = [w for slot, w in placed if (slot < most or not lim)
+                     and w["source"][0] == ".." and not sets_a_parameter(w, lim)]
+            problems.extend(with_place(from_above(w["label"], "/".join(w["source"]), scope_label),
+                                       w.get("entry"), "from") for w in above)
+            over = [(slot, w) for slot, w in placed if lim and slot >= most]
             if over:
                 named = parameter_names(nodes.get(target), listed.get(id(nodes.get(target))))
                 over = [(slot, w) for slot, w in over
                         if w["from"].rstrip("/").split("/")[-1] not in named]
+            for slot, w in placed:
+                if (slot, w) not in over and w not in above:
+                    family = _family(nodes[target], scope_name)
+                    judge_families(w, w["source"], (family, f"'{shown}' ({family})", False),
+                                   lim and lim[3] and lim[3].upper())
+            if lim is None:
+                continue
             if over:
                 problems.append(input_problem(shown, lim[0], lim[2], over[0][0], over[0][1],
                                               len(over) - 1, lim[3]))
@@ -1245,12 +1324,19 @@ def design_wire_problems(design: dict,
             if len(ins) != 1 or len(ws) != 1 or claims.get((comp, ins[0])):
                 problems.append(which_in_op(path_of(comp), ins, ws[0]["label"],
                                             written(ws[0], comp)))
+            else:
+                judge_families(ws[0], ws[0]["path"], in_end(comp, ins[0]))
         for comp, ws in into.items():
             comp_io = connectors_of(comp)
-            for _kind, problem, w, _in_op in into_loaded(path_of(comp), comp_io[2], comp_io[0],
-                                                         comp_io[1], ws, written(ws[0], comp))[1]:
+            bound, refused = into_loaded(path_of(comp), comp_io[2], comp_io[0], comp_io[1], ws,
+                                         written(ws[0], comp))
+            for _kind, problem, w, _in_op in refused if judged_here(comp) else ():
                 problems.append(with_place(problem, w.get("entry"), "to"))
+            for in_op, w in ((name, w) for name, taken in bound.items() for w in taken):
+                judge_families(w, w["path"], in_end(comp, in_op))
         for (comp, in_op), ws in claims.items():
+            for w in ws if comp in defined else ():
+                judge_families(w, w["path"], in_end(comp, in_op))
             if len(ws) > 1:
                 shown = comp if top else f"{scope_label}/{comp}"
                 problems.append(two_wires(shown, f"In op '{in_op}'", ws))

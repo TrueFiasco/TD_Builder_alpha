@@ -2584,6 +2584,13 @@
   had passed it. `../a/n` inside `a` is `n` and is written so. The first wire of a
   conversion operator (SOP to CHOP) may still come from above: it only sets the parameter
   that names the source.
+- **A wire between two families is refused at every level** (ticket 216). A Noise TOP wired
+  into a Math CHOP was refused by `td_validate` at the top level only, and the build wrote
+  it everywhere without a word. Both tools now refuse it inside components too, between
+  operators and at the In and Out ops of a component, in one sentence that names both ends
+  and the wire's place. The first wire of a conversion operator from the family it converts
+  stays valid. A Geometry COMP wired into its Render TOP is refused by the build as well:
+  the `geometry` parameter names it, without a wire.
 - **The root in front of a name makes no second wire** (ticket 205). `project1/c/out1` in
   the list and `c/out1` in an operator's `inputs` were two sources to `td_validate`, which
   refused the palette component they go into; the build wrote one wire. `project1/pal/out9`

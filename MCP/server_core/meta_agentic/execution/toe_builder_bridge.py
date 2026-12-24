@@ -2302,16 +2302,16 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             listed = _DESIGN.listed_expressions(network, self._listed_roots())[0]
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
-        missing = []    # the ends that name no operator, in td_validate's words too
+        missing, misfits = [], []   # ends that name no operator, wires between two families
         self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
         self._homes = _WIRES.parent_homes(network, self._docked) if self._as_tox else {}
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
-            docked=self._docked, as_tox=self._as_tox)
+            docked=self._docked, as_tox=self._as_tox, misfits=misfits)
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
-            m["end"]) for m in missing]
+            m.get("end")) for m in missing + misfits]
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
@@ -2356,7 +2356,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             if e is None or e.get("origin") != "external_tox" or e.get("inputs") is None:
                 return None
         return ([d["name"] for d in e["inputs"]], bool(e["index_authority"]), e["tox"],
-                [d["name"] for d in e["outputs"]])
+                [d["name"] for d in e["outputs"]],
+                *({d["name"]: d["family"] for d in e[side]} for side in ("inputs", "outputs")))
 
     def _scope_of(self, container_path: str) -> str:
         """The path below the project a written container has in the design, "" for the

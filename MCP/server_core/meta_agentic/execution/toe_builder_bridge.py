@@ -2719,6 +2719,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                               roots=self._listed_roots(), specs=_load_docked_dats())
         if parts.problems:
             raise ValueError(" ".join(parts.problems))
+        for note in parts.notes:        # a table given as null (ticket 215)
+            self._warn(note)
         self._parts = parts
         return parts.design.network
 

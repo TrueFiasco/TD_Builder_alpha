@@ -2725,6 +2725,22 @@
   a design a model sent in a stored run (`dattochop`, "family": "CHOP"), its copy in the
   tests, and a hand-written `null_chop`. The 121 and 300 others were built as `.toe` and
   `.tox`: the 300 are the same in every part, and no older design has another built file.
+- **Rows in `table_data` that are text or `null` are named for what they are** (ticket
+  215; finding 79 of the review of pushed changes).
+  - `"table_data": {"t": "a\tb"}` was refused because `'t'` "is a DAT:table and not a DAT".
+    The sentence now says that `"table_data"` gives `'t'` text and no rows, and shows a
+    list of rows, as it does for a number.
+  - `"table_data": {"t": null}` built an empty table without a word. `null` is an empty
+    cell and an empty row, so for the whole table it is an empty table, and both tools name
+    it in `warnings`; so for an empty text, and for a name no DAT of the design has. An
+    empty list is an empty table that is meant, with no warning.
+  - `null` gives no rows, so rows given for that table in another place stand. `null` in
+    the design beside rows in the tool's `table_data` argument, or the other way round, was
+    refused as "gets its rows twice".
+
+  Of 6,843 designs 11 get another warning or sentence, 9 of them written for this. None
+  moves between valid and refused. The 96 designs with `table_data` and 200 others were
+  built as `.toe` and `.tox`, and no built file changes.
 - **`td_validate`'s answer for a design that cannot be read stops at the answer budget and
   says so** (ticket 169; finding 60 of the review of pull requests 210 and 213). That
   answer had a stop of its own: 50 sentences, whatever their size, and no word about the

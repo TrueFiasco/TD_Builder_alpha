@@ -329,6 +329,9 @@ class FormatConverter:
         # Parameters given more than once: the build writes the last one, and says so in
         # the same words (core/menu_values.py, ticket 211).
         network.twice_findings = _menu_values.given_twice(parts.design) if parts else []
+        # A table "table_data" gives null (core/design_parts.py, ticket 215): the build
+        # writes an empty one, with the same warning.
+        network.table_findings = parts.notes if parts else []
         # The keys at the top of the design that nothing reads (ticket 164): a warning.
         network.unread_key_findings = unread_keys
         # Operators wired below the inputs they need: a hint, never an error.

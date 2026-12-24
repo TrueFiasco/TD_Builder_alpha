@@ -459,6 +459,18 @@ def designs() -> dict:
                         ("no rows", {"t": []}), ("an empty object as rows", {"t": {}})):
         out[f"table_data/{label}"] = {"operators": [{"name": "t", "type": "DAT:table"}],
                                       "table_data": rows}
+    # rows of a table that are null or text (ticket 215), alone and beside rows of its own
+    for label, rows in (("null", None), ("an empty text", ""), ("tab-separated text", "a\tb")):
+        for own in ({}, {"rows": [["a", "b"]]}):
+            beside = " beside rows of its own" if own else ""
+            table = {"name": "t", "type": "table", "family": "DAT", **own}
+            out[f"table_data/rows as {label}{beside}"] = {
+                "operators": [table], "table_data": {"t": rows}}
+            out[f"table_data/rows as {label}{beside}, one level down"] = {
+                "operators": [box("c", table)], "table_data": {"t": rows}}
+    out["table_data/rows as null for a name no operator has"] = {
+        "operators": [{"name": "t", "type": "table", "family": "DAT"}],
+        "table_data": {"nope": None}}
     # --- docked DATs -----------------------------------------------------------------
     out["docked/glsl top with uniforms"] = {"operators": [
         _glsl("g1", uniforms={"uTime": {"expr": "absTime.seconds"}, "uCol": [1, 0.5, 0, 1]},

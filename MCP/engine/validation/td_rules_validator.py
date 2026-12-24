@@ -128,6 +128,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="PARAMETER_GIVEN_TWICE", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # A table "table_data" gives null or an empty text (core/design_parts.py,
+            # ticket 215): the build writes an empty one.
+            for note in getattr(network_json, "table_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="TABLE_WITHOUT_ROWS", stage="td_rules", severity="warning",
+                    message=note, location="table_data", suggestion=None))
             # Nodes that would sit on top of each other once built, docked helper DATs
             # counted (core/node_layout.py, ticket 17): advice, never an error; none at
             # all when nothing overlaps.

@@ -37,6 +37,10 @@ Fewer wires than an operator needs is work in progress, never refused: it is rep
 only to a caller that asks for ``notes`` (td_validate, as a warning). So is a conversion
 operator without a source.
 
+A wire that names two components and no In or Out op can be their parent wire
+(``parent_link``, ticket 231). It is no wire of data: it stands in the target's own
+``inputs`` block and starts at the source itself, not at one of its Out ops.
+
 A conversion operator (``sopto`` CHOP, ``chopto`` TOP, ...) reads the operator its source
 parameter names, and the build sets that parameter from the operator's first wire
 (ticket 168):
@@ -706,6 +710,75 @@ def two_families(source: Tuple[str, str], target: Tuple[str, str], optype: str =
     return f"Cannot connect {sf} to {tf}: {s} feeds {t}. {way}"
 
 
+# What joins two components: the parent wire of a 3D scene, or of panels. Read in
+# TouchDesigner 2025.33550 from a built file (ticket 231): it stays from object to object and
+# from panel to panel, and every other one is dropped without an error. Button and Slider
+# are panels by TouchDesigner's own help. A type that is in no list has not been read
+# (Engine, Window, Shared Mem ...). The long words are what a type is without the KB.
+_OBJECTS = frozenset((
+    "actor", "ambient", "ambientlight", "blend", "bone", "cam", "camblend", "camera",
+    "camerablend", "constraint", "environment", "environmentlight", "fbx", "force", "geo",
+    "geotext", "gltfin", "gltfout", "handle", "light", "null", "usd"))
+_PANELS = frozenset(("button", "container", "field", "glsl", "list", "opviewer", "parameter",
+                     "select", "slider", "table", "text", "widget"))
+_NEITHER = frozenset(("animation", "base", "replicator", "time"))
+_TAKE_SEVERAL = frozenset(("blend", "camblend", "camerablend"))     # the others: one parent
+
+
+def _sort_of(token: str) -> str:
+    """"object", "panel" or "neither" for the token of a COMP, "" when it was not read."""
+    kind = token.partition(":")[2]
+    return next((sort for sort, kinds in (("object", _OBJECTS), ("panel", _PANELS),
+                                          ("neither", _NEITHER)) if kind in kinds), "")
+
+
+def parent_link(source: Tuple[str, bool, bool], target: Tuple[str, bool, bool]) -> Optional[bool]:
+    """Whether a wire that names two components, and no In or Out op, is their parent wire.
+    Each end is (its token, whether the design lists operators in it, whether one of them is
+    an Out op of the source, an In op of the target).
+
+    None: it is a wire of data, by the rules for In and Out ops. That is every wire from a
+    component with an Out op into one with an In op. A panel with operators and no Out op,
+    or a wire into a panel with an In op, is told what it lacks as before: images are what a
+    design moves between panels. False: TouchDesigner drops it. A type that was not read is
+    not judged."""
+    (made, full, gives), (into, holds, takes) = source, target
+    if gives and takes:
+        return None
+    a, b = _sort_of(made), _sort_of(into)
+    if a == b == "object" and into != "COMP:constraint":     # one can be a parent, not have one
+        return True
+    if a == b == "panel" and not full and not takes:
+        return True
+    if full or holds:
+        return None
+    return not a or not b
+
+
+def not_joined(lbl: str, source: Tuple[str, str], target: Tuple[str, str]) -> str:
+    """A wire between two empty components that TouchDesigner drops. Each end is (its path,
+    its token)."""
+    (s, made), (t, into) = source, target
+    what = {"object": "an object", "panel": "a panel", "neither": "a component that is neither"}
+    return (f"Connection {lbl} joins two components, from {what[_sort_of(made)]} ('{s}' "
+            f"({made})) into {what[_sort_of(into)]} ('{t}' ({into})). TouchDesigner keeps such "
+            f"a wire, the parent wire, only from an object (Null, Geometry, Camera, Light ...) "
+            f"into an object other than a Constraint, or from a panel (Container, Text, "
+            f"Button ...) into a panel, and drops any other without an error. Add an Out op "
+            f"inside '{s.split('/')[-1]}' and an In op inside '{t.split('/')[-1]}' to pass "
+            f"data.")
+
+
+def one_parent(target: str, token: str, slot: int, w: dict, more: int = 0) -> str:
+    """A parent wire past the one input a component has for it."""
+    others = f" ({more} more wire(s) like it)" if more else ""
+    way = ", or join the parents in a Blend COMP, which takes several" \
+        if _sort_of(token) == "object" else ""
+    return (f"Connection {w['label']} would take input {slot} of '{target}' ({token}), which "
+            f"has one parent, at input 0{others}. TouchDesigner drops such a wire without an "
+            f"error. Remove it{way}.")
+
+
 def into_itself(lbl: str, comp: str) -> str:
     return f"Connection {lbl} wires component '{comp}' into itself."
 
@@ -890,7 +963,8 @@ def design_wire_problems(design: dict,
                          written_at: Optional[Callable[[dict, int], Optional[str]]] = None,
                          as_tox: bool = False,
                          misfits: Optional[List[dict]] = None,
-                         reached: Optional[set] = None) -> List[str]:
+                         reached: Optional[set] = None,
+                         joined: Optional[List[dict]] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
     two wires on one input, an input number a component does not have, a wire that
     enters or leaves a component the design defines other than through its In and Out
@@ -926,7 +1000,10 @@ def design_wire_problems(design: dict,
     ``two_families``}. The build stops on them too; td_validate's logical stage reports
     them (ticket 216).
     ``reached``, when given, receives the ``id`` of each ordinary operator's object with a wire
-    on its first input; a wire that only sets a source parameter (CHOP to TOP) is on none."""
+    on its first input; a wire that only sets a source parameter (CHOP to TOP) is on none.
+    ``joined``, when given, receives each parent wire between two components
+    (``parent_link``): {"pair": (target's, source's path below the top level), "entry"}. It
+    is written into the target's own ``inputs`` and takes no Out op (ticket 231)."""
     problems: List[str] = []
     if not isinstance(design, dict):
         return problems
@@ -1165,6 +1242,59 @@ def design_wire_problems(design: dict,
                     return two_sources(shown, lim[0], lim[3], named, w)
             return None
 
+        def component_at(name, home, out):
+            """A component of this list at the end of a wire, as ``parent_link`` reads it
+            (``out``: as the source); None for any other end."""
+            node = standing(name, home)
+            if not node or is_reference(node):
+                return None
+            try:
+                made = _design.token(node, scope_name or _design.PROJECT_ROOT,
+                                     as_container=id(node) in nested_ids)
+            except Exception:  # noqa: BLE001 -- a type that cannot be read; the build names it
+                return None
+            if not made.startswith("COMP:"):
+                return None
+            ends = list(_design.connectors(node, listed)) if name in defined else [[], []]
+            if name in parents and top:     # ... and the operators that name it "parent"
+                more = _design.connectors({"operators": [
+                    o for o in ops if o.get("parent")
+                    and _design.parent_name(o["parent"]) == name]}, listed)
+                ends = [ends[0] + more[0], ends[1] + more[1]]
+            return made, name in inside, bool(ends[1 if out else 0])
+
+        def joins(w, s, d):
+            """``parent_link`` for a wire of this list, whose ends are ``s`` and ``d``; False
+            when it is refused here."""
+            if s[0] == ".." or len(s) > 2 or len(d) > 2:
+                return None
+            ends = [component_at(p[0], w.get("home"), p is s) for p in (s, d)]
+            if None in ends:
+                return None
+            if len(s) + len(d) > 2 or s == d:
+                # 'geo1/in1' and 'geo1' to 'geo1', where the design lists nothing in geo1
+                for end, parts in (("from", s), ("to", d)):
+                    node = standing(parts[0], w.get("home"))
+                    if parts[0] in inside or filled_elsewhere(node, listed.get(id(node))) \
+                            or not _sort_of(ends[parts is d][0]) or not (len(parts) > 1 or s == d):
+                        continue
+                    comp = path_of(parts[0])
+                    problems.append(into_itself(w["label"], comp) if s == d else with_place(
+                        (not_an_out_op if parts is s else not_an_in_op)(
+                            w["label"], comp, [], written(w, parts[0])), w.get("entry"), end))
+                    return False
+                return None
+            link = parent_link(*ends)
+            if link is False:
+                problems.append(with_place(not_joined(
+                    w["label"], *((path_of(p[0]), end[0]) for p, end in zip((s, d), ends))),
+                    w.get("entry"), "to"))
+            elif link:
+                groups.setdefault(d[0], []).append(dict(w, source=s, parent=ends[1][0]))
+                if joined is not None:
+                    joined.append({"pair": (path_of(d[0]), path_of(s[0])), "entry": w.get("entry")})
+            return link
+
         def path_of(name):
             """A node of this list by its path below the top level."""
             return name if top else f"{scope_label}/{name}"
@@ -1260,9 +1390,13 @@ def design_wire_problems(design: dict,
                     del parts[0]
             if top and parents:
                 s, d, at, to = in_one_parent(s, d, homes)
+                w = dict(w, home=next(iter(sorted((at & to) - {None})), None))
+                if at & to and joins(w, s, d) is not None:
+                    continue
                 if crosses_a_parent(w, s, d, at, to):
                     continue
-                w = dict(w, home=next(iter(sorted((at & to) - {None})), None))
+            elif joins(w, s, d) is not None:
+                continue
             if d[0] == "..":
                 problems.append(with_place(to_above(w["label"], scope_label),
                                            w.get("entry"), "to"))
@@ -1405,8 +1539,15 @@ def design_wire_problems(design: dict,
                 named = parameter_names(nodes.get(target), listed.get(id(nodes.get(target))))
                 over = [(slot, w) for slot, w in over
                         if w["from"].rstrip("/").split("/")[-1] not in named]
+            past = [(slot, w) for slot, w in placed if slot and w.get("parent")
+                    and _sort_of(w["parent"])
+                    and w["parent"].partition(":")[2] not in _TAKE_SEVERAL]
+            if past:
+                slot, w = past[0]
+                problems.append(with_place(one_parent(shown, w["parent"], slot, w, len(past) - 1),
+                                           w.get("entry"), "to"))
             for slot, w in placed:
-                if (slot, w) not in over and w not in above:
+                if (slot, w) not in over and w not in above and not w.get("parent"):
                     family = family_at(target, w.get("home"))
                     judge_families(w, (family, f"'{shown}' ({family})"), lim)
             if lim is None:

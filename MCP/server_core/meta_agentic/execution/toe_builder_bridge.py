@@ -705,6 +705,7 @@ class ToeBuilderBridge:
         # target_op -> one {"input", "label"} per entry of self.connections[target_op]:
         # the input number the wire asked for (None = next free input).
         self.wire_info = {}
+        self._parent_wires = set()     # (key, source) of the wires from component to component
         self._design_exprs = {}  # id(operator) -> {param: expression}, see _sort_expressions
         # Path below the project of a palette / external_tox component ->
         # {"inputs": [...], "outputs": [...], "path": ...}; and the same entries by node.
@@ -1200,7 +1201,7 @@ class ToeBuilderBridge:
         self._write_file(f"{container_path}.n", f"""{td_type}
 tile {position[0]} {position[1]} {COMP_TILE_W} {COMP_TILE_H}
 flags =  {self._flags_tokens(container, td_type)}parlanguage 0
-end
+{self._parent_rows(parent_path, name)}end
 """)
 
         # Write container .parm file (apply the container's own parameters via the shared loop)
@@ -2334,12 +2335,15 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             listed = {}
         missing, misfits = [], []   # ends that name no operator, wires between two families
         self._reached = set()     # the design's objects with a wire on their first input
+        joined = []     # the parent wires between two components (ticket 231)
         self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
         self._homes = _WIRES.parent_homes(network, self._docked) if self._as_tox else {}
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
-            docked=self._docked, as_tox=self._as_tox, misfits=misfits, reached=self._reached)
+            docked=self._docked, as_tox=self._as_tox, misfits=misfits, reached=self._reached,
+            joined=joined)
+        self._parent_wires = {j["pair"] for j in joined}
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
             m.get("end")) for m in missing + misfits]
@@ -2564,6 +2568,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             node = node[s[0]]["children"]
             s, d = _WIRES.own_level(s[1:], scope), _WIRES.own_level(d[1:], scope)
 
+        if (self._scoped(scope, d), self._scoped(scope, s)) in self._parent_wires:
+            return self._scoped(scope, d), self._scoped(scope, s), number
+
         # A source that keeps its ".." feeds a conversion operator's source parameter: the
         # shared rules refused every other one.
         placed = self._homes if scope is None else ()
@@ -2653,6 +2660,24 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if scope and resolved.startswith(scope + "/"):
             resolved = resolved[len(scope) + 1:]
         return resolved
+
+    def _parent_rows(self, parent_path: str, name: str) -> str:
+        """The ``inputs`` block of a component with operators inside: its parent wires. Its
+        wires of data stand in its .network (_write_design_comp_network)."""
+        scope = self._scope_of(parent_path)
+        key = self._scoped(scope, [name])
+        wires = [dict(info, source=src) for src, info in zip(
+            self.connections.get(key, ()), self.wire_info.get(key, ()))
+            if (key, src) in self._parent_wires]
+        if not wires:
+            return ""
+        placed, problem = _WIRES.place(key, wires)
+        if problem:
+            raise ValueError(problem)
+        self._written_wires.update((key, w["source"]) for w in wires)
+        self.wires_written += len(wires)
+        return "inputs\n{\n" + "".join(
+            f"{slot}\t{_WIRES.seen_from(w['source'], scope)}\n" for slot, w in placed) + "}\n"
 
     def _write_design_comp_network(self, entry: dict, parent_path: str):
         """Write the compinputs block for a component the design defines itself.
@@ -3107,7 +3132,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 
     def _wire_source(self, source: str, consumer: str, wire: tuple) -> str:
         """``_resolve_palette_source`` for the declared ``wire`` (its key and source): a
-        refusal names where the caller wrote it, the place td_validate gives."""
+        refusal names where the caller wrote it, the place td_validate gives. A parent wire
+        comes from the component itself."""
+        if wire in self._parent_wires:
+            return source
         try:
             return self._resolve_palette_source(source, consumer=consumer)
         except ValueError as e:

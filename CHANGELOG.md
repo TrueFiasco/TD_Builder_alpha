@@ -2882,6 +2882,14 @@
   into its Render TOP, which the `geometry` parameter names without a wire: TouchDesigner
   2025.33550 keeps none of them. For nine operators made for two families (CHOP to POP, POP
   to SOP, ...) the sentence names the parameter that takes the source.
+- **The parent wire between two components is built** (ticket 231). A Null COMP wired into
+  a Geometry COMP that holds its Box SOP is the parent of a 3D scene; both tools refused it
+  and asked for an In op. They take it now at every level, where TouchDesigner 2025.33550
+  keeps it: from an object (Null, Geometry, Camera, Light, ...) into an object, and from a
+  panel (Container, Text, Button, ...) into a panel. A wire from a component with an Out op
+  into one with an In op stays a wire of data. The wires TouchDesigner drops without an
+  error are refused by both tools: an object into a panel, into a Base or a Constraint COMP,
+  a second parent for anything but a Blend or Camera Blend COMP, a component into itself.
 - **A conversion operator reads a component above it** (ticket 216). For `../shape` into a
   SOP to CHOP the build set `op('../shape')`, and the operator stayed empty. It sets
   `op('../shape/out1')` now, as for a component on the operator's own level.

@@ -248,12 +248,13 @@ class FormatConverter:
         missing_ends: List[dict] = []
         misfits: List[dict] = []
         reached: set = set()
+        joined: List[dict] = []
         problems.extend(part_problems)
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
-            docked=docked, as_tox=as_tox, misfits=misfits, reached=reached))
+            docked=docked, as_tox=as_tox, misfits=misfits, reached=reached, joined=joined))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -309,6 +310,9 @@ class FormatConverter:
             {"families": m["families"], "sentence": m["sentence"], "place":
                 f"/{metadata.root_comp}/{m['entry']}" if m["nested"] else m["entry"]}
             for m in misfits]
+        # ... and where the parent wires between two components stand, which take no Out op
+        # (ticket 231): the component-wiring stage does not ask for one.
+        network.parent_wires = {j["entry"] for j in joined}
         # Only the top-level operators become Operators above. Every other node the builder
         # writes (core/design.py reads them: containers and what is inside them, at any
         # depth) is kept for the reference stage (its path) and the semantic stage (its

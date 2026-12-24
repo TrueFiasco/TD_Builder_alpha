@@ -281,6 +281,8 @@ _OP_NAMES = _import_engine_core("op_names", "legal_name")
 _STARTS = _import_engine_core("starting_values", "write")
 # The flags a new operator has on, and the ones a design gives (ticket 212).
 _FLAGS = _import_engine_core("operator_flags", "settled")
+# The components TouchDesigner fills and a build leaves empty (ticket 249).
+_BUILT_EMPTY = _import_engine_core("built_empty", "findings")
 # Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
 _FILES = _import_engine_core("file_parameters", "style")
 # The parameter writer's steps (ticket 104): how a value is read, the name a parameter is
@@ -1023,6 +1025,7 @@ class ToeBuilderBridge:
         self._say_what_is_unchecked()
         self._say_which_size_is_lost()
         self._say_what_the_flags_do()
+        self._say_what_is_left_empty()
         comps = getattr(self, "external_components", None)
         if not comps:
             return
@@ -2789,6 +2792,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         that have no effect, in td_validate's words (core/operator_flags.py, ticket 212)."""
         parts = getattr(self, "_parts", None)
         for _code, sentence in _FLAGS.findings(parts.design) if parts is not None else []:
+            self._warn(sentence)
+
+    def _say_what_is_left_empty(self):
+        """A warning for the Button, Slider, Field, Table, Animation and Time COMPs that list
+        nothing inside, in td_validate's words (core/built_empty.py, ticket 249)."""
+        parts = getattr(self, "_parts", None)
+        for sentence in _BUILT_EMPTY.findings(parts.design) if parts is not None else []:
             self._warn(sentence)
 
     def _raise_on_lost_parts(self):

@@ -63,10 +63,12 @@ A component with nothing listed inside it (ticket 236). One of its parameters ma
 fills it when TouchDesigner loads the file (``filled_by``): its outputs are not known here, so
 a wire from ``c/out1`` is written as given and both tools say that nobody checked it
 (``not_checked``). With nothing to fill it, it has no outputs, and ``c/out1`` is refused
-(``no_out_ops``) as ``c`` is (``two_families``). Only of an ordinary operator is ``/out1``
-the operator itself. Whatever family the output of a filled component has, it is not COMP:
-into a component that lists no In op it is refused as every other wire of data. A wire from
-one empty component into another is their parent wire, which is not judged here.
+(``no_out_ops``) as ``c`` is (``two_families``); out of a Slider COMP and the others that
+TouchDesigner fills when it makes one, with what works (core/built_empty.py). Only of an
+ordinary operator is ``/out1`` the operator itself. Whatever family the output of a filled
+component has, it is not COMP: into a component that lists no In op it is refused as every
+other wire of data. A wire from one empty component into another is their parent wire, which
+is not judged here.
 
 An operator of the design's own list may name the component it goes into, ``"parent": "p"``
 (only a ``.tox`` build reads that). Its wires stand in the design's own list too, with its
@@ -102,6 +104,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from . import built_empty as _built_empty
 from . import design as _design
 from . import param_values as _values
 from .input_limits import NO_LIMIT as _NO_LIMIT
@@ -151,6 +154,8 @@ def filled_by(node: dict, listed: Optional[dict] = None) -> Optional[str]:
         return ""
     given = [name for name in ("externaltox", "clone", "file")
              if not _values.is_empty(_design.value_of(params, name))]
+    if "clone" in given and _built_empty.clones_nothing(node, _design.value_of(params, "clone")):
+        given.remove("clone")       # TouchDesigner's own Slider COMP: this one stays empty
     if not given or family_of(node, None) != "COMP":
         return None
     return given[0] if given != ["file"] or _design.base_type(node) == "engine" else None
@@ -755,30 +760,12 @@ def which_out_op(consumer, comp: str, out_names: List[str],
             f"\"{written or comp}/{out_names[0]}\".")
 
 
-# The components TouchDesigner fills itself when it makes one: a Slider COMP gets its knob and
-# an Out op. The build writes what the design lists (core/starting_values.py says why), so an
-# Out op added to one alone carries nothing. With each the palette's widget that does the same
-# and the family of its Out op ``valueOut``, or None.
-_FULL_WHEN_MADE = {"slider": ("sliderVert", "CHOP"), "button": ("buttonToggle", "CHOP"),
-                   "field": ("fieldString", "DAT"), "table": None, "animation": None, "time": None}
-
-
 def no_out_ops(consumer, comp: str, written: Optional[str] = None, kind: str = "") -> str:
     """A wire out of a component the design defines with no Out ops. ``kind``: its type, when
-    the design lists nothing in it."""
-    if kind in _FULL_WHEN_MADE:
-        widget, at = _FULL_WHEN_MADE[kind], written or comp
-        way = (f"Use the palette's widget instead, {{\"name\": \"{comp.split('/')[-1]}\", "
-               f"\"palette\": \"{widget[0]}\"}}, and wire from its Out op, a {widget[1]}: "
-               f"\"from\": \"{at}/valueOut\".") if widget else (
-            f"List what makes its data inside '{comp}' as well, e.g. \"operators\": "
-            f"[{{\"name\": \"lfo1\", \"type\": \"lfo\", \"family\": \"CHOP\"}}, "
-            f"{{\"name\": \"out1\", \"type\": \"out\", \"family\": \"CHOP\", "
-            f"\"inputs\": [\"lfo1\"]}}], and wire from that: \"from\": \"{at}/out1\".")
-        return (f"Cannot wire {_who(consumer)} from component '{comp}': TouchDesigner fills "
-                f"a{'n' if kind[0] in 'aeiou' else ''} {kind.capitalize()} COMP itself when it "
-                f"makes one, but the build writes only what the design lists, so '{comp}' is "
-                f"empty and has no output. An Out op added alone would carry nothing. {way}")
+    the design lists nothing in it and TouchDesigner fills a new one (core/built_empty.py)."""
+    if kind:
+        return (f"Cannot wire {_who(consumer)} from component '{comp}': "
+                f"{_built_empty.no_output(kind, comp, written or comp)}")
     return (f"Cannot wire {_who(consumer)} from component '{comp}': a component is never "
             f"itself a data source, and '{comp}' contains no Out operators. Add an Out op "
             f"inside '{comp}' and wire from it, e.g. \"from\": \"{written or comp}/out1\".")
@@ -1177,6 +1164,11 @@ def design_wire_problems(design: dict,
             """Whether that operator is a COMP the design writes itself."""
             return family_at(name, home) == "COMP" and not is_reference(standing(name, home))
 
+        def left_empty(node):
+            """The type of a component TouchDesigner fills when it makes one and a build
+            leaves empty; "" for any other (core/built_empty.py)."""
+            return _built_empty.left_empty(node, listed.get(id(node)))
+
         def out_end(w):
             """(family, how to name it) of a wire's source; None when that is not known, or
             said elsewhere."""
@@ -1346,11 +1338,11 @@ def design_wire_problems(design: dict,
             checked when a parameter fills it, else refused; so is ``c`` alone when it is one
             that TouchDesigner fills itself. The wire, marked when it is refused."""
             node, target = standing(s[0], w.get("home")), standing(d[0], w.get("home"))
-            by, kind = filled_by(node, listed.get(id(node))), _design.base_type(node)
+            by, kind = filled_by(node, listed.get(id(node))), left_empty(node)
             if by and len(s) > 1:
                 not_seen.setdefault((path_of(s[0]), by), []).append(w["label"])
             elif by is None and (len(s) == 2 and out_suffix(s[1]) or (
-                    len(s) == 1 and kind in _FULL_WHEN_MADE)) and (
+                    len(s) == 1 and kind)) and (
                     d[0] in inside or is_reference(target)
                     or family_of(target, scope_name) != "COMP"):    # that is the parent wire
                 problems.append(with_place(no_out_ops(
@@ -1463,8 +1455,11 @@ def design_wire_problems(design: dict,
             # wire with a fault at its source is still judged at its target: once the
             # source is put right the wire arrives there.
             if s[0] in defined and len(s) > 1:
-                outs = in_out(s[0])[1]
-                if len(s) > 2 or s[1] not in outs:
+                outs, kind = in_out(s[0])[1], left_empty(nodes[s[0]])
+                if kind:
+                    problems.append(with_place(no_out_ops(
+                        d[0], path_of(s[0]), written(w, s[0]), kind), w.get("entry"), "from"))
+                elif len(s) > 2 or s[1] not in outs:
                     problems.append(not_an_out_op(w["label"], path_of(s[0]), outs,
                                                   written(w, s[0])))
             if judged_here(s[0]):
@@ -1486,7 +1481,7 @@ def design_wire_problems(design: dict,
                 if len(outs) != 1:  # one Out op: the build takes it
                     source = path_of(s[0]), written(w, s[0])
                     problems.append(which_out_op(d[0], source[0], outs, source[1]) if outs
-                                    else no_out_ops(d[0], *source))
+                                    else no_out_ops(d[0], *source, left_empty(nodes[s[0]])))
             n = w["input"]
             if d[0] in inside or node.get("palette") or node.get("external_tox") \
                     or node.get("externaltox"):

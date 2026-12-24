@@ -1005,6 +1005,19 @@ def designs() -> dict:
         op(f"{kind}1", kind, "COMP") for kind in (
             "actor annotate base blend bone bulletsolver button camera camerablend container "
             "environmentlight fbx geotext gltfin gltfout handle light null slider usd").split()]}
+    # The components TouchDesigner fills when it makes one, and a build leaves empty (ticket 249)
+    for kind in ("button", "slider", "field", "table", "animation", "time"):
+        empty, null = op("c", kind, "COMP"), op("n", "null", "DAT" if kind == "field" else "CHOP")
+        for name, design in {
+                "alone": {"operators": [empty]}, "in containers": {"containers": [empty]},
+                "inside a component": {"operators": [op("ui", "container", "COMP", operators=[empty])]},
+                "with something inside": {"operators": [op("c", kind, "COMP", operators=[null])]},
+                "with a clone": {"operators": [
+                    op("c", kind, "COMP", parameters={"clone": f"/sys/TDTox/defaultCOMPs/{kind}"})]},
+                "wired": {"operators": [empty, null], "connections": [{"from": "c/out1", "to": "n"}]},
+                "wired in containers": {"operators": [null], "containers": [empty],
+                                        "connections": [{"from": "c/out1", "to": "n"}]}}.items():
+            out[f"built empty/{kind} {name}"] = design
     out["writer/list items beside another parameter"] = {"operators": [
         op("l1", "line", "POP", parameters={"pt0pos": [1, 2, 3], "pt1posx": 4, "numpts": 2})]}
     out["writer/a list field by its label"] = {"operators": [

@@ -12,7 +12,7 @@ from core.models import ValidationError, StageReport, TDNetwork, OperatorFamily
 from core.operator_registry import OperatorRegistry
 from core.glsl_uniforms import design_uniform_findings
 from core.custom_pars import design_custom_par_findings
-from core import op_names
+from core import built_empty, op_names
 
 
 class TDRulesValidator:
@@ -135,6 +135,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code=code, stage="td_rules", severity="warning",
                     message=note, location="flags", suggestion=None))
+            # A component TouchDesigner fills when it makes one, and a build leaves empty
+            # (core/built_empty.py, ticket 249), in the words of the build's own warning.
+            for note in getattr(network_json, "empty_findings", None) or []:
+                warnings.append(ValidationError(
+                    code=built_empty.CODE, stage="td_rules", severity="warning",
+                    message=note, location="operators", suggestion=None))
             # A parameter given in two spellings (core/menu_values.py, ticket 211): the
             # build writes the last one.
             for note in getattr(network_json, "twice_findings", None) or []:

@@ -961,13 +961,17 @@ def test_a_components_custom_values_are_names_it_declares():
                 params = node.params_or_none()
                 if problems or params is None:
                     continue
-                _entries, rest, problems = custom_pars.value_entries(pars, params, node.name)
+                # the operator's own names count (ticket 258): "opacity" beside a declared
+                # "Opacity" is the built-in one of a Container COMP
+                _entries, rest, problems = custom_pars.value_entries(
+                    pars, params, node.name, node.token)
                 if problems:
                     continue
                 components += 1
                 taken = set(params) - set(rest)
                 taken_out += len(taken)
-                assert taken <= custom_pars.declared_names(raw), (label, node.path, taken)
+                assert taken <= custom_pars.declared_names(raw, params, node.token), \
+                    (label, node.path, taken)
                 if node.token.startswith("COMP:") and not node.is_palette:
                     assert not taken & set(design_parts.writer_params(node, parts)), label
     print(f"\ncomponents with custom parameters: {components}; values taken out: {taken_out}")

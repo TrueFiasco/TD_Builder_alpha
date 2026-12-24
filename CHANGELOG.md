@@ -901,16 +901,19 @@
   - A `.csv` is cut at its commas; a cell in quotes may hold commas, line ends and doubled
     quotes, and an empty line is no row. Any other file is cut at its tabs. The carriage return
     of a file with Windows line ends is in no cell any more. A text the design gives beside a
-    `.csv` is cut the same way, unless it has tabs.
+    `.csv` is cut the same way; one whose tabs part the cells is cut at them, and one that may be
+    either gets a warning.
   - A linked build (`"standalone": false`) wrote tabs into a `.csv`, which TouchDesigner reads as
     one column. It writes commas, and quotes where a cell needs them.
-  - Both kinds of build name a file TouchDesigner reads less of than there is: a `.csv` with
-    semicolons, and in a linked build one with tabs, one with a quote mark out of place
-    (TouchDesigner reads **no** row of that file and says so only in its log) and a table in a
-    `.dat`, which it reads only in the form it writes itself. `td_validate` says it where the
-    design shows it.
+  - Both kinds of build name a `.csv` with semicolons or tabs in place of commas. A linked build
+    also names one with a quote mark out of place (TouchDesigner reads **no** row of that file and
+    says so only in its log), a table in a `.dat`, which it reads only in the form it writes
+    itself, and a file that is not UTF-8. `td_validate` says it where the design shows it.
+  - A DAT whose `file` is an expression, and which has no text in the design, came out empty
+    without a word. Both tools say so.
   - A byte order mark at the start of a file is no part of the text or of the first cell. A file
-    with zero bytes, as in UTF-16, is refused as not UTF-8.
+    with zero bytes, as in UTF-16, is refused as not UTF-8. A refusal that only the output folder
+    shows comes before anything is written.
   - `loadonstart` and `syncfile` beside a linked `file` are written as given. `loadonstart` alone
     was lost, and beside `syncfile` it was always on; `{"value": false}` and an expression both
     counted as on.

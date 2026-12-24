@@ -646,6 +646,10 @@ def designs() -> dict:
                             ("commas as text, .csv", {"file": "t.csv", "text": "a,b\n1,2"}),
                             ("tabs as text, .csv", {"file": "t.csv", "text": "a\tb\n1\t2"}),
                             ("semicolons as text, .csv", {"file": "t.csv", "text": "a;b\n1;2"}),
+                            ("tabs in cells, .csv", {"file": "t.csv", "text": "a,b\n1\t2,3\n"}),
+                            ("tabs and commas, .csv", {"file": "t.csv", "text": "a\tb,c\n1\t2,3"}),
+                            ("commas in cells, .csv", {"file": "t.csv", "text": "a, b\tc\n1\t2"}),
+                            ("an expression", {"file": {"expr": "me.name + '.csv'"}}),
                             ("rows, .dat", {"file": "t.dat", "rows": cells})):
             out[f"files/{label}{end}"] = {"standalone": standalone, "operators": [
                 {"name": "t1", "type": "table", "family": "DAT", **more}]}

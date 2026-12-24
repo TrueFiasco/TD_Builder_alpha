@@ -1786,9 +1786,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # and the ones a warning already names (_report_unused_files leaves those out).
         self._unused_files = []
         self._files_spoken_for = set()
-        # Ticket 237: the DATs whose text the design leaves to a file, (path, token, file),
-        # and those of a standalone build that came out empty, (path, file).
+        # Ticket 237: the DATs whose text the design leaves to a file, (path, token, file,
+        # whether TouchDesigner is told to read it as UTF-8), and those of a standalone build
+        # that came out empty, (path, file).
         self._left_to_a_file = []
+        self._file_texts = {}          # the texts of such files, by path (_text_of_file)
         self._came_out_empty = []
         # Ticket 128: what the design's own constants name in a parameter of style File
         # or Folder, {path: (style, not relative, [the operator and parameter, ...])}.
@@ -1918,6 +1920,31 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 lines.append(_parm_line(code, 0, on))
         return lines
 
+    def _text_of_file(self, name: str, rel: str) -> str:
+        """The text of the file ``rel`` in the output folder for the DAT ``name`` of a
+        standalone build, read once, or a refusal. (Bytes to text with no newline
+        translation: line ends and tabs survive as they are.)"""
+        if rel not in self._file_texts:
+            try:
+                self._file_texts[rel] = _DAT_FILES.text_in((self.output_dir / rel).read_bytes())
+            except OSError as e:
+                raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
+                                 f"could not be read ({e.strerror or e}).") from e
+            except UnicodeDecodeError as e:
+                raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
+                                 f"{_DAT_FILES.not_utf8(e)}. Save it as UTF-8, or put its text "
+                                 f"in the design.") from e
+        return self._file_texts[rel]
+
+    def _look_at_the_dat_files(self, parts):
+        """Refuse what only the output folder shows of the files the DATs of the design name,
+        before anything is written: one no build can use, and in a standalone build one whose
+        text cannot be taken (ticket 265)."""
+        for node, _token, file, given in _DAT_FILES.files_named(parts):
+            rel = _checked_relative_file(node.name, file, self.output_dir)
+            if self.standalone and given is None and (self.output_dir / rel).is_file():
+                self._text_of_file(node.name, rel)
+
     def _apply_file_link(self, op: dict, name: str, link: dict, script, parm_lines: list,
                          td_type: str = ""):
         """Ticket 17: carry out a DAT's file link. Returns the text to embed in the DAT, or
@@ -1942,23 +1969,15 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             text = _DAT_FILES.linked_text(rel, text)
         if text is None:
             node = self._parts.design.node_of(op) if getattr(self, "_parts", None) else None
-            self._left_to_a_file.append((node.rel_path if node else name, td_type, rel))
+            as_utf8 = all(line.split()[-1] == "utf8" for line in parm_lines
+                          if line.startswith("defaultreadencoding "))
+            self._left_to_a_file.append((node.rel_path if node else name, td_type, rel, as_utf8))
         if self.standalone:
             if text is None and fpath.is_file():
-                # bytes -> str with no newline translation: CRLF/tabs survive as-is
-                try:
-                    script = _DAT_FILES.text_in(fpath.read_bytes())
-                    if table:
-                        script = ("" if _DAT_FILES.holds_nothing(td_type, script)
-                                  else _DAT_FILES.rows_in(rel, script))
-                except OSError as e:
-                    raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
-                                     f"could not be read ({e.strerror or e}).") from e
-                except UnicodeDecodeError as e:
-                    raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
-                                     f"is not UTF-8 (byte 0x{e.object[e.start]:02x} at position "
-                                     f"{e.start}). Save it as UTF-8, or put its text in the "
-                                     f"design.") from e
+                script = self._text_of_file(name, rel)
+                if table:
+                    script = ("" if _DAT_FILES.holds_nothing(td_type, script)
+                              else _DAT_FILES.rows_in(rel, script))
             self._files_spoken_for.add(rel)   # this warning names it already
             if text is None and not script:
                 return script
@@ -2859,6 +2878,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             self._warn(note)
         for note in parts.link_texts:   # a text where a DAT is named (ticket 270)
             self._warn(note)
+        self._look_at_the_dat_files(parts)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
         # warning too); the build goes ahead.
@@ -2933,7 +2953,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         for it, for a table TouchDesigner would not read from its file, and for every "file"
         that nothing reads, the last in td_validate's words (core/dat_files.py, tickets 237
         and 265)."""
-        for dat, td_type, rel in self._left_to_a_file:
+        for dat, td_type, rel, as_utf8 in self._left_to_a_file:
             there = (self.output_dir / rel).is_file()
             # (in a linked build another DAT of the design may give the file its text)
             data = b"" if self.standalone else self._guard().held(rel, b"")
@@ -2941,7 +2961,15 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 data = data or ((self.output_dir / rel).read_bytes() if there else b"")
             except OSError:             # only a linked build comes here: it leaves the file be
                 continue
-            text = data.decode("utf-8", "replace").removeprefix("\ufeff")
+            try:
+                text = _DAT_FILES.text_in(data)
+            except UnicodeDecodeError as e:     # (a linked build: the other one refuses it)
+                text = data.decode("utf-8", "replace")
+                if as_utf8 and not _DAT_FILES.is_own_dat(rel, text):
+                    self._warn(f"'{dat}': the file '{rel}' {_DAT_FILES.not_utf8(e)}, and "
+                               f"TouchDesigner is told to read it as UTF-8. Save it as UTF-8, or "
+                               f"name its encoding in the parameter \"defaultreadencoding\".")
+                    continue
             if not _DAT_FILES.holds_nothing(td_type, text):
                 fault = td_type == "DAT:table" and _DAT_FILES.table_fault(
                     dat, rel, text, not self.standalone)
@@ -2954,8 +2982,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 dat, td_type, rel, there,
                 (self._artifact or "the built file") if self.standalone else ""))
         parts = getattr(self, "_parts", None)
-        for sentence in ((*_DAT_FILES.not_read(parts), *_DAT_FILES.table_faults(parts))
-                         if parts is not None else ()):
+        for sentence in ((*_DAT_FILES.not_read(parts), *_DAT_FILES.by_expression(parts),
+                          *_DAT_FILES.table_faults(parts)) if parts is not None else ()):
             self._warn(sentence)
 
     def _raise_on_lost_parts(self):

@@ -559,6 +559,16 @@ def text_file(params: dict, op_file, token: str) -> Optional[str]:
     return next(filter(None, map(constant_file, (op_file, *under[-1:]))), None)
 
 
+def file_expression(params: dict, op_file, token: str) -> bool:
+    """Whether the design gives the ``file`` of such a DAT as an expression, and no constant
+    path beside it: what it names is known only when it runs."""
+    if token not in DATS_WITH_OWN_TEXT_FILE or text_file(params, op_file, token):
+        return False
+    under = [value for key, value in params.items() if str(key).lower() == "file"]
+    return any(isinstance(value, dict) and not _param_values.is_raw(value)
+               and constant_file(value) is None for value in (op_file, *under[-1:]) if value)
+
+
 def take_file_link(params: dict, op_file, token: str) -> Optional[dict]:
     """Take a DAT's file-link parameters out of ``params`` (changed in place).
 

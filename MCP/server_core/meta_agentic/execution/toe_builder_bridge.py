@@ -730,6 +730,7 @@ class ToeBuilderBridge:
         self._as_tox = False          # which builder's reading of "parent" (_settle)
         self._docked: dict = {}       # path below the project of each helper DAT -> its host
         self._homes: dict = {}        # the "parent" form: name -> the parents it stands in
+        self._repeated: set = set()   # conversion operators whose wire is a source they name
         self._inputs_at = _WIRES.inputs_at(None)    # ... for a top-level node's `inputs`
         self._place_root = "project1"
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
@@ -1598,8 +1599,9 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         # Conversion operators (sopToCHOP, chopToTOP, etc.) need explicit source
         # parameter. If wired but param not set, auto-populate from first input, by the
         # path the operator sees that source by (core/wires.py; ticket 168). An empty
-        # value is not set, and only a wire from the family the parameter reads is a
-        # source: rules of core/param_values.py and core/wires.py (ticket 174).
+        # value is not set, and only a wire from the family the operator reads is a
+        # source: rules of core/param_values.py and core/wires.py (ticket 174). One from
+        # what another source parameter names is that source (ticket 286).
         # =================================================================
         # What this build adds to the parameters at write time, which no reading of the
         # design alone gives: handed to core/design_parts.writer_params (_writer_params).
@@ -1610,13 +1612,14 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
 
             if (_VALUES.is_empty(_DESIGN.value_of(params, req_param))
                     and _WIRES.sets_source(self._source_family(
-                        rows[0][1], container_path, name), req_param)):
+                        rows[0][1], container_path, name), td_type)
+                    and id(op) not in self._repeated):
                 for key in [k for k in params if str(k).lower() == req_param.lower()]:
                     del params[key]     # empty: the wire's source takes its place
                 source_name = _WIRES.seen_from(rows[0][1],
                                                 self._scope_of(container_path))
                 # REGRESSION FIX: Wrap in op('...') for expression mode (mode 49)
-                # Conversion operator params (dat, sop, chop, top) need expression syntax
+                # Conversion operator params (dat, sop, pointsdat) need expression syntax
                 params[req_param] = own_params[req_param] = f"op('{source_name}')"
                 self.log(f"    Auto-populated {name}.{req_param} = op('{source_name}') from wire input")
 
@@ -2387,6 +2390,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         missing, misfits = [], []   # ends that name no operator, wires between two families
         counted = []    # numbers that reach another In op than listed there (ticket 277)
         self._reached = set()     # the design's objects with a wire on their first input
+        self._repeated = set()    # ... whose wire is a source they name already (ticket 286)
         joined = []     # the parent wires between two components (ticket 231)
         self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
         self._homes = _WIRES.parent_homes(network, self._docked) if self._as_tox else {}
@@ -2394,7 +2398,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
             docked=self._docked, as_tox=self._as_tox, misfits=misfits, reached=self._reached,
-            joined=joined, counted=counted)
+            joined=joined, counted=counted, repeated=self._repeated)
         self._parent_wires = {j["pair"] for j in joined}
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],

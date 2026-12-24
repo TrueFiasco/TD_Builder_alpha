@@ -3175,6 +3175,12 @@
   the previous `.toe` / `.tox` and its `.toc` are as they were. The old `.toc` is now
   removed with the old folder at the start of a build, rather than written over at the
   end.
+- **TouchDesigner's tools open no terminal window** (ticket 178). `toecollapse` and
+  `toeexpand` are console programs. When the server runs without a console, for example under
+  `pythonw.exe`, Windows opened a terminal for each of them: 5 to 12 s on a computer in full
+  use for a program that takes 0.65 s, twice for each build and once for `expand_toe_file`
+  and for reading a component of your own. Now it opens none. A server started by the desktop
+  app has a hidden console, which its tools share; nothing changes there.
 - **A build opens its new files side by side** (ticket 178; no built file changes). On
   Windows the first program to open a new file waits until the virus scanner has looked at
   it. The build's own check read the files back one after another, then TouchDesigner's

@@ -64,13 +64,13 @@ os._exit(0)
 """
 
 # Starts programs of its own, as the server does for toeexpand. Results go to a file:
-# pythonw.exe has no standard output, and no console either: without CREATE_NO_WINDOW
-# Windows opens a terminal for each program, 5 to 12 s on a busy computer, and the 20 s were
-# not always enough. argv: server_core, result file.
+# pythonw.exe has no standard output, and no console either: without the flags the server
+# gives its tools, Windows opens a terminal for each program, 5 to 12 s on a busy computer,
+# and the 20 s were not always enough. argv: server_core, result file, python, repository.
 _PARENT_CHILD = r"""
 import subprocess, sys, threading
-sys.path.insert(0, sys.argv[1])
-import stdio_input
+sys.path[:0] = [sys.argv[1], sys.argv[4]]
+import paths, stdio_input
 source = stdio_input.take_stdin()
 threading.Thread(target=source.readline, daemon=True).start()
 said = []
@@ -78,7 +78,7 @@ for _ in range(4):
     try:
         done = subprocess.run([sys.argv[3], "-c", "import sys; print(len(sys.stdin.read()))"],
                               capture_output=True, text=True, timeout=20,
-                              creationflags=subprocess.CREATE_NO_WINDOW)
+                              creationflags=paths.td_tool_flags())
         said.append(done.stdout.strip() or done.stderr[-200:])
     except Exception as exc:
         said.append(repr(exc))
@@ -160,7 +160,7 @@ def test_child_programs_get_an_empty_input(tmp_path, program):
         pytest.skip(f"no {program} here")
     result = tmp_path / "said.txt"
     proc = subprocess.Popen([str(exe), "-c", _PARENT_CHILD, str(SERVER_CORE), str(result),
-                             str(Path(sys.executable))], stdin=subprocess.PIPE)
+                             str(Path(sys.executable)), str(REPO)], stdin=subprocess.PIPE)
     try:
         for _ in range(600):
             if result.exists() and result.read_text():

@@ -517,7 +517,7 @@ def _one_component(op: dict, entry: dict, at_op: str, at_entry: str):
 
 
 def joined(network, copies: Optional[dict] = None, place=None, named: Optional[dict] = None,
-           remarks: Optional[list] = None):
+           told=(), as_one: Optional[dict] = None):
     """(``network`` with every component that is described twice read as one, [one
     sentence per pair that cannot be one node]).
 
@@ -528,11 +528,12 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
     depth. Where the two cannot be one node the pair is left as it is and the sentence
     names both places (``operators[3]`` and ``containers[0]``).
 
-    ``named`` is where the nodes of the top level stand by their ``"parent"``
-    (``parent_form.named_places``). Two of them in two components are two nodes. Where only
-    one names a parent and the entry, the only one of its name, tells what the operator
-    leaves out (``_tells_the_inside``), they are read as one component, and ``remarks``
-    receives a sentence that says so: the author may mean two.
+    ``named`` is where the nodes of the top level stand by their ``"parent"``, and ``told``
+    the components whose inside an entry without a name lists (``parent_form.named_places``).
+    Two nodes in two components are two. Where only one names a parent and the entry, the only
+    one of its name, tells what the operator leaves out (``_tells_the_inside``), they are read
+    as one component, and ``as_one`` receives {its name: a sentence that says so}: the author
+    may mean two.
 
     The design passed in is not written to: a level that holds such a pair is copied and
     everything else is the same object. A design with no pair comes back as it is, so
@@ -552,7 +553,8 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
             return same[0] if len(same) == 1 else None, False    # (two: two nodes of one name)
         op = ops[found[0]] if len(found) == 1 else None
         apart = op is not None and (id(op) in named) != (id(entry) in named) \
-            and _tells_the_inside(entry, op) and 1 == sum(
+            and _tells_the_inside(entry, op) \
+            and named.get(id(op), ()) + (op["name"],) not in told and 1 == sum(
                 isinstance(o, dict) and o.get("name") == entry["name"] for o in nested)
         return found[0] if apart else None, apart
 
@@ -587,9 +589,9 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
                 problems.append(why)
                 kept.append((j, entry))
             else:
-                if apart and remarks is not None:
+                if apart and as_one is not None:
                     first, other = ats if id(ops[i]) in named else ats[::-1]
-                    remarks.append(
+                    as_one[entry["name"]] = (
                         f"'{entry['name']}' is described twice, {first} with the \"parent\" "
                         f"'{one['parent']}' and {other} with none: the two are read as one "
                         f"component, in '{one['parent']}'. If two are meant, give {other} "
@@ -1030,6 +1032,8 @@ class Design:
                   refuse such a design
     ``misplaced`` one sentence per ``"parent"`` no build can follow: refused too
     ``remarks``   one sentence per ``"parent"`` that is not where the node is built
+    ``read_as_one``  {name: the one of ``remarks`` that says two descriptions were read as
+                  that component (``joined``)}
     """
 
     def __init__(self, network, root, as_tox):
@@ -1046,6 +1050,7 @@ class Design:
         self.described_twice: List[str] = []
         self.misplaced: List[str] = []
         self.remarks: List[str] = []
+        self.read_as_one: Dict[str, str] = {}
         self.copies: Dict[int, tuple] = {}    # id(a copy) -> (it, what it stands for)
         self.made: Dict[int, dict] = {}       # the components made up for a "parent"
         self._order: List[Node] = []
@@ -1118,9 +1123,10 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None,
         from . import parent_form
         network = parent_form.with_parents(network, out.copies, unplaced, out.remarks)
         network = parent_form.out_of_themselves(network, out.copies, out.remarks)
+        named, told = parent_form.named_places(network, out.copies)
         out.listed_as, out.described_twice = joined(
-            network, out.copies, named=parent_form.named_places(network, out.copies),
-            remarks=out.remarks)
+            network, out.copies, named=named, told=told, as_one=out.read_as_one)
+        out.remarks.extend(out.read_as_one.values())
     except Exception:  # noqa: BLE001 -- lists that cannot be walked; the build names them
         pass
     out.network = out.listed_as

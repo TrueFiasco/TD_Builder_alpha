@@ -24,7 +24,7 @@ bootstrap.setup()
 
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 
-pytestmark = pytest.mark.requires_kb
+pytestmark = [pytest.mark.requires_kb, pytest.mark.usefixtures("no_packing")]
 
 
 def _build_parm(tmp_path, design, name, op_name="pg"):

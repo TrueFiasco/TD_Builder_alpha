@@ -35,6 +35,8 @@ for p in (str(REPO), str(REPO / "MCP" / "server_core")):
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("no_packing")
+
 
 # ---------------------------------------------------------------------------
 # helpers

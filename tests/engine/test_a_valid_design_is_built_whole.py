@@ -392,6 +392,69 @@ def _of_another_kind():
 REFUSED["something else than what is read there"] = (
     {"operators": [node for node, _said in _of_another_kind()]},
     [said for _node, said in _of_another_kind()])
+# A sentence proposes only what works. label: (the design, the words that propose something,
+# the design with that done word by word)
+_N8, _ROWS, _TABLE = _op("n8", "TOP:noise"), [["a", "b"]], _op("t1", "DAT:table", rows=[["a", "b"]])
+_CALLED = _op("d1", "DAT:script", callbacks="def onCook(scriptOp):\n\treturn\n")
+_TEXT = _op("d1", "DAT:text", content="x = 1")
+ADVICE = {
+    "a name in a component's own list": (
+        {"operators": [_op("c1", "COMP:base", children=["n8"]), _N8]},
+        ['"parent": "<the component\'s name>" on \'n8\'', "take its name out of this list"],
+        {"operators": [_op("c1", "COMP:base", children=[]), {**_N8, "parent": "c1"}]}),
+    "rows beside the script, the rows out": (
+        {"operators": [{**_CALLED, "rows": _ROWS}]},
+        ['Its script is the one in "callbacks"', 'Take "rows" out'], {"operators": [_CALLED]}),
+    "rows beside the script, in a table of their own": (
+        {"operators": [{**_CALLED, "rows": _ROWS}]},
+        ['give the rows to a Table DAT of their own ("type": "table")'],
+        {"operators": [_CALLED, _TABLE]}),
+    "rows beside the text": (
+        {"operators": [{**_TEXT, "rows": _ROWS}]},
+        ['Its text is the one in "content"', 'Take "rows" out'], {"operators": [_TEXT]}),
+    "rows beside a script in \"content\"": (       # (which is a Script DAT's script: ticket 270)
+        {"operators": [_op("d1", "DAT:script", content=_CALLED["callbacks"], rows=_ROWS)]},
+        ['Its script is the one in "content"', 'Take "rows" out'],
+        {"operators": [_op("d1", "DAT:script", content=_CALLED["callbacks"])]}),
+    "rows in table_data beside the script": (
+        {"operators": [_CALLED], "table_data": {"d1": _ROWS}},
+        ['Its script is the one in "callbacks"', "Take 'd1' out of \"table_data\""],
+        {"operators": [_CALLED]}),
+    "rows in table_data beside the text": (
+        {"operators": [_TEXT], "table_data": {"d1": _ROWS}},
+        ['Its text is the one in "content"', "Take 'd1' out of \"table_data\""],
+        {"operators": [_TEXT]}),
+    "rows alone, a script instead": (
+        {"operators": [_op("d1", "DAT:script", rows=_ROWS)]},
+        ['Give its script in "callbacks" as one string'], {"operators": [_CALLED]}),
+    "rows alone, a Table DAT instead": (
+        {"operators": [_op("d1", "DAT:script", rows=_ROWS)]},
+        ['make \'d1\' a Table DAT ("type": "table")'],
+        {"operators": [_op("d1", "DAT:table", rows=_ROWS)]}),
+}
+
+
+@BOTH
+@pytest.mark.parametrize("case", list(ADVICE))
+def test_what_a_refusal_proposes_is_built(tmp_path, case, tox):
+    """(reviews of 24 December 2026: with the "parent" added the same refusal came again, and a
+    Script DAT was told to give the script it gives)"""
+    design, words, done = ADVICE[case]
+    said = refusal(tmp_path / "refused", design, tox)
+    assert all(word in said for word in words), said
+    assert "holds rows. Give" not in said or "alone" in case, said
+    _top, b = run(tmp_path / "done", done, tox)
+    assert not b.build_warnings, b.build_warnings
+
+
+@pytest.mark.requires_kb
+def test_both_tools_propose_it(server, tmp_path):
+    for i, (design, words, done) in enumerate(ADVICE.values()):
+        said = refused(server, tmp_path / f"r{i}", design)
+        assert all(word in said for word in words), said
+        built(server, tmp_path / f"d{i}", done)
+
+
 TWO_TEXTS = {"standalone": False, "operators": [
     _op("t1", "DAT:text", content="one", file="scripts/a.txt"),
     _op("t2", "DAT:text", content="two", file="scripts/a.txt")]}

@@ -2471,7 +2471,8 @@
   `geo1`, and a parent the design does not have is still a Base COMP the build makes for it.
   A `.toe` build did not read `"parent"`; its answers did not change. *Since ticket 97* (its
   entry has the rule, `core/parent_form.py`) both builds read the form alike and follow a
-  path to its end: `p/q` is the `q` in `p`, and `a/b` two Base COMPs, which both tools say.
+  path to its end: `p/q` is the `q` in `p`. `a/b`, with neither in the design, stays refused,
+  and so does `p/q` with a `q` that stands somewhere else.
   Proof: 836 designs of the form through `td_validate` and both builds, before and after.
   The `.toe` build differs for none. 113 differ, every one by the new sentences, except one
   that now builds right: `"parent": "geo1/"` had written an operator named "" at the top
@@ -3353,13 +3354,15 @@
     The table docked to an operator (the `keys` of a Ramp TOP) takes text or rows, embedded
     or linked, and `table_data` under that table's name (`ramp1_keys`) fills it. Refused:
     rows given as objects, and a cell with a tab or a line end in a table that a build with
-    `"standalone": false` keeps in a tab-separated file. Only a Table DAT holds rows.
-    TouchDesigner 2025.33550 shows a Text DAT that was built with rows empty, so both tools
-    refuse rows on any other DAT, in `table_data` for one, and for a helper table that is
-    linked to one; they were built behind SUCCESS. (An Art-Net DAT has not been read: rows
-    given to it are written, with the warning of ticket 296.) The same sentence answers a
-    script given as a list of its lines (`"content": ["def onStart():", "\treturn"]`), on
-    which the build stopped and blamed itself.
+    `"standalone": false` keeps in a tab-separated file. Only a Table DAT holds rows: both
+    tools refuse them on any other DAT, in `table_data` for one, and for a helper table that
+    is linked to one; they were built behind SUCCESS. One type was read in TouchDesigner
+    2025.33550, the Text DAT, and it shows such a table file as nothing. For the others this
+    is inferred: a Select, Merge or Null DAT makes its own table, and a Script, In, Out or FIFO
+    DAT was not read. (Nor was an Art-Net DAT: rows given to it are written, with the warning
+    of ticket 296.) Where the DAT has its script or text as well, the sentence says to take the
+    rows out. It also answers a script given as a list of its lines
+    (`"content": ["def onStart():", "\treturn"]`), on which the build stopped and blamed itself.
   - *A carriage return is in no cell* (35). `\r\n` and a lone `\r` end a row. They stayed in
     the cells, and the check did not see it because it split the text with the writer's
     own code.
@@ -3371,10 +3374,11 @@
     texts.
   - *Two names of one place that differ only in upper and lower case* (ticket 240, review
     finding 91) are one file on Windows, though TouchDesigner itself holds both. `td_validate`
-    said valid, and the build blamed itself. Both tools refuse them in one sentence that names
-    both and the place: `Noise1` beside `noise1`, two such components, and an operator named
-    like a helper DAT the build makes (`G_Pixel` beside a GLSL TOP `g`). In two components such
-    names may stand.
+    said valid, and the build stopped with its files written: it blamed itself, or found the
+    packed file incomplete. Both tools refuse them in one sentence that names both and the
+    place: `Noise1` beside `noise1`, two such components, and an operator named like a helper
+    DAT the build makes (`G_Pixel` beside a GLSL TOP `g`). In two components such names may
+    stand.
   - *Said twice, and the same* (32) builds: one list under `operators` and `children`, the
     rows of a table in two places, and a component listed as an operator and as a
     `containers` entry that holds only `containers`.
@@ -3390,7 +3394,10 @@
     every check, so wires, layout and types are judged as in the nested design. A parent the
     design does not describe is a Base COMP made for it, and both tools say so. A parent
     that says another place than the one the operator is listed in is said in a warning.
-    Refused: a parent that is no component or loads its inside from a file, one further
+    A path is followed or refused, and never cut to its last name: `"viz/geo1"` with `geo1` at
+    the top level is refused, whether the design has a `viz` or not. The refusal says where
+    `geo1` stands and gives both ways out. Refused as well: a parent that is no
+    component or loads its inside from a file, one further
     down the path of such a node, a path with two names the design does not describe
     (`"a/b"`), a name two components have, two operators inside each other, and a wire over
     the component's edge that goes through none of its In or Out ops, which TouchDesigner
@@ -3452,14 +3459,16 @@
     `"file"` beside its name was told to give its text in `"callbacks"`. Both tools now say
     that its text is the one in `"content"`.
 
-  Measured on all 8,496 recorded designs through both tools, beside `main` at `8a016d88`. 172
-  that were refused or stopped are built. 98 that were built with a part missing or in the
-  wrong place are refused: in 27 of them the component that operators name as their `"parent"`
-  loads its inside from a file, and 33 give rows to a DAT that is no Table DAT. 165 are built
-  with other files, 121 of them the `"parent"` form in a `.toe`. No stop blames the builder (65
-  did), no build ends in a Python error (50 did), and no SUCCESS leaves a part out (11 did).
-  The 669 operator test designs, and the 68 recorded from trials, evaluations and the builds
-  of two tickets, keep every answer and every file.
+  Measured on all 8,496 recorded designs, beside `main` at `fcfbef58`. 172 that were refused
+  or stopped are built. 92 that were built with a part missing or in the wrong place are
+  refused: 33 of them give rows to a DAT that is no Table DAT, and in 27 the component that
+  operators name as their `"parent"` loads its inside from a file. Six more have two names
+  that differ only in letter case; they were stopped after the build, when the packed file was
+  read back, and are refused before it. 165 are built with other files, 121 of them the
+  `"parent"` form in a `.toe`. No stop blames the builder (65 did), no build ends in a Python
+  error (50 did), and no SUCCESS holds a table written wrong (5 did). The 669 operator test
+  designs, and the 68 recorded from trials, evaluations and the builds of two tickets, keep
+  every answer and every file.
 - **`td_validate` and the build give one answer for a component's wires, a conversion
   operator's first wire, the operator count and `table_data`** (ticket 88). Five places
   where the two tools still answered differently:

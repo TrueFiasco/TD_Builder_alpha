@@ -222,7 +222,8 @@ def inputs_at(design, copies: Optional[dict] = None) -> Callable[..., Optional[s
     be a copy: a component described twice is joined, a node that names a ``"parent"`` and
     its wires are moved into it (core/design.py). A joined node is known by its ``inputs``
     list, so a list that came from the ``containers`` entry is named there; any other copy
-    by what ``copies`` (``Design.copies``) says it stands for."""
+    by what ``copies`` (``Design.copies``) says it stands for. ``at.given(node)`` is what the
+    caller wrote for a node or a wire."""
     by_node: Dict[int, str] = {}
     by_list: Dict[int, str] = {}
     for key in ("operators", "containers", "connections"):
@@ -239,7 +240,26 @@ def inputs_at(design, copies: Optional[dict] = None) -> Callable[..., Optional[s
             if where or id(node) not in (copies or {}):
                 return where and (where if m is None else f"{where}.inputs[{m}]")
             node = copies[id(node)][1]
+
+    def given(node):
+        while id(node) in (copies or {}):
+            node = copies[id(node)][1]
+        return node
+    at.given = given
     return at
+
+
+def as_given(w: dict, node, written_at) -> str:
+    """The label of the wire ``w``, read from ``node`` (an entry of the list of wires, or an
+    operator with ``inputs``), with its two ends as the caller wrote them. The ``"parent"``
+    form is read with the paths of the ends: ``../b`` as ``g/../b`` (core/parent_form.py)."""
+    given = node if written_at is None else written_at.given(node)
+    if given is node:
+        return w["label"]
+    if "at" in w:
+        return next((one["label"] for one in read_op_inputs(given, "", w["to"])[0]
+                     if one["at"] == w["at"]), w["label"])
+    return (read_wire(given, "")[0] or w)["label"]
 
 
 def place_of(entry: Optional[str], end: Optional[str] = None) -> Optional[str]:
@@ -1689,7 +1709,8 @@ def design_wire_problems(design: dict,
             if problem:
                 problems.append(problem)
             elif w:
-                wires.append(dict(w, entry=entry, nested=not top))
+                wires.append(dict(w, entry=entry, nested=not top,
+                                  label=as_given(w, conn, written_at)))
         for o in ops + nested:
             where = f"'{name_of[id(o)]}'" + ("" if top else f" in '{scope_label}'")
             got, probs = read_op_inputs(o, f"operator {where}", name_of[id(o)])
@@ -1697,7 +1718,7 @@ def design_wire_problems(design: dict,
             for w in got:       # where the caller wrote it, else its path in the design
                 entry = written_at(o, w["at"]) if written_at else None
                 below = entry is None and not top
-                wires.append(dict(w, nested=below, entry=(
+                wires.append(dict(w, nested=below, label=as_given(w, o, written_at), entry=(
                     f"{scope_label}/{name_of[id(o)]}.inputs[{w['at']}]" if below else entry)))
         groups: Dict[str, List[dict]] = {}
         parent_wires: List[tuple] = []

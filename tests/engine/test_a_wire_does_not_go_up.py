@@ -389,4 +389,4 @@ def test_two_levels_above_a_named_parent_is_above_the_design(tmp_path, monkeypat
     assert "op('../../b')" in parm.read_text(encoding="utf-8")
     design["operators"][1] = dict(T, name="s", parent="p")
     said, = _problems(design)
-    assert "'p/../../b' -> 'p/s' starts above" in said
+    assert "'../../b' -> 's' starts above" in said

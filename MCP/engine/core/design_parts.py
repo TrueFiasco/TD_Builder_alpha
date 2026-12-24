@@ -128,9 +128,9 @@ SCRIPT_MEANT = tuple(ROLE_FIELDS["callbacks"]) + OWN_TEXT_FIELDS
 # The places a Table DAT is given its rows in on the operator itself: any of the fields
 # above as a list of rows, and the script fields also as text with one row a line. A text
 # in a field of rows is refused: it may be tabs or commas, and a Table DAT knows only tabs.
-# No other DAT holds rows: TouchDesigner 2025.33550 shows a Text DAT that has a table file
-# beside it empty, and Select, Merge or Null make their own. (One was not read:
-# ``holds_rows``.)
+# No other DAT holds rows. One was read: TouchDesigner 2025.33550 shows a Text DAT that has a
+# table file beside it empty. The rest is inferred: Select, Merge or Null make their own, and
+# Script, In, Out or FIFO were not read. (Rows on an Art-Net DAT are written: ``holds_rows``.)
 TABLE_FIELDS = tuple(dict.fromkeys(SCRIPT_FIELDS + ROWS_FIELDS))
 # Every field a design may carry text or rows in.
 TEXT_FIELDS = tuple(sorted({f for fields in ROLE_FIELDS.values() for f in fields}
@@ -566,7 +566,8 @@ def not_an_object(where: str, value=None) -> str:
                 f"{COMPONENT_FORM} for a palette component.")
     if _design.usable_name(value) and "." in where:
         said += (f" An operator that is listed beside the component is put inside it with "
-                 f"\"parent\": \"<the component's name>\" on '{value}'.")
+                 f"\"parent\": \"<the component's name>\" on '{value}'; take its name out of "
+                 f"this list then.")
     return said
 
 
@@ -1457,11 +1458,16 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                     f"\"{field}\", with two contents: only \"{instead[field]}\" would be "
                     f"built. Give it once.")
             elif isinstance(value, list) and holds_text(node):
+                what = "script" if in_callbacks else "text"
                 parts.problems.append(
                     f"'{node.name}' gives \"{field}\" as a list, and only a Table DAT holds "
-                    f"rows. Give its {'script' if in_callbacks else 'text'} in "
-                    f"\"{'callbacks' if in_callbacks else 'content'}\" as one string, or make "
-                    f"'{node.name}' a Table DAT (\"type\": \"table\").")
+                    f"rows. " + (
+                        f"Its {what} is the one in \"{min(mine)}\". Take \"{field}\" out, or "
+                        f"give the rows to a Table DAT of their own (\"type\": \"table\")."
+                        if mine else
+                        f"Give its {what} in \"{'callbacks' if in_callbacks else 'content'}\" "
+                        f"as one string, or make '{node.name}' a Table DAT "
+                        f"(\"type\": \"table\")."))
             elif is_dat(node) and not holds_text(node) and field not in ("callbacks", "callback"):
                 token = written_token(node)
                 parts.problems.append(
@@ -1548,12 +1554,17 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                         f"from \"table_data\", and they differ. Give the rows once.")
             continue
         a_dat = next((n for n in found if holds_text(n)), None)
+        has = used.get(id(a_dat)) if a_dat else None        # the field its own text is in
+        what = "script" if a_dat and script_in_callbacks(written_token(a_dat), specs) else "text"
         parts.problems.append(
             f"\"table_data\" gives rows for '{name}', "
-            + (f"which is a {written_token(a_dat)} and holds a text, not rows. Give it in "
-               f"\"content\", or make '{name}' a Table DAT, e.g. " if a_dat else
-               f"{no_dat}: no build writes them. Name a Table DAT of the design, e.g. ")
-            + f"{{\"name\": \"{'table1' if found and not a_dat else name}\", "
+            + (f"{no_dat}: no build writes them. Name a Table DAT of the design, e.g. "
+               if not a_dat else
+               f"which is a {written_token(a_dat)} and holds a text, not rows. " + (
+                   f"Its {what} is the one in \"{min(has)}\". Take '{name}' out of "
+                   f"\"table_data\", or give the rows to a Table DAT of their own, e.g. " if has else
+                   f"Give it in \"content\", or make '{name}' a Table DAT, e.g. "))
+            + f"{{\"name\": \"{'table1' if found and not a_dat or has else name}\", "
               f"\"type\": \"table\", \"family\": \"DAT\"}}.")
     _say_what_was_not_read(parts)
     return [(scope, name, hosts[0][0].name) for (scope, name), hosts in made.items()]

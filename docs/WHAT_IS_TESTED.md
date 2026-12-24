@@ -427,7 +427,8 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
       the path of a `"parent"`.
     - Made by script beside it: one component holds an `a` and an `A`, in either order, and `op()`
       finds each. What TouchDesigner writes when it saves such a pair was not read.
-    - Not read: a `.toe`, and 2025.33070.
+    - Not read: a `.toe`, 2025.33070, and rows on a DAT that is no Table DAT. A Text DAT, read
+      before, shows the table file as nothing; the others are refused by inference.
   - What the live client's texts say about TouchDesigner's Python, and how operators behave
     (ticket 223; component 1.20.0, one container, deleted afterwards). Read: `findChildren` with
     `depth` and `maxDepth`; `Par.page` of `pageindex` on seven operator types; the errors of

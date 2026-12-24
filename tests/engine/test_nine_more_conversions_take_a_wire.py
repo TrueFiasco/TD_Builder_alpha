@@ -320,10 +320,10 @@ def test_the_parent_form(tmp_path, wire, mode):
 # With a table of primitives and none of points it holds nothing and shows no error.
 
 def _empty(*ops, conns=()):
-    got = []
-    design = {"operators": list(ops), "connections": _wires(conns)}
-    assert wires.design_wire_problems(_as_built(design), None, input_limits.limits_for_node,
-                                      empty=got) == []
+    got, design = [], {"operators": list(ops), "connections": _wires(conns)}
+    tree = reader.read(design)
+    assert wires.design_wire_problems(tree.network, None, input_limits.limits_for_node, empty=got,
+                                      written_at=wires.inputs_at(design, tree.copies)) == []
     return got
 
 
@@ -373,16 +373,12 @@ def test_the_parent_form_says_it_too(given):
     listed, = _empty(_comp("x", *ops, conns=[("a", "c")]))
     assert "'x/c' (dattoSOP)" in listed
     put = [dict(o, parent="x") for o in ops]
-
-    def as_listed(said):    # a wire of the form is named by its place
-        return said.replace("'x/a' -> 'x/c'", "'a' -> 'c'")
     for form in ([_op("x", "COMP", "base"), *put], put):    # the parent listed, or only named
-        said, = _empty(*form, conns=[("a", "c")])
-        assert as_listed(said) == listed
-    # one name in two parents: each is judged by its own wire
+        assert _empty(*form, conns=[("a", "c")]) == [listed]
+    # one name in two parents: each is judged by its own wire, quoted as it is written
     other = [dict(o, parent="y") for o in (ops[0], _conv("SOP:datto", build="all"))]
     said, = _empty(*put, *other, conns=[("x/a", "x/c"), ("y/a", "y/c")])
-    assert as_listed(said) == listed
+    assert said.replace("'x/a' -> 'x/c'", "'a' -> 'c'") == listed
 
 
 def test_only_a_dat_to_sop_that_makes_its_own_geometry_is_said():

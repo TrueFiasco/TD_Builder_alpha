@@ -2306,9 +2306,12 @@
     that does it. What is not two numbers is refused by both tools: `"1920x1080"` was built 1
     wide and 9 high, `null` and `[1280]` ended the build in an internal error. What stands
     after two numbers is left out, as before, and a warning says so.
-  - `files_needed` says that a component file lies beside the `.toe`, and that one with a
-    whole path is not found on another machine, as it does for a movie. The place for a
-    `.tox` waits for a reading in TouchDesigner.
+  - `files_needed` says that a component file with a relative path lies beside the `.toe`, or
+    beside the `.toe` that loads the `.tox` (read on TouchDesigner 2025.33550: it is never
+    looked for beside the `.tox`, and one that is missing is said nowhere). One with a whole
+    path is not found on another machine, as it says for a movie.
+  - A `.toe` build no longer writes `project1.panel`. TouchDesigner passed over the form it
+    was written in, and a container has the size of its `w` and `h` without the file.
   - Of 11,447 designs of the corpus 14 change, each one made to try these cases. For ten of
     them the warning only has new words, and the name it gives is now the operator at the
     path and not one of the same name beside the asker.

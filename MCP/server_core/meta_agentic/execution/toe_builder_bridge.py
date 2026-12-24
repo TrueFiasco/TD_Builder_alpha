@@ -1115,10 +1115,9 @@ class ToeBuilderBridge:
         self._write_file("project1.parm",
                          "?\n" + _parm_line("w", 0, resolution[0]) + "\n"
                          + _parm_line("h", 0, resolution[1]) + "\n?\n")
-        # .panel shares the .parm line grammar; same emitter.
-        self._write_file("project1.panel",
-                         "?\n" + _parm_line("screenw", 0, resolution[0]) + "\n"
-                         + _parm_line("screenh", 0, resolution[1]) + "\n?\n")
+        # No project1.panel: TouchDesigner passed over the one written here (it has a form of
+        # its own), and a container without the file has the size "w" and "h" say (read on
+        # 2025.33550, ticket 283).
 
         (self.project_dir / "project1").mkdir(exist_ok=True)
         self.log("  Created project container")
@@ -1845,9 +1844,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                      "by relative path)")
         kinds = {c: _FILES.named("File", c) for c in comps}
         far = [c for c, kind in kinds.items() if kind and kind[1]]
-        # Ticket 283: in a .tox the place is left out until it is read where TouchDesigner
-        # looks for the file from inside a loaded component.
-        near = [c for c, kind in kinds.items() if kind and not kind[1] and art.endswith(".toe")]
+        # Read on TouchDesigner 2025.33550 (ticket 283): from inside a loaded .tox the file is
+        # looked for beside the open project, never beside the .tox.
+        near = [c for c, kind in kinds.items() if kind and not kind[1]]
         rest = [c for c in comps if c not in far + near]
         if near:
             parts.append(f"the {len(near)} component file(s) it loads by relative path, "

@@ -1,8 +1,9 @@
 """The Python classes the KB records, as get_operator_info answers them (ticket 224).
 
 The `classes` list of KB/operators.json holds 592 pages of TouchDesigner's Python help
-(Matrix, Par, OP, timerCHOP ...): a description and every member with its signature, type
-and one sentence. This module indexes them by name and tells a class's own members from
+(Matrix, Par, OP, timerCHOP ...): a description and members, each with its signature, type
+and one sentence. No record is the whole class: none has a read-only member (`Channel.owner`,
+`OP.path`), so every answer made from one carries `not_whole`. This module indexes them by name and tells a class's own members from
 those of the classes above it: a record repeats what it inherits (52 of the 65 members of
 an average CHOP class), and an answer that lists them all buries the few that matter.
 
@@ -27,6 +28,9 @@ from typing import Dict, List, Optional, Tuple
 
 CLASS_PREFIX = "class:"
 FAMILIES = ("CHOP", "COMP", "DAT", "MAT", "POP", "SOP", "TOP")
+# The classes of the `tdu` module, as the page "TDU Class" lists them.
+IN_TDU = ("ArcBall", "Camera", "Color", "Dependency", "FileInfo", "Matrix", "Position",
+          "Quaternion", "Timecode", "Vector")
 _INHERITS = re.compile(r"\binherits from the (\w+) class\b", re.I)
 _SUFFIX = re.compile(r"^(.*\S)[\s_]+class$", re.I)
 _MODULE = re.compile(r"^tdu?\.", re.I)
@@ -195,6 +199,16 @@ class PythonClasses:
         own = [(m, None) for m in self.adds(c)]
         spelled = {_word(m[0]): m for m in c.members}
         return own + [(spelled.get(w, m), p) for w, (m, p) in self._above(c).items()]
+
+
+def not_whole(name: str) -> str:
+    """What an answer made from a record says about itself, and where the class itself is."""
+    calls = f"get_td_class_details(class_name={name!r})"
+    if name in IN_TDU:                 # that tool looks in the `td` module only
+        calls += f" or get_td_module_help(target='tdu.{name}', mode='full')"
+    return ("Not the whole class: the knowledge base's record leaves out its read-only members "
+            "(owner, path and width are such names). With TouchDesigner open, "
+            f"{calls} reads the class itself.")
 
 
 def call(name: str, **args) -> str:

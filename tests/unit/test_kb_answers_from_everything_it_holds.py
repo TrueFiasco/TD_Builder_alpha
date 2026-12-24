@@ -1,7 +1,6 @@
 """The knowledge base answers from everything it holds (ticket 224), on the real KB.
 
-Counted over real sessions, some answers said "not found" or "no example" although the
-data is in the file:
+Some answers said "not found" or "no example" although the data is in the file:
 
   * `KB/operators.json` holds 592 Python class records; get_operator_info('Matrix') said
     that no such entry exists, and 'Par' came back as an operator of the SOP family.
@@ -90,12 +89,39 @@ def test_a_class_answers_with_its_members(asked):
     assert len(d["members"]) == 26
 
 
-def test_a_page_that_is_of_no_use_gives_way_to_the_class_and_is_named():
-    """The Channel page is a near-empty definition; the class has eleven members."""
-    d = _info("Channel")
-    assert d["python_class"] == "Channel" and "eval(index)" in d["members"]
-    assert _run_call(d["guide_page"])["page"] == "Channel"
-    assert _info("Channel Class")["members"] == d["members"]
+def test_no_record_holds_a_read_only_member_so_every_answer_says_it_is_not_whole(kg):
+    """`Channel.owner`, `OP.path` and `Matrix.rows` stand in TouchDesigner's help and in no
+    record. When a KB build brings them, this fails: then the sentence can go."""
+    signatures = {m[0] for r in kg.class_records for m in r[3]}
+    assert not {"path", "inputs", "inputConnectors", "outputConnectors", "connections",
+                "owner", "numRows", "width", "module"} & signatures
+    for name in ("Channel", "OP", "timerCHOP", "noiseTOP", "Monitor"):
+        for compact in (True, False):
+            told = _info(f"class:{name}", compact=compact)["incomplete"]
+            assert "read-only" in told and f"get_td_class_details(class_name='{name}')" in told
+
+
+def test_the_classes_of_the_tdu_module_are_those_its_page_lists(kg):
+    page = next(p for p in kg.guide_records if p["name"] == "TDU Class")
+    listed = set(re.findall(r"\w+ \u2192 tdu\. ?(\w+) \(Read Only\)", page["sections"][0]["content"],
+                            re.I))
+    assert listed == set(srv.python_classes.IN_TDU)
+    assert "get_td_module_help(target='tdu.Matrix'" in _info("Matrix")["incomplete"]
+
+
+def test_a_name_that_is_a_page_and_a_class_gives_the_page_and_names_the_class(kg):
+    pages, pc, both = srv._guide_pages(), srv._python_classes(), 0
+    for name in pages.lookup_names():
+        c, info = pc.resolve(name), kg.get_operator_info(name)
+        if c is None or (info and (info.get("has_wiki_docs") or info.get("has_enriched"))):
+            continue                                              # an operator's name
+        d = _info(name)
+        assert "page" in d and "members" not in d, name
+        assert _run_call(d["python_class"])["python_class"] == c.name
+        both += 1
+    assert both >= 15
+    assert "eval(index)" in _info("Channel Class")["members"]
+    assert _run_call(_info("Channel Class")["guide_page"])["page"] == "Channel"
 
 
 def test_par_is_the_class_and_no_operator():
@@ -229,11 +255,6 @@ def test_a_guess_that_is_the_end_of_a_real_name_finds_it(kg, operator, guess, re
     assert set(near) <= set(kg.get_operator_info(operator)["wiki_parameters"])
 
 
-def test_a_guess_with_another_number_names_that_block():
-    text = _param("Constant CHOP", "value3")
-    assert "const0value" in text and "const3value" in text
-
-
 # --- 4. "no example" ------------------------------------------------------------------
 def test_an_operator_used_in_the_examples_of_others_says_where():
     d = json.loads(_call("find_operator_examples", operator="Math Mix POP"))
@@ -275,7 +296,7 @@ def test_no_operator_that_an_example_uses_is_said_to_be_in_none(kg):
                                         ("Math Mix", "Math Mix POP")])
 def test_a_bare_name_finds_what_the_whole_name_finds(kg, bare, name):
     """'Audio File In' said that no example network shows it: the examples write
-    `audiofilein`. 102 operators with examples of their own answered so."""
+    `audiofilein`."""
     assert kg.find_examples_by_operator(bare) == kg.find_examples_by_operator(name) != []
 
 

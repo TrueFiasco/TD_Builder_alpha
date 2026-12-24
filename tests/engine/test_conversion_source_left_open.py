@@ -8,6 +8,8 @@
   the source as well: a SOP as ``chop``, a CHOP as ``top``. Only a wire from the family the
   parameter reads is a source, on each of the seven.
 * td_validate notes a conversion operator with no source at all.
+* The other five have no input. A wire of their own family is refused (ticket 232):
+  TouchDesigner drops it, and it sets no parameter.
 
 Everything but the last tests runs without a knowledge base.
 """
@@ -227,13 +229,123 @@ def test_what_is_wired_into_its_own_input_is_no_source(tmp_path, mode, family, k
 
 
 @BOTH
-@EACH
-def test_an_empty_parameter_stays_when_the_wire_is_no_source(tmp_path, mode, family, kind,
-                                                             parameter, reads, source):
-    """A wire from the operator's own family names nothing the parameter could read."""
-    design = _top(_op("g", family, "null"), _op("s", family, kind, parameters={parameter: ""}),
-                  conns=[("g", "s")])
-    assert _lines(_write(tmp_path, design, mode), "s", parameter) == [f'{parameter} 0 ""']
+@OWN_INPUT
+def test_a_source_parameter_stays_when_the_wire_is_no_source(tmp_path, mode, family, kind,
+                                                             parameter, takes):
+    """A wire into the operator's own input names nothing the parameter could read: an empty
+    one stays empty, and one that is set keeps its operator."""
+    for i, (given, line) in enumerate((("", '""'), ("n", "n"))):
+        design = _top(_op("g", family, takes), _op("n", parameter.upper(), "noise"),
+                      _op("s", family, kind, parameters={parameter: given}), conns=[("g", "s")])
+        root = _write(tmp_path / str(i), design, mode)
+        assert _lines(root, "s", parameter) == [f"{parameter} 0 {line}"]
+        assert _inputs(root, "s") == ["0\tg"]
+
+
+# ---------------------------------------------------------------------------
+# An operator with no input at all (ticket 232)
+# ---------------------------------------------------------------------------
+
+# Five of the seven have none: TouchDesigner 2025.33550 drops a wire of their own family.
+WITH_NO_INPUT = [c for c in CONVERSIONS if c[1] not in ("SOP:chopto", "CHOP:topto")]
+NO_INPUT = pytest.mark.parametrize("family,kind,parameter,reads,source", WITH_NO_INPUT,
+                                   ids=[c[1] for c in WITH_NO_INPUT])
+
+
+def _refused(folder, design, mode):
+    """The one sentence both tools refuse the design in; the build wrote no operator."""
+    said, = _rules(design)
+    with pytest.raises(ValueError) as stopped:
+        _write(folder, design, mode)
+    assert said in str(stopped.value)
+    assert not list(folder.rglob("*.n"))
+    return said
+
+
+@BOTH
+@NO_INPUT
+def test_a_wire_of_its_own_family_is_refused(tmp_path, mode, family, kind, parameter, reads,
+                                             source):
+    g, shape = _op("g", family, "null"), _shape("shape", family, "null")
+    s = _op("s", family, kind)
+    cases = []
+    for wire in ("g", "shape", "shape/out1"):
+        cases += [("s", wire, _top(g, shape, s, conns=[(wire, "s")])),
+                  ("x/s", wire, _top(_comp("x", g, shape, s, conns=[(wire, "s")]))),
+                  ("s", wire, _top(g, shape, dict(s, inputs=[wire])))]
+    for i, (at, wire, design) in enumerate(cases):
+        said = _refused(tmp_path / str(i), design, mode)
+        assert f"Connection '{wire}' -> 's'" in said, wire
+        assert f"of '{at}'" in said and "takes no inputs" in said, at
+        assert "an input it does not have" in said
+        assert f'a {family} sets nothing here' in said and f'"{parameter}"' in said
+        assert f"reads a {reads}" in said
+
+
+@BOTH
+@NO_INPUT
+def test_a_parameter_beside_it_does_not_let_it_pass(tmp_path, mode, family, kind, parameter,
+                                                    reads, source):
+    """Whatever the source parameter says, there is no input for the wire. That it names the
+    wire's own operator is no help either: it cannot read that family."""
+    for i, given in enumerate(("", "r", "g", {"raw": ""})):
+        design = _top(_op("g", family, "null"), _op("r", reads, source),
+                      _op("s", family, kind, parameters={parameter: given}), conns=[("g", "s")])
+        assert "an input it does not have" in _refused(tmp_path / str(i), design, mode), given
+
+
+@BOTH
+@NO_INPUT
+def test_beside_the_source_wire_it_alone_is_named(tmp_path, mode, family, kind, parameter,
+                                                  reads, source):
+    ops = _op("g", family, "null"), _op("r", reads, source), _op("s", family, kind)
+    for i, order in enumerate((("g", "r"), ("r", "g"))):
+        said = _refused(tmp_path / str(i), _top(*ops, conns=[(w, "s") for w in order]), mode)
+        assert "Connection 'g' -> 's'" in said and "'r'" not in said, order
+    numbered = _top(*ops)
+    numbered["connections"] = [{"from": "g", "to": "s", "to_input": 1}, {"from": "r", "to": "s"}]
+    assert "asks for input 1" in _refused(tmp_path / "n", numbered, mode)
+    twice = _top(*ops, _op("h", family, "null"), conns=[("g", "s"), ("h", "s"), ("r", "s")])
+    assert "(1 more wire(s)" in _refused(tmp_path / "t", twice, mode)
+
+
+@BOTH
+@NO_INPUT
+def test_its_source_wire_and_what_is_not_known_stay_valid(tmp_path, mode, family, kind,
+                                                          parameter, reads, source):
+    ops = _op("r", reads, source), _op("s", family, kind)
+    root = _write(tmp_path, _top(*ops, conns=[("r", "s")]), mode)
+    assert _lines(root, "s", parameter) == [f"{parameter} 49 0 op('r')"]
+    loaded = _op("f", "COMP", "base", external_tox="f.tox")
+    assert _rules(_top(loaded, ops[1], conns=[("f", "s")])) == []
+
+
+@BOTH
+def test_a_palette_component_and_a_docked_dat_are_judged_too(tmp_path, monkeypatch, mode):
+    """The family of a palette component is its Out op's; a GLSL TOP brings its info DAT."""
+    monkeypatch.setattr(bridge, "_load_palette_components", lambda: {"components": {"wave": {
+        "source": "project", "tox_path": "tox/a.tox", "wrapper": False,
+        "inner_type": "COMP:base", "inputs": [],
+        "outputs": [{"index": 0, "out_op": "out1", "family": "CHOP"}]}}})
+    palette = {"name": "f", "palette": "wave"}, _op("s", "CHOP", "CHOP:sopto")
+    docked = _op("g", "TOP", "glsl"), _op("s", "DAT", "DAT:chopto")
+    for i, (ops, wire) in enumerate(((palette, "f"), (palette, "f/out1"), (docked, "g_info"))):
+        for j, design in enumerate((_top(*ops, conns=[(wire, "s")]),
+                                    _top(_comp("x", *ops, conns=[(wire, "s")])))):
+            folder = tmp_path / f"{i}{j}"
+            with pytest.raises(ValueError, match="an input it does not have"):
+                _write(folder, design, mode)
+            assert not list(folder.rglob("*.n"))
+
+
+def test_an_operator_of_the_parent_form_is_refused_too(tmp_path):
+    design = _top(_op("a", "COMP", "base"), _op("g", "CHOP", "noise", parent="a"),
+                  _op("s", "CHOP", "CHOP:sopto", parent="a"), conns=[("a/g", "a/s")])
+    said, = wires.design_wire_problems(copy.deepcopy(design), None, input_limits.limits_for_node,
+                                       as_tox=True)
+    assert "an input it does not have" in said
+    with pytest.raises(ValueError, match="an input it does not have"):
+        _write(tmp_path, design, "tox")
 
 
 @BOTH
@@ -366,3 +478,13 @@ def test_td_validate_says_it_as_a_warning(server, family, kind, parameter, reads
     assert "'s'" in said and f'"{parameter}"' in said
     assert answer(_top(b, _op("s", family, kind, parameters={parameter: ""}),
                        conns=[("b", "s")])) == []
+
+
+@pytest.mark.requires_kb
+@NO_INPUT
+def test_td_validate_refuses_a_wire_with_no_input(server, family, kind, parameter, reads, source):
+    g, s = _op("g", family, "null"), _op("s", family, kind)
+    for design in (_top(g, s, conns=[("g", "s")]), _top(_comp("x", g, s, conns=[("g", "s")]))):
+        got = json.loads(asyncio.run(server.call_tool("td_validate", {"network": design}))[0].text)
+        assert got["valid"] is False
+        assert [e["message"] for e in got["errors"]] == _rules(design)

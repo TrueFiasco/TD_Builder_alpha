@@ -1646,6 +1646,9 @@
     and so has the advice for a SOP to CHOP in `td_network_building.yaml` and
     `td_problems.yaml`. The pages say what comes out without the switch (the position alone,
     so `"P N"` gave no normals), and no longer that a new SOP to CHOP may take normals or UVs.
+    The names they list for `uv` and `Cd` are one for each value now (`u v w`, `Cdr Cdg Cdb Cda`):
+    with one too few in `renamescope` the operator fails and gives no channel, as a reading in
+    TouchDesigner showed for `uv`.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or
@@ -1723,7 +1726,9 @@
     Then it is called gone only when its operator is still at its path; when it is not, the
     answer says "Moved or deleted with its operator". What a delete tool deleted is gone. At
     most 20,000 pairs of an old and a new problem are compared and ten components looked up;
-    the old problems beyond that are counted in a sentence of their own.
+    the old problems beyond that are counted in a sentence of their own, and so are those
+    that cannot be told from one that moved. A problem is known again too when its message
+    holds a relative path and its operator moves to another component.
   - The failure of a DAT's callback is not called gone while the DAT may still be there
     (ticket 297). TouchDesigner drops it as soon as the DAT's text is written, also when the
     same broken text is, and reports it again only when the callback runs. The answer now says

@@ -1498,6 +1498,21 @@ def _component_wire_shapes():
              "a", "project1/in1", {})):
         out[f"there and back/{label}"] = {
             **more, "operators": list(ops), "connections": [{"from": src, "to": dst}]}
+    comp = {"name": "project1", "type": "COMP:base"}
+    for label, ops, src, more in (
+            ("a component called project1", (comp, c), "/project1/out1", {}),
+            ("a component called project1, no slash in front", (comp, c), "project1/out1", {}),
+            ("a component called like the design's root", (dict(comp, name="show"), c),
+             "/show/out1", show),
+            ("an operator called project1, twice in the wire", (top_named, c),
+             "/project1/project1", {})):
+        out[f"there and back/{label}"] = {
+            **more, "operators": list(ops), "connections": [{"from": src, "to": "c"}]}
+    out["there and back/a component called project1, in inputs"] = {
+        "operators": [comp, dict(c, inputs=["/project1/out1"])]}
+    out["there and back/an operator called project1, another root, and paths"] = {
+        **show, "operators": [top_named, dict(a, path="/project1/a"), dict(c, path="/project1/c")],
+        "connections": [{"from": "a", "to": "c"}]}
     out["there and back/the root in inputs"] = {
         "operators": [a, dict(c, inputs=["project1/a"])]}
     out["there and back/the root in inputs, both with a path"] = {"operators": [

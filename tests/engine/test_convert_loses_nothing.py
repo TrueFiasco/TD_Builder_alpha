@@ -240,6 +240,16 @@ BUILDS = {
     "... beside operators with a path": _wired(
         "a", "c", _op("a", path="/project1/a"), _op("c", "composite", path="/project1/c"),
         _op("project1")),
+    # a component is not an ordinary operator: its wires keep the connector they name
+    "a component called project1": _wired("/project1/out1", "c", _op("project1", "base", "COMP"), C),
+    "... without the slash": _wired("project1/out1", "c", _op("project1", "base", "COMP"), C),
+    "... in inputs": {"operators": [
+        _op("project1", "base", "COMP"), _op("c", "composite", inputs=["/project1/out1"])]},
+    "a component called like the design's own root": _wired(
+        "/show/out1", "c", _op("show", "base", "COMP"), C, meta={"root_comp": "show"}),
+    "an operator called project1, another root, and paths": _wired(
+        "a", "c", _op("a", path="/project1/a"), _op("c", "composite", path="/project1/c"),
+        _op("project1"), meta={"root_comp": "show"}),
     "a path that is no path": _wired("a", "c", _op("a", path=5), C),
 }
 
@@ -288,6 +298,11 @@ def test_a_wire_that_names_nothing_still_names_nothing(tmp_path):
     for n, one in enumerate((design, _there_and_back(design))):
         with pytest.raises(ValueError, match="the source 'show' names no operator"):
             _built(one, tmp_path / f"show{n}", False)
+    # an operator is called project1, so the path goes into it and finds nothing there
+    design = _wired("/project1/project1", "c", _op("project1"), C)
+    for n, one in enumerate((design, _there_and_back(design))):
+        with pytest.raises(ValueError, match="the source 'project1/project1' names no operator"):
+            _built(one, tmp_path / f"project{n}", False)
 
 
 @pytest.mark.requires_kb

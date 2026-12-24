@@ -22,6 +22,7 @@ import collect  # noqa: E402
 import compare  # noqa: E402
 import corpus_recorder  # noqa: E402
 import handwritten  # noqa: E402
+import there_and_back  # noqa: E402
 
 
 def test_the_handwritten_designs_are_json_and_distinct():
@@ -120,3 +121,24 @@ def test_every_handwritten_design_that_converts_comes_back_the_same(tmp_path):
     assert done.returncode == 0, "\n".join(said) + done.stderr[-2000:]
     converts = int(said[-1].split(" designs, ")[1].split()[0])
     assert converts >= 100 and said[-1].endswith("convert, 0 do not come back the same")
+
+
+def test_a_relative_folder_stays_where_it_was_given(tmp_path, monkeypatch):
+    """A snapshot changes the working directory and empties ``<work>/out``: a relative folder
+    would be another one from the second snapshot on, inside the checkout. And nothing that
+    is in the folder already is touched."""
+    given = []
+
+    def run(repo, rows, work):
+        given.extend((repo, work))
+        return 0, {}
+
+    monkeypatch.setattr(there_and_back, "there_and_back", run)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "corpus.jsonl").write_text("", encoding="utf-8")
+    (tmp_path / "work" / "out").mkdir(parents=True)
+    assert there_and_back.main(["corpus.jsonl", "--work", "work", "--repo", "repo"]) == 0
+    repo, work = given
+    assert repo == (tmp_path / "repo").resolve()
+    assert work.is_absolute() and work.parent == (tmp_path / "work").resolve()
+    assert not (work / "out").exists()

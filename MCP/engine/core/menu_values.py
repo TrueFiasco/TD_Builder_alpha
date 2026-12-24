@@ -43,6 +43,7 @@ from . import custom_pars as _custom_pars
 from . import design_parts as _parts
 from . import item_lists as _item_lists
 from . import menu_index as _menu_index
+from . import op_paths as _op_paths
 from . import param_groups as _groups
 from . import param_names as _names
 from . import param_values as _values
@@ -256,11 +257,14 @@ _NAMES = ("op", "string")
 
 def _what_to_write(param_name, value, fields, token: str) -> str:
     """The advice of a warning for a list with more values than the operator has fields: the
-    list of what the build wrote, or the one value; for a list of names under a parameter of
-    one field that takes names, also the one text the names go in where it takes several,
-    with a space between. Each form builds as it reads (the build joins nothing itself:
-    nobody has read whether every such parameter wants the joined text), and none gives back
-    a value the build refuses (null, an object nothing reads): that one keeps its own refusal."""
+    list of what the build wrote, or the one value. For a list of names under a parameter
+    that takes one operator (a Select TOP's "top"), one name; under one of the KB's type
+    ``string`` (a Select CHOP's "channames"), also the one text the names go in where it
+    takes several, with a space between: the build joins no such list itself, as nobody has
+    read whether every such parameter wants the joined text. (Several operators for a
+    parameter that takes them never come here: ``op_paths.names_as_text`` joins them,
+    ticket 251.) Each form builds as it reads, and none gives back a value the build refuses
+    (null, an object nothing reads): that one keeps its own refusal."""
     shown = lambda one: json.dumps(one, ensure_ascii=False, default=str)  # noqa: E731
     if len(fields) > 1:
         if not all(_builds(one) for one in value[:len(fields)]):
@@ -275,6 +279,8 @@ def _what_to_write(param_name, value, fields, token: str) -> str:
         kind = None
     names = [one.strip() for one in value if isinstance(one, str) and one.strip()]
     if kind in _NAMES and len(names) == len(value) and not any(" " in n for n in names):
+        if kind == "op" and not _menu_index.installed().takes_several(token, fields[0]):
+            return f" Give it one name: {{\"{param_name}\": {shown(names[0])}}}."
         return (f" Give one name, {{\"{param_name}\": {shown(names[0])}}}; where the "
                 f"parameter takes several, give them in one text with a space between: "
                 f"{{\"{param_name}\": {shown(' '.join(names))}}}.")
@@ -425,7 +431,11 @@ def split_list(param_name, value, token: str) -> Optional[Split]:
             return Split(_groups.NO_PLACE, found.names, found.code)
         return Split(BLOCKS, tuple(name for name, _one in pairs), found.code)
     if found is not None and found.kind == _groups.ONE:
-        return Split(ONE, found.names, found.code) if value else None
+        # Several operators for a parameter that takes them are one text, the names with a
+        # space between (op_paths.names_as_text, ticket 251): no list to split.
+        if not value or _op_paths.names_as_text(token, found.code, value) is not None:
+            return None
+        return Split(ONE, found.names, found.code)
     if found is not None:
         if found.names == ("resolutionw", "resolutionh"):
             return Split(RESOLUTION, found.names, found.code)
@@ -461,6 +471,30 @@ def beside_one_expression(param_name, value, expression) -> str:
             f"and no build writes both. Put the expression in the list in the place of the "
             f"field it is for, as in {json.dumps(example, ensure_ascii=False)}, or leave out "
             f"one of the two.")
+
+
+# The last letter of a parameter that is one field of several (tx, colorr, fromrange1).
+_FIELD_ENDS = frozenset("xyzwrgbauv1234")
+
+
+def list_left_as_text(owner: str, given, token: str, code: str, text) -> str:
+    """The build's warning for a list it writes as one text (``split_list`` has no form for
+    it, and it is no list of operators for a parameter that takes them): it names the
+    fields to set when the KB lists them, and says that the parameter takes one value when
+    the KB knows it as one, or one operator (a Select TOP's "top"; ticket 251)."""
+    index = _menu_index.installed()
+    codes = index.codes(token)
+    fields = [c for c in codes if len(c) == len(code) + 1 and c.startswith(code)
+              and c[-1] in _FIELD_ENDS]
+    head = (f"'{owner}': '{given}' was given a list, which the builder cannot split for this "
+            f"parameter; it was written as the text {str(text)[:60]!r}.")
+    if fields:
+        return f"{head} Set each component by its own name: {', '.join(fields)}."
+    if _op_paths.takes_an_operator(index, token, code):
+        return f"{head} '{code}' takes one operator: give it one name."
+    if code in codes:
+        return f"{head} '{code}' takes one value: give it one."
+    return f"{head} Set each component by its own name."
 
 
 def component_names(param_name, value, token: str) -> Optional[tuple]:
@@ -562,6 +596,14 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             yield Entry(NO_LABEL, param_name, td_param_name, param_value, inline_expression,
                         whole=whole)
             continue
+
+        # Several operators for a parameter that takes them: one text, as TouchDesigner
+        # writes it (core/op_paths.py, ticket 251).
+        if inline_expression is None:
+            joined = _op_paths.names_as_text(td_type, td_param_name, param_value)
+            if joined is not None:
+                yield Entry(STEP, param_name, td_param_name, joined, None)
+                continue
 
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):

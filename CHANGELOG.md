@@ -2231,9 +2231,12 @@
     warning in both tools that names the operator's place, its fields, the rest, and what
     to write instead (`'c/n1': parameter 'period' has 1 field, period, and the list gives 2
     values. Left over: 2. Give it one value: {"period": 1}.`). For a list of names under a
-    parameter that takes names (a Render TOP's `geometry`, a Select CHOP's `channames`) the
-    advice gives one name, and where the parameter takes several, one text with a space
-    between (`{"geometry": "geo1 geo2"}`); the build joins nothing itself. The advice never
+    parameter that takes one operator (a Select TOP's `top`) the advice gives one name; under
+    one that takes texts (a Select CHOP's `channames`) also, where the parameter takes
+    several, one text with a space between (`{"channames": "chan1 chan2"}`). A list of
+    operators for a parameter that takes several is ticket 251's: `split_list` asks
+    `op_paths.names_as_text` first, and the list is written as one text, nothing warned
+    (`geometry 0 "geo1 geo2"` on a Render TOP). The advice never
     gives back a value the build refuses (`[null, 1]`: "Give it one value in place of the
     list."). A warning and no
     refusal: by the owner's ruling of 23 December (menu check, S1) a rule only the KB knows
@@ -2255,6 +2258,72 @@
     the place of its field. A list of expressions beside the list (`"expressions": {"t":
     ["absTime.seconds", "0", "0"]}`) is refused in its own words, with each expression put
     in its field's place (`[{"expr": "absTime.seconds"}, {"expr": "0"}, {"expr": "0"}]`).
+- **A refusal's advice works when it is followed word by word** (ticket 251, from ticket
+  175's hunt). Each sentence below sent the caller to a design that lost something without a
+  word, or to the next refusal; each is said once, for both tools.
+  - A wire into a Select TOP or SOP, an Object Merge SOP or any other select operator
+    without inputs (Render Select, Substance Select, Cache Select and the device selects):
+    "Remove the wire, and name its source in the "top" ("sops", "merge0sop", "substance",
+    ...) parameter", as for the conversion operators since pull request 305
+    (`core/wires.py`).
+  - A list of operators for a parameter that takes several (`"chops": ["a", "b"]`, a Render
+    TOP's `geometry`, `lights` and `camera`) is written as TouchDesigner writes several,
+    `chops 0 "a b"`, with no warning (`core/op_paths.names_as_text`). The KB says which take
+    several: a plural label ("CHOPs", "Camera(s)") or a text that names patterns
+    (`MenuIndex.takes_several`). Each name of the list is judged as a text is ("finds no
+    operator"). Two names for a parameter of one operator (a Select TOP's `top`) are not
+    joined: "'top' takes one operator: give it one name". A list for a parameter of one value
+    says "'period' takes one value: give it one", and one for a parameter of fields names
+    them (`core/menu_values.list_left_as_text`); "Set each component by its own name" alone
+    is left for a name the KB does not know.
+  - `geo1/sphere1` beside a component `geo1` of the design: "List it as 'sphere1' under
+    "operators" of 'geo1'; a wire may still name it 'geo1/sphere1'". The underscore put both
+    operators beside an empty `geo1`; it stays for a name with no such component
+    (`viz/noise1`) and beside a palette component (`core/op_names.path_problem`). `a/b/n`
+    goes under "operators" of 'b' inside 'a'. Beside operators that name `geo1` as their
+    `"parent"`, it says `"name": "sphere1"` and `"parent": "geo1"`: a list inside `geo1`
+    would be the second form, which is refused.
+  - `"from_output": "out2"` says "output", that only 0 can be built, and to leave it out;
+    a component's other output is another Out op named in "from" (`"st/out2"`, also for a
+    wire from `"st/out1"`). It said "leave it out to take the next free input", and the
+    wire came from the first output.
+  - A wire with `"type": "TOP"` is told to leave `"type"` out to keep the wire; "remove this
+    entry" removed the wire.
+  - A position that is not `[x, y]` prints the design's own numbers (`"100, 200"`: `Write
+    "position": [100, 200].`), never `[0, 0]`, and td_validate says it too
+    (`core/node_layout.position_problem`).
+  - Two wires into a component with one In op: "'c' has one In op, 'in1', so it takes one
+    wire, and 2 come", with "combine the wires into one before it, or give each wire an In op
+    of its own". The three sentences before sent each to the next. An In op wired twice and
+    a number past the last In op say the same, not "give each wire its own to_input". A
+    palette or `external_tox` component keeps the In ops of its file, so it is told to
+    combine the wires only, also when more bare wires come than it has In ops.
+  - A component that loads a `.tox` (`external_tox`): a name in the form of a custom
+    parameter (`Speed`) is that `.tox`'s own and is not looked up; td_validate alone
+    refused it under `params`. A built-in name (small letters) is still looked up.
+  - A list-form uniform whose value is an object of the dict form (`{"name": "uSpeed",
+    "value": {"expr": "absTime.seconds"}}`) is taken as the dict form takes it; `expr` inside
+    and beside the value with other texts is refused (`core/glsl_uniforms.py`).
+  - A type that does not exist gets its near names in the sentence of both tools ("Did you
+    mean one of: moviefilein, moviefileout?"); they were worked out and left out. A short
+    type in a long word (`in` in `nosuchthing`) is no near name now. A palette name as a type
+    says `write "palette": "bloom"`, and the grounding stage no longer sends it to `TOP:bloom`.
+    A type in another letter case (`"Noise"` with `"family": "TOP"`) gets its own type first
+    ("Did you mean one of: noise, ..."), never the palette component of that name.
+    A near name is never a type TouchDesigner retired (`op_types.retired`, ticket 278):
+    the successor the KB names in the same family stands in its place, in the word the
+    retired type's own sentence gives (`forcee` as a POP: `forceradial`; `glslcreatee`:
+    `glsladv`), and a type with none is left out (`svgg` as a TOP gets no near name).
+  - A Feedback TOP or POP with too few wires: its `top` (`targetpop`) parameter names the
+    end of the loop only, so the loop's start is wired into input 0 as well; it said "Fine
+    while the network is being built".
+  - A point setting of a Line POP whose attribute is missing names the next free attribute
+    (`attr1name "color"` when `attr0name` is in use), not always `attr0name`; two missing
+    attributes get two numbers.
+  - Left as they are: a wire from a Geometry COMP into a Render TOP and a MAT into a
+    Geometry COMP (ticket 231 is on wires between components); a list for a menu, whose
+    internal error pull request 258 repairs. `tests/engine/test_refusal_advice_leads_somewhere.py`
+    holds each design, the sentence and the design made by following it, valid and built.
 - **A type TouchDesigner retired is named by both tools, with what replaced it** (ticket 278).
   The KB marks 19 operators with `lifecycle` (renamed, replaced or deprecated) and, for 14,
   a `successor`. Only the lookup tools read it: `{"name": "f1", "type": "force", "family":

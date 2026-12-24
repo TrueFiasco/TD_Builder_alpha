@@ -585,10 +585,10 @@ REAL_WARNED = [
     ("lag", "CHOP", {"lag": [0.1, 0.2, 7]}, "'n1': parameter 'lag' has 2 fields, lag1, lag2, and "
      "the list gives 3 values. Left over: 7. Give one value for each field: {\"lag\": [0.1, "
      "0.2]}.", ["lag1 0 0.1", "lag2 0 0.2"]),
-    ("render", "TOP", {"geometry": ["geo1", "geo2"]}, "'n1': parameter 'geometry' has 1 field, "
-     "geometry, and the list gives 2 values. Left over: \"geo2\". Give one name, {\"geometry\": "
-     "\"geo1\"}; where the parameter takes several, give them in one text with a space between: "
-     "{\"geometry\": \"geo1 geo2\"}.", ["geometry 0 geo1"]),
+    # A parameter that takes one operator (a list for one that takes several is one text,
+    # ticket 251: FOLLOWED)
+    ("select", "TOP", {"top": ["a", "b"]}, "'n1': parameter 'top' has 1 field, top, and the "
+     "list gives 2 values. Left over: \"b\". Give it one name: {\"top\": \"a\"}.", ["top 0 a"]),
     ("select", "CHOP", {"channames": ["chan1", "chan2"]}, "'n1': parameter 'channames' has 1 "
      "field, channames, and the list gives 2 values. Left over: \"chan2\". Give one name, "
      "{\"channames\": \"chan1\"}; where the parameter takes several, give them in one text with "
@@ -603,8 +603,11 @@ REAL_WARNED = [
 FOLLOWED = [
     ("noise", "TOP", {"period": 1}, ["period 0 1"]),
     ("lag", "CHOP", {"lag": [0.1, 0.2]}, ["lag1 0 0.1", "lag2 0 0.2"]),
-    ("render", "TOP", {"geometry": "geo1"}, ["geometry 0 geo1"]),
+    ("select", "TOP", {"top": "a"}, ["top 0 a"]),
     ("render", "TOP", {"geometry": "geo1 geo2"}, ['geometry 0 "geo1 geo2"']),
+    # A list of operators for a parameter that takes several is that text (op_paths.names_as_
+    # text, ticket 251), before the rule of one field: no name of it is lost
+    ("render", "TOP", {"geometry": ["geo1", "geo2"]}, ['geometry 0 "geo1 geo2"']),
     ("select", "CHOP", {"channames": "chan1 chan2"}, ['channames 0 "chan1 chan2"']),
     ("constant", "CHOP", {"const": [{"name": "chan1", "value": 1}, {"name": "chan2", "value": 2}]},
      ["const0name 0 chan1", "const0value 0 1", "const1name 0 chan2", "const1value 0 2"]),

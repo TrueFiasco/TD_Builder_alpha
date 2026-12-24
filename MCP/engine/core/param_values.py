@@ -31,9 +31,9 @@ Nothing else is here, and nothing is read: no KB, no file.
 """
 from __future__ import annotations
 
-import ast
 import json
 import re
+from ast import AST, parse
 from typing import Any, Optional
 
 RAW = "raw"
@@ -116,13 +116,13 @@ TEXT = "text"               # written as the text it is
 NOT_PYTHON = "not python"   # one of the words, but no Python: written as the text, and said
 NO_NUMBER = "no number"     # on a number, neither one nor an expression: the text, and said
 AS_EXPRESSION = (EXPRESSION, EQUALS)
-_NO_EXPRESSION = (ast.Name, ast.Constant, ast.Tuple, ast.List, ast.Dict, ast.Set)
+_NO_EXPRESSION = ("Name", "Constant", "Tuple", "List", "Dict", "Set")  # a word, a value
 
 
-def _python(text: str) -> Optional[ast.AST]:
+def _python(text: str) -> Optional[AST]:
     """The expression Python reads ``text`` as, all of it, or None. Nothing is run."""
     try:
-        return ast.parse(text.strip(), mode="eval").body
+        return parse(text.strip(), mode="eval").body
     except Exception:  # noqa: BLE001 -- no Python, a null byte, too deep: no expression
         return None
 
@@ -149,7 +149,8 @@ def text_kind(text: str, number: bool = False) -> str:
         return EXPRESSION if read is not None else NOT_PYTHON
     if not number:
         return TEXT
-    return EXPRESSION if read is not None and not isinstance(read, _NO_EXPRESSION) else NO_NUMBER
+    return (EXPRESSION if read is not None and type(read).__name__ not in _NO_EXPRESSION
+            else NO_NUMBER)
 
 
 def never_expression(*param_names: str) -> bool:

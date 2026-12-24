@@ -312,7 +312,7 @@
   the example does not list, a component without its family, `"from": "glow/out2"` on a
   component with one output, `td_validate(network_json=...)`, `get_operator_info(operator=...)`,
   `find_operator_combination(query=...)`. The `"parent": "geo1"` form puts an operator inside
-  in a `.tox` and beside it in a `.toe` (pull request 258 repairs that), so the pages list it
+  in a `.tox` and beside it in a `.toe` (until ticket 97), so the pages list it
   in the component's own `operators`, which is right in both.
   Others built with SUCCESS and lost the setting without a word: `bgr`, `bgg`, `bgb` on a
   Container COMP (`bgcolorr`, `bgcolorg`, `bgcolorb`), `range1` on a Math CHOP, `rangex1` on a

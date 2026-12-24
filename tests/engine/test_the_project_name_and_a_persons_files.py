@@ -247,6 +247,8 @@ ITSELF = {
                              "externaltox": "glow.tox"}],
     "by the parameter": [_names_it(True)],
     "switched on by a number": [_names_it(1)],
+    # read in 2025.33550 (ticket 247): a word TouchDesigner does not know changes no switch
+    "left on by a word that is none of its two": [_names_it("no")],
     "switched by an expression": [_names_it({"expr": "me.digits == 1"})],
     "beside one of its name that is switched off": [
         {"name": "a", "type": "base", "family": "COMP", "operators": [_names_it(False)]},
@@ -299,7 +301,7 @@ HOLDERS = {
 
 @pytest.mark.requires_kb
 @pytest.mark.parametrize("holder, off", [
-    *[("by itself", off) for off in (False, 0, "off", "0", "false", {"raw": "off"},
+    *[("by itself", off) for off in (False, 0, 0.0, "off", "0", "false", "", {"raw": "off"},
                                      {"value": False})],
     *[(holder, False) for holder in list(HOLDERS)[1:]]])
 def test_a_component_with_loading_switched_off_loads_nothing(tmp_path, packs, holder, off):

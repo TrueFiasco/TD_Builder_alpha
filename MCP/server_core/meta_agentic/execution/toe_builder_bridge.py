@@ -601,19 +601,29 @@ def _twice_warning(name: str, code: str, dropped: list, kept) -> str:
             f"last, {str(kept)[:40]}, was written.")
 
 
+def _reads_as_off(constant: str) -> bool:
+    """Whether a toggle is off once a file with this constant in its line is loaded, as read
+    in TouchDesigner 2025.33550 (ticket 247): off, false, an empty text and a number below 1.
+    Any other word, "no" too, leaves it as it is on a new operator."""
+    word = constant.strip('"').lower()
+    try:
+        return float(word) < 1
+    except ValueError:
+        return word in ("off", "false", "")
+
+
 def _component_files(td_type: str, lines: list) -> list:
     """The component files a node with these .parm lines loads when the built file is opened
     (ticket 271): constants, for what an expression gives is not known here. None under
-    `externaltox` where `enableexternaltox` is switched off, in a word TouchDesigner is known
-    to read as off (param_name_resolver.resolve_menu_value); an expression may switch it on.
-    An Engine COMP's own `file` has no such switch."""
+    `externaltox` where `enableexternaltox` is off, which is on when nothing is said; an
+    expression may switch it on. An Engine COMP's own `file` has no such switch."""
     said = {}
     for line in lines:
         if line != "?":
             code, mode, value = line.split(" ", 2)
             said[code] = value if mode == "0" else None
     codes = ["file"] if td_type == "COMP:engine" else []
-    if (said.get("enableexternaltox") or "on").lower() not in ("off", "0", "false"):
+    if not _reads_as_off(said.get("enableexternaltox") or "on"):
         codes.append("externaltox")
     found = [_FILES.named("File", said.get(code)) for code in codes]
     return [path for path, _absolute in filter(None, found)]

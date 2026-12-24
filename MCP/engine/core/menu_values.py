@@ -284,19 +284,24 @@ def in_a_files_form(design, most: int = 8) -> Optional[str]:
     field of a .parm file ('"Play Sound"', '""'), or None. They are written letter for
     letter; before ticket 260 the build took their quotation marks for the file's own, and
     the answers of this project showed values in that form. td_validate and both builders
-    say it. Not looked at: an expression, ``{"raw": X}``, a palette component (its
-    parameters are not written)."""
+    say it. Not looked at: ``{"raw": X}``, a palette component (its parameters are not
+    written)."""
     found = []
     for node in design.walk():
         if node.is_palette and not node.parent_form:
             continue
         for pname, value in (node.params_or_none() or {}).items():
             for one in value if isinstance(value, (list, tuple)) else [value]:
-                given = None if _values.is_raw(one) else _values.constant_text(
-                    node.name, pname, one)
-                text = _parm_text.stands_for(given) if given is not None else None
-                if text is not None:
-                    found.append((f"{node.name}.{pname} {_short(given)}", _short(text)))
+                if _values.is_raw(one):
+                    continue
+                given, is_code = _values.text_of(node.name, pname, one)
+                text = _parm_text.stands_for(given or "")
+                # "Hello" and 'C:\\media' are good Python: an expression counts when its
+                # double quotes go and an expression is left.
+                if text is None or (is_code and not ('"' in given
+                                                     and _values.is_expression(text))):
+                    continue
+                found.append((f"{node.name}.{pname} {_short(given)}", _short(text)))
     if not found:
         return None
     several = len(found) > 1

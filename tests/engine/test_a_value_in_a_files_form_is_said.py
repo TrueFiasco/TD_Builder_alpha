@@ -55,10 +55,24 @@ def test_a_value_in_the_form_of_a_file_is_named_with_the_text_it_stands_for(valu
     "Play Sound", "", 'say "hi" to me', '12"x8"', "'left'", '"one" and "two"', '"open',
     "C:\\media\\a.mov", "\\\\server\\share\\a.mov", "Hello\\nWorld", 3, True, None,
     {"expr": '"tx ty"'}, {"value": 0, "mode": "expression", "expression": '"tx ty"'},
+    {"expr": "'C:\\\\media\\\\'+me.name"},                  # how Python writes a backslash
+    '"left " + me.name', {"expr": '"left " + me.name'},
     {"raw": '"Play Sound"'},                           # asked for as it is
 ])
 def test_any_other_value_is_not_named(value):
     assert _said(_op("t", text=value)) is None
+
+
+@pytest.mark.parametrize("field, code", [
+    ('"eval(\\"me.\\" + parent().par.What)"', 'eval("me." + parent().par.What)'),
+    ('me.source[\\"menu\\"][11]', 'me.source["menu"][11]'),
+    ("\"'CUE_' + me.inputCell\"", "'CUE_' + me.inputCell"),
+])
+def test_an_expression_in_the_form_of_a_file_is_named_too(field, code):
+    """Python would read the first as a text, so nothing would be worked out."""
+    for given in (field, {"expr": field}, {"value": 0, "mode": "expression", "expression": field}):
+        said = _said(_op("t", text=given))
+        assert said and said.endswith(f"the text itself: {json.dumps(code)}."), given
 
 
 def test_one_sentence_names_every_value_and_counts_the_rest():

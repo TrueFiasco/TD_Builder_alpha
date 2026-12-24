@@ -158,10 +158,11 @@ def takes_an_operator(index, token: str, code: str) -> bool:
 
 
 def _judged_text(owner: str, code: str, value) -> Optional[str]:
-    """The text a parameter's value is written as (``param_values.constant_text``), or None
-    for one nothing can judge: nothing, a pattern."""
-    text = (_values.constant_text(owner, code, value) or "").strip()
-    if not text or text in _NO_TEXT or _PATTERN.search(text):
+    """The text a parameter's value is written as, or None for one nothing can judge: an
+    expression, a number, nothing, a pattern."""
+    text, is_code = _values.text_of(owner, code, value)
+    text = (text or "").strip()
+    if is_code or not text or text in _NO_TEXT or _PATTERN.search(text):
         return None
     return text
 

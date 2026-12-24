@@ -404,9 +404,10 @@ outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written 
 (the ten calls), and of 2026-12-24 `live-wires-24-dec.md`,
 `live-acceptance-24-dec.md` and `live-acceptance-round-2.md` (the 37 built files),
 `live-flags-24-dec.md` and `t212-starting-flags` (ticket 212), `ticket189-197-live-results.md` and
-`swap-1-20-0.md` (MCP API 1.20.0), `swap-1-22-0.md` with its two lists,
-`ticket184-live-list.md` and `ticket198-199-201-live-list.md` (MCP API 1.22.0), and
-`live-names-in-parameters-24-dec.md` (ticket 219).
+`swap-1-20-0.md` (MCP API 1.20.0), and `live-names-in-parameters-24-dec.md` (ticket 219).
+
+For MCP API 1.22.0: `swap-1-22-0.md` with its two lists, `ticket184-live-list.md` and
+`ticket198-199-201-live-list.md`.
 
 ## Clients
 

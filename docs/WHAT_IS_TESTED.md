@@ -345,7 +345,7 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
       read on one new operator of 494 of the KB's types, with cooking off: 19 component types
       start with one on beside `expose`, and one other type, the Model SOP, with `lock`. The types
       that reach a device, a window or the network and the Notch TOP were not made.
-    - Files built by pull request @@PR@@: a scene whose design gives its Geometry COMP no flags is
+    - Files built by pull request 299: a scene whose design gives its Geometry COMP no flags is
       drawn (814 of 64 x 64 pixels; none with its `render` switched off), and those 19 types, and
       three that start with none, have the same flags as ones made beside them.
     - A palette component and a component with an `externaltox` take the flags their own file holds:
@@ -363,7 +363,7 @@ tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-
 compile test); the descriptions of pull requests 104, 106, 107, 113, 114, 117, 119, 122, 125,
 126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175, 182, 198
 (its "Measurements" section), 218 (ticket 132's table), 221 (ticket 102; closed, not merged),
-226 ("Compiled in TouchDesigner"), 237 (ticket 156), 259 (ticket 163) and @@PR@@ (ticket 212), and the comment on pull request 192 that records ticket 101's live
+226 ("Compiled in TouchDesigner"), 237 (ticket 156), 259 (ticket 163) and 299 (ticket 212), and the comment on pull request 192 that records ticket 101's live
 proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", "Texture Map POP
 `outsidenearfaru/v/w` from a built file"). Kept
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with

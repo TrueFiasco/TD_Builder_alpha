@@ -319,8 +319,9 @@ def _said(design, tmp_path, mode):
     return [w for w in b.build_warnings if w.startswith("Connection")]
 
 
-UNSEEN = pytest.mark.parametrize("kinds", [     # a type that nobody read is not judged
-    ("engine", "engine"), ("geo", "engine"), ("engine", "base")], ids="-".join)
+UNSEEN = pytest.mark.parametrize("kinds", [
+    ("base", "base"), ("geo", "base"), ("container", "geo"), ("base", "container"),
+    ("null", "constraint")], ids="-".join)
 
 
 @BOTH
@@ -351,7 +352,7 @@ def test_td_validate_takes_it_and_warns_in_the_same_words(tmp_path, kinds, path)
 
 def test_several_wires_into_a_filled_component(tmp_path):
     """It may have several In ops: no "one parent" for it."""
-    design = _at("a", [_filled("s", "base"), _filled("s2", "geo"), _filled("t", "engine")],
+    design = _at("a", [_filled("s", "base"), _filled("s2", "geo"), _filled("t", "base")],
                  [_wire("s", "t"), _wire("s2", "t")])
     assert len(_said(design, tmp_path, "toe")) == 2
     assert _rows(tmp_path, "t") == [("0", "s"), ("1", "s2")]

@@ -135,6 +135,8 @@ NOT_FILLED = {
     "Camera COMP": _op("c", "cam", "COMP"),
     "an empty clone": _comp("c", parameters={"clone": ""}),
     "an empty externaltox": _comp("c", parameters={"externaltox": {"value": ""}}),
+    "an externaltox that is not loaded": _comp(
+        "c", parameters={"externaltox": "x.tox", "enableexternaltox": False}),
     "a file parameter that fills nothing": _comp("c", parameters={"file": "x.tox"}),
     "an Engine COMP without a file": _op("c", "engine", "COMP"),
 }
@@ -361,11 +363,11 @@ HOWS = ["externaltox", "clone", "the file of an Engine COMP"]
 @LEVELS
 @BOTH
 @pytest.mark.parametrize("into", ["d", "d/in1"])
-@pytest.mark.parametrize("target", HOWS[2:])
-@pytest.mark.parametrize("source", HOWS)
+@pytest.mark.parametrize("source, target", [
+    (s, t) for s in HOWS for t in HOWS if s != t or s == HOWS[2]], ids="-".join)
 def test_from_one_filled_component_into_another(tmp_path, source, target, into, mode, path):
-    """Into an Engine COMP, which nobody read: written as given, and one warning names what
-    fills each. TouchDesigner drops it into the others, and both tools refuse it (ticket 299,
+    """Nobody knows the ends: written as given, and one warning names what fills each. Where
+    one parameter fills both, TouchDesigner drops it, and both tools refuse it (ticket 299,
     test_a_wire_between_two_filled_components.py)."""
     (by, comp), (fills, d) = FILLED[source], copy.deepcopy(FILLED[target])
     design = _at(path, [MASTER, comp, dict(d, name="d")], [_wire("c/out1", into)])
@@ -394,6 +396,39 @@ def test_the_external_tox_field_is_as_it_was(tmp_path, mode):
 def test_no_wire_no_word():
     """A filled component nobody wires is no finding, nor one only wired by a wrong wire."""
     assert _warned(_at("", [FILLED["externaltox"][1], _op("d", "null")])) == []
+
+
+def _said_and_warned(design):
+    """What td_validate refuses of the wires, and what it says of those nobody checked."""
+    network = FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
+    return ([m["sentence"] for m in network.missing_ends + network.two_family_wires],
+            [u["sentence"] for u in network.unchecked_sources])
+
+
+@LEVELS
+@pytest.mark.parametrize("wire, words", [
+    (("c/out1", "d"), "Cannot connect an Out op to COMP"),
+    (("c/out1", "zz"), "names no operator"), (("c/out1", "e/x"), "names no operator")],
+    ids=["into an empty component", "to a name that is not there", "to nothing in a TOP"])
+def test_a_refused_wire_is_not_called_written(wire, words, path):
+    """The refusal stood beside "The build writes them as given". Written twice or not, the
+    wire is only refused; another out of the same component is still not checked."""
+    ops = [FILLED["externaltox"][1], _comp("d"), _op("e", "null")]
+    for times in (1, 2):
+        (said,), warned = _said_and_warned(_at(path, ops, [_wire(*wire)] * times))
+        assert words in said and warned == []
+        (_,), (still,) = _said_and_warned(_at(
+            path, ops, [_wire(*wire)] * times + [_wire("c/out2", "e")]))
+        assert "1 wire(s) were not checked: 'c/out2' -> 'e'." in still
+
+
+def test_a_wire_written_alike_in_another_component_is_still_named():
+    """One of the two is refused; the other is only not checked, and reads the same."""
+    inside = [FILLED["clone"][1], _comp("d", [_op("in1", "in")])], [_wire("c/out1", "d")]
+    empty = [FILLED["clone"][1], _comp("d")], inside[1]
+    (said,), (warned,) = _said_and_warned(
+        {"operators": [MASTER, _comp("v", *empty), _comp("w", *inside)]})
+    assert "'v/d'" in said and warned.startswith("'w/c' gets") and "'c/out1' -> 'd'" in warned
 
 
 # --------------------------------------------------------------------------------------
@@ -523,13 +558,18 @@ def test_the_in_op_of_a_component_a_parameter_fills(tmp_path, how, path, mode):
 @pytest.mark.parametrize("wire", [("c", "d"), ("c/out1", "d"), ("c/out1", "d/in1")],
                          ids=["bare", "out", "out and in"])
 def test_two_clones_that_list_their_ends_are_checked(tmp_path, wire, path, mode):
-    """The warning sent both to the "external_tox" field, which a clone cannot use. It is a
-    refusal since ticket 299, and the ops of the target are enough."""
+    """The warning sent both to the "external_tox" field, which a clone cannot use. For a wire
+    of data it is a refusal since ticket 299, and the ops of the target are enough."""
     clones = [dict(copy.deepcopy(FILLED["clone"][1]), name=name) for name in "cd"]
-    said = _refusal(_at(path, [MASTER, *clones], [_wire(*wire)]))
-    at = f"{path}/" if path else ""
-    assert (f"list the In and Out ops of '{at}d' inside it as well, under the names they have "
-            f"there. ") in said and "external_tox" not in said
+    asked, at = _at(path, [MASTER, *clones], [_wire(*wire)]), f"{path}/" if path else ""
+    if wire == ("c", "d"):
+        (_, said, _), = _warned(asked)
+        assert said.endswith(f"list the In and Out ops of '{at}c' and '{at}d' inside them as "
+                             f"well, under the names they have there.")
+    else:
+        said = _refusal(asked)
+        assert (f"list the In and Out ops of '{at}d' inside it as well, under the names they "
+                f"have there. ") in said and "external_tox" not in said
     followed = [dict(node, operators=[_op("in1", "in"), _op("out1", "out")]) for node in clones]
     design = _at(path, [MASTER, *followed], [_wire(*wire)])
     assert _problems(design) == []

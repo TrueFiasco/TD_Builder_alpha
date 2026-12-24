@@ -6,7 +6,8 @@ file. Read in TouchDesigner 2025.33550 from built files:
 * A wire of data between two such components is dropped without an error: Base, Geometry,
   Null, Blend, Container and Text COMPs, by either parameter. Both tools wrote it with the
   warning "was not checked", or without a word (``s`` into ``t/in1``). Both refuse it now, with
-  the way out that was read to work for all six.
+  the way out that was read to work. Only a pair of one type, filled by one parameter, was read;
+  any other keeps the warning.
 * ``externaltox`` gives the component the type its ``.tox`` holds. A Geometry COMP filled with
   a Base COMP is a Base COMP, which has no parent: the parent wire into it or out of it is
   gone. Both tools say so. A clone keeps its type, for its master must be of the same one.
@@ -28,6 +29,7 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
+from core import wires  # noqa: E402
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
@@ -120,13 +122,14 @@ def _both_warn(tmp_path, design):
 # A wire of data between two of them
 # --------------------------------------------------------------------------------------
 
-# What both ends are and how they are filled: read to be dropped.
+# What both ends are and what fills both: read to be dropped, and nothing else is refused.
 READ = [(kind, by) for kind in ("base", "geo", "null", "blend", "container", "text")
         for by in ("externaltox", "clone")]
 SPELLED = pytest.mark.parametrize("wire", [
     ("s/out1", "t/in1"), ("s/out1", "t"), ("s/picture", "t"), ("s", "t/in1")], ids="->".join)
 WAY = {"externaltox": "give the file of '{}t' in the \"external_tox\" field instead",
        "clone": "list the In and Out ops of '{}t' inside it as well"}
+NOT_LISTED = ("null", "blend", "text")      # what a clone of these lists was not read
 
 
 @SPELLED
@@ -138,18 +141,68 @@ def test_a_wire_of_data_between_two_filled_ones_is_refused(tmp_path, kind, by, w
     at = f"{path}/" if path else ""
     assert said.startswith(f"Connection '{wire[0]}' -> '{wire[1]}'")
     for part in (f"the \"{by}\" parameter fills both '{at}s' and '{at}t'",
-                 "drops a wire of data between them without an error", WAY[by].format(at),
+                 "drops a wire of data between them without an error",
+                 f"save the component that '{at}t' clones as a .tox"
+                 if by == "clone" and kind in NOT_LISTED else WAY[by].format(at),
                  f"\"to\": \"{wire[1] if '/' in wire[1] else 't/in1'}\""):
         assert part in said
     assert "not checked" not in said
 
 
-def test_each_end_filled_by_another_parameter(tmp_path):
-    """The way out is that of the target: its In op has to be there when the row is read."""
-    design = _at("", [_filled("s", "base"), _filled("t", "base", "clone")], ("s/out1", "t/in1"))
-    said = _both_refuse(tmp_path, design)
-    assert "the \"externaltox\" parameter fills 's' and the \"clone\" parameter 't'" in said
-    assert WAY["clone"].format("") in said and "external_tox" not in said
+# Two parameters, two types, and types that were not read: as before ticket 299.
+UNREAD = {
+    "a .tox beside a clone": [_filled("s", "base"), _filled("t", "base", "clone")],
+    "a clone beside a .tox": [_filled("s", "geo", "clone"), _filled("t", "geo")],
+    "two types": [_filled("s", "base", "clone"), _filled("t", "geo", "clone")],
+    "a Camera COMP": [_filled("s", "cam"), _filled("t", "cam")],
+    "a Button COMP": [_filled("s", "button", "clone"), _filled("t", "button", "clone")],
+    "a Window COMP": [_filled("s", "window", "clone"), _filled("t", "window", "clone")],
+    "an Engine COMP": [_filled("s", "engine", "file"), _filled("t", "engine", "file")],
+}
+
+
+@pytest.mark.parametrize("wire, path", [(("s/out1", "t/in1"), ""), (("s/out1", "t"), "a")])
+@pytest.mark.parametrize("name", UNREAD)
+def test_a_pair_nobody_read_is_built_with_a_warning(tmp_path, name, wire, path):
+    (said,), rows = _both_warn(tmp_path, _at(path, UNREAD[name], wire))
+    assert rows == ["0\ts/out1"] and "was not checked" in said
+
+
+@pytest.mark.parametrize("name", UNREAD)
+def test_there_the_component_alone_is_no_source(tmp_path, name):
+    """The build wrote ``0 s``, the parent wire. What it says to write is the wire above."""
+    said = _both_refuse(tmp_path, _at("a", UNREAD[name], ("s", "t/in1")))
+    assert "never itself a data source; name its Out op, e.g. \"from\": \"s/out1\"" in said
+    assert "drops" not in said and "contains no" not in said
+
+
+OFF = [False, 0, "off", "0", {"value": False}, {"raw": "off"}]
+
+
+@LEVELS
+@pytest.mark.parametrize("wire", [("s/out1", "t/in1"), ("s/out1", "t"), ("s", "t")], ids="->".join)
+def test_a_tox_that_is_not_loaded_fills_nothing(tmp_path, wire, path):
+    """Both are told what two empty ones are, in the same words."""
+    off = {"enableexternaltox": False}
+    said = _both_refuse(tmp_path, _at(path, [_filled("s", "base", **off),
+                                             _filled("t", "base", **off)], wire))
+    assert said == _both_refuse(tmp_path, _at(path, [_op("s", "base"), _op("t", "base")], wire))
+    assert "externaltox" not in said
+
+
+@pytest.mark.parametrize("value", OFF, ids=str)
+def test_however_the_switch_is_written(value):
+    assert wires.filled_by(_filled("s", "base", enableexternaltox=value)) is None
+    both = _filled("s", "base", enableexternaltox=value, clone="../k")
+    assert wires.filled_by(both) == "clone"
+
+
+@pytest.mark.parametrize("value", [True, 1, "on", {"value": True}, {"expr": "me.digits"},
+                                   {"value": 0, "expr": "me.digits"},
+                                   {"value": "0", "mode": "expression"}], ids=str)
+def test_a_switch_that_is_not_plainly_off_loads_it(value):
+    """An expression can come out either way: the component counts as filled."""
+    assert wires.filled_by(_filled("s", "base", enableexternaltox=value)) == "externaltox"
 
 
 @LEVELS
@@ -179,32 +232,14 @@ def test_an_empty_component_into_the_in_op_of_a_filled_one(tmp_path, kind, path)
 # A wire that names two of them, and no In or Out op
 # --------------------------------------------------------------------------------------
 
-NO_PARENT = [("base", "base"), ("geo", "base"), ("container", "geo"), ("base", "container"),
-             ("base", "constraint")]
-
-
 @pytest.mark.parametrize("by, path", [("externaltox", ""), ("clone", "a")])
-@pytest.mark.parametrize("kinds", NO_PARENT, ids="-".join)
-def test_two_filled_ones_that_have_no_parent_wire(tmp_path, kinds, by, path):
-    """A Base COMP has no parent, and an object none that is a panel: as for empty ones."""
+@pytest.mark.parametrize("kinds", [("base", "base"), ("geo", "base"), ("container", "geo"),
+                                   ("null", "constraint"), ("engine", "engine")], ids="-".join)
+def test_a_wire_that_may_be_no_parent_wire_is_not_judged(tmp_path, kinds, by, path):
+    """A .tox decides the type, so two Base COMPs in the design can be two objects."""
     ops = [_filled("s", kinds[0], by), _filled("t", kinds[1], by)]
-    said = _both_refuse(tmp_path, _at(path, ops, ("s", "t")))
-    at = f"{path}/" if path else ""
-    assert "drops any other without an error" in said and " contains no " not in said
-    assert WAY[by].format(at) in said and "\"from\": \"s/out1\", \"to\": \"t/in1\"" in said
-
-
-@pytest.mark.parametrize("by, path", [("externaltox", ""), ("clone", "a")])
-def test_nor_has_a_filled_constraint_one(tmp_path, by, path):
-    ops = [_filled("s", "null", by), _filled("t", "constraint", by)]
-    said = _both_refuse(tmp_path, _at(path, ops, ("s", "t")))
-    assert "can be the parent of an object and has none itself" in said
-
-
-def test_types_nobody_read_are_not_judged(tmp_path):
-    ops = [_filled("s", "engine", "file"), _filled("t", "engine", "file")]
-    (said,), rows = _both_warn(tmp_path, _at("", ops, ("s", "t")))
-    assert rows == ["0\ts"] and "was not checked" in said
+    (said,), rows = _both_warn(tmp_path, _at(path, ops, ("s", "t")))
+    assert rows == ["0\ts"] and "was not checked" in said and "Base COMP" not in said
 
 
 @pytest.mark.parametrize("kind, path", [("geo", ""), ("container", "a"), ("text", "x/a")])
@@ -243,7 +278,7 @@ def test_a_parent_wire_hangs_on_the_type_in_the_tox(tmp_path, name, path):
     assert f"takes the type of {typed.format(at)} from" in said
 
 
-@pytest.mark.parametrize("off", [False, 0, "off", "0", {"value": False}, {"raw": "off"}], ids=str)
+@pytest.mark.parametrize("off", OFF, ids=str)
 def test_a_tox_that_is_not_loaded_decides_nothing(tmp_path, off):
     """Read: with the loading switched off the wire stays."""
     ops = [_op("s", "null"), _filled("t", "geo", enableexternaltox=off)]
@@ -278,18 +313,3 @@ def test_it_is_said_beside_an_op_that_stays_without_a_wire(tmp_path):
     (said,), _rows = _both_warn(tmp_path, _at("", ops, ("s", "t")))
     assert "Out op ['out1'] of 's' feeds nothing" in said
     assert "takes the type of 't' from" in said
-
-
-# --------------------------------------------------------------------------------------
-# What nobody read
-# --------------------------------------------------------------------------------------
-
-UNREAD = [("engine", "file"), ("engine", "externaltox"), ("window", "clone")]
-
-
-@pytest.mark.parametrize("wire, path", [(("s/out1", "t/in1"), ""), (("s/out1", "t"), "a")])
-@pytest.mark.parametrize("kind, by", UNREAD, ids=map("-".join, UNREAD))
-def test_a_type_nobody_read_is_built_with_a_warning(tmp_path, kind, by, wire, path):
-    ops = [_filled("s", kind, by), _filled("t", kind, by)]
-    (said,), rows = _both_warn(tmp_path, _at(path, ops, wire))
-    assert rows == ["0\ts/out1"] and "was not checked" in said

@@ -1515,6 +1515,28 @@
   - *A file that is read keeps its flags*: written back they are the same bytes, and a design
     that `td_convert` makes from the canonical form names a flag that is off where a new
     operator has it on.
+- **A Button, Slider, Field, Table, Animation or Time COMP that will be empty is named**
+  (ticket 249). TouchDesigner puts operators into a new one: the label, the knob, the tables of
+  the keys, the Out op. A build writes the component and what the design lists inside it, so a
+  panel of sliders was valid, built with SUCCESS, and opened as bare rectangles. Of 98 designs
+  of the kind models send, 18 hold 88 such Button and Slider COMPs, most with a label that is
+  never shown. TouchDesigner's own `clone` line does not help these two: read in 2025.33550, the
+  component stays empty when the file opens.
+  - *Both tools warn*, in the same words (`COMPONENT_BUILT_EMPTY` in `td_validate`): one sentence
+    per type, at every depth and in `containers`. It names what works: the palette's widget
+    (`{"name": "speed", "palette": "sliderVert"}`, and which others there are, from the palette
+    list), a Text COMP inside as the label, a component TouchDesigner saved as a `.tox`. And it
+    says what needs no change: `op('speed').panel.u` or a Panel CHOP, which is where
+    TouchDesigner's own inside takes the value from.
+  - *A wire of data out of one* is refused with the ways that have an output (a Text COMP has
+    none), now also when it stands in `containers`, has TouchDesigner's own `clone`, or is spelled
+    `Slider COMP` (ticket 236 refused the others). By its name alone into another panel it is the
+    parent wire, and stays.
+  - *Nothing is said* of one that lists something inside, that loads a `.tox`, or that clones a
+    component of the design, which was not read. A Geometry, Camera or Light COMP is there to be
+    filled. An Annotate and a Bone COMP are built empty too, which neither tool says yet.
+  - *The `control_panel` pattern* of the guidance showed such a slider and button. It shows the
+    palette's widgets now, and a test asks the rule about every pattern.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a
@@ -1623,6 +1645,9 @@
     and so has the advice for a SOP to CHOP in `td_network_building.yaml` and
     `td_problems.yaml`. The pages say what comes out without the switch (the position alone,
     so `"P N"` gave no normals), and no longer that a new SOP to CHOP may take normals or UVs.
+    The names they list for `uv` and `Cd` are one for each value now (`u v w`, `Cdr Cdg Cdb Cda`):
+    with one too few in `renamescope` the operator fails and gives no channel, as a reading in
+    TouchDesigner showed for `uv`.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or
@@ -1700,7 +1725,9 @@
     Then it is called gone only when its operator is still at its path; when it is not, the
     answer says "Moved or deleted with its operator". What a delete tool deleted is gone. At
     most 20,000 pairs of an old and a new problem are compared and ten components looked up;
-    the old problems beyond that are counted in a sentence of their own.
+    the old problems beyond that are counted in a sentence of their own, and so are those
+    that cannot be told from one that moved. A problem is known again too when its message
+    holds a relative path and its operator moves to another component.
   - The failure of a DAT's callback is not called gone while the DAT may still be there
     (ticket 297). TouchDesigner drops it as soon as the DAT's text is written, also when the
     same broken text is, and reports it again only when the callback runs. The answer now says
@@ -2174,6 +2201,86 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A refusal's advice works when it is followed word by word** (ticket 251, from ticket
+  175's hunt). Each sentence below sent the caller to a design that lost something without a
+  word, or to the next refusal; each is said once, for both tools.
+  - A wire into a Select TOP or SOP, an Object Merge SOP or any other select operator
+    without inputs (Render Select, Substance Select, Cache Select and the device selects):
+    "Remove the wire, and name its source in the "top" ("sops", "merge0sop", "substance",
+    ...) parameter", as for the conversion operators since pull request 305
+    (`core/wires.py`).
+  - A list of operators for a parameter that takes several (`"chops": ["a", "b"]`, a Render
+    TOP's `geometry`, `lights` and `camera`) is written as TouchDesigner writes several,
+    `chops 0 "a b"`, with no warning (`core/op_paths.names_as_text`). The KB says which take
+    several: a plural label ("CHOPs", "Camera(s)") or a text that names patterns
+    (`MenuIndex.takes_several`). Each name of the list is judged as a text is ("finds no
+    operator"). Two names for a parameter of one operator (a Select TOP's `top`) are not
+    joined: "'top' takes one operator: give it one name". A list for a parameter of one value
+    says "'period' takes one value: give it one", and one for a parameter of fields names
+    them (`core/menu_values.list_left_as_text`); "Set each component by its own name" alone
+    is left for a name the KB does not know.
+  - `geo1/sphere1` beside a component `geo1` of the design: "List it as 'sphere1' under
+    "operators" of 'geo1'; a wire may still name it 'geo1/sphere1'". The underscore put both
+    operators beside an empty `geo1`; it stays for a name with no such component
+    (`viz/noise1`) and beside a palette component (`core/op_names.path_problem`). `a/b/n`
+    goes under "operators" of 'b' inside 'a'. Beside operators that name `geo1` as their
+    `"parent"`, it says `"name": "sphere1"` and `"parent": "geo1"`: a list inside `geo1`
+    would be the second form, which is refused.
+  - `"from_output": "out2"` says "output", that only 0 can be built, and to leave it out;
+    a component's other output is another Out op named in "from" (`"st/out2"`, also for a
+    wire from `"st/out1"`). It said "leave it out to take the next free input", and the
+    wire came from the first output.
+  - A wire with `"type": "TOP"` is told to leave `"type"` out to keep the wire; "remove this
+    entry" removed the wire.
+  - A position that is not `[x, y]` prints the design's own numbers (`"100, 200"`: `Write
+    "position": [100, 200].`), never `[0, 0]`, and td_validate says it too
+    (`core/node_layout.position_problem`).
+  - Two wires into a component with one In op: "'c' has one In op, 'in1', so it takes one
+    wire, and 2 come", with "combine the wires into one before it, or give each wire an In op
+    of its own". The three sentences before sent each to the next. An In op wired twice and
+    a number past the last In op say the same, not "give each wire its own to_input". A
+    palette or `external_tox` component keeps the In ops of its file, so it is told to
+    combine the wires only, also when more bare wires come than it has In ops.
+  - A component that loads a `.tox` (`external_tox`): a name in the form of a custom
+    parameter (`Speed`) is that `.tox`'s own and is not looked up; td_validate alone
+    refused it under `params`. A built-in name (small letters) is still looked up.
+  - A list-form uniform whose value is an object of the dict form (`{"name": "uSpeed",
+    "value": {"expr": "absTime.seconds"}}`) is taken as the dict form takes it; `expr` inside
+    and beside the value with other texts is refused (`core/glsl_uniforms.py`).
+  - A type that does not exist gets its near names in the sentence of both tools ("Did you
+    mean one of: moviefilein, moviefileout?"); they were worked out and left out. A short
+    type in a long word (`in` in `nosuchthing`) is no near name now. A palette name as a type
+    says `write "palette": "bloom"`, and the grounding stage no longer sends it to `TOP:bloom`.
+    A type in another letter case (`"Noise"` with `"family": "TOP"`) gets its own type first
+    ("Did you mean one of: noise, ..."), never the palette component of that name.
+    A near name is never a type TouchDesigner retired (`op_types.retired`, ticket 278):
+    the successor the KB names in the same family stands in its place, in the word the
+    retired type's own sentence gives (`forcee` as a POP: `forceradial`; `glslcreatee`:
+    `glsladv`), and a type with none is left out (`svgg` as a TOP gets no near name).
+  - A Feedback TOP or POP with too few wires: its `top` (`targetpop`) parameter names the
+    end of the loop only, so the loop's start is wired into input 0 as well; it said "Fine
+    while the network is being built".
+  - A point setting of a Line POP whose attribute is missing names the next free attribute
+    (`attr1name "color"` when `attr0name` is in use), not always `attr0name`; two missing
+    attributes get two numbers.
+  - Left as they are: a wire from a Geometry COMP into a Render TOP and a MAT into a
+    Geometry COMP (ticket 231 is on wires between components); a list for a menu, whose
+    internal error pull request 258 repairs. `tests/engine/test_refusal_advice_leads_somewhere.py`
+    holds each design, the sentence and the design made by following it, valid and built.
+- **A text given to an OSC Out or UDP Out DAT is refused, with what works** (ticket 296).
+  These DATs list the messages they get. A script, a note or rows in
+  `content`, `text`, `textContent`, `script`, `rows` or `table_data` was valid and built with
+  SUCCESS, and TouchDesigner 2025.33550 throws the text away when it loads the file: the DAT is
+  empty, nothing runs, and only its log has a line (read with a script and with rows as text).
+  - Both tools refuse it in one sentence before a file is written. It names the way that works:
+    the script in a Text DAT, `"parameters": {"callbacks": "<its name>"}`; any other text in a
+    Text DAT, rows in a Table DAT. The field `callbacks` keeps the sentence of ticket 270.
+  - A shader or script of another operator whose link names such a DAT is refused too: it was
+    given to that DAT and lost with it.
+  - The Art-Net DAT, a list of devices, was not read: it asks the network as soon as it exists.
+    A text on one is written as before, and both tools warn (`TEXT_MAY_BE_LOST`) that it was not
+    checked and may be lost when the file loads, with the same way that works.
+  - The rule: `keeps_no_text` in `MCP/engine/core/design_parts.py`.
 - **A type TouchDesigner retired is named by both tools, with what replaced it** (ticket 278).
   The KB marks 19 operators with `lifecycle` (renamed, replaced or deprecated) and, for 14,
   a `successor`. Only the lookup tools read it: `{"name": "f1", "type": "force", "family":
@@ -3324,13 +3431,15 @@
   right. Now each output is written as given, at every level, and into a conversion
   operator's parameter (`op('c/out1')`, also `op('../c/out1')`, which both tools refused).
   Both tools warn that the wires were not checked, in one sentence that names the parameter.
+  A wire that is refused is not among them: `td_validate` first said of one into an empty
+  component, or to a name that is not there, that "the build writes them as given" as well.
   The `file` parameter of an Engine COMP counts too. The `external_tox` field, whose file
   the build reads, is as it was.
   *Into an empty component* such a wire is refused, `c/out1` to `d` and to `d/in1`, as every
   wire of data into one is: the family of an output nobody can see kept both tools quiet.
-  *Into another component that a parameter fills* it is refused since ticket 299 read such
-  files; into an Engine COMP, which was not read, it is written as given, and both tools say
-  that nobody checked it. That warning, and the one about a parent
+  *Into another component that a parameter fills* it is refused since ticket 299, for the
+  pairs that were read; any other is written as given, and both tools say that nobody checked
+  it. That warning, and the one about a parent
   wire that may have been meant for data, name the parameter that fills each end now (they
   said `"externaltox", "clone"` of any), and a clone or an Engine COMP is told to list its In
   and Out ops inside it, no longer to name a `.tox` in a field it cannot use.
@@ -3385,8 +3494,9 @@
   a second parent for anything but a Blend or Camera Blend COMP, a component into itself.
   Between two objects of which only one has the In or Out op, such a wire was refused and is
   the parent wire now, so no data goes through it: both tools warn when that op has no other
-  wire. (Two components that their `externaltox` or `clone` parameter fills: ticket 299,
-  below.) In the `"parent"`
+  wire. Two components that their `externaltox` or `clone` parameter fills are not judged:
+  the wire is built as before, and both tools say that nobody checked it (a wire of data
+  between them: ticket 299, below). In the `"parent"`
   form a wire written above the component both its ends sit in counts with that component's
   own wires: with one of those, it was a second wire into a Null TOP that nobody refused.
 - **A wire between two components that parameters fill is refused, and a `.tox` that changes
@@ -3396,13 +3506,15 @@
   either parameter, and TouchDesigner's log names it only for a Base COMP. Both tools wrote it
   with the warning "was not checked". They refuse it now in one sentence, before a file, with
   the way that was read to work: the target's file in the `external_tox` field (all six), or a
-  clone's In and Out ops listed inside it as well (Base, Geometry, Container). The refusal
-  holds for the other objects and panels of ticket 231 too (Camera, Light, Button, ...), which
-  were not read one by one. `s` into `t/in1` was refused by
-  `td_validate` at the top level only, and the build wrote the parent wire in its place; so
-  did an empty `s`. `s` into `t` is refused where the two types have no parent wire (two Base
-  COMPs, an object and a panel). A type that was not read (Engine, Window, ...) is written as
-  given with the warning, as before.
+  clone's In and Out ops listed inside it as well (Base, Geometry, Container). Only what was
+  read is refused: two components of the same one of these types, filled by the same
+  parameter. Two types, a `.tox` beside a clone, and every other type (Camera, Button, Engine,
+  ...) are written as given with the warning, as before. `s` into `t/in1` was refused by
+  `td_validate` at the top level only, and the build wrote the parent wire in its place; both
+  refuse it now, for every type, and an empty `s` as well.
+  *A component whose `enableexternaltox` is off gets nothing from its `externaltox`.* Both
+  tools called it filled; it counts as what it is now, an empty one. An expression on that
+  switch can come out either way, so there it still counts as filled.
   *TouchDesigner takes the type of a component from the `.tox` its `externaltox` names.* A
   Geometry COMP filled with a Base COMP, which is what `td_build_project` puts into every
   `.tox`, is a Base COMP after loading, and its parent wire is gone in both directions. Both

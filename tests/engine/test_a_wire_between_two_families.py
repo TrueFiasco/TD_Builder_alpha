@@ -258,6 +258,28 @@ def test_one_name_in_two_parents_is_no_reason_to_refuse():
             _wire("p/a", "p/t"), _wire("q/a", "q/m")]}, as_tox=True) == []
 
 
+def test_of_one_name_in_two_parents_the_one_the_wire_means_is_judged():
+    """The TOP ``a`` of ``p`` into a CHOP of ``p``: the CHOP ``a`` of ``q`` does not hide it."""
+    ops = [_op("p", "base", "COMP"), _op("q", "base", "COMP"),
+           _op("a", "noise", "TOP", parent="p"), _op("m", "null", "CHOP", parent="p"),
+           _op("a", "noise", "CHOP", parent="q"), _op("m", "null", "TOP", parent="q")]
+    for order in (ops, ops[:2] + ops[4:] + ops[2:4]):
+        for ends, families in ((("p/a", "p/m"), "TOP to CHOP"), (("q/a", "q/m"), "CHOP to TOP")):
+            said, = _found({"operators": order, "connections": [_wire(*ends)]}, as_tox=True)
+            assert families in str(said), (ends, said)
+
+
+@pytest.mark.parametrize("ops,wire", [
+    ([_op("g1", "geo", "COMP"), _op("g2", "geo", "COMP")], ("g1", "g2")),
+    ([_op("n1", "null", "COMP"), _op("g2", "geo", "COMP")], ("n1", "g2")),
+], ids=["Geometry into Geometry", "Null into Geometry"])
+def test_the_parent_wire_of_two_components_is_no_wire_between_families(ops, wire):
+    """TouchDesigner 2025.33550 keeps it, on the connector at the component's top."""
+    assert _found({"operators": ops, "connections": [_wire(*wire)]}) == []
+    assert _found({"operators": [_op("a", "base", "COMP", operators=ops,
+                                     connections=[_wire(*wire)])], "connections": []}) == []
+
+
 @pytest.mark.requires_kb
 def test_a_network_that_is_no_builder_design_is_judged_by_its_own_wires():
     report = LogicalValidator().validate({

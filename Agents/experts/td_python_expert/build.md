@@ -80,10 +80,10 @@ op('noise1')['chan1']
 me.time.frame * 0.1
 
 # Conditional
-1 if op('button1')['state'] else 0
+1 if op('button1').panel.state else 0
 
 # Remap range
-tdu.remap(op('slider1')['v1'], 0, 1, -10, 10)
+tdu.remap(op('slider1').panel.u, 0, 1, -10, 10)
 ```
 
 ### CHOP Execute Callback
@@ -136,7 +136,7 @@ noise = op('noise1')
 slider = op('slider1')
 
 # Process and set values
-noise.par.amp = slider['v1'] * 10
+noise.par.amp = slider.panel.u * 10  # a component has no channels: slider['v1'] fails
 ```
 
 ## Anti-Hallucination Checklist

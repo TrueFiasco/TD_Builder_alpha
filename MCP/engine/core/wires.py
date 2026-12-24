@@ -149,14 +149,16 @@ def filled_by(node: dict, listed: Optional[dict] = None) -> Optional[str]:
     """The parameter that names what a COMP gets inside it when TouchDesigner loads the file:
     the .tox it loads (an Engine COMP names it in ``file``), or the COMP it clones. None when
     no parameter does and for an operator that is no COMP, "" when its parameters cannot be
-    read; ``is_reference`` is asked apart."""
+    read; ``is_reference`` is asked apart. A value with nothing in it, however it is written
+    (``{"value": ""}``), fills nothing."""
     try:
         params = _design.merged_params(node, listed)
     except ValueError:      # a parameter key that is not an object: the build refuses it
         return ""
-    given = [name for name in ("externaltox", "clone", "file")
-             if not _values.is_empty(_design.value_of(params, name))]
-    if "clone" in given and _built_empty.clones_nothing(node, _design.value_of(params, "clone")):
+    values = {name: _values.plain(_design.value_of(params, name))
+              for name in ("externaltox", "clone", "file")}
+    given = [name for name, value in values.items() if value and not _values.is_empty(value)]
+    if "clone" in given and _built_empty.clones_nothing(node, values["clone"]):
         given.remove("clone")       # TouchDesigner's own Slider COMP: this one stays empty
     if not given or family_of(node, None) != "COMP":
         return None

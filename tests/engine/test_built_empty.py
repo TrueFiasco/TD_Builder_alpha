@@ -229,6 +229,17 @@ def test_touchdesigners_own_master_does_not_fill_it(comp, master):
     assert _by_the_rule(design) == [SAYS[comp].replace("lists. ", "lists. " + CLONE, 1)]
 
 
+@pytest.mark.parametrize("name", ["clone", "externaltox"])
+@pytest.mark.parametrize("empty", ["", " ", {"value": ""}, {"value": "", "mode": "constant"},
+                                   {"raw": ""}], ids=str)
+def test_a_parameter_with_nothing_in_it_does_not_fill_it(empty, name):
+    """However the empty value is written (ticket 290), for the warning and for a wire."""
+    design = {"operators": [_comp("slider", parameters={name: empty}), _null(inputs=["c/out1"])]}
+    assert _by_the_rule(design) == [SAYS["slider"]]
+    with pytest.raises(DesignError, match=re.escape(NO_WIRE["slider"][:-1])):
+        _network(design)
+
+
 # ---- which palette widgets --------------------------------------------------------------
 
 def test_the_widgets_come_from_the_palette_list(monkeypatch, tmp_path):

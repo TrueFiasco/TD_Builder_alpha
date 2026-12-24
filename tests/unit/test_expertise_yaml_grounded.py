@@ -167,7 +167,6 @@ CENSUS_KEYS = {fam: {t[: -len(fam)].lower() for t in names}
 # target is itself checked, so an entry cannot outlive its operator.
 SPELLING_VARIANTS = {
     "geoCOMP": "geometryCOMP",      # builder token COMP:geo
-    "choptodatDAT": "choptoDAT",
 }
 # Non-creatable OPType-shaped tokens that do not claim an operator exists.
 NOT_A_CLAIM = {

@@ -783,9 +783,15 @@ NUMBER_TYPES = ("float", "int")
 def takes_number(token, code) -> bool:
     """Whether the KB calls parameter ``code`` of a node whose ``.n`` file starts with
     ``token`` a number. False without a KB, for a parameter it does not know or gives no
-    type, and for anything no lookup can read: nothing raises."""
+    type, and for anything no lookup can read: nothing raises. A field of a later block of
+    a sequence (``vec1valuex``, ``const5value``) is asked as block 0's, which is all the KB
+    lists (``param_groups.block_zero``)."""
     try:
-        found = _menu_index.installed().find(str(token or ""), str(code or ""))
+        index = _menu_index.installed()
+        found = index.find(str(token or ""), str(code or ""))
+        if not found:
+            zero = _groups.block_zero(str(token or ""), str(code or ""))
+            found = index.find(str(token or ""), zero) if zero else found
     except Exception:  # noqa: BLE001 -- no KB, or a node no lookup can read
         return False
     return bool(found) and found.menu.get("type") in NUMBER_TYPES

@@ -90,7 +90,9 @@
     `td` module holds or imports) or is numbers and operators alone (`1/20`, `0x10`):
     `"image.jpg"`, `"a + b"` or `"chf('x')"` there is no expression. The number is asked
     of the field the text goes to: a group's first part (`"radius"` -> `radx`), the field of
-    a counter (ticket 248), the item of a list operator (`pt3posx`). Measured by the offline
+    a counter (ticket 248), the item of a list operator (`pt3posx`), and for a later block
+    of a sequence (`vec1valuex`, `const5value`) the field of block 0, which is all the KB
+    lists. Measured by the offline
     hunt: of about 77,000 ordinary sentences the words take 650, and
     Python reads none of them; of the 2,389 expression lines in TouchDesigner's files the
     words find, Python reads every one.
@@ -105,7 +107,8 @@
     the designer's page names it.
   - An `=` in front of an expression (`"=op('lfo1')['chan1']"`, also under `expr`, and on a
     component's own parameter) is left out, and said. A `resolution` of two expressions is written as two, as a `t` list is;
-    a text of a `t` list is written as given, no longer in small letters.
+    a text of a `t` list or of a numbered list (`fromrange`) is written as given, no longer in
+    small letters.
   - The designer's page showed an expression as `{param: "...", mode: expression}`, which
     adds a line `mode 0 expression` (on a GLSL TOP the choice between pixel and compute
     shader). It now shows `{param: {"expr": "..."}}`.

@@ -1327,7 +1327,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                         lines.append(_parm_line(indexed_name, 49, val, expr))
                     elif text is not None:
                         lines.append(_parm_line(indexed_name, 49, 0, text))
-                    elif raw:
+                    elif raw or isinstance(val, str):
+                        # a text of a numbered list is no menu word: as given (ticket 259)
                         lines.append(_parm_line(indexed_name, 0, val))
                     else:
                         td_value = self._format_param_value(val)

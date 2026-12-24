@@ -444,6 +444,24 @@ _GROUPS_KB = {"operators": _SMALL_KB["operators"] + [
     {"name": "Line POP", "build_token": "POP:line", "family": "POP", "parameters": [
         {"code": c, "type": "float"} for c in ("pt0posx", "pt0posy", "pt0posz", "pt1posx",
                                                "pt1posy", "pt1posz")]},
+    # sequences: the KB lists block 0 only
+    {"name": "GLSL TOP", "build_token": "TOP:glsl", "family": "TOP", "parameters": [
+        {"code": "vec", "display_name": "Vector", "type": "int",
+         "description": "Sequence of Vector"},
+        {"code": "vec0name", "display_name": "Name", "type": "string"},
+        {"code": "vec0value", "display_name": "Value", "tuple_group": True,
+         "tuple_components": ["vec0valuex", "vec0valuey", "vec0valuez", "vec0valuew"]},
+        *({"code": f"vec0value{c}", "display_name": "Value", "type": "float"} for c in "xyzw")]},
+    {"name": "Constant CHOP", "build_token": "CHOP:constant", "family": "CHOP", "parameters": [
+        {"code": "const", "display_name": "Constant", "type": "int",
+         "description": "Sequence of Constant"},
+        {"code": "const0name", "display_name": "Name", "type": "string"},
+        {"code": "const0value", "display_name": "Value", "type": "float"}]},
+    {"name": "Math CHOP", "build_token": "CHOP:math", "family": "CHOP", "parameters": [
+        {"code": "fromrange", "display_name": "From Range", "tuple_group": True,
+         "tuple_components": ["fromrange1", "fromrange2"]},
+        {"code": "fromrange1", "display_name": "From Range", "type": "float"},
+        {"code": "fromrange2", "display_name": "From Range", "type": "float"}]},
 ]}
 
 
@@ -482,8 +500,22 @@ ELSEWHERE = {
     "an item, a word": ("line", "POP", {"pt0posx": "fast"}, ["pt0posx 67108928 fast"], True),
     "an item, a fraction": ("line", "POP", {"pt0posx": "1/2"}, ["pt0posx 67108977 0 1/2"],
                             False),
+    # a later block of a sequence is asked as block 0
+    "block 1, math": ("glsl", "TOP", {"vec1valuex": "math.pi"}, ["vec1valuex 49 0 math.pi"],
+                      False),
+    "block 1, a word": ("glsl", "TOP", {"vec1valuex": "fast"}, ["vec1valuex 0 fast"], True),
+    "block 1's group, a fraction": ("glsl", "TOP", {"vec1value": "1/20"},
+                                    ["vec1valuex 49 0 1/20"], False),
+    "block 5 of a Constant CHOP": ("constant", "CHOP", {"const5value": "1/20"},
+                                   ["const5value 49 0 1/20"], False),
+    "block 0 of a Constant CHOP, control": ("constant", "CHOP", {"const0value": "1/20"},
+                                            ["const0value 49 0 1/20"], False),
+    # a numbered list keeps the letter case it was given, as it is said
+    "a numbered list, a word": ("math", "CHOP", {"fromrange": ["Fast", 1]},
+                                ["fromrange1 0 Fast", "fromrange2 0 1"], True),
 }
-_ELSEWHERE_CODES = RADIUS + ("pt0posx", "pt0posy", "pt1posx", "pt3posx")
+_ELSEWHERE_CODES = RADIUS + ("pt0posx", "pt0posy", "pt1posx", "pt3posx", "vec1valuex",
+                             "const5value", "const0value", "fromrange1", "fromrange2")
 
 
 @BOTH_MODES

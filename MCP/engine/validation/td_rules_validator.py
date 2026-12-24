@@ -141,6 +141,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="PARAMETER_GIVEN_TWICE", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # Values that stand as a .parm file has them (core/menu_values.py, ticket 260):
+            # the build writes their quotation marks and backslashes as part of the text.
+            for note in getattr(network_json, "file_form_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="VALUE_IN_FILE_FORM", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # A table "table_data" gives null or an empty text (core/design_parts.py,
             # ticket 215): the build writes an empty one.
             for note in getattr(network_json, "table_findings", None) or []:

@@ -1112,7 +1112,7 @@ Grouped by page instead: `"customPages": [{"name": "Controls", "parameters": [ .
 - **Numbers** (`float`, `int`, and the multi-value types): `default`, `min`, `max` (slider range), optional `clampMin`/`clampMax` (true to clamp), `normMin`/`normMax` when the slider range differs from min/max.
 - **Menus**: `menuNames` (the tokens, what expressions read) plus `menuLabels`, or `menuItems` (each item is both). `default` and values are a **name**, never an index.
 - **Values** go in the COMP's `parameters` by name (`{"Mode": "hard"}`, `{"Speed": {"expr": "absTime.seconds"}}`). A multi-value parameter takes a list (`{"Tint": [1, 0, 0]}`) or one component by its own name (`Tintr`).
-- Text values may not contain a backslash: use forward slashes in paths.
+- **Text** is written as you give it, quotation marks and backslashes included. A line break is allowed in a value under `parameters`, not in a label, help text or default.
 
 ### Supported Parameter Types
 

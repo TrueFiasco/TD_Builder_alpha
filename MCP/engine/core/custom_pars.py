@@ -26,10 +26,7 @@ One .cparm parameter line, as TouchDesigner writes it:
            expression ("" = none). (An older form "0 <number> <string>" also occurs.)
   <menu>   Menu: 4097 <count> (<name> <label>)*count; StrMenu: 1 <count> (...)*count.
   <order>  the parameter's position on its page, from 0.
-A field is double-quoted when it is empty or holds white space or a double quote, which
-is escaped \\". TouchDesigner writes a backslash as \\\\; the repo's .cparm reader
-(kb_build/user_components.parse_cparm) does not undo that, so text with a backslash is
-refused here (use forward slashes) rather than read back wrong.
+How a text stands in a field (quotes, backslashes, foreign letters) is core/parm_text.py's.
 
 Values for custom parameters go to the COMP's .parm file: a constant is written with
 mode 64 (custom parameter, constant), an expression with 113 (64 + the builder's
@@ -42,6 +39,7 @@ import re
 
 from . import design as _design
 from . import param_values as _values
+from .parm_text import written as _q
 
 # style name -> (style byte, components layout byte, component suffixes, kind, evidence)
 # evidence = number of palette components (of 281) whose .cparm has that exact form.
@@ -153,15 +151,19 @@ def known_family(op_type, family=None) -> str:
 
 
 def _text(v, what, name):
-    """A text field as str; numbers have one obvious text. Backslashes are refused."""
+    """A text as str; numbers have one obvious text."""
     if isinstance(v, bool) or not isinstance(v, (str, int, float)):
         raise _Bad(f"custom parameter '{name}': {what} {_show(v)} is not text.")
-    s = v if isinstance(v, str) else _num_text(v)
-    if "\\" in s:
-        raise _Bad(f"custom parameter '{name}': {what} {_show(s)} holds a backslash; use "
-                   f"forward slashes (TouchDesigner accepts them in paths).")
+    return v if isinstance(v, str) else _num_text(v)
+
+
+def _line(v, what, name):
+    """A text of the definition. No saved .cparm file with a line break in a field was seen,
+    so one is refused; the parameter's value may have one."""
+    s = _text(v, what, name)
     if "\n" in s or "\r" in s:
-        raise _Bad(f"custom parameter '{name}': {what} {_show(s)} holds a line break.")
+        raise _Bad(f"custom parameter '{name}': {what} {_show(s)} holds a line break. Only "
+                   f"its value in 'parameters' may have one.")
     return s
 
 
@@ -249,8 +251,8 @@ def _menu(par, name, kind):
     if not isinstance(labels, list) or len(labels) != len(names):
         raise _Bad(f"custom parameter '{name}': menuLabels must be a list as long as "
                    f"menuNames ({len(names)}).")
-    names = [_text(n, "menu name", name) for n in names]
-    labels = [_text(lb, "menu label", name) for lb in labels]
+    names = [_line(n, "menu name", name) for n in names]
+    labels = [_line(lb, "menu label", name) for lb in labels]
     if any(n == "" for n in names) or len(set(names)) != len(names):
         raise _Bad(f"custom parameter '{name}': menu names must be non-empty and different "
                    f"from each other: {_show(names)}.")
@@ -280,7 +282,7 @@ def _one(par, name, page):
     style = _style_key(par, name)
     code_style, layout, suffixes, kind, _ev = STYLES[style]
     n = len(suffixes)
-    label = _text(par.get("label", par.get("display", name)), "label", name)
+    label = _line(par.get("label", par.get("display", name)), "label", name)
     rec = {"name": name, "label": label, "style": style, "kind": kind, "n": n,
            "suffixes": suffixes, "page": page, "menu": None, "enable": None, "help": None,
            "code_style": code_style, "layout": layout}
@@ -323,7 +325,7 @@ def _one(par, name, page):
                        f"of its names {_show(names)}. Give the name (token), never an index.")
         rec["defaults"] = [(0, d)]
     elif kind in ("text", "strmenu"):
-        rec["defaults"] = [(0, "" if default is None else _text(default, "default", name))]
+        rec["defaults"] = [(0, "" if default is None else _line(default, "default", name))]
     else:
         if default not in (None, "", 0, False):
             raise _Bad(f"custom parameter '{name}': a {style} has no default value; remove "
@@ -332,7 +334,7 @@ def _one(par, name, page):
     for key in ("enable", "help"):
         v = par.get(key)
         if v not in (None, ""):
-            rec[key] = _text(v, key, name)
+            rec[key] = _line(v, key, name)
     return rec
 
 
@@ -388,7 +390,7 @@ def check_custom_pars(op, op_name):
                            f"needs an upper-case letter followed only by lower-case letters "
                            f"and digits, e.g. 'Speed', 'Color1'.")
             pg = page if page is not None else entry.get("page", "Custom")
-            pg = _text(pg, "page", name)
+            pg = _line(pg, "page", name)
             if pg == "":
                 raise _Bad(f"custom parameter '{name}': the page name is empty.")
             rec = _one(entry, name, pg)
@@ -435,14 +437,6 @@ def declared_names(op) -> set:
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------
-def _q(s: str) -> str:
-    """A .cparm field the way TouchDesigner writes it (see the module notes)."""
-    s = str(s)
-    if s == "" or any(c.isspace() for c in s) or '"' in s:
-        return '"' + s.replace('"', '\\"') + '"'
-    return s
-
-
 def _q_text(s: str) -> str:
     """A string-slot value: also quoted when it looks like a number, so the repo's reader
     cannot mistake it for the numeric slot (TouchDesigner reads either form)."""

@@ -136,7 +136,8 @@ def test_style_and_named():
     named = lambda v, d=None: fp.named("File", v, d)  # noqa: E731
     assert named("media/clip.mov") == ("media/clip.mov", False)
     assert named("media\\clip.mov") == ("media/clip.mov", False)
-    assert named('"media/clip.mov"') == ("media/clip.mov", False)
+    # quotation marks belong to the text: TouchDesigner looks for them in the name (ticket 260)
+    assert named('"media/clip.mov"') == ('"media/clip.mov"', False)
     assert named("clip.mov") == ("clip.mov", False)
     for absolute in ("C:/media/clip.mov", "C:\\media\\clip.mov", "/media/clip.mov",
                      "\\\\server\\share\\clip.mov", "$MEDIA/clip.mov",

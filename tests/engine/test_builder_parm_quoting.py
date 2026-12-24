@@ -38,7 +38,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
-from meta_agentic.execution.toe_builder_bridge import _td_quote_token, _td_emit_token  # noqa: E402
+from meta_agentic.execution.toe_builder_bridge import _td_emit_token  # noqa: E402
 
 pytestmark = [pytest.mark.requires_kb, pytest.mark.usefixtures("no_packing")]
 
@@ -110,10 +110,9 @@ def test_no_space_token_left_unquoted(tmp_path):
 
 def test_helpers_unit():
     # quoting
-    assert _td_quote_token("tx ty tz") == '"tx ty tz"'
-    assert _td_quote_token("[3, 2, 7][me.chanIndex]") == '"[3, 2, 7][me.chanIndex]"'
-    assert _td_quote_token("t[xyz]") == "t[xyz]"          # no space -> unquoted
-    assert _td_quote_token('"already"') == '"already"'    # idempotent
+    assert _td_emit_token("[3, 2, 7][me.chanIndex]") == '"[3, 2, 7][me.chanIndex]"'
+    assert _td_emit_token("t[xyz]") == "t[xyz]"          # no space -> unquoted
+    assert _td_emit_token('"title"') == r'\"title\"'     # the text's own quotes (ticket 260)
     # toggles
     assert _td_emit_token(True) == "on"
     assert _td_emit_token(False) == "off"

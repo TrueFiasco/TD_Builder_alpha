@@ -32,6 +32,7 @@ from . import item_lists as _item_lists
 from . import menu_index as _menu_index
 from . import param_names as _names
 from . import param_values as _values
+from . import parm_text as _parm_text
 
 # The ways a parameter goes (``Entry.kind``).
 STEP = "step"                # through the name step, then the menu step
@@ -276,6 +277,37 @@ def _short(value, most: int = 60) -> str:
     """A value as the design writes it, cut to ``most`` letters."""
     text = json.dumps(value, ensure_ascii=False, default=str)
     return text if len(text) <= most else text[:most - 3] + "..."
+
+
+def in_a_files_form(design, most: int = 8) -> Optional[str]:
+    """One sentence that names the values of ``design`` (``design.read``) that look like a
+    field of a .parm file ('"Play Sound"', '""'), or None. They are written letter for
+    letter; before ticket 260 the build took their quotation marks for the file's own, and
+    the answers of this project showed values in that form. td_validate and both builders
+    say it. Not looked at: an expression, ``{"raw": X}``, a palette component (its
+    parameters are not written)."""
+    found = []
+    for node in design.walk():
+        if node.is_palette and not node.parent_form:
+            continue
+        for pname, value in (node.params_or_none() or {}).items():
+            for one in value if isinstance(value, (list, tuple)) else [value]:
+                given = None if _values.is_raw(one) else _values.constant_text(
+                    node.name, pname, one)
+                text = _parm_text.stands_for(given) if given is not None else None
+                if text is not None:
+                    found.append((f"{node.name}.{pname} {_short(given)}", _short(text)))
+    if not found:
+        return None
+    several = len(found) > 1
+    shown = [f for f, _text in found[:most]]
+    if len(found) > most:
+        shown.append(f"and {len(found) - most} more")
+    texts = list(dict.fromkeys(text for _f, text in found))[:most]
+    return (f"{'These values are' if several else 'This value is'} written letter for letter, "
+            f"{'their' if several else 'its'} quotation marks and backslashes too: "
+            f"{', '.join(shown)}. If {'they were' if several else 'it was'} copied from a file, "
+            f"give the {'texts themselves' if several else 'text itself'}: {', '.join(texts)}.")
 
 
 def written_unchecked(parts, *, resolve=None) -> List[str]:

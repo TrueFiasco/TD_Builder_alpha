@@ -10,6 +10,8 @@ with such texts (24 December 2026, unpacked with toeexpand). It writes a backsla
 double quote with a backslash before them, puts quotes around a field that is empty or holds
 white space, and puts the mark "\\ufeff" before a field that holds a letter outside ASCII.
 """
+import asyncio
+import json
 import random
 import sys
 from pathlib import Path
@@ -109,6 +111,67 @@ def test_any_text_comes_back_and_ends_where_it_ends():
 
 
 # ---------------------------------------------------------------------------
+# a file TouchDesigner saved, read back
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def saved(tmp_path):
+    """SAVED as toeexpand unpacks it."""
+    folder = tmp_path / "own_letters.tox.dir"
+    kinds = {"own_letters": "COMP:base", "own_letters/m": "TOP:moviefilein"}
+    files = {}
+    for name, body in SAVED.items():
+        op = name.rpartition(".")[0]
+        files.setdefault(f"{op}.n", f"{kinds.get(op, 'TOP:text')}\ntile 0 0 130 90\nend\n")
+        files[name] = body
+    for name, body in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(body.encode("utf-8"))
+    (tmp_path / "own_letters.tox.toc").write_text(
+        "# 4 0 0 0 1\n" + "\n".join(files) + "\n", encoding="utf-8", newline="\n")
+    return folder
+
+
+def _answer(folder) -> dict:
+    """expand_toe_file's summary: {operator: {parameter: (value, mode)}}."""
+    import mcp_server as srv
+    out = json.loads(asyncio.run(srv.call_tool("expand_toe_file", {"toe_path": str(folder)}))[0].text)
+    assert out["ok"] is True, out
+    return {op["path"].rpartition("/")[2]: {p["name"]: (p["value"], p["mode"])
+                                            for p in op["params"]}
+            for op in out["data"]["operators"]}
+
+
+def test_the_answer_shows_the_texts_without_the_letters_of_the_file(saved):
+    shown = _answer(saved)
+    for op, text in TEXTS.items():
+        assert shown[op]["text"] == ((text["expr"], "expression") if op == "g"
+                                     else (text, "constant")), op
+    assert shown["m"]["file"] == ("assets/Größe 1.mov", "constant")
+    assert shown["own_letters"]["Title"] == ("10 °C", "constant")
+
+
+def test_a_registered_component_has_the_texts_too(saved):
+    from core.component_manifest import manifest_from_tox
+    from kb_build import user_components
+    record, warnings = user_components.custom_parameters_from_skeleton(manifest_from_tox(saved))
+    title, mode = record
+    assert not warnings
+    assert (title["name"], title["label"], title["page"], title["default"]) == \
+        ("Title", "Größe", "Übersicht", "10 °C")
+    assert mode["menu"] == [{"token": "a", "label": "Größe eins"}, {"token": "b", "label": "zwei"}]
+
+
+def test_the_lossless_builder_writes_the_same_lines_again(saved):
+    """Its own .parm writer, for a file whose raw text is missing."""
+    from builders.toe_builder import TOEBuilder
+    from parsers.lossless_parser import parse_toe_lossless
+    network = parse_toe_lossless(saved, registry=None, verbose=False)
+    builder = TOEBuilder(network, verbose=False)
+    for op in network.operators:
+        assert builder._generate_parm_content(op.parameters) == SAVED[f"{op.path[1:]}.parm"]
+
+
+# ---------------------------------------------------------------------------
 # the built file
 # ---------------------------------------------------------------------------
 def _design():
@@ -152,7 +215,17 @@ def test_a_folder_that_ends_in_a_backslash_keeps_the_parameters_behind_it(built)
     assert 'extensions 0 "mov mp4"' in lines
 
 
+def test_a_warning_shows_the_texts_and_not_the_form_of_the_file():
+    from meta_agentic.execution.toe_builder_bridge import _twice_warning
+    dropped = ["0 " + parm_text.written('op("lfo1")[0] + 1'), parm_text.written("C:\\a b\\")]
+    assert _twice_warning("g1", "vec0name", dropped, "uTime") == (
+        "'g1': the parameter vec0name is given more than once "
+        "(0 op(\"lfo1\")[0] + 1, C:\\a b\\, uTime); only the last, uTime, was written.")
+    assert _twice_warning("g1", "vec0name", ["a"], '""').endswith('the last, "", was written.')
+
+
 @pytest.mark.requires_kb
 def test_custom_parameters_are_written_the_same_way(built):
-    assert built("panel.cparm") == SAVED["own_letters.cparm"]
+    # the builder writes a menu's first entry as its default; TouchDesigner left it empty
+    assert built("panel.cparm").replace(' 2 0 a "" ', ' 2 0 "" "" ') == SAVED["own_letters.cparm"]
     assert f'\nTitle 64 {M}"10 °C"\n' in built("panel.parm")

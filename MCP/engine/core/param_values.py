@@ -8,6 +8,8 @@ with:
       one value of a design -> (value, expression or None, may be promoted)
   ``is_expression(text, *names)``
       whether a plain text is written as an expression
+  ``constant_text(owner, name, value)``
+      the text a value is written as, None for an expression, a number or no value
 
 And the one definition of ``{"raw": X}``, a value the design asks to have written as it is
 (ticket 105): one text or one number, alone in its object. No map, no repair and no
@@ -129,3 +131,15 @@ def value_and_expr(owner, pname, v) -> tuple:
     if value is None or isinstance(value, dict):
         raise ValueError(no_value(owner, pname, str(v)[:80]))
     return value, None, mode != "constant"
+
+
+def constant_text(owner, pname, value) -> Optional[str]:
+    """The text one parameter value is written as; None for an expression, a text the build
+    writes as one, a number, and a value no build writes (another check names it)."""
+    try:
+        value, expr, promote = value_and_expr(owner, pname, value)
+    except ValueError:
+        return None
+    if expr or not isinstance(value, str) or (promote and is_expression(value, str(pname))):
+        return None
+    return value

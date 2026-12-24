@@ -147,7 +147,7 @@ BAD = {
     "int size 3": ({"name": "Cells", "type": "int", "size": 3}, "no TouchDesigner-written"),
     "lower-case first": ({"name": "speed"}, "upper-case letter"),
     "camel case": ({"name": "MyPar"}, "upper-case letter"),
-    "backslash": ({"name": "Path", "type": "str", "default": "C:\\x"}, "forward slashes"),
+    "two lines": ({"name": "Notes", "type": "str", "default": "a\nb"}, "in 'parameters'"),
     "menu without entries": ({"name": "Mode", "type": "menu"}, "menuNames"),
     "menu default by index": ({"name": "Mode", "type": "menu", "menuNames": ["a", "b"],
                                "default": 1}, "never an index"),

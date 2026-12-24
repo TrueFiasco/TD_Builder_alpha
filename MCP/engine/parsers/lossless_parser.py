@@ -20,7 +20,8 @@ from core.models import (
     OperatorFamily, FormatLayer, LosslessData, Statistics, ExtraFile, Input
 )
 from core.models import ParameterValue, ExpressionLanguage, ParameterMode
-from core.component_manifest import constant_and_text, parm_quoted_fields, quoted_lines
+from core import parm_text
+from core.component_manifest import parameter_line
 from core.operator_registry import OperatorRegistry
 from core.unpacking import on_disk, without_number
 
@@ -358,7 +359,7 @@ class LosslessParser:
         parent, _, op_name = op_path.rpartition('/')
         parent_path = f"/{parent}" if parent else None
 
-        lines = quoted_lines(node_file.read_bytes().decode('utf-8').strip()) or ['']
+        lines = parm_text.lines(node_file.read_bytes().decode('utf-8').strip()) or ['']
 
         # Parse operator type
         op_type_line = lines[0].strip()
@@ -515,44 +516,29 @@ class LosslessParser:
         return i, exports
 
     def _parse_parameters(self, parm_file: Path, operator: Operator):
-        """Parse parameters from .parm file."""
+        """Parse parameters from .parm file: the texts TouchDesigner reads, without the
+        file's own quotes and backslashes."""
         content = parm_file.read_bytes().decode('utf-8')
-        for raw_line in quoted_lines(content):
-            line = raw_line.strip()
+        for raw_line in parm_text.lines(content):
+            line = raw_line.strip(' \t\r')
             if line == '?' or not line:
                 continue
 
-            # .parm line format (observed):
-            #   <name> <mode:int> <value>
-            #   <name> <mode:int> <const> <expr...>   (expression/bind/export-like modes)
-            parts = line.split(None, 2)
-            if len(parts) < 3 or not re.fullmatch(r'-?\d+', parts[1]):
+            read = parameter_line(line)
+            if read is None:
                 self._leave_out(line, parm_file.relative_to(self.toe_dir).as_posix())
                 continue
-            param_name, td_mode = parts[0], int(parts[1])
+            param_name, td_mode, constant, text = read
 
-            # TD mode 0 is a plain constant; keep it as a raw string for builder friendliness.
-            if td_mode == 0:
-                operator.parameters[param_name] = parts[2]
-                continue
-
-            # Non-zero modes: preserve the TD mode integer and (when present) the expression payload.
-            const_val, expr_val = constant_and_text(parts[2])
-            if expr_val:
-                operator.parameters[param_name] = ParameterValue(
-                    value=const_val,
-                    expression=expr_val,
-                    language=ExpressionLanguage.PYTHON,
-                    mode=ParameterMode.EXPRESSION,
-                    td_mode=td_mode,
-                )
-            else:
-                operator.parameters[param_name] = ParameterValue(
-                    value=const_val,
-                    language=ExpressionLanguage.PYTHON,
-                    mode=ParameterMode.CONSTANT,
-                    td_mode=td_mode,
-                )
+            # TD mode 0 is a plain constant; keep it as a string for builder friendliness.
+            # Others keep the TD mode number and, when there is one, the text saved with them.
+            operator.parameters[param_name] = constant if td_mode == 0 else ParameterValue(
+                value=constant,
+                expression=text or None,
+                language=ExpressionLanguage.PYTHON,
+                mode=ParameterMode.EXPRESSION if text else ParameterMode.CONSTANT,
+                td_mode=td_mode,
+            )
 
     def _build_hierarchy(self):
         """Build parent-child relationships."""
@@ -588,7 +574,7 @@ class LosslessParser:
         file = op.extra_files.get('network')
         if file is None or file.is_binary:
             return []
-        lines = [line.strip() for line in quoted_lines(file.content)]
+        lines = [line.strip() for line in parm_text.lines(file.content)]
         if 'compinputs' not in lines:
             return []
         wires, rows = [], iter(lines[lines.index('compinputs') + 1:])
@@ -597,7 +583,7 @@ class LosslessParser:
                 continue
             if line == '}':
                 break
-            fields = [field for field, _quoted in parm_quoted_fields(line)]
+            fields = [field for field, *_where in parm_text.fields(line)]
             in_op, _family = next(rows, ''), next(rows, '')
             if len(fields) < 2 or not fields[0].isdigit():
                 self._leave_out(line, f"{op.path[1:]}.network")

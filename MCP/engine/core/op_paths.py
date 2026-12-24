@@ -158,17 +158,9 @@ def takes_an_operator(index, token: str, code: str) -> bool:
 
 
 def _judged_text(owner: str, code: str, value) -> Optional[str]:
-    """The text a parameter's value is written as, or None for one nothing can judge: an
-    expression, a text the build writes as one, a number, nothing, a pattern."""
-    try:
-        value, expr, promote = _values.value_and_expr(owner, code, value)
-    except ValueError:
-        return None                       # a value no build writes; another check names it
-    if expr or not isinstance(value, str):
-        return None
-    if promote and _values.is_expression(value, code):
-        return None
-    text = value.strip()
+    """The text a parameter's value is written as (``param_values.constant_text``), or None
+    for one nothing can judge: nothing, a pattern."""
+    text = (_values.constant_text(owner, code, value) or "").strip()
     if not text or text in _NO_TEXT or _PATTERN.search(text):
         return None
     return text

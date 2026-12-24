@@ -357,6 +357,10 @@ class FormatConverter:
         # Parameters given more than once: the build writes the last one, and says so in
         # the same words (core/menu_values.py, ticket 211).
         network.twice_findings = _menu_values.given_twice(parts.design) if parts else []
+        # Values that stand as a .parm file has them, quotation marks and all: written
+        # letter for letter, with the same warning (core/menu_values.py, ticket 260).
+        in_a_files_form = _menu_values.in_a_files_form(parts.design) if parts else None
+        network.file_form_findings = [in_a_files_form] if in_a_files_form else []
         # A table "table_data" gives null (core/design_parts.py, ticket 215): the build
         # writes an empty one, with the same warning.
         network.table_findings = parts.notes if parts else []

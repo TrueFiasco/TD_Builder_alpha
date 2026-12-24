@@ -320,6 +320,16 @@
   the next one. Tests: `tests/engine/test_guidance_examples.py` puts every printed design
   through `td_validate` and both kinds of build and compares the two files, and
   `test_guidance_menu_words.py` asks the KB for every parameter name.
+  *Afterwards*: the test passed over three examples without a word (an operator with a short
+  type and a `family`, a list of operators) and every block it could not take. It reads the
+  three now, two of which named an operator they did not show and are whole now, and the blocks
+  it passes over are a held list, as the ones called WRONG are. It also asks what the tools do
+  not say: an `op('slider1')` the example does not hold, a Merge CHOP or an Out CHOP that gets
+  nothing, a Select operator that names no source. The designer's output format has its slider
+  now. The UI expert's two chains carried nothing: their widgets are palette ones (`sliderVert`,
+  output `valueOut`) wired through to the Out CHOP, and the page says that a Slider or Button
+  COMP is built with only what the design lists inside it and is read with a Panel CHOP or
+  `op('fx1').panel.u`.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB

@@ -1718,6 +1718,14 @@
   set while you used the live tools, make a new token: delete `~/.td_builder/api_token`
   (and clear `TD_API_TOKEN` if you set it), then restart TouchDesigner and the client.
   A TouchDesigner that was reached only through a proxy needs an SSH tunnel now.
+- **The live client reads a token file in the encodings people save it in, and names one it
+  cannot use** (ticket 198, the client's half; no component change). Saved by hand with `>` in
+  Windows PowerShell 5.1 (UTF-16) or in Notepad as "UTF-8 with BOM", the file with the right
+  token gave "UnicodeDecodeError" or "'ascii' codec can't encode character", without a word
+  about the file. The client now reads UTF-8 with and without a byte order mark and UTF-16.
+  Anything else is not sent as a token; the answer names the file (or `TD_API_TOKEN`), says
+  what is wrong and what to do, and never shows what is in it. The same for a file that is
+  empty or cannot be read. `get_td_info`, which needs no token, says it in a row of its own.
 - **The skill lint sees every file of a skill folder, and installs nothing it did not see**
   (ticket 147, code review of 23 December 2026, finding 52; lint, installer and tests, no
   guidance text). The folder rules of ticket 114 read `.md` files only, so a `.txt`,

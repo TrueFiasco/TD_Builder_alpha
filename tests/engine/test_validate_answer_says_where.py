@@ -497,6 +497,53 @@ def test_a_message_is_never_longer_for_being_shortened():
             assert (said is was) == (length + 2 <= budget)
 
 
+# The place of a finding can be the long part (ticket 243): a shader written as a key.
+LONG = 30000
+LONG_PLACES = {
+    "a parameter's name": {"operators": [_op("n", params={"k" * LONG: 1})]},
+    "an operator's name": {"operators": [_op("n" * LONG, "nosuch")]},
+    "an operator's name, inside a component": {"operators": [
+        _op("c", "base", "COMP", operators=[_op("n" * LONG, "nosuch")])]},
+    "the end of a wire": {"operators": [_op("a"), _op("b")],
+                          "connections": [{"from": "x" * LONG, "to": "b"}]},
+    "the end of a wire inside a component": {"operators": [_op("c", "base", "COMP", operators=[
+        _op("a"), _op("b")], connections=[{"from": "a", "to": "x" * LONG}])]},
+}
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+@pytest.mark.parametrize("label", list(LONG_PLACES))
+def test_a_refusal_lists_its_reason_when_its_place_is_long(tool, label, verbose):
+    design = LONG_PLACES[label]
+    whole = _former(tool.report(design), verbose)
+    assert tool.size(design, verbose=verbose) <= srv.ANSWER_MAX_BYTES
+    answer = tool.validate(design, verbose=verbose)
+    assert answer["valid"] is False and answer["total_errors"] > 0
+    assert len(answer["errors"]) == answer["total_errors"] and "not_listed" not in answer
+    for said, was in zip(answer["errors"], whole["errors"], strict=True):
+        assert set(said) == set(was)
+        for part in was:
+            if len(was[part]) > LONG:
+                _is_shortened_from(said[part], was[part])
+            else:
+                assert said[part] == was[part]
+
+
+def test_some_of_the_long_places_are_places(tool):
+    """The case the ticket names: the message and the place are both as long as the key."""
+    long = [f for design in LONG_PLACES.values() for f in
+            _former(tool.report(design))["errors"] if len(f.get("location", "")) > LONG]
+    assert long
+
+
+@pytest.mark.parametrize("part", ["message", "location"])
+def test_either_part_is_held_to_its_own_share(part):
+    finding = {"stage": "schema", "message": "no", "severity": "error", "location": "/a.b"}
+    said = srv._shortened({**finding, part: "x" * LONG}, 1536)
+    assert len(json.dumps(said[part])) <= 1536
+    assert {**said, part: ""} == {**finding, part: ""}
+
+
 @pytest.mark.parametrize("verbose", [False, True])
 def test_an_answer_with_no_finding_is_never_changed(tool, monkeypatch, verbose):
     """Nothing can be left out of it, so it says nothing of a stop, whatever the budget."""

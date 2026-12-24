@@ -3183,6 +3183,9 @@
     shortened: its start, how many characters it had, and its end. The end stays because the
     reason stands there: this message is the 900 rows and then "is not valid under any of
     the given schemas".
+  - The same for the place of a finding (`location`), which holds the design's own names: a
+    shader written as the key of a parameter still answered `total_errors: 1` and an empty
+    list (ticket 243).
   - A finding that does not fit no longer stops the ones after it. An error that is not listed
     still keeps the warnings out.
   - When every finding is listed once the long ones are shortened, there is no `not_listed`.

@@ -822,7 +822,8 @@ def call_tool(client_mod, monkeypatch):
             "nodes": [], "totalCount": 0, "returnedCount": 0, "truncated": False}})
 
     monkeypatch.setattr(httpx, "AsyncClient",
-                        lambda **kw: real(**kw, transport=httpx.MockTransport(answer)))
+                        lambda **kw: real(**dict(kw, trust_env=False,
+                                                 transport=httpx.MockTransport(answer))))
 
     def call(name="get_td_nodes", arguments={"parent_path": "/"}):
         content = asyncio.run(client_mod.call_live_tool(name, dict(arguments)))

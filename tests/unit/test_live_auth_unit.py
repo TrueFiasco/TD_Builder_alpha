@@ -1160,6 +1160,23 @@ def test_a_place_that_cannot_be_written_is_said_and_everything_is_refused(token_
     assert str(token_file) in said and "TD_API_TOKEN" in said
 
 
+def test_a_path_that_leads_through_a_file_is_a_missing_file(token_file, start, monkeypatch, capsys):
+    """Linux and Mac say "Not a directory" for it, Windows "not found": either way there is
+    no token file, and the textport must not say that one is there."""
+    real = Path.read_bytes
+
+    def read(path):
+        if path == token_file:
+            raise NotADirectoryError(20, "Not a directory", str(path))
+        return real(path)
+    token_file.parent.rmdir()
+    token_file.parent.write_text("a file where the folder should be", encoding="utf-8")
+    monkeypatch.setattr(Path, "read_bytes", read)
+    assert start().get_expected_token() is None
+    said = capsys.readouterr().out
+    assert "could not be created" in said and "is there" not in said
+
+
 @pytest.mark.parametrize("by", ["file", "variable"])
 def test_a_short_token_gets_one_warning_and_works(token_file, start, monkeypatch, capsys, by):
     token_file.write_bytes(b"fifteen-letters")

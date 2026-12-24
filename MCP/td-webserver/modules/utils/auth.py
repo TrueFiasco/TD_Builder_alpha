@@ -46,6 +46,10 @@ from typing import Any, Optional
 TOKEN_ENV = "TD_API_TOKEN"
 TOKEN_FILE_ENV = "TD_API_TOKEN_FILE"
 
+# There is no such file: "Not a directory" is what Linux and Mac say when the path leads
+# through a file, where Windows says "not found".
+NO_FILE = (FileNotFoundError, NotADirectoryError)
+
 # Header carrying the shared secret, e.g. "Authorization: Bearer <token>".
 AUTH_HEADER = "Authorization"
 BEARER_PREFIX = "bearer "  # compared case-insensitively
@@ -131,7 +135,7 @@ def _resolve_or_create(tries: int) -> str:
     path = default_token_path()
     try:
         token = _read_patiently(path, tries)
-    except FileNotFoundError:
+    except NO_FILE:
         token = ""
     return _checked_length(token, f"in {path}") if token else _create(path)
 
@@ -150,10 +154,10 @@ def _read_patiently(path: Path, tries: int) -> str:
 
 
 def _read(path: Path) -> str:
-    """The token in the file, "" when it is empty. FileNotFoundError when there is none."""
+    """The token in the file, "" when it is empty. One of NO_FILE when there is none."""
     try:
         return token_in(path.read_bytes())
-    except FileNotFoundError:
+    except NO_FILE:
         raise
     except OSError as exc:
         raise TokenFault(

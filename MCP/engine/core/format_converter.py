@@ -352,6 +352,9 @@ class FormatConverter:
         # Parameters whose text finds no operator of the built file (ticket 219,
         # core/op_paths.py): a warning, in the words of the build's.
         network.operator_name_findings = list(parts.warnings) if parts else []
+        # Operators below the top level whose family the builder takes from a word of more
+        # than one family (ticket 257, core/design_parts.py): a warning, in the build's words.
+        network.family_guess_findings = list(parts.guesses) if parts else []
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
         # Geometry COMPs with nothing in them to draw, flags that have no effect
@@ -599,6 +602,10 @@ class FormatConverter:
         try:
             as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
                       and _design.uses_parent_form(builder_json))
+            # Ticket 257: a node whose family nobody can tell has the sentence the parts
+            # check gives it (td_validate's), said here before the build as well.
+            unreadable.extend({"message": said, "stated": None} for said in _design_parts.unplaced(
+                _design.read(builder_json, as_tox=as_tox, root=root_comp)).values())
             nested = self._nested_operators(builder_json, top_level, root_comp, as_tox)
         except Exception as fault:  # noqa: BLE001 -- not judged is refused, never passed
             nested = []
@@ -629,7 +636,9 @@ class FormatConverter:
         declared ones, which are never unknown."""
         seen = {id(n) for n in converted}
         out: List[Dict[str, Any]] = []
-        for node in _design.read(builder_json, as_tox=as_tox, root=root_comp).in_design_order():
+        tree = _design.read(builder_json, as_tox=as_tox, root=root_comp)
+        seen |= set(_design_parts.unplaced(tree))   # no family to judge: its own sentence
+        for node in tree.in_design_order():
             raw = node.raw
             if id(raw) in seen:
                 continue
@@ -648,6 +657,8 @@ class FormatConverter:
                 placed = family not in _FAMILIES or not type_name or ":" in type_name
                 if placed:
                     family, _, type_name = node.token.partition(":")
+                    # a containers entry is a component by its place: COMP is no guess
+                    placed = placed and not (node.kind == "container" and family == "COMP")
                 if family not in _FAMILIES or not type_name.strip():
                     continue    # design_parts.settle has the sentence for it
             out.append({"path": "/" + node.path, "name": node.name, "family": family,

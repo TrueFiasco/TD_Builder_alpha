@@ -1,0 +1,264 @@
+"""Ticket 257 in both tools, on the real KB: td_validate and td_build_project (.toe and .tox).
+
+The rows of the ticket (ticket 175's findings R109, R05, R162) and the same operator at
+the top level, one and two levels down and in a ``containers`` entry: one sentence at
+every level, the top level's, in both tools. The rule itself, KB-free:
+``test_inner_operator_family.py``.
+"""
+import asyncio
+import copy
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+pytestmark = pytest.mark.requires_kb
+
+import bootstrap  # noqa: E402
+bootstrap.setup()
+
+from core import design_parts as parts  # noqa: E402
+from core import op_types  # noqa: E402
+
+MODES = ("toe", "tox")
+
+
+def _validate(server, design):
+    return json.loads(asyncio.run(server.call_tool(
+        "td_validate", {"network": copy.deepcopy(design)}))[0].text)
+
+
+def _build(server, tmp_path, design, mode):
+    """td_build_project's answer and {path below the project: first line of the .n file}.
+    The collapse step, which needs TouchDesigner's file tool, writes a placeholder."""
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+
+    def placeholder(ext):
+        def collapse(self, name):
+            path = Path(self.output_dir) / f"{name}.{ext}"
+            path.write_bytes(b"placeholder for a collapsed file " * 4)
+            return path
+        return collapse
+
+    keep = ToxBuilder._collapse_tox, ToeBuilderBridge._collapse
+    ToxBuilder._collapse_tox, ToeBuilderBridge._collapse = placeholder("tox"), placeholder("toe")
+    out = tmp_path / mode
+    try:
+        answer = json.loads(asyncio.run(server.call_tool("td_build_project", {
+            "network_design": copy.deepcopy(design), "project_name": "p",
+            "output_dir": str(out), "mode": mode}))[0].text)
+    finally:
+        ToxBuilder._collapse_tox, ToeBuilderBridge._collapse = keep
+    root = next(out.glob("p.*.dir"), None)
+    tokens = {} if root is None else {
+        f.relative_to(root).with_suffix("").as_posix().split("/", 1)[-1]:
+            f.read_text(encoding="utf-8").split("\n")[0].strip() for f in root.rglob("*.n")}
+    return answer, tokens
+
+
+def _errors(answer):
+    return [e["message"] for e in answer.get("errors", [])]
+
+
+def _warnings(answer):
+    """td_validate's warnings of a guessed family (code FAMILY_GUESSED in its stage)."""
+    return [w["message"] for w in answer.get("warnings", []) if "names no family" in w["message"]]
+
+
+def _both_refuse(server, tmp_path, design, sentences):
+    """td_validate refuses ``design`` with exactly ``sentences``, and both builds with
+    them and the hint to give the family."""
+    verdict = _validate(server, design)
+    assert verdict["valid"] is False
+    assert _errors(verdict) == sentences, _errors(verdict)
+    for mode in MODES:
+        answer, tokens = _build(server, tmp_path, design, mode)
+        assert answer["status"] == "ERROR", (mode, answer)
+        assert answer["message"] == " ".join(sentences), (mode, answer["message"])
+        assert "Give the family" in answer["hint"], (mode, answer)
+        assert "Cannot connect" not in json.dumps(answer), (mode, answer)
+        assert tokens == {}, (mode, tokens)            # nothing is written
+
+
+def _both_say(server, tmp_path, design, guesses, written):
+    """td_validate calls ``design`` valid and warns with exactly ``guesses``; both builds
+    write it with the tokens ``written`` ({path below the project: token}) and warn with
+    the same sentences."""
+    verdict = _validate(server, design)
+    assert verdict["valid"] is True, _errors(verdict)
+    assert _warnings(verdict) == guesses, verdict.get("warnings")
+    for mode in MODES:
+        answer, tokens = _build(server, tmp_path, design, mode)
+        assert answer["status"] == "SUCCESS", (mode, answer)
+        assert [w for w in answer.get("warnings", []) if w in guesses] == guesses, (mode, answer)
+        assert {p: tokens[p] for p in written} == written, (mode, tokens)
+
+
+def _guess(label, word, token):
+    return parts.guessed_family(label, word, token, op_types.families_of(word))
+
+
+def _base(*kids, name="fx"):
+    return {"name": name, "type": "base", "family": "COMP", "operators": list(kids)}
+
+
+@pytest.fixture
+def refused(monkeypatch):
+    """The other answer to the owner's question: a guess is refused."""
+    monkeypatch.setattr(parts, "REFUSE_A_GUESS", True)
+
+
+# ---------------------------------------------------------------------------
+# The rows of the ticket
+# ---------------------------------------------------------------------------
+def _in_a_row():
+    fx = _base({"name": "noise1", "type": "noise"}, {"name": "null1", "type": "null"},
+               {"name": "out1", "type": "out"})
+    fx["connections"] = [{"from": "noise1", "to": "null1"}, {"from": "null1", "to": "out1"}]
+    return {"operators": [fx]}
+
+
+def test_noise_null_out_in_a_row(server, tmp_path):
+    """R109: a Noise TOP, a Null CHOP and an Out TOP. Since pull request 305 both tools
+    refuse the two wires between a TOP and a CHOP; the sentence now says that the families
+    are the builder's guesses and that giving them is the repair."""
+    verdict = _validate(server, _in_a_row())
+    assert verdict["valid"] is False
+    wires = [e for e in _errors(verdict) if e.startswith("Cannot connect")]
+    assert len(wires) == 2 and all("a guess" in e for e in wires), _errors(verdict)
+    assert "'fx/null1' (CHOP, a guess)" in wires[0]
+    for mode in MODES:
+        answer, tokens = _build(server, tmp_path, _in_a_row(), mode)
+        assert answer["status"] == "ERROR" and tokens == {}, (mode, answer)
+        # the build names the place before the full stop
+        assert all(e.rstrip(".") in answer["message"] for e in wires), (mode, answer["message"])
+
+
+def test_with_the_refusal_noise_null_out_are_refused_for_their_families(server, tmp_path,
+                                                                         refused):
+    _both_refuse(server, tmp_path, _in_a_row(), [
+        parts.no_family(f"operators[0].operators[{i}] ('{name}')")
+        for i, name in enumerate(("noise1", "null1", "out1"))])
+
+
+def test_a_text_inside_a_component(server, tmp_path):
+    """R109: an empty Text DAT with a line ``text 0 Hello``, and nobody said it."""
+    _both_say(server, tmp_path, {"operators": [_base(
+        {"name": "title", "type": "text", "parameters": {"text": "Hello"}})]},
+        [_guess("operators[0].operators[0] ('title')", "text", "DAT:text")],
+        {"fx/title": "DAT:text"})
+
+
+@pytest.mark.parametrize("name", ["audio_visuals", "visuals"])
+def test_the_components_name_decides_nothing(server, tmp_path, name):
+    """R05: ``composite`` was a Composite CHOP in a component called ``audio_visuals`` and a
+    TOP in one called ``visuals``. Now a TOP in both, and said; ``ramp``, a TOP only, is
+    not said."""
+    design = {"containers": [{"name": name, "operators": [
+        {"name": "noise1", "type": "noise"}, {"name": "ramp1", "type": "ramp"},
+        {"name": "comp1", "type": "composite"}],
+        "connections": [{"from": "noise1", "to": "comp1"}, {"from": "ramp1", "to": "comp1"}]}]}
+    _both_say(server, tmp_path, design, [
+        _guess("containers[0].operators[0] ('noise1')", "noise", "TOP:noise"),
+        _guess("containers[0].operators[2] ('comp1')", "composite", "TOP:comp")],
+        {f"{name}/noise1": "TOP:noise", f"{name}/comp1": "TOP:comp"})
+
+
+@pytest.mark.parametrize("name", ["audio_in", "visuals", "c"])
+def test_a_word_one_family_has_is_built_in_any_component(server, tmp_path, name):
+    """``timer`` is the Timer CHOP wherever it stands; it was a CHOP only in a component
+    whose name held "audio", and refused as a Timer TOP everywhere else."""
+    design = {"containers": [{"name": name, "operators": [{"name": "t1", "type": "timer"}]}]}
+    _both_say(server, tmp_path, design, [], {f"{name}/t1": "CHOP:timer"})
+
+
+# ---------------------------------------------------------------------------
+# A containers entry is a component
+# ---------------------------------------------------------------------------
+def _rig(kind):
+    return {"containers": [{"name": "rig", "type": kind, "parameters": {"ry": 30},
+                            "operators": [{"name": "cam1", "type": "camera", "family": "COMP",
+                                           "parameters": {"tz": 5}}]}]}
+
+
+@pytest.mark.parametrize("word", ["null", "select", "table", "text", "glsl", "force",
+                                  "opviewer", "sharedmemin", "sharedmemout"])
+def test_an_entry_of_a_word_several_families_have_is_that_component(server, tmp_path, word):
+    """R162: ``"type": "null"`` was a Null CHOP with the camera below it; the same for
+    the eight other words some component has beside an operator of another family."""
+    token = op_types.load_build_token_index()[("COMP", op_types.alnum(word))]
+    design = _rig(word)
+    if word != "null":
+        design["containers"][0].pop("parameters")    # a parameter of the Null COMP only
+    verdict = _validate(server, design)
+    assert verdict["valid"] is True, _errors(verdict)
+    for mode in MODES:
+        answer, tokens = _build(server, tmp_path, design, mode)
+        assert answer["status"] == "SUCCESS", (mode, answer)
+        assert (tokens["rig"], tokens["rig/cam1"]) == (token, "COMP:cam"), (mode, tokens)
+
+
+def test_an_entry_whose_word_no_component_has_is_refused(server, tmp_path):
+    design = {"containers": [{"name": "rig", "type": "noise",
+                              "operators": [{"name": "cam1", "type": "camera", "family": "COMP"}]}]}
+    said = parts.no_component("containers[0] ('rig')", "noise", ("CHOP", "TOP", "SOP", "POP"),
+                              "'cam1'")
+    verdict = _validate(server, design)
+    assert _errors(verdict) == [said]
+    for mode in MODES:
+        answer, tokens = _build(server, tmp_path, design, mode)
+        assert (answer["status"], answer["message"], tokens) == ("ERROR", said, {}), mode
+
+
+def test_an_entry_without_a_type_is_a_container_comp(server, tmp_path):
+    design = {"containers": [{"name": "box", "operators": [
+        {"name": "n1", "type": "noise", "family": "TOP"}]}]}
+    for mode in MODES:
+        answer, tokens = _build(server, tmp_path, design, mode)
+        assert answer["status"] == "SUCCESS" and tokens["box"] == "COMP:container", mode
+
+
+# ---------------------------------------------------------------------------
+# One sentence at every level
+# ---------------------------------------------------------------------------
+TOP_LEVEL = {"operators": [{"name": "null1", "type": "null"}]}
+LEVELS = {
+    "one level down": ({"operators": [_base({"name": "null1", "type": "null"})]},
+                       "operators[0].operators[0]", "fx/null1"),
+    "two levels down": ({"operators": [_base(_base({"name": "null1", "type": "null"},
+                                                   name="d"))]},
+                        "operators[0].operators[0].operators[0]", "fx/d/null1"),
+    "in a containers entry": ({"containers": [{"name": "k", "operators": [
+        {"name": "null1", "type": "null"}]}]}, "containers[0].operators[0]", "k/null1"),
+}
+
+
+def test_the_top_level_is_refused_as_before(server, tmp_path):
+    _both_refuse(server, tmp_path, TOP_LEVEL, [parts.no_family("operators[0] ('null1')")])
+
+
+@pytest.mark.parametrize("level", list(LEVELS))
+def test_the_same_sentence_at_every_level(server, tmp_path, level):
+    design, where, path = LEVELS[level]
+    _both_say(server, tmp_path, design, [_guess(f"{where} ('null1')", "null", "CHOP:null")],
+              {path: "CHOP:null"})
+
+
+@pytest.mark.parametrize("level", list(LEVELS))
+def test_with_the_refusal_the_top_levels_sentence_at_every_level(server, tmp_path, level,
+                                                                  refused):
+    design, where, _path = LEVELS[level]
+    _both_refuse(server, tmp_path, design, [parts.no_family(f"{where} ('null1')")])
+
+
+def test_the_tool_description_says_when_a_family_is_needed(server):
+    tools = {t.name: t for t in asyncio.run(server.list_tools())}
+    text = tools["td_build_project"].description
+    assert "places the type itself" not in text
+    assert "more than one family" in text and "containers" in text, text

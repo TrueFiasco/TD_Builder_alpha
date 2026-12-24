@@ -1158,8 +1158,11 @@ class ToeBuilderBridge:
         """
         return "".join(f"{word} " for word in _FLAGS.tokens(td_type, node.get("flags")))
 
-    def _write_container(self, container: dict, parent_path: str):
-        """Write a container and its operators."""
+    def _write_container(self, container: dict, parent_path: str, entry: bool = True):
+        """Write a container and its operators. ``entry``: it is a ``containers`` entry, a
+        component by its place, whose type names no family is written with COMP
+        (``core/design.entry_family``, ticket 257); False for an operator that is a
+        component with children, which keeps the family it gives."""
         name = container.get("name", "container")
         position = self._position(container, self._auto_default(
             container, parent_path, name, _LAYOUT.CONTAINER_HOME))
@@ -1191,8 +1194,9 @@ class ToeBuilderBridge:
         # instead of always writing a generic COMP:container, and apply its `parameters`
         # (instancing/instanceop/instancetx.../material) the same way operators do. Falls
         # back to COMP:container when no type is given (legacy copy-paste containers).
-        td_type = self._map_op_type(container.get("type", "container"),
-                                    parent_path, container.get("family"))
+        td_type = self._map_op_type(
+            container.get("type", "container"), parent_path,
+            _DESIGN.entry_family(container) if entry else container.get("family"))
 
         self.log(f"  Creating container: {name} ({td_type}, {len(operators)} operators)")
 
@@ -1391,7 +1395,7 @@ end
         # =================================================================
         if self._is_comp_with_children(op):
             self.log(f"    Detected COMP with children: {name} - delegating to _write_container")
-            self._write_container(op, container_path)
+            self._write_container(op, container_path, entry=False)
             return
 
         # =================================================================
@@ -2738,8 +2742,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             self._warn(note)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
-        # warning too); the build goes ahead.
-        for w in parts.warnings:
+        # warning too); the build goes ahead. Ticket 257: an operator whose family the
+        # builder takes for a word of several families, the same way.
+        for w in parts.guesses + parts.warnings:
             self._warn(w)
         return parts.design.network
 

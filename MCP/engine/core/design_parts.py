@@ -29,6 +29,9 @@ What ``settle`` refuses:
       with an empty type, a parent of the ``"parent"`` form that is no component. (An
       operator of the top level has its sentence from td_validate's own check of a type,
       which td_build_project asks too.)
+  a ``containers`` entry whose word no component has (``unplaced``, ticket 257)
+      an entry that names no family is a component (``design.entry_family``): ``"null"``
+      is the Null COMP, and ``"noise"`` is refused.
   ``"flags"`` that is no object, or a flag whose value says neither on nor off;
   ``"table_data"`` that is no object of rows.
   an operator with no name
@@ -45,6 +48,13 @@ What ``settle`` refuses:
       (``Parts.given``), a DAT with the same text is left alone. A DAT with another
       text, an operator that is no DAT, or a link that is not the name of an operator
       beside it is a refusal.
+
+What ``settle`` says and builds (``Parts.guesses``, ticket 257): an operator below the top
+level whose type names no family and is the name of operators of more than one
+(``"null"``) is built as the family the builder takes for it, and both tools say which
+family that is and which others there are, in one sentence at every depth
+(``guessed_family``). ``REFUSE_A_GUESS`` refuses it instead, in the top level's sentence
+(``no_family``).
 
 The fields a text is read from, and the order, are here once (``docked_text``,
 ``dat_script``, ``dat_rows``); the builder asks these and no longer reads the fields
@@ -241,6 +251,9 @@ class Parts:
     ``warnings``   one sentence for each parameter whose text finds no operator of the
                    built file (core/op_paths.py, ticket 219): td_validate and both builds
                    say them, and build the design
+    ``guesses``    one sentence for each operator whose family the builder took because
+                   the design names none and more than one has its word (ticket 257):
+                   td_validate and both builds say them, and build the design
     """
 
     def __init__(self, design):
@@ -252,6 +265,7 @@ class Parts:
         self.defaulted: Dict[int, str] = {}
         self.docked_as: Dict[Tuple[int, str], str] = {}
         self.warnings: List[str] = []
+        self.guesses: List[str] = []
         self._beside: Dict[int, dict] = {}
         try:
             for nodes in design.scopes().values():
@@ -362,6 +376,106 @@ def no_family(label: str) -> str:
             f"\"<file>.tox\", with no type.")
 
 
+def _one_of(families) -> str:
+    """"a CHOP, TOP, SOP or POP"."""
+    return "a " + (" or ".join(families) if len(families) < 3
+                   else ", ".join(families[:-1]) + " or " + families[-1])
+
+
+def no_component(label: str, word: str, families, inside: str = "") -> str:
+    """The sentence for a ``containers`` entry whose type names no family and is no
+    component's word (``"noise"``): an entry is a component (ticket 257). ``inside`` names
+    what it lists inside it."""
+    head = f"{label}: '{word}' is no component (it is {_one_of(families)}), and a containers " \
+           f"entry is one"
+    if inside:
+        return (f"{head}, so what it lists inside it would not be built: {inside}. Give it a "
+                f"component's type, e.g. \"type\": \"base\" (or no \"type\" for a "
+                f"Container COMP).")
+    return (f"{head}. Give it a component's type, e.g. \"type\": \"base\" (or no \"type\" "
+            f"for a Container COMP), or list it among the operators with its family, e.g. "
+            f"\"type\": \"{families[0]}:{word}\".")
+
+
+def guessed_family(label: str, word: str, token: str, families) -> str:
+    """The sentence for an operator below the top level whose type names no family and is
+    the name of operators of more than one (ticket 257): the family the builder took, and
+    the ones there are. ``token`` is the one it writes."""
+    taken = token.partition(":")[0]
+    other = next((f for f in families if f != taken), families[0])
+    return (f"{label}: '{word}' names no family, and there is {_one_of(families)} of that "
+            f"name: it is built as {token}. Give its family if that is not the one, e.g. "
+            f"\"type\": \"{other}:{word}\".")
+
+
+# Ticket 257: an operator below the top level whose family the builder takes from a word of
+# more than one family is built, with ``guessed_family`` in both tools. True refuses it at
+# every level in the top level's sentence (``no_family``): the owner decides which.
+REFUSE_A_GUESS = False
+
+
+def _at_the_top(tree) -> set:
+    """The ids of the operators the design lists at its top level: td_validate's check of a
+    top-level operator's type judges them."""
+    listed = tree.network.get("operators")
+    return {id(op) for op in listed} if isinstance(listed, list) else set()
+
+
+def unplaced(tree) -> Dict[int, str]:
+    """{id of the node's own object: its sentence} for each node whose family nobody can
+    tell and that is refused (ticket 257): a ``containers`` entry, at any level, whose type
+    names no family and is no component's word (``no_component``), and, with
+    ``REFUSE_A_GUESS``, each operator ``guesses`` names, in the sentence the top level
+    gives (``no_family``). ``settle`` refuses each; td_validate's type check and
+    td_build_project's leave these nodes to it, and td_build_project says the same
+    sentence before it builds."""
+    out = {key: refusal for key, (_said, refusal) in guesses(tree).items()} \
+        if REFUSE_A_GUESS else {}
+    out.update(_entries_no_component(tree))
+    return out
+
+
+def guesses(tree) -> Dict[int, Tuple[str, str]]:
+    """{id of the node's own object: (``guessed_family``, ``no_family``)} for each operator
+    below the top level whose type names no family and is the name of operators of more
+    than one (``core/op_types.families_to_choose``), in design order."""
+    top = _at_the_top(tree)
+    out: Dict[int, Tuple[str, str]] = {}
+    for node, label, kind, family in _typed_nodes(tree, top):
+        families = _op_types.families_to_choose(kind, family)
+        if node.kind != "container" and families and node.token:
+            out[id(node.raw)] = (guessed_family(label, kind.strip(), node.token, families),
+                                 no_family(label))
+    return out
+
+
+def _typed_nodes(tree, top):
+    """(node, how a sentence names it, its type, its family) of each node whose type is
+    judged below the top level: no palette, external .tox or parent, a type that is text."""
+    for node in tree.in_design_order():
+        raw = node.raw
+        kind, family = raw.get("type"), raw.get("family")
+        if node.kind == "parent" or node.is_palette or node.is_external \
+                or id(raw) in top or not isinstance(kind, str) or not kind.strip() \
+                or not (family is None or isinstance(family, str)):
+            continue
+        name = raw.get("name")
+        yield node, tree.place_of(node) + (f" ('{name}')" if name else ""), kind, family
+
+
+def _entries_no_component(tree) -> Dict[int, str]:
+    out: Dict[int, str] = {}
+    for node, label, kind, family in _typed_nodes(tree, set()):
+        if node.kind != "container" or _op_types.stated_family(kind, family):
+            continue
+        families = _op_types.families_of(kind)
+        if families and "COMP" not in families:
+            out[id(node.raw)] = no_component(label, kind.strip(), families,
+                                             _names([c.raw for c in node.children()])
+                                             if node.children() else "")
+    return out
+
+
 def not_a_family(label: str, family: str, families) -> str:
     return (f"{label}: '{family}' is not an operator family. Use one of "
             f"{', '.join(families)}, e.g. \"type\": \"TOP:noise\".")
@@ -372,8 +486,8 @@ def _form_problems(tree) -> List[str]:
     that no build can read (tickets 143 and 145). Before them the entries that are no
     object (ticket 213). Each sentence starts with the place the design lists the node in."""
     out: List[str] = [not_an_object(place) for place in tree.no_object_places()]
-    listed = tree.network.get("operators")
-    at_the_top = {id(op) for op in listed} if isinstance(listed, list) else set()
+    at_the_top = _at_the_top(tree)
+    family_unknown = unplaced(tree)
 
     def blank(value) -> bool:
         return value is None or (isinstance(value, str) and not value.strip())
@@ -431,6 +545,8 @@ def _form_problems(tree) -> List[str]:
                 out.append(not_a_family(label, written, FAMILY_ORDER))
             elif not base.strip():
                 out.append(no_type)
+            elif id(raw) in family_unknown:
+                out.append(family_unknown[id(raw)])
     return out
 
 
@@ -509,7 +625,13 @@ def _unread_problems(tree) -> List[str]:
                            f"one form: list every operator of '{name}' inside it, or give "
                            f"each of them \"parent\": \"{name}\".")
             elif not node.is_container:
-                out.append(f"'{name}' is a {node.token or 'node'}, not a component, so "
+                guessed = isinstance(raw.get("type"), str) and _op_types.families_to_choose(
+                    raw.get("type"), raw.get("family"))
+                if guessed and REFUSE_A_GUESS:
+                    continue     # its family is unknown: that is its sentence (ticket 257)
+                out.append(f"'{name}' is a {node.token or 'node'}"
+                           f"{' (a guess: it names no family)' if guessed else ''}, "
+                           f"not a component, so "
                            f"what it lists inside it would not be built: {names}. Make "
                            f"'{name}' a component (e.g. \"type\": \"base\", \"family\": "
                            f"\"COMP\") or list them beside it.")
@@ -615,6 +737,11 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
             parts.warnings = _op_paths.findings(tree, toe=toe)
         except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
             parts.warnings = []
+        if not REFUSE_A_GUESS:
+            try:
+                parts.guesses = [said for said, _refusal in guesses(tree).values()]
+            except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
+                parts.guesses = []
     return parts
 
 

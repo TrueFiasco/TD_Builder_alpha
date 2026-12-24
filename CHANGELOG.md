@@ -1913,6 +1913,46 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **An operator without a family inside a component is said, in both tools, at every depth**
+  (ticket 257, from ticket 175's hunt of the offline path for silent losses: R109, R05,
+  R162). At the top level such an operator is refused; inside a component the builder took
+  a family by its own rules and nobody was told. `noise`, `null`, `out` in a row became a
+  Noise TOP, a Null CHOP and an Out TOP, refused since pull request 305 for wires between a
+  TOP and a CHOP the design never asked for; `text` became an empty Text DAT; `composite`
+  was a Composite CHOP in a component called `audio_visuals` and a TOP in one called
+  `visuals`; and a `containers` entry `"type": "null"` was a Null CHOP with the entry's
+  camera below it. The rule is in one place, `core/op_types.py` beside `in_family` and
+  `type_judged` (`stated_family`, `families_of`, `families_to_choose`), and its sentences
+  in `core/design_parts.py`, which `td_validate` and both builds read:
+  - A word only one family has is that operator wherever it stands: `timer` is the Timer
+    CHOP in any component (it was a Timer TOP, which does not exist, except in a component
+    whose name held "audio"). The component's name decides nothing any more.
+  - A word several families have is built as before, and both tools warn (`td_validate`:
+    `FAMILY_GUESSED`; the build: its `warnings`) in one sentence at every depth, in
+    `containers` and in `.toe` and `.tox`: the family taken and the others, e.g. `'null'
+    names no family, and there is a CHOP, TOP, SOP, DAT, COMP, MAT or POP of that name: it
+    is built as CHOP:null`. Whether such an operator is refused instead is the owner's
+    decision: `design_parts.REFUSE_A_GUESS` turns the warning into the top level's refusal,
+    and its test says which answer is in force.
+  - A wire between two families says which family was guessed (`'fx/null1' (CHOP, a
+    guess)`) and that giving it is the repair, with an example only of an operator there is.
+    "... is a CHOP:null, not a component" says the same of a guessed family.
+  - A `containers` entry is a component by its place: an entry that names no family is
+    resolved as a COMP (`"null"` is the Null COMP, `"window"`, `"list"`, `"widget"`,
+    `"button"` the components of those names), and one whose word no component has
+    (`"noise"`, `"panel"`) is refused in both tools, naming what it lists inside it.
+  - The `td_build_project` description says when a family is needed.
+  - Proof: 9,321 designs (`scripts/design_corpus`: the corpus of ticket 242, 125 more of
+    ticket 175's and 32 of this ticket's) before and after; 9,157 identical. Of the 164 that
+    differ, none was recorded from a model's call: 72 get the operator their word has in
+    its one family (46 `timer`; `td_validate` refused 15 of them and calls them valid now),
+    7 entries whose word no component has are refused, 6 entries are the component of their
+    word, 2 lose the family the component's name gave (R05: valid and built now), and 77 are
+    built as before and say their guess. Tests:
+    `tests/engine/test_inner_operator_family.py` (KB-free) and
+    `test_inner_operator_family_both_tools.py` (both tools, the KB); four older tests that
+    pinned the component-name rule or a Timer TOP now pin the new rule.
+
 - **The guidance says where a name in a parameter leads, and a text that leaves a `.tox` is
   named** (ticket 234, after ticket 219's rule: a name is looked up in the network the
   operator stands in, `../` goes one network up from there and `./` is the operator itself).

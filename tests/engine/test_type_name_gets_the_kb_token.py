@@ -18,7 +18,8 @@ no family, and looks the rest up as it does for the other two spellings.
 The same loss by another road: a bare name the hand-written alias table places
 (``"camera"`` -> ``COMP:camera``, ``"threshold"`` -> ``TOP:threshold``; the KB says
 ``COMP:cam``, ``TOP:thresh``). ``core/op_types.resolve`` now asks the KB once more with
-the family the table, the container's name or the TOP default chose.
+the family the table or the TOP default chose. (The component's name chose a family too;
+since ticket 257 it decides nothing, and a word one family has is that family's.)
 
 KB-free unless marked: the first part gives the resolver a KB of nine operators.
 """
@@ -118,7 +119,7 @@ def test_a_prefix_that_is_no_family_is_not_looked_past(small_kb):
     operator has, and the type check refuses it."""
     assert op_types.grounded_token("XYZ:noise") is None
     assert op_types.resolve("XYZ:noise") == "TOP:XYZ:noise"
-    assert op_types.resolve("XYZ:noise", "project1/audio_in") == "CHOP:XYZ:noise"
+    assert op_types.resolve("XYZ:noise", "project1/audio_in") == "TOP:XYZ:noise"   # 257
 
 
 def test_a_short_name_with_no_family_is_read_as_before(small_kb):
@@ -142,7 +143,7 @@ def test_without_the_kb_the_rest_of_the_name_is_the_token(no_kb):
 
 
 # ---------------------------------------------------------------------------
-# A type the design gives no family: the alias table, the container, TOP by default
+# A type the design gives no family: the KB's one family, the alias table, TOP by default
 # ---------------------------------------------------------------------------
 def test_the_alias_table_names_what_it_says_the_two_entries_are():
     """The two entries the next tests lean on. When the table is corrected by hand they
@@ -168,20 +169,32 @@ def test_the_designs_own_word_is_asked_when_the_tables_word_is_not_the_kbs(monke
     assert op_types.resolve("audioosc") == "CHOP:audioosci"     # by its own entry
 
 
-def test_a_name_the_container_places_gets_the_kb_token(small_kb):
-    """A type nothing else places is a CHOP in a container named for audio, and a TOP
-    anywhere else: there the KB has no such TOP and the name stays as given."""
+def test_a_name_one_family_has_gets_the_kb_token_in_any_component(small_kb):
+    """A type the alias table does not place was a CHOP in a container named for audio, and
+    a TOP no KB has anywhere else. Since ticket 257 the KB's one family decides, and the
+    component's name nothing."""
     assert "audiostreamin" not in op_types.OP_TYPE_MAP
     assert op_types.resolve("audiostreamin", "project1/audio_in") == "CHOP:audiostrin"
-    assert op_types.resolve("audiostreamin", "project1/other") == "TOP:audiostreamin"
+    assert op_types.resolve("audiostreamin", "project1/other") == "CHOP:audiostrin"
 
 
-def test_a_name_placed_by_default_gets_the_kb_token(small_kb):
-    """Nothing names a family: TOP is assumed, the caller is told, and the KB's word for
-    that TOP is the token."""
+def test_a_name_placed_by_default_gets_the_kb_token(monkeypatch):
+    """Nothing names a family and the word is two families': TOP is assumed, the caller is
+    told, and the KB's word for that TOP is the token."""
+    assert "thresh" not in op_types.OP_TYPE_MAP
+    monkeypatch.setattr(op_types, "_BUILD_TOKEN_INDEX", {
+        ("TOP", "thresh"): "TOP:thresh", ("CHOP", "thresh"): "CHOP:thresh"})
     told = []
     got = op_types.resolve("thresh ", "", None, None, lambda kind, name: told.append(kind))
     assert got == "TOP:thresh" and told == ["thresh "]
+
+
+def test_a_name_one_family_has_is_no_default(small_kb):
+    """The KB has the word in TOP only: that is no assumption, and nobody is told one was
+    made (ticket 257)."""
+    told = []
+    got = op_types.resolve("thresh ", "", None, None, lambda kind, name: told.append(kind))
+    assert got == "TOP:thresh" and told == []
 
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])

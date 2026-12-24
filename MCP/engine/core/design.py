@@ -730,6 +730,19 @@ def token(node: dict, container_path: str = PROJECT_ROOT, as_container: bool = F
                              container_path, node.get("family"))
 
 
+def entry_family(entry: dict):
+    """The family a ``containers`` entry is resolved with: the one it names, in any of the
+    three ways (``core/op_types.stated_family``), else COMP. An entry is a component by its
+    place (ticket 257): ``"type": "null"`` there is the Null COMP, and was a Null CHOP with
+    the entry's operators below it. ``core/design_parts.py`` refuses a word no component
+    has (``"noise"``); both builders write an entry with this family."""
+    family = entry.get("family")
+    kind = entry.get("type", "container")
+    if not isinstance(kind, str) or _op_types.stated_family(kind, family):
+        return family
+    return "COMP"
+
+
 def base_type(node: dict, container_path: str = PROJECT_ROOT) -> str:
     """The part of a node's token after the family (``"in"`` for an In TOP however the
     design spells it), or "" when its type cannot be read."""
@@ -911,6 +924,10 @@ class Node:
                     self._token = _op_types.resolve(
                         self.raw.get("type", "base"), self.container_path,
                         self.raw.get("family", "COMP"))
+                elif self.kind == "container":     # a component by its place (ticket 257)
+                    self._token = _op_types.resolve(
+                        self.raw.get("type", "container"), self.container_path,
+                        entry_family(self.raw))
                 else:
                     self._token = token(self.raw, self.container_path, self.is_container)
             except Exception:  # noqa: BLE001 -- a type that is not text; the build names it

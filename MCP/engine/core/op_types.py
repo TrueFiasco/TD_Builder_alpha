@@ -20,7 +20,17 @@ The order of the rules, first hit wins:
      family is given (``in_family``);
   5. any other name with a family the design gives;
   6. the ``noiseCHOP`` form;
-  7. a family guessed from the name of the container the node is in, else TOP.
+  7. TOP.
+
+A design that names no family at all (``stated_family``) is placed by the KB before these
+rules (ticket 257): a word only one family has is that family's operator (``timer`` is the
+Timer CHOP). A word more than one family has (``families_to_choose``: ``null``,
+``noise``, ``text``, ``in``) gets its token from the rules above; at the top level it is
+refused, and below it both tools say the family taken and the others, in one sentence at
+every depth (``core/design_parts.py``; whether it is refused there too is the owner's
+decision, ``design_parts.REFUSE_A_GUESS``). The name of the component a node stands in
+decides nothing: ``audio`` in it made a CHOP of any word no rule placed, and nobody was
+told.
 """
 import logging
 import re
@@ -401,8 +411,11 @@ def resolve(op_type: str, container_path: str = "", explicit_family: str = None,
     ``CHOP:audioosc``, the KB says ``CHOP:audioosci``) is a token TouchDesigner makes no
     such operator from.
 
-    ``container_path`` is the path the node is written in (its last part is the name the
-    family may be guessed from). ``log`` receives the builder's progress lines;
+    A type that names no family in any of the three ways and that the KB has in one family
+    only is that family's operator, wherever it stands (ticket 257).
+
+    ``container_path`` is the path the node is written in, for the builder's log; no rule
+    reads it (ticket 257). ``log`` receives the builder's progress lines;
     ``on_default(op_type, internal_name)`` is called when nothing names a family and TOP is
     assumed."""
     log = log or _quiet
@@ -410,6 +423,12 @@ def resolve(op_type: str, container_path: str = "", explicit_family: str = None,
     if grounded:
         log(f"  _map_op_type: grounded '{op_type}'/{explicit_family} -> {grounded}")
         return grounded
+    if not stated_family(op_type, explicit_family):
+        only = families_of(op_type)
+        grounded = grounded_token(op_type, only[0]) if len(only) == 1 else None
+        if grounded:
+            log(f"  _map_op_type: '{op_type}' is only a {only[0]} -> {grounded}")
+            return grounded
     placed = resolve_raw(op_type, container_path, explicit_family, log, on_default)
     grounded = grounded_token(placed)
     if not grounded and ":" not in str(op_type):
@@ -449,6 +468,60 @@ def type_judged(word: str, family: str) -> str:
     if not known or (word == alnum(word) and (family, word) in known):
         return word
     return resolve(token).partition(":")[2]
+
+
+def stated_family(op_type, family=None) -> str:
+    """The family a design names for a node, in any of its three ways: the ``"family"``
+    field, the prefix of ``"CHOP:noise"``, the ending of ``"noiseCHOP"`` (any case, with a
+    separator before it). "" when it names none. A field or a prefix that is no family is
+    given back as it is written, in capitals: it names one, and the check that refuses a
+    family that is none says so (``"XYZ:noise"`` is ``"XYZ"``)."""
+    given = str(family or "").strip()
+    if given:
+        return given.upper()
+    text = str(op_type or "").strip()
+    if ":" in text:
+        return text.split(":", 1)[0].strip().upper()
+    return family_suffix(text)[0] or ""
+
+
+# {word: its families} of one grounding index, with that index and its size: a test may
+# put another index in place, or add to it.
+_FAMILIES_OF = (None, 0, {})
+
+
+def families_of(word) -> tuple:
+    """The families the KB has an operator called ``word`` in, in ``FAMILIES`` order:
+    ``("CHOP", "TOP", "SOP", "POP")`` for ``"noise"``. ``word`` is any name of it the
+    grounding index knows (``"Audio Device In"``, ``"audiodevin"``, ``"camera"``). Empty
+    for a word no operator is called, and without the KB: then nothing says which words
+    are names, as in ``type_judged``."""
+    global _FAMILIES_OF
+    index = load_build_token_index()
+    seen, size, table = _FAMILIES_OF
+    if seen is not index or size != len(index):
+        found = {}
+        for fam, alias in index:
+            found.setdefault(alias, set()).add(fam)
+        table = {alias: tuple(f for f in FAMILIES if f in fams) for alias, fams in found.items()}
+        _FAMILIES_OF = (index, len(index), table)
+    return table.get(alnum(word), ())
+
+
+def families_to_choose(op_type, family=None) -> tuple:
+    """The families an operator could be of when the design names none: the type is a word
+    the KB has in more than one family (``null``: seven), and nothing names one
+    (``stated_family``). Empty when the design names a family, or the KB has the word in
+    one family (that is the operator, ``resolve``) or in none (the type check refuses it).
+
+    Ticket 257: inside a component such a word was guessed by a table of words and by the
+    component's name, and nobody was told: ``noise``, ``null``, ``out`` in a row became a
+    Noise TOP, a Null CHOP and an Out TOP, and ``text`` an empty Text DAT. Both tools now
+    say the guess (``core/design_parts.guessed_family``), and the wire check marks it."""
+    if stated_family(op_type, family):
+        return ()
+    found = families_of(op_type)
+    return found if len(found) > 1 else ()
 
 
 def family_suffix(op_type: str):
@@ -626,23 +699,10 @@ def resolve_raw(op_type: str, container_path: str, explicit_family: str = None,
             if base_type:
                 return in_family(base_type, family)
 
-    # Infer family from container name
-    container_name = container_path.split("/")[-1].lower()
-    # BUG-011 FIX: Always use internal name for inferred/default cases
+    # The name of the container plays no part (ticket 257: "audio" in it made a CHOP of
+    # this word, and nobody was told).
+    # BUG-011 FIX: Always use internal name for the default case
     internal_name = INTERNAL_NAME_MAP.get(op_lower, op_type)
-
-    if "audio" in container_name:
-        result = f"CHOP:{internal_name}"
-        log(f"  _map_op_type: inferred from container 'audio' -> {result}")
-        return result
-    elif "particle" in container_name:
-        result = f"TOP:{internal_name}"
-        log(f"  _map_op_type: inferred from container 'particle' -> {result}")
-        return result
-    elif any(x in container_name for x in ["visual", "core", "ray", "glitch", "composite"]):
-        result = f"TOP:{internal_name}"
-        log(f"  _map_op_type: inferred from container name -> {result}")
-        return result
 
     # Default to TOP -- the caller warns loudly (on_default): an ungrounded type with no
     # family silently becomes TOP:* here, which TD imports as a base COMP when the token

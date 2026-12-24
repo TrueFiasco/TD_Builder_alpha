@@ -96,6 +96,7 @@ import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import design as _design
+from . import op_types as _op_types
 from . import param_values as _values
 
 SOURCE_KEYS = ("from", "source")
@@ -732,12 +733,32 @@ _READS_BY = {"choptoPOP": "chop", "soptoPOP": "sop", "toptoPOP": "input0top",
              "poptoSOP": "pop", "poptoTOP": "pop", "poptoDAT": "pop"}
 
 
-def two_families(source: Tuple[str, str], target: Tuple[str, str], optype: str = "") -> str:
-    """A wire between two families. Each end is (its family, how the sentence names it).
+def guessed_word(node) -> str:
+    """The type of an operator whose family the builder took, the design naming none of
+    the several its word has (``core/op_types.families_to_choose``, ticket 257), or ""."""
+    kind = node.get("type") if isinstance(node, dict) else None
+    if isinstance(kind, str) and _op_types.families_to_choose(kind, node.get("family")):
+        return kind.strip()
+    return ""
+
+
+def _end(family: str, label: str, node) -> tuple:
+    """An end of a wire for ``two_families``: (its family, how the sentence names it, the
+    word whose family was guessed or ""). ``label`` is the end's path; a guessed family is
+    marked in the brackets."""
+    word = guessed_word(node)
+    return family, (label[:-1] + ", a guess)" if word else label), word
+
+
+def two_families(source: tuple, target: tuple, optype: str = "") -> str:
+    """A wire between two families. Each end is (its family, how the sentence names it),
+    and a third part, the word of an end whose family the builder guessed (``_end``,
+    ticket 257): the sentence then says so, and that giving the family is the repair.
     TouchDesigner 2025.33550 keeps a wire between operators of one family only, and through
     a component's In op it drops any other without an error (all 35 pairs were read).
     ``optype``: the target's, when it is an ordinary operator."""
-    (sf, s), (tf, t) = source, target
+    (sf, s), (tf, t) = source[:2], target[:2]
+    words = [end[2] if len(end) > 2 else "" for end in (source, target)]
     if optype.startswith(f"{sf.lower()}to") and optype in _READS_BY:
         return (f"Cannot connect {sf} to {tf}: {s} feeds {t}, which reads its {sf} from the "
                 f"\"{_READS_BY[optype]}\" parameter, not from a wire. Name the source there and "
@@ -748,6 +769,13 @@ def two_families(source: Tuple[str, str], target: Tuple[str, str], optype: str =
         if "COMP" in (sf, tf) else (
             f"Connect {sf} -> {sf} (or {tf} -> {tf}), converting between the families with an "
             f"operator made for it if needed.")
+    if any(words):
+        # the example names an operator there is: a guessed end in the other end's family
+        give = next((f"{family}:{word}" for word, family in ((words[1], sf), (words[0], tf))
+                     if word and family in _op_types.families_of(word)), "")
+        example = f", e.g. \"type\": \"{give}\"" if give else ""
+        way = (f"A family marked a guess is the builder's: the design names none. Give it"
+               f"{example}; otherwise {way[0].lower()}{way[1:]}")
     return f"Cannot connect {sf} to {tf}: {s} feeds {t}. {way}"
 
 
@@ -1109,10 +1137,11 @@ def design_wire_problems(design: dict,
             known = connectors_of(head) if not up else component_inputs(node) \
                 if component_inputs and is_reference(node) else None
             if head in parents and not up:
-                name, family = inner, family_at(inner, head)
+                name, family, node = inner, family_at(inner, head), standing(inner, head)
             elif head in made:
-                name, family = next(((e["name"], e["family"]) for e in _design.connectors(
-                    node, listed)[1] if not inner or e["name"] == inner), ("", ""))
+                name, family, node = next(((e["name"], e["family"], e["node"])
+                                           for e in _design.connectors(node, listed)[1]
+                                           if not inner or e["name"] == inner), ("", "", {}))
             elif known:
                 name = out_of_loaded(head, "", known[3], known[1], inner or None, "")[0]
                 family = known[5].get(name)
@@ -1125,14 +1154,15 @@ def design_wire_problems(design: dict,
                     family = "DAT"      # a helper DAT the build docks
                 if inner and (family == "COMP" or not out_suffix(inner)):
                     return None
-            return family, f"'{shown}' (Out op '{name}' is {family})" if name else \
-                f"'{shown}' ({family})"
+            return _end(family, f"'{shown}' (Out op '{name}' is {family})" if name else
+                        f"'{shown}' ({family})", node)
 
         def in_end(name, in_op):
             """``out_end`` for an In op of the component a wire goes into."""
-            family = connectors_of(name)[4].get(in_op) if name not in defined else next(
-                (e["family"] for e in ends_of(name)[0] if e["name"] == in_op), "")
-            return family, f"'{path_of(name)}' (In op '{in_op}' is {family})"
+            family, node = (connectors_of(name)[4].get(in_op), {}) if name not in defined \
+                else next(((e["family"], e["node"]) for e in ends_of(name)[0]
+                           if e["name"] == in_op), ("", {}))
+            return _end(family, f"'{path_of(name)}' (In op '{in_op}' is {family})", node)
 
         def judge_families(w, target, lim=None):
             """``lim``: ``limits_of`` the target; a conversion operator takes its first wire
@@ -1477,7 +1507,8 @@ def design_wire_problems(design: dict,
             for slot, w in placed:
                 if (slot, w) not in over and w not in above:
                     family = family_at(target, home)
-                    judge_families(w, (family, f"'{shown}' ({family})"), lim)
+                    judge_families(w, _end(family, f"'{shown}' ({family})",
+                                           standing(target, home)), lim)
             if lim is None:
                 continue
             if over:

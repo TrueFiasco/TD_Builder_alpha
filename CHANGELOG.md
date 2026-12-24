@@ -1621,7 +1621,8 @@
     COMP without `instancing`, which gives no instances, and `attribscope` on a SOP to CHOP
     without `custom`, which leaves the choice of attributes unread. Both have the switch now,
     and so has the advice for a SOP to CHOP in `td_network_building.yaml` and
-    `td_problems.yaml`.
+    `td_problems.yaml`. The pages say what comes out without the switch (the position alone,
+    so `"P N"` gave no normals), and no longer that a new SOP to CHOP may take normals or UVs.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or

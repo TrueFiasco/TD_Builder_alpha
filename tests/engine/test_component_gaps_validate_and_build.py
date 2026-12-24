@@ -159,15 +159,22 @@ def test_td_validate_does_not_refuse_it_either(design):
     assert _validate_refusal(design) == []
 
 
+_INTO_A_PARENT = {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP"},
+                                dict(_in(), parent="c")], "connections": _WIRE}
+
+
 def test_a_parent_of_the_parent_form_takes_no_wire(tmp_path):
     """Its children are the operators that name it, here an In op, so nothing may claim it
     has none. No build can write the wire, and both tools say so (ticket 204)."""
-    design = {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP"},
-                            dict(_in(), parent="c")], "connections": _WIRE}
-    (said,) = wires.design_wire_problems(design, as_tox=True)
+    (said,) = wires.design_wire_problems(_INTO_A_PARENT, as_tox=True)
     assert "enters component 'c' from outside" in said and "no In op" not in said
-    assert _validate_refusal(design) == [said]
-    assert _build_refusal(tmp_path, design, tox=True) == said
+    assert _build_refusal(tmp_path, _INTO_A_PARENT, tox=True) == said
+
+
+@pytest.mark.requires_kb
+def test_td_validate_says_so_too():
+    assert _validate_refusal(_INTO_A_PARENT) == \
+        wires.design_wire_problems(_INTO_A_PARENT, as_tox=True)
 
 
 @pytest.mark.parametrize("design", [

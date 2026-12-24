@@ -1358,7 +1358,7 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
-- **Live bridge, MCP API 1.20.0** (tickets 189 to 193 and 197, the component's side; rebuilt
+- **Live bridge, MCP API 1.20.0** (tickets 189 to 193, 197 and 218, the component's side; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says). An older
   component does none of this, and nothing in the client says so.
   - **Reading a script's result always ends** (ticket 189). A script whose last line was an
@@ -1420,6 +1420,12 @@
     and descriptions and is not read; classes, enums and modules of constants show their values
     as before. `get_td_module_help` about a member that is a text does not repeat the text.
     `get_td_node_parameters` lists a password field as `<a password, not shown>`.
+  - **A reload leaves Port, Active and Follow Agent as they were set** (ticket 218). Re-Init
+    Network, the way a new version gets into an open project, put them back to the file's values:
+    TouchDesigner's option Reload Custom Parameters is on unless the `.tox` says otherwise. Ours
+    now says off. A component that is in a project already keeps its own setting of the option,
+    so switch it off there once, before the reload (README of the component, "Reloading the
+    component in an open project").
 - **Live bridge, MCP API 1.19.0: a GLSL COMP that does not compile is an error in the error
   tools, and a compiler error keeps the lines that name what is wrong** (ticket 165; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says).

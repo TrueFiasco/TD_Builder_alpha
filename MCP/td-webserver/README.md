@@ -225,7 +225,14 @@ Re-Init Network loads it either way. The test project was brought to MCP API 1.1
 1.14.0, 1.15.0 and 1.19.0 this way on 2025.33550 (the last on 2026-12-23), with the
 switch off in the files saved before the last three.
 
-1. Read the version that runs now: `get_td_info` ("MCP API").
+1. Read the version that runs now: `get_td_info` ("MCP API"). Switch **Reload Custom
+   Parameters** off on the component (Common page) if it is on, so that Port, Active and
+   Follow Agent stay as they are set (see "What a reload does to the switches" below):
+
+   ```python
+   op('/mcp_webserver_base').par.reloadcustom = False
+   ```
+
 2. Pulse **Re-Init Network** on the component (Common page), or type in the
    textport:
 
@@ -255,7 +262,7 @@ switch off in the files saved before the last three.
    DAT in the component's `embedded` base, named by its path with `/` and `.`
    written as `_`. The `manifest` DAT there is not in the file. At 1.19.0 all 34
    entries matched their 34 DATs.
-4. Set the component's own parameters again where they were changed (see below).
+4. Compare the component's own parameters with what they were before (see below).
 5. The reload is in memory only. To keep it in the project file, save the project
    (`save_td_project(mode="increment")`).
 
@@ -268,13 +275,20 @@ code (see "Two components in one TouchDesigner").
 
 | Switch | Where it is kept | After a reload |
 |---|---|---|
-| **Follow Agent** | the component's parameter | back to the `.tox` file's value, off (measured 2026-12-23: it was on) |
-| **Port**, **Active** | the component's parameters | not measured with a changed value; expect the file's: 9981 and on |
+| **Port**, **Active**, **Follow Agent** | the component's parameters | with **Reload Custom Parameters** off: as they were set. With it on: the file's values, which are 9981, on and off |
 | **Local-only lock** (`TD_BUILDER_LIVE_LOCAL_ONLY`), **read-only** (`TD_BUILDER_LIVE_READONLY`), undo steps, request limit, token | TouchDesigner's environment | as before: read on every call, and the reload does not write them. The lock's listen address is set again when the server starts |
 
-The table's last row is read from the code, not measured. Write the component's
-parameters down before a reload, and compare them after it. A component on another
-port than 9981 may come back on 9981.
+The `.tox` is built with Reload Custom Parameters off since MCP API 1.20.0. A component
+that is in a project already keeps its own setting of the option, which is on when it came
+from an older `.tox`: the new file does not change it, so switch it off once (step 1). After
+that, and in a project the new `.tox` was dragged into, nothing has to be done. A parameter
+that only the new file has arrives either way.
+
+Measured on 2025.33550: the bridge component's reload to 1.19.0 with the option on switched
+Follow Agent off (2026-12-23). Everything else about the option was read on two small
+components with a toggle and a number of their own (2026-12-24). The table's last row is
+read from the code, not measured. Write the component's parameters down before a reload,
+and compare them after it.
 
 ## Request size limit
 

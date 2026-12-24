@@ -26,6 +26,7 @@ Date: 2024-12-27
 """
 
 import os
+import posixpath
 import re
 import sys
 import json
@@ -38,7 +39,7 @@ import asyncio
 import importlib.util
 import httpx
 from pathlib import Path
-from typing import Sequence, Dict, Any, List, Optional, Tuple, Union
+from typing import Sequence, Dict, Any, List, NamedTuple, Optional, Tuple, Union
 from mcp.types import Tool, TextContent, ImageContent, ToolAnnotations
 
 # Configuration
@@ -696,14 +697,24 @@ def _glsl_sidecar_note(sc) -> str:
     return "\n" + "\n".join(lines)
 
 
-def _glsl_status_note(gs) -> str:
+def _glsl_status_note(gs, edited: Optional[str] = None) -> str:
     """W-A3: a one-block note appended to an update_td_node_parameters receipt when
     the edit touched a shader. LOUD on a compile failure (the whole point — the
     agent did not have to remember to check); a short confirmation on success.
-    Returns "" when the mutation had nothing to do with GLSL."""
+    Returns "" when the mutation had nothing to do with GLSL. ``edited`` is the path of
+    the operator the edit was on: a shader DAT the checked operator does not run is
+    said so, and a pass of its other shader is no answer then (ticket 183)."""
     if not isinstance(gs, dict):
         return ""
     node = gs.get("checked_node", "?")
+    if _is_other_path(edited, node):
+        needed = _glsl_idle_mode(gs, {posixpath.normpath(edited)})
+        if needed:
+            note = (f"\n\n⚠️ NOT COMPILED: `{node}` does not run the shader in `{edited}`, so "
+                    f"this edit was not checked. Set its `mode` to `{needed}` to run it. If "
+                    "another operator runs this shader, call get_glsl_status on that one.")
+            return note + ("" if _glsl_verdict(gs, receipt=True) == "ok"
+                           else _glsl_status_note(gs))
     gaps = _glsl_shader_gaps(gs)
     if gs.get("compile_failed") and gaps:
         # The missing shader is the cause, so it is named first (see _glsl_verdict).
@@ -900,6 +911,39 @@ def _glsl_sources(s: dict) -> list:
         return sources
     return [src for src in sources
             if not (isinstance(src, dict) and src.get("par") in unused)]
+
+
+def _glsl_mode_for(par: str) -> str:
+    """The Mode of a GLSL TOP or Multi TOP that runs the shader DAT parameter ``par``
+    (the component's utils/glsl.py, _NOT_RUN_IN_MODE)."""
+    return "compute" if par in _GLSL_COMPUTE_STAGE_PARS else "vertexpixel"
+
+
+def _is_other_path(path, node) -> bool:
+    """Whether ``path`` is an absolute operator path, and not that of ``node``."""
+    return (isinstance(path, str) and path.startswith("/")
+            and posixpath.normpath(path) != node)
+
+
+def _glsl_idle_mode(s: dict, dats: set) -> Optional[str]:
+    """Ticket 183: the Mode that would run the shader in ``dats``, when the operator
+    names these DATs only by parameters of the stage it does not run. The component
+    found the operator through one of its shader DAT parameters, so a DAT that is not
+    among the sources of the stage in use is named by one of the others.
+
+    None when the shader runs, and when nothing tells: a component older than MCP API
+    1.18.0 sends every source, and only the Info DAT text a status carries says which
+    stage was compiled (_glsl_pars_not_in_use)."""
+    if any(isinstance(src, dict) and src.get("dat") in dats for src in _glsl_sources(s)):
+        return None
+    if bridge_contract.has("glsl_stage_in_use", s):
+        idle = list(s.get("unused_shader_pars") or [])
+    else:
+        not_in_use = _glsl_pars_not_in_use(s)
+        idle = [src["par"] for src in s.get("shader_sources") or []
+                if isinstance(src, dict) and src.get("dat") in dats
+                and src.get("par") in not_in_use]
+    return _glsl_mode_for(idle[0]) if idle else None
 
 
 def _glsl_gap_left_out(s: dict) -> bool:
@@ -1467,6 +1511,15 @@ def _overlap_lines(nodes: list) -> list:
     return lines
 
 
+def _layout_cut_advice(comp_path: str, depth) -> str:
+    deep = f"depth=1 (this one went {depth} deep), " if depth != 1 else ""
+    return (
+        "It lists the operators, then the connections, then any nodes that overlap. Ask for "
+        f"less: {deep}a component inside as comp_path, or get_td_nodes(parent_path={comp_path!r}) "
+        "with op_type, family, pattern or limit: it gives each operator with its wired inputs."
+    )
+
+
 def _answer_capture_network_layout(data: dict, arguments: dict, sent: dict):
     """Get network layout showing operators and connections within a COMP."""
     layout = data["data"]
@@ -1489,7 +1542,8 @@ def _answer_capture_network_layout(data: dict, arguments: dict, sent: dict):
             lines.append("\n" + older)
     lines.extend(_overlap_lines(nodes))
 
-    return [TextContent(type="text", text="\n".join(lines))]
+    return [TextContent(type="text", text=_cut_answer(
+        "\n".join(lines), advice=_layout_cut_advice(arguments["comp_path"], sent["depth"])))]
 
 
 def _answer_get_python_exceptions(data: dict, arguments: dict, sent: dict):
@@ -1510,7 +1564,9 @@ def _answer_get_python_exceptions(data: dict, arguments: dict, sent: dict):
         lines.append(f"```\n{exc.get('message')}\n```\n")
     lines.extend(left_out)
 
-    return [TextContent(type="text", text="\n".join(lines))]
+    return [TextContent(type="text", text=_cut_answer("\n".join(lines), advice=(
+        f"{len(exceptions)} of {total} exceptions were in it. Ask for less: a smaller limit, or "
+        "get_td_node_errors(node_path=...) for one component.")))]
 
 
 def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent]]:
@@ -1735,7 +1791,12 @@ def _answer_get_glsl_status(data: dict, arguments: dict, sent: dict):
     if "statuses" in d:
         # Each status is read here, so that a component older than MCP API 1.16.0,
         # whose "ok" only means "nothing failed", gets the same headline.
-        verdicts = [_glsl_verdict(st) for st in d.get("statuses") or []]
+        # An operator that names the file's DAT only for the stage it does not run did
+        # not compile it: what its other shader says is not this file's (ticket 183).
+        dats = set(d.get("matched_dats") or [])
+        modes = [_glsl_idle_mode(st, dats) for st in d.get("statuses") or []]
+        verdicts = ["idle" if mode else _glsl_verdict(st)
+                    for st, mode in zip(d.get("statuses") or [], modes)]
         # The component's "ok" for the file is false for a DAT the client left out as
         # one of a stage not in use (ticket 135): each status is read here anyway.
         all_ok = d.get("ok") or any(_glsl_gap_left_out(st) for st in d.get("statuses") or [])
@@ -1743,19 +1804,27 @@ def _answer_get_glsl_status(data: dict, arguments: dict, sent: dict):
         head = ("❌ GLSL COMPILE FAILED"
                 if "failed" in verdicts
                 or (d.get("compile_failed", not verdicts)
-                    and not {"missing", "cooking_off"} & set(verdicts))
+                    and not {"missing", "cooking_off", "idle"} & set(verdicts))
+                else "⚠️ THIS SHADER WAS NOT COMPILED"
+                if verdicts and all(v == "idle" for v in verdicts)
                 else "✅ ALL SHADERS COMPILE OK"
                 if all_ok and verdicts and all(v == "ok" for v in verdicts)
                 else "⚠️ NOT EVERY SHADER WAS COMPILED"
-                if any(v in ("missing", "cooking_off", "unchecked", "no_result")
+                if any(v in ("missing", "cooking_off", "idle", "unchecked", "no_result")
                        for v in verdicts)
                 else "⚠️ SHADERS COMPILE, BUT AN OP HAS ERRORS")
         lines = [f"{head} — shader file {d.get('file_path')}"]
         lines.append(f"Checked: {', '.join(d.get('checked_ops') or [])} "
                      f"(via {', '.join(d.get('matched_dats') or [])})")
-        for st in d.get("statuses") or []:
+        for st, mode in zip(d.get("statuses") or [], modes):
             lines.append("")
-            lines.extend(_glsl_status_lines(st))
+            if mode:
+                lines += [f"⚠️ NOT COMPILED: `{st.get('node_path', '?')}` "
+                          f"({st.get('op_type', '?')}) does not run this shader. Set its "
+                          f"`mode` to `{mode}` to run it.", "  What it does run:"]
+                lines.extend("  " + line for line in _glsl_status_lines(st))
+            else:
+                lines.extend(_glsl_status_lines(st))
         return [TextContent(type="text", text="\n".join(lines))]
     node = d.get("node_path", arguments.get("node_path", "?"))
     if not d.get("is_glsl"):
@@ -2601,7 +2670,7 @@ def _answer_update_td_node_parameters(data: dict, arguments: dict, sent: dict):
     text += _read_back_note(result, sent["properties"], partial=bool(failed))
     text += _menu_notes(result, _written(sent, "properties", updated))
     if bridge_contract.has("glsl_receipt", result):
-        text += _glsl_status_note(result["glslStatus"])
+        text += _glsl_status_note(result["glslStatus"], arguments["node_path"])
     text += _edit_notes(result)
     # Partly done is a failed call: what was asked did not all happen.
     return _fail(text) if failed else [TextContent(type="text", text=text)]
@@ -2744,9 +2813,30 @@ def _answer_exec_node_method(data: dict, arguments: dict, sent: dict):
         text, advice=_METHOD_CUT_ADVICE))]
 
 
+def _node_errors_cut_advice(payload, node_path: str, recurse) -> str:
+    """The numbers too: warningCount and glslNotChecked stand behind the list of errors,
+    where the cut can take them."""
+    if not isinstance(payload, dict):
+        return _JSON_CUT_NOTE.strip()
+    def many(n, one, more):
+        return f"{n} {one if n == 1 else more}"
+    holds = [many(payload.get("errorCount"), "error", "errors"),
+             many(payload.get("warningCount"), "warning", "warnings")]
+    unread = len(payload.get("glslNotChecked") or [])
+    if unread:
+        holds.append(many(unread, "GLSL COMP that was not checked", "GLSL COMPs that were not checked"))
+    less = ("a node_path further down, or recurse=false for this node alone." if recurse is not False
+            else f"op({node_path!r}).errors() or .warnings() in execute_python_script, of which you "
+                 "print the part you need.")
+    return f"{_JSON_CUT_NOTE}It holds {', then '.join(holds)}. Ask for less: {less}"
+
+
 def _answer_get_td_node_errors(data: dict, arguments: dict, sent: dict):
     """Check node and descendant errors."""
-    return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
+    payload = data["data"]
+    return [TextContent(type="text", text=_cut_answer(
+        json.dumps(payload, indent=2),
+        advice=_node_errors_cut_advice(payload, arguments["node_path"], sent.get("recurse"))))]
 
 
 def _classes_mode(value, arguments: dict):
@@ -2823,15 +2913,22 @@ def _help_mode(value, arguments: dict) -> str:
     return (value or "summary").strip().lower()
 
 
+_HELP_CUT_ADVICE = (
+    "Ask for less: mode='summary', a narrower target (one class, 'td.OP', or one member of it, "
+    "'td.OP.cook'), or get_td_class_details, which lists one class's own members."
+)
+
+
 def _answer_get_td_module_help(data: dict, arguments: dict, sent: dict):
     """Get Python help() for module/class.
 
     W6.2 (B35) — `mode` defaults to 'summary' (~1-3 KB, attribute list +
-    first docstring line). Pass `mode='full'` for the complete pydoc text.
-    No cap on full mode; narrow your target (e.g. 'td.OP' not 'td') to
-    keep response size sane.
+    first docstring line). Pass `mode='full'` for the complete pydoc text, cut at
+    the answer limit like every other answer; narrow the target ('td.OP', not 'td')
+    to see all of it.
     """
-    return [TextContent(type="text", text=data["data"].get("helpText", "No help available"))]
+    return [TextContent(type="text", text=_cut_answer(
+        data["data"].get("helpText", "No help available"), advice=_HELP_CUT_ADVICE))]
 
 
 def _unnumbered_lines(d: dict) -> str:
@@ -3663,7 +3760,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
         description="Get Python help() for a module or class. "
             "Default `mode='summary'` returns ~1-3 KB overview (type + first "
             "docstring line + first 20 public attributes). Pass `mode='full'` "
-            "for the complete pydoc text. No cap on full mode; narrow the target "
+            "for the pydoc text, cut at the answer limit; narrow the target "
             "(e.g. 'td.OP' rather than bare 'td' which measures ~35 MB).",
         args=(
             Arg("target", {
@@ -3674,7 +3771,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                 "type": "string",
                 "enum": ["summary", "full"],
                 "default": "summary",
-                "description": "Response detail. 'summary' (default) gives a short overview; 'full' returns the complete pydoc text with no cap. For bare 'td', use summary (full would be ~35 MB)."
+                "description": "Response detail. 'summary' (default) gives a short overview; 'full' returns the pydoc text, cut at the answer limit. For bare 'td', use summary (full would be ~35 MB)."
             }, send="always", default=None, to_wire=_help_mode),
         ),
         answer=_answer_get_td_module_help,
@@ -3937,10 +4034,19 @@ def _problem_key(entry: dict, severity: str):
     return (severity, str(entry.get("nodePath") or ""), message)
 
 
-async def _scan_errors(scope: str):
-    """``({key: entry}, missing_paths, {path: why})`` for every error and warning in
-    scope; the last are the GLSL COMPs whose shader the component did not check.
-    Raises _CheckFailed (or a transport error) when it could not read them."""
+class _Scan(NamedTuple):
+    """What one read of the errors in a scope found."""
+    found: dict                         # {key: entry}: every error and warning
+    missing: list                       # the paths that do not exist
+    unread: dict                        # {path: why}: GLSL COMPs whose shader was not checked
+    read: list                          # the paths asked, each with all that is below it
+    listed: Optional[tuple] = None      # (named, there are): the top-level list was cut
+
+
+async def _scan_errors(scope: str) -> _Scan:
+    """Every error and warning in scope. Raises _CheckFailed (or a transport error) when
+    it could not read them."""
+    listed = None
     async with TDClient(read_timeout=ERROR_CHECK_TIMEOUT) as client:
         if scope == _PROJECT_SCOPE:
             listing = await client.get("/api/nodes", params={"parentPath": "/"})
@@ -3949,7 +4055,11 @@ async def _scan_errors(scope: str):
             body = listing.json()
             if not body.get("success"):
                 raise _CheckFailed("the webserver could not list the project")
-            paths = [n.get("path") for n in (body.get("data") or {}).get("nodes") or []
+            top = body.get("data") or {}
+            nodes = top.get("nodes") or []
+            if top.get("truncated"):            # the component names 200 at most
+                listed = (len(nodes), top["totalCount"])
+            paths = [n.get("path") for n in nodes
                      if n.get("path") and n.get("name") not in _INTERFACE_COMPS]
         else:
             paths = [scope]
@@ -3973,7 +4083,15 @@ async def _scan_errors(scope: str):
             for entry in entries or []:
                 if isinstance(entry, dict):
                     found[_problem_key(entry, severity)] = dict(entry, severity=severity)
-    return found, missing, unread
+    return _Scan(found, missing, unread, paths, listed)
+
+
+def _perhaps_older(entry: dict, before: _Scan) -> bool:
+    """Whether the read before the edit did not look where this problem is."""
+    path = str(entry.get("nodePath"))
+    if entry.get("isGlslCompileFailure") and path in before.unread:
+        return True
+    return before.listed is not None and "/" + path.lstrip("/").split("/")[0] not in before.read
 
 
 def _problem_line(entry: dict) -> str:
@@ -3987,30 +4105,40 @@ def _problem_line(entry: dict) -> str:
     return f"- {entry['severity']} in {entry.get('nodePath')}: {message}"
 
 
+_LIST_CUT_LINE = (
+    "Error check: TouchDesigner listed {0} of the {1} operators at the top level of the project, "
+    "so {2} were not checked. get_td_nodes(parent_path=\"/\", limit={1}) names them all, and "
+    "get_td_node_errors reads one with everything in it."
+)
+
+
 async def _error_check_after(scope: str, renames: bool, before) -> str:
     """The text to add after an edit that reached TouchDesigner: the new problems,
     one line when the check could not run, or nothing.
 
     A GLSL COMP that is not checked is no problem (ticket 165). Those the read after the
     edit left out because its limit was reached are named in a line of their own: the
-    edit may have broken them. One the read before the edit left out, and the read after
-    it found broken, is reported and said to be perhaps older."""
+    edit may have broken them. A project with more operators at the top level than the
+    component lists gets a line too (ticket 201). A problem in a place the read before the
+    edit left out is reported and said to be perhaps older."""
     notes = [_NOT_COVERED_NOTE] if renames else []
     if isinstance(before, BaseException):
         return "\n".join([f"Error check not run: {_check_reason(before)} before the edit."] + notes)
     try:
-        after, missing, unread = await _scan_errors(scope)
+        after = await _scan_errors(scope)
     except Exception as exc:  # noqa: BLE001 - never let the check break the edit's answer
         return "\n".join([f"Error check not run: {_check_reason(exc)} after the edit."] + notes)
-    if scope != _PROJECT_SCOPE and scope in missing:
+    if scope != _PROJECT_SCOPE and scope in after.missing:
         return "\n".join([f"Error check: {scope} does not exist after this edit, so nothing "
                           "there was checked."] + notes)
-    left = [path for path, why in unread.items() if why == _GLSL_LEFT]
+    if after.listed:
+        named, there_are = after.listed
+        notes.insert(0, _LIST_CUT_LINE.format(named, there_are, there_are - named))
+    left = [path for path, why in after.unread.items() if why == _GLSL_LEFT]
     if left:
         shown = ", ".join(left[:5]) + (f" and {len(left) - 5} more" if len(left) > 5 else "")
         notes.insert(0, _GLSL_LEFT_LINE.format(shown))
-    known, unread_before = before
-    new = [entry for key, entry in after.items() if key not in known]
+    new = [entry for key, entry in after.found.items() if key not in before.found]
     if not new:
         return "\n".join(notes)
     new.sort(key=lambda e: (e["severity"] != "error", str(e.get("nodePath")), str(e.get("message"))))
@@ -4018,8 +4146,7 @@ async def _error_check_after(scope: str, renames: bool, before) -> str:
              if scope == _PROJECT_SCOPE else scope)
     count = f"{len(new)} new problem{'s' if len(new) != 1 else ''}"
     lines = [f"Error check: {count} in {where} since this edit:"]
-    lines += [_problem_line(entry) + (_MAY_BE_OLDER if entry.get("nodePath") in unread_before
-                                      and entry.get("isGlslCompileFailure") else "")
+    lines += [_problem_line(entry) + (_MAY_BE_OLDER if _perhaps_older(entry, before) else "")
               for entry in new[:ERROR_CHECK_SHOWN]]
     if len(new) > ERROR_CHECK_SHOWN:
         ask = scope if scope != _PROJECT_SCOPE else "/project1"
@@ -4135,8 +4262,7 @@ async def call_live_tool(tool_name: str, arguments: dict):
         if refusal:
             return _fail(refusal)
         try:
-            known, _missing, unread = await _scan_errors(plan[0])
-            before = (known, unread)
+            before = await _scan_errors(plan[0])
         except httpx.TimeoutException as exc:
             return _fail(await _not_sent_message(tool_name, exc))
         except Exception as exc:  # noqa: BLE001 - the edit goes ahead; the answer says why

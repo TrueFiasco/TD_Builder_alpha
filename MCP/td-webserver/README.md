@@ -217,12 +217,13 @@ that already has a row fails nothing, so add its row by hand.
 
 ## Reloading the component in an open project
 
-For a component whose `External .tox` parameter (Common page) is switched on and
-names the `mcp_webserver_base.tox` that was updated on disk. The component in this
-repo's test project is set up that way; a component that was only dragged in has
-the parameter off, so set it first or drag the new `.tox` in instead. The test
-project was brought to MCP API 1.13.1, 1.14.0 and 1.15.0 this way on 2025.33550
-(the last on 2026-12-23).
+For a component whose `External .tox` parameter (Common page) names the
+`mcp_webserver_base.tox` that was updated on disk. If it names no file, set it first
+or drag the new `.tox` in instead. `Enable External .tox` can stay off, as the build
+writes it: that switch is for loading the file when the project opens, and
+Re-Init Network loads it either way. The test project was brought to MCP API 1.13.1,
+1.14.0, 1.15.0 and 1.19.0 this way on 2025.33550 (the last on 2026-12-23), with the
+switch off in the files saved before the last three.
 
 1. Read the version that runs now: `get_td_info` ("MCP API").
 2. Pulse **Re-Init Network** on the component (Common page), or type in the
@@ -252,15 +253,28 @@ project was brought to MCP API 1.13.1, 1.14.0 and 1.15.0 this way on 2025.33550
    component's own `import_modules` and `mcp_webserver_script` DATs hold
    `import_modules.py` and `webserver_callbacks.py`; every other entry is a text
    DAT in the component's `embedded` base, named by its path with `/` and `.`
-   written as `_`. The `manifest` DAT there is not in the file. At 1.15.0 all 33
-   entries matched their 33 DATs.
-4. The reload is in memory only. To keep it in the project file, save the project
+   written as `_`. The `manifest` DAT there is not in the file. At 1.19.0 all 34
+   entries matched their 34 DATs.
+4. Set the component's own parameters again where they were changed (see below).
+5. The reload is in memory only. To keep it in the project file, save the project
    (`save_td_project(mode="increment")`).
 
 A reload is a fresh start of the component: its count of this session's edits, its
 restore point record and the kept script results are gone, as after a restart of
 TouchDesigner. A second component loaded beside this one keeps running its own
 code (see "Two components in one TouchDesigner").
+
+**What a reload does to the switches:**
+
+| Switch | Where it is kept | After a reload |
+|---|---|---|
+| **Follow Agent** | the component's parameter | back to the `.tox` file's value, off (measured 2026-12-23: it was on) |
+| **Port**, **Active** | the component's parameters | not measured with a changed value; expect the file's: 9981 and on |
+| **Local-only lock** (`TD_BUILDER_LIVE_LOCAL_ONLY`), **read-only** (`TD_BUILDER_LIVE_READONLY`), undo steps, request limit, token | TouchDesigner's environment | as before: read on every call, and the reload does not write them. The lock's listen address is set again when the server starts |
+
+The table's last row is read from the code, not measured. Write the component's
+parameters down before a reload, and compare them after it. A component on another
+port than 9981 may come back on 9981.
 
 ## Request size limit
 
@@ -1068,6 +1082,15 @@ stage in use still counts: gone or empty, it is a missing shader. An operator
 without a Mode parameter, or with a Mode this check does not know, has nothing
 left out. The `file_path` form still finds an operator through the DAT of either
 stage.
+
+When the shader asked about by `file_path`, or just edited, is one the operator does
+not run, the client says so: NOT COMPILED, with the Mode that would run it, and then
+what the operator does run. It takes this from `unused_shader_pars`. For a component
+older than 1.18.0 it reads the stage from the Info DAT text of the status; a text that
+names no stage, and a receipt after an edit, which carries none, say nothing of it.
+The receipt after an edit checks one operator. When that one does not run the shader,
+another that does is not looked for: ask `get_glsl_status` about it, or by `file_path`
+for a shader in a file.
 
 ## Two components in one TouchDesigner
 

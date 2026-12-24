@@ -37,7 +37,8 @@ Then validate and convert without TD:
 
 - **`td_validate`** — runs the 7-stage pipeline (schema → semantic → grounding →
   reference → component-source → logical → TD-rules) and reports errors/warnings.
-- **`td_convert`** — converts the spec between the Builder ↔ Canonical layers.
+- **`td_convert`** — converts the spec between the Builder ↔ Canonical layers. It refuses
+  a spec the canonical form cannot hold whole, and names the parts.
 
 CLI equivalents (run with the venv's python from the release root — the install
 is deps-only, so there are no `td-*` console commands):

@@ -164,13 +164,23 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     does not list. Nothing was saved and the scratch components were deleted. In a second
     TouchDesigner, on a small test project of its own: a relative `project.save` after a save to
     another folder in the same script lands in that other folder.
-  - MCP API 1.19.0 (ticket 165) has not run live yet.
+  - MCP API 1.19.0 (ticket 165, pull request 239) ran twice as a second copy on a port of its own
+    beside the installed 1.15.0, 44 calls, in scratch components that were deleted. The three error
+    tools list a GLSL COMP with a syntax error with the compiler's lines, and a varying of two types
+    in a GLSL MAT comes with both types. With eight GLSL COMPs of 400 statements, a scan stops at
+    its limit and names what it left out. The first run found two faults: a known failure was
+    pushed out of the list, and a broken shader was OK while cooking was off. Both were gone in the
+    second run. It was then loaded into the open project by Re-Init Network: 34 of 34 embedded files
+    matched the merged commit, no errors on the component, and the project was saved. The reload
+    switched the component's Follow Agent off; it was set again before the save.
   - MCP API 1.20.0 (tickets 189 to 193 and 197) has not run live yet. Read by script for it, in a
     scratch container that was deleted afterwards (ticket 202, 23 December 2026): an empty
     expression text raises nothing, deletes the expression and makes the parameter constant; a
     number parameter refuses an object and a missing value, a text parameter takes either and then
     holds the text of the object, or none; `password` can be set on a custom text parameter and
     reads back `True`; TouchDesigner's own objects have no `__dict__`.
+  - Ticket 183 (a shader the operator does not run) has not run live. Its stand-ins follow the
+    replies measured for ticket 135.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

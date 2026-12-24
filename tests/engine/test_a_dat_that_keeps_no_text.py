@@ -234,6 +234,7 @@ def test_an_art_net_dat_keeps_its_file_and_both_tools_warn(tmp_path, given, nest
         assert parts.read_text_file(where / "d1.text") == next(iter(given.values()))
 
 
+@pytest.mark.requires_kb        # (a build that writes a parameter)
 @BOTH
 def test_an_art_net_dat_given_a_text_from_elsewhere_too(tmp_path, tox):
     """Rows in "table_data", the shader of an operator that names it: one sentence each."""

@@ -20,6 +20,7 @@ from .glsl_uniforms import design_uniform_findings
 from .custom_pars import declared_names as _declared_custom_names
 from .custom_pars import design_custom_par_findings
 from .item_lists import design_item_list_findings
+from . import built_empty as _built_empty
 from . import design as _design
 from . import design_parts as _design_parts
 from . import input_limits as _input_limits
@@ -293,6 +294,7 @@ class FormatConverter:
         missing_ends: List[dict] = []
         misfits: List[dict] = []
         reached: set = set()
+        unchecked: List[dict] = []
         counted: List[dict] = []
         joined: List[dict] = []
         problems.extend(part_problems)
@@ -300,8 +302,8 @@ class FormatConverter:
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
-            docked=docked, as_tox=as_tox, misfits=misfits, reached=reached, joined=joined,
-            counted=counted))
+            docked=docked, as_tox=as_tox, misfits=misfits, reached=reached,
+            unchecked=unchecked, joined=joined, counted=counted))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -357,6 +359,12 @@ class FormatConverter:
             {"families": m["families"], "sentence": m["sentence"], "place":
                 f"/{metadata.root_comp}/{m['entry']}" if m["nested"] else m["entry"]}
             for m in misfits]
+        # ... and the components a parameter fills, whose outputs nobody checked, for the
+        # component stage (ticket 236).
+        network.unchecked_sources = [
+            {"sentence": u["sentence"], "location":
+                f"/{metadata.root_comp}/{u['component']}" if u["nested"] else u["component"]}
+            for u in unchecked]
         # ... and the numbers that reach another In op of a component than its list has in
         # that place: a warning, in the words of the build's (ticket 277).
         network.counted_findings = [
@@ -434,6 +442,9 @@ class FormatConverter:
         network.retired_findings = list(parts.retired) if parts else []
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
+        # Button, Slider, Field, Table, Animation and Time COMPs that list nothing inside
+        # (core/built_empty.py, ticket 249): a warning, in the words of the build's.
+        network.empty_findings = _built_empty.design_findings(builder_json, as_tox)
         # Geometry COMPs with nothing in them to draw, flags that have no effect
         # (core/operator_flags.py, ticket 212).
         network.flag_findings = _operator_flags.design_flag_findings(builder_json, as_tox)

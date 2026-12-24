@@ -273,8 +273,11 @@ def the_design_itself(design_like):
     ``palette`` key keeps its own sentence (``reject_design_level_palette``), and so does
     what is empty (``no_design_given``). A list, a text or a number is refused as well
     (ticket 185: the command line hands on whatever its file holds)."""
-    if not design_like or (isinstance(design_like, dict) and "palette" in design_like):
+    if not design_like:
         return design_like, None
+    refused = reject_design_level_palette(design_like)
+    if refused:    # before the types are judged, as td_validate does
+        return None, refused
     from core import design as design_reader
     problems = (design_reader.wrapper_problems(design_like) if isinstance(design_like, dict)
                 else [design_reader.not_an_object(design_like)])

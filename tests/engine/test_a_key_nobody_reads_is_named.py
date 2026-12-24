@@ -136,6 +136,8 @@ PALETTE = {
     "beside operator and null operators": (
         {"operators": None, "palette": "bloom", "operator": OPS}, ['"operator"']),
     "alone with operators": ({"operators": OPS, "palette": "bloom"}, []),
+    "beside a type that does not exist": (
+        {"operators": [_op("a", "nosuch")], "palette": "bloom"}, []),
 }
 
 

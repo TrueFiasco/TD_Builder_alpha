@@ -80,7 +80,13 @@ _ROOT_CPARM = (
 	# off (0) when the component is dragged in. Read on every edit (utils/follow.py).
 	'772804867 Followagent "Follow Agent" 1 1 0 0 1 1 1 2 0 "" "" params 3\n?\n'
 )
-_ROOT_PARM = "?\npageindex 0 2\nenableexternaltox 0 off\nPort 67108928 9981\n?\n"
+# reloadcustom off: Re-Init Network leaves Port, Active and Follow Agent as they were set in
+# the project; its default, on, gives them the file's values. A parameter only the new file
+# has still arrives (both run on 2025.33550, 2026-12-24). A component already in a project
+# keeps its own setting of the option: see the README, "Reloading the component".
+_ROOT_PARM = (
+	"?\npageindex 0 2\nenableexternaltox 0 off\nreloadcustom 0 off\nPort 67108928 9981\n?\n"
+)
 _PARAMETER_N = (
 	"DAT:parameter\ntile 850 1000 354 276\nflags =  viewer 1 parlanguage 0\n"
 	"color 0.55 0.55 0.55 \nend\n"

@@ -588,7 +588,7 @@ def _right_form(mode: str, value: dict) -> str:
 	form = f'{{"mode": "{(mode or "EXPRESSION").lower()}", "{member}": {shown}}}'
 	got = ", ".join(f'"{key}"' for key in value) or "nothing"
 	if mode:
-		needs = f'a {mode.lower()} is written as {form}'
+		needs = f'{"an" if mode == "EXPRESSION" else "a"} {mode.lower()} is written as {form}'
 	else:
 		needs = (
 			f'a parameter takes a plain value, {form}, {{"mode": "bind", "bindExpr": '

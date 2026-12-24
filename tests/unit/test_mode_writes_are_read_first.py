@@ -183,6 +183,13 @@ def test_an_object_that_is_not_understood_changes_nothing_and_shows_the_form(
     assert "Nothing was changed" in refused["reason"]
 
 
+@pytest.mark.parametrize("mode, start", [
+    ("expression", "an expression is"), ("bind", "a bind is"), ("constant", "a constant is")])
+def test_the_reason_begins_with_the_kind_that_was_meant(write, mode, start):
+    [refused] = write(Node(driven()), {"period": {"mode": mode}})["failed"]
+    assert refused["reason"].startswith(start + " written as {")
+
+
 def test_the_other_names_of_the_call_are_still_written(write):
     par, amp = driven(), Par("amp", 1.0)
     data = write(Node(par, amp), {"period": {"mode": "expression", "expression": "1"},

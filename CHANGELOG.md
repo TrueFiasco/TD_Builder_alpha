@@ -96,6 +96,22 @@
     that gives no list at all is refused as before, and the sentence shows the `null`.
   - A `palette` key at the top of a design is refused by `td_validate` in the build's
     sentence; also when it stands inside or beside `network_design`.
+- **Four more values in a design that passed as something else** (ticket 213).
+  `td_validate` called these designs valid; the build wrote something they did not say, or
+  ended with an internal error. Both tools now give one answer, at any depth.
+  - `null` or an empty text given as an expression (`"expressions": {"period": null}`, or
+    an entry of a list of expressions) wrote `period 0`. It says that no expression is
+    given: a value the design gives for that parameter stands, and with none the parameter
+    is refused by name.
+  - A list with fewer than two values for a parameter of several fields (`"t": [5]`,
+    `"t": []`) was written as text under the group's name. It is refused with the number of
+    values it needs and the names of the fields; so is an empty list for `fromrange` and
+    the other numbered parameters. Two values stay valid: `t` of a Transform TOP has two.
+  - An entry among the operators or containers that is no object (`"operators": [null]`)
+    is refused by its place, `operators[0].operators[1]`, in one sentence, before a file is
+    written.
+  - A Table DAT cell given as `null` is an empty cell; it was written as the word `None`.
+    `null` in the place of a row is an empty row.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -1358,7 +1374,7 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
-- **Live bridge, MCP API 1.20.0** (tickets 189 to 193 and 197, the component's side; rebuilt
+- **Live bridge, MCP API 1.20.0** (tickets 189 to 193, 197 and 218, the component's side; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says). An older
   component does none of this, and nothing in the client says so.
   - **Reading a script's result always ends** (ticket 189). A script whose last line was an
@@ -1375,7 +1391,10 @@
     - A module, a class, a function and an exception are given by their text (before, a DAT
       module with one function gave 77,331 characters, and an exception an empty object). A
       Python object that has a `name` is shown by its attributes like any other.
-    - Numbers, texts, lists and dicts come out as before.
+    - Numbers, texts, lists and dicts come out as before, and so does an enum member, by its
+      name: a script that ends with a parameter's `mode` gives `ParMode.EXPRESSION`. A test holds
+      42 kinds of results beside what 1.19.0 answered for them; five come out otherwise, each
+      with more than before.
   - **An expression edit in the wrong form no longer deletes the expression** (ticket 190).
     `{"mode": "expression", "expression": "me.time.frame"}` deleted the parameter's
     expression and made it a constant, and the answer counted it as updated: a text under
@@ -1417,6 +1436,12 @@
     and descriptions and is not read; classes, enums and modules of constants show their values
     as before. `get_td_module_help` about a member that is a text does not repeat the text.
     `get_td_node_parameters` lists a password field as `<a password, not shown>`.
+  - **A reload leaves Port, Active and Follow Agent as they were set** (ticket 218). Re-Init
+    Network, the way a new version gets into an open project, put them back to the file's values:
+    TouchDesigner's option Reload Custom Parameters is on unless the `.tox` says otherwise. Ours
+    now says off. A component that is in a project already keeps its own setting of the option,
+    so switch it off there once, before the reload (README of the component, "Reloading the
+    component in an open project").
 - **Live bridge, MCP API 1.19.0: a GLSL COMP that does not compile is an error in the error
   tools, and a compiler error keeps the lines that name what is wrong** (ticket 165; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says).

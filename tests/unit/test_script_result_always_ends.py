@@ -17,18 +17,16 @@ that need real library objects run in a child process with a time limit.
 """
 from __future__ import annotations
 
-import collections
-import datetime
-import decimal
 import enum
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import textwrap
 import types
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import pytest
 from live_fakes import MODULES_DIR, load_webserver_module
@@ -371,20 +369,86 @@ def test_a_parameters_mode_is_given_by_its_name(service, td):
         "EXPORT": "ParMode.EXPORT", "BIND": "ParMode.BIND"}
 
 
-@pytest.mark.parametrize("value, shown", [
-    (datetime.date(2026, 12, 24), "2026-12-24"),
-    (datetime.timedelta(1), "1 day, 0:00:00"),
-    (decimal.Decimal("1.10"), "1.10"),
-    (PurePosixPath("a/b"), "a/b"),
-    (b"ab", "b'ab'"),
-    (enum.IntEnum("Level", "LOW HIGH").HIGH, 2),
-    (collections.namedtuple("Point", "x y")(1, 2), [1, 2]),
-    (collections.Counter("aab"), {"a": 2, "b": 1}),
-], ids=lambda v: type(v).__name__)
-def test_other_values_come_out_as_they_did_before(service, td, value, shown):
-    """``shown`` is what the component of MCP API 1.19.0 answered."""
-    td.value = [value]
-    assert run(service)["result"] == [shown]
+NEVER = "(no answer: read for ever)"
+MODE = "import enum\nclass Mode(enum.Enum):\n    A = 0\n    B = 1\n"
+ROW = "<ndarray shape=(3,) dtype=float64>"
+
+# What the last line of a script gives: the script, the answer of MCP API 1.19.0 (its own
+# modules were asked), and the answer now where it is another one. A change here is a change
+# somebody sees: say so in the changelog.
+KINDS = {
+    "an enum member": (MODE + "Mode.B", "Mode.B"),
+    "enum members in a dict": (MODE + "{'now': Mode.B, 'all': [Mode.A]}",
+                               {"now": "Mode.B", "all": ["Mode.A"]}),
+    "an enum member that is a number": (
+        "import enum\nclass Level(enum.IntEnum):\n    HIGH = 3\nLevel.HIGH", 3),
+    "such a member in a list": (
+        "import enum\nclass Level(enum.IntEnum):\n    HIGH = 3\n[Level.HIGH]", [3]),
+    "two flags at once": (
+        "import enum\nclass Side(enum.Flag):\n    L = 1\n    R = 2\nSide.L | Side.R",
+        {"L": "Side.L", "R": "Side.R"}),
+    "an enum class": (MODE + "Mode", {"A": "Mode.A", "B": "Mode.B"}),
+    "an enum class in a list": (MODE + "[Mode]", NEVER, ["<enum 'Mode'>"]),
+    "an array": ("import numpy as np\nnp.zeros((2, 3))", {"item_0": ROW, "item_1": ROW}),
+    "an array in a list": ("import numpy as np\n[np.zeros((2, 3))]",
+                           ["<ndarray shape=(2, 3) dtype=float64>"]),
+    "numpy's numbers": ("import numpy as np\n[np.float32(1.5), np.int64(3), np.bool_(True)]",
+                        [1.5, 3, True]),
+    "a path": ("import pathlib\npathlib.PurePosixPath('a/b')", "a/b"),
+    "a path in a list": ("import pathlib\n[pathlib.PurePosixPath('a/b')]", ["a/b"]),
+    "a named tuple": ("import collections\ncollections.namedtuple('P', 'x y')(1, 2)", [1, 2]),
+    "a named tuple in a list": (
+        "import collections\n[collections.namedtuple('P', 'x y')(1, 2)]", [[1, 2]]),
+    "a date and a length of time": (
+        "import datetime\n[datetime.date(2026, 12, 24), datetime.timedelta(1)]",
+        ["2026-12-24", "1 day, 0:00:00"]),
+    "a dataclass": ("import dataclasses\n@dataclasses.dataclass\nclass D:\n    a: int = 1\nD()",
+                    {"a": 1}),
+    "an object with a name": (
+        "class T:\n    def __init__(self):\n        self.name, self.size = 'n', 3\n[T()]",
+        ["<T object at 0x..>"], [{"name": "n", "size": 3}]),
+    "an object without attributes": ("[object()]", ["<object object at 0x..>"]),
+    "bytes": ("b'ab'", {"item_0": 97, "item_1": 98}),
+    "bytes in a list": ("[b'ab']", ["b'ab'"]),
+    "a decimal number": ("import decimal\n[decimal.Decimal('1.10')]", ["1.10"]),
+    "a fraction": ("import fractions\n[fractions.Fraction(1, 3)]", ["1/3"]),
+    "a complex number": ("[1 + 2j]", ["(1+2j)"]),
+    "a set": ("{3}", {"item_0": 3}),
+    "a set in a list": ("[{3}]", [[3]]),
+    "a tuple": ("(1, (2, 3))", [1, [2, 3]]),
+    "functions": ("def f(): pass\n[f, len]", [{}, "<built-in function len>"],
+                  ["<function f at 0x..>", "<built-in function len>"]),
+    "an exception": ("[ValueError('x')]", [{}], ["ValueError('x')"]),
+    "a match of a pattern": ("import re\nre.match('a', 'abc')",
+                             "<re.Match object; span=(0, 1), match='a'>"),
+    "a module in a list": ("import json\n[json]", ["<module 'json' from '..'>"]),
+    "a namespace": ("import types\ntypes.SimpleNamespace(a=1)", {"a": 1}),
+    "a generator": ("(i for i in range(3))", {"item_0": 0, "item_1": 1, "item_2": 2}),
+    "a range": ("range(3)", {"item_0": 0, "item_1": 1, "item_2": 2}),
+    "a dict's items": ("{'a': 1}.items()", {"item_0": ["a", 1]}),
+    "keys that are no texts": ("{1: 'a', 2.5: 'b', None: 'c'}", {"1": "a", "2.5": "b", "None": "c"}),
+    "not a number": ("float('nan')", float("nan")),
+    "a counter": ("import collections\ncollections.Counter('aab')", {"a": 2, "b": 1}),
+    "a counter in a list": ("import collections\n[collections.Counter('aab')]", [{"a": 2, "b": 1}]),
+    "a deque": ("import collections\ncollections.deque([1, 2])", {"item_0": 1, "item_1": 2}),
+    "an ordered dict": ("import collections\ncollections.OrderedDict(a=1)", {"a": 1}),
+    "a unique id": ("import uuid\n[uuid.UUID(int=5)]", ["00000000-0000-0000-0000-000000000005"]),
+    "a file in memory": ("import io\n[io.StringIO('x')]", [{}], ["<_io.StringIO object at 0x..>"]),
+}
+
+
+def without_places(result):
+    """The result as text, without where an object lies in memory or a module on the disk."""
+    text = re.sub(r"0x[0-9A-Fa-f]+", "0x..", json.dumps(result))
+    return re.sub(r"(<module '\w+' from ')[^']*", r"\1..", text)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_every_kind_of_result_is_answered_as_before_or_better(service, td, kind):
+    script, before, *now = KINDS[kind]
+    if "numpy" in script:
+        pytest.importorskip("numpy")
+    assert without_places(run(service, script)["result"]) == json.dumps((now or [before])[0])
 
 
 def test_code_is_named_and_not_walked(service, td):

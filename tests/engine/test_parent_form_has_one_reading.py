@@ -82,6 +82,10 @@ PAIRS = {
         {"operators": _in("viz/g", A)},
         {"operators": [], "containers": [{**_op("viz", "COMP:base"), "containers": [
             {**BASE, "operators": [A]}]}]}),
+    "a path from a component only a parent names": (       # ("/viz" is not the file's name)
+        {"operators": [_op("q", "COMP:base"), *_in("q", BASE), *_in("viz", BASE), *_in("/viz/g", A)]},
+        {"operators": [{**_op("q", "COMP:base"), "operators": [BASE]}],
+         "containers": [{**_op("viz", "COMP:base"), "operators": [{**BASE, "operators": [A]}]}]}),
     "a path beside another component of that name": (
         {"operators": [_op("p", "COMP:base"), _op("q", "COMP:base"), *_in("q", BASE), *_in("p/g", A)]},
         {"operators": [{**_op("p", "COMP:base"), "containers": [{**BASE, "operators": [A]}]},
@@ -106,6 +110,35 @@ PAIRS = {
         {"operators": [GEO, *_in("geo1", EXTRA)], "containers": [
             {"name": "geo1", "parent": "/project1", "operators": [IN1, SPHERE]}]},
         {"operators": [{**GEO, "operators": [IN1, SPHERE, EXTRA]}]}),
+    "an operator in a component, and an entry with its inside": (
+        {"operators": [BASE, *_in("g", GEO)],
+         "containers": [{"name": "geo1", "operators": [IN1, SPHERE]}]},
+        {"operators": [{**BASE, "operators": [{**GEO, "operators": [IN1, SPHERE]}]}]}),
+    "an operator and an entry in one component, its name written in two ways": (
+        {"operators": [BASE, *_in("g", GEO)],
+         "containers": _in("/project1/g", {"name": "geo1", "operators": [IN1, SPHERE]})},
+        {"operators": [{**BASE, "operators": [{**GEO, "operators": [IN1, SPHERE]}]}]}),
+    "the same, once by its name and once by its path, and a wire": (
+        {"operators": [_op("x", "COMP:base"), *_in("x", BASE), *_in("g", GEO, EXTRA)],
+         "containers": _in("x/g", {"name": "geo1", "operators": [IN1, SPHERE]}),
+         "connections": [{"from": "extra", "to": "geo1"}]},
+        {"operators": [{**_op("x", "COMP:base"), "operators": [{**BASE, "operators": [
+            {**GEO, "operators": [IN1, SPHERE]}, EXTRA]}]}],
+         "connections": [{"from": "x/g/extra", "to": "x/g/geo1"}]}),
+    # one name in two places is two nodes, whichever list they stand in
+    "an entry beside a component of its name in another": (
+        {"operators": [_op("q", "COMP:base"), *_in("q", BASE), *_in("q/g", A), *_in("g", B)],
+         "containers": [BASE]},
+        {"operators": [{**_op("q", "COMP:base"), "operators": [{**BASE, "operators": [A]}]}],
+         "containers": [{**BASE, "operators": [B]}]}),
+    "an operator and an entry of one name in two components": (
+        {"operators": [_op("q", "COMP:base"), *_in("q", BASE), *_in("q/g", A), *_in("h/g", B)],
+         "containers": [_op("h", "COMP:base"), *_in("h", BASE)]},
+        {"operators": [{**_op("q", "COMP:base"), "operators": [{**BASE, "operators": [A]}]}],
+         "containers": [{**_op("h", "COMP:base"), "containers": [{**BASE, "operators": [B]}]}]}),
+    "an operator that holds nothing, and an entry of its name in a component": (
+        {"operators": [A, BASE], "containers": _in("g", {"name": "a", "operators": [B]})},
+        {"operators": [A, {**BASE, "containers": [{"name": "a", "operators": [B]}]}]}),
     "a component with parameters": (
         {"operators": [{**GEO, "parameters": {"instancing": "on"}}, *_in("geo1", IN1)]},
         {"operators": [{**GEO, "parameters": {"instancing": "on"}, "operators": [IN1]}]}),
@@ -138,6 +171,54 @@ PAIRS = {
                        *_in("h", A, {**B, "inputs": ["a"]})]},
         {"operators": [{**BASE, "operators": [A, {**B, "inputs": ["a"]}]},
                        {**_op("h", "COMP:base"), "operators": [A, {**B, "inputs": ["a"]}]}]}),
+    # (review of December 2026, finding 85: every target got the wires of both)
+    "nodes of one name at the top level and in a component": (
+        {"operators": [A, B, BASE, *_in("g", A, B)], "connections": A_TO_B},
+        {"operators": [A, B, {**BASE, "operators": [A, B]}], "connections": A_TO_B}),
+    "nodes of one name in two components, their wires by path": (
+        {"operators": [BASE, _op("h", "COMP:base"), *_in("g", A, B), *_in("h", A, B)],
+         "connections": [{"from": "h/a", "to": "h/b"}, *A_TO_B_IN_G]},
+        {"operators": [{**BASE, "operators": [A, B]},
+                       {**_op("h", "COMP:base"), "operators": [A, B]}],
+         "connections": [{"from": "h/a", "to": "h/b"}, *A_TO_B_IN_G]}),
+    "a component in another of its name": (
+        {"operators": [BASE, *_in("g", BASE, A, B), *_in("g/g", A, B)],
+         "connections": [*A_TO_B_IN_G, {"from": "g/g/a", "to": "g/g/b"}]},
+        {"operators": [{**BASE, "operators": [{**BASE, "operators": [A, B]}, A, B]}],
+         "connections": [*A_TO_B_IN_G, {"from": "g/g/a", "to": "g/g/b"}]}),
+    "one end by its path and one by its name": (
+        {"operators": [BASE, _op("h", "COMP:base"), *_in("g", A, B, BASE), *_in("g/g", A), *_in("h", B)],
+         "connections": [{"from": "g/a", "to": "b"}]},
+        {"operators": [{**BASE, "operators": [A, B, {**BASE, "operators": [A]}]},
+                       {**_op("h", "COMP:base"), "operators": [B]}],
+         "connections": A_TO_B_IN_G}),
+    "a name in two components and a path": (
+        {"operators": [BASE, _op("h", "COMP:base"), *_in("g", A, B), *_in("h", A)],
+         "connections": [{"from": "a", "to": "g/b"}]},
+        {"operators": [{**BASE, "operators": [A, B]},
+                       {**_op("h", "COMP:base"), "operators": [A]}],
+         "connections": A_TO_B_IN_G}),
+    "an input by its path beside a component of its name": (
+        {"operators": [BASE, *_in("g", A, {**B, "inputs": ["g/a"]}, BASE), *_in("g/g", A)]},
+        {"operators": [{**BASE, "operators": [A, {**B, "inputs": ["a"]},
+                                              {**BASE, "operators": [A]}]}]}),
+    "a wire out of a component, both inside another": (
+        {"operators": [_op("x", "COMP:base"), *_in("x", BASE, B),
+                       *_in("x/g", A, _op("out1", "TOP:out")), _op("out1", "TOP:out")],
+         "connections": [{"from": "a", "to": "x/g/out1"}, {"from": "g/out1", "to": "b"}]},
+        {"operators": [{**_op("x", "COMP:base"), "operators": [
+            {**BASE, "operators": [A, _op("out1", "TOP:out")]}, B]}, _op("out1", "TOP:out")],
+         "connections": [{"from": "x/g/a", "to": "x/g/out1"}, {"from": "x/g/out1", "to": "x/b"}]}),
+    "a path to one of two components of a name": (
+        {"operators": [_op("x", "COMP:base"), _op("y", "COMP:base"), *_in("x", BASE),
+                       *_in("y", BASE), *_in("x/g", A, B), *_in("y/g", C)],
+         "connections": A_TO_B_IN_G},
+        {"operators": [{**_op("x", "COMP:base"), "operators": [{**BASE, "operators": [A, B]}]},
+                       {**_op("y", "COMP:base"), "operators": [{**BASE, "operators": [C]}]}],
+         "connections": [{"from": "x/g/a", "to": "x/g/b"}]}),
+    "a component an operator of the top level has the name of": (
+        {"operators": [A, BASE, *_in("g", _op("a", "COMP:base")), *_in("a", B)]},
+        {"operators": [A, {**BASE, "operators": [{**_op("a", "COMP:base"), "operators": [B]}]}]}),
     "a path that goes up and comes back": (                          # (ticket 204's "..")
         {"operators": [BASE, *_in("g", A, B, _op("b2", "TOP:null"))],
          "connections": [{"from": "../g/a", "to": "b"}, {"from": "a", "to": "../g/b2"}]},

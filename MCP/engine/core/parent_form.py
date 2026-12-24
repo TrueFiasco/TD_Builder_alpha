@@ -15,8 +15,8 @@ Which component a ``"parent"`` names:
       ``project1`` and the names the design gives its root (``design.own_roots``) in front
       of a path are the top level itself; a ``"parent"`` that is only such a name leaves
       the node at the top. So is the first name of any path that starts at ``/``, unless
-      the design has a node of that name: ``"/my_tox/geo1"`` is ``geo1`` whatever the file
-      is called, which td_validate is not told.
+      the design has a node of that name or gives it as a ``"parent"``: ``"/my_tox/geo1"``
+      is ``geo1`` whatever the file is called, which td_validate is not told.
   whatever the component is
       an operator, a ``containers`` entry, a node that names a parent of its own, a
       component listed inside another. It keeps its type, its parameters and the nodes it
@@ -29,9 +29,10 @@ A ``"parent"`` nobody can follow is a refusal: a name two components have, a com
 loads its inside from a file, an operator that is no component, two nodes inside each other,
 a value that is not text.
 
-The wires follow. A wire of the design's list joins the two nodes where they are now: two
-ends side by side in a component are written with their paths (``geo1/sphere1``) at the
-wire's own place in the list, and an operator's ``inputs`` likewise. A wire that crosses the
+The wires follow. A wire of the design's list is read from the top level first, as in any
+design; where that has not both its ends, it joins them in each component that has. Two ends
+side by side in a component are written with their paths (``geo1/sphere1``) at the wire's
+own place in the list, and an operator's ``inputs`` likewise. A wire that crosses the
 edge of a component is judged by the wire rules (core/wires.py), as in a design that lists
 the nodes inside: it enters through an In op, leaves through an Out op, or is refused. An end
 written ``../x`` is read from inside the component the other end stands in, as in that
@@ -84,6 +85,14 @@ def folded(network: dict, copies: Optional[dict] = None, place=None) -> Folded:
     return _Fold(network, {} if copies is None else copies, place).fold()
 
 
+def named_places(network: dict) -> Dict[int, tuple]:
+    """{id(node): the path its ``"parent"`` gives, () for the top level} for every node of
+    the top level that names one."""
+    fold = _Fold(network, {}, None)
+    return {id(n): fold._path_of(n["parent"]) for n in fold.tops
+            if isinstance(n.get("parent"), str) and not _blank(n["parent"])}
+
+
 def _loads(node: dict):
     """The file or the palette component a node loads its inside from, or None."""
     return node.get("palette") or node.get("external_tox") or node.get("externaltox")
@@ -101,6 +110,11 @@ def _names_inside(node) -> List[str]:
     inside = [c for group in (ops, nested) if isinstance(group, list)
               for c in group if isinstance(c, dict)]
     return [str(c.get("name")) for c in inside] + [n for c in inside for n in _names_inside(c)]
+
+
+def _parts(value: str) -> List[str]:
+    """The names of a path as it is written."""
+    return [p for p in (part.strip() for part in value.split("/")) if p not in ("", ".")]
 
 
 def _blank(value) -> bool:
@@ -121,6 +135,10 @@ class _Fold:
                                        f"op{i}")) for i, n in enumerate(self.tops)}
         self.top_names = set(self.names.values())
         self.inner_names = {name for n in self.tops for name in _names_inside(n)}
+        for value in [n.get("parent") for n in self.tops]:      # "viz", "viz/geo1"
+            if isinstance(value, str) and (len(_parts(value)) == 1
+                                           or not value.strip().startswith("/")):
+                self.inner_names.update(_parts(value)[:1])
         self.want: Dict[int, tuple] = {}         # the path each "parent" gives
         self.spots: Dict[str, List[Spot]] = {}   # name -> the components that have it
         self.held: Dict[int, Spot] = {}          # id(node) -> the component it goes in
@@ -152,7 +170,7 @@ class _Fold:
 
     def _path_of(self, value: str) -> tuple:
         """The names of a path, from the design's top level down."""
-        given = [p for p in (part.strip() for part in value.split("/")) if p not in ("", ".")]
+        given = _parts(value)
         parts = list(given)
         while parts and parts[0] in self.roots and parts[0] not in self.top_names:
             del parts[0]
@@ -179,14 +197,16 @@ class _Fold:
 
     def _find(self, want: tuple, me: dict) -> List[Spot]:
         """The components ``want`` can mean: the one with that very path, else those whose
-        path has the longest ending in common with it."""
+        path has the longest ending in common with it. An operator that is no component is
+        one of them only when no component has the path: the sentence is about it then."""
         best: List[Spot] = []
-        score = (False, 0)
+        score = (False, False, False, 0)
         for spot in self.spots.get(want[-1], ()):
-            shared = _shared(spot.path, want)
+            shared, very = _shared(spot.path, want), spot.path == want
             if spot.top is me or not shared:
                 continue
-            got = (spot.path == want, shared)
+            holds = shared == len(want) and bool(_loads(spot.node) or self._can_hold(spot.node))
+            got = (holds and very, holds, very, shared)
             if got > score:
                 best, score = [spot], got
             elif got == score and spot.path != best[0].path:
@@ -341,8 +361,11 @@ class _Fold:
         for node in sorted((n for n in everyone if id(n) in self.held), key=rank):
             self.adds.setdefault(id(self.held[id(node)].node), []).append(node)
         self.homes: Dict[str, List[tuple]] = {}
+        self.places: Dict[tuple, dict] = {}         # every node by its path
         for node in everyone:
-            self.homes.setdefault(self.names[id(node)], []).append(self._home(node))
+            home, homes = self._home(node), self.homes.setdefault(self.names[id(node)], [])
+            homes.extend([home] if home not in homes else [])
+            self._put(node, home)
 
         ops, nested = ([self._built(n) if isinstance(n, dict) else n
                         for n in self.listed[key] if id(n) not in self.held] for key in LISTS)
@@ -381,9 +404,37 @@ class _Fold:
         return one
 
     # ---- the wires -------------------------------------------------------------------
+    def _put(self, node: dict, path: tuple):
+        """Remember that ``node`` stands at ``path``, and what it lists inside itself."""
+        self.places[path] = node
+        if _loads(node):
+            return
+        ops, _wires, nested = _design.children(node)
+        for child in [c for group in (ops, nested) if isinstance(group, list) for c in group]:
+            if isinstance(child, dict):
+                self._put(child, path + (str(child.get("name")),))
+
+    def _is_there(self, path: tuple) -> bool:
+        """The folded design has a node at ``path``, or its build makes one: a helper DAT
+        beside its operator, what a component's file holds."""
+        name = path[-1]
+        return path in self.places or \
+            any(_loads(self.places.get(path[:n], {})) for n in range(1, len(path))) or \
+            any(path[:-1] + (name[:i],) in self.places for i, c in enumerate(name) if c == "_")
+
+    def _drawable(self, source: tuple, target: tuple) -> bool:
+        """A wire can be drawn between the two places: side by side, or over the edge of a
+        component through its Out op or its In op."""
+        def levels(path, base):       # the components the node can be an end of a wire in
+            above = self.places.get(path[:-1], {})
+            through = _loads(above) or _design.base_type(self.places.get(path, {})) == base
+            return {path[:-1], path[:-2] if len(path) > 1 and through else path[:-1]}
+        return bool(levels(source, "out") & levels(target, "in"))
+
     def _ends(self, value) -> List[Tuple[tuple, tuple]]:
-        """(the component it is in, the path) of what an end of a wire can name; nothing
-        for a name the top level never had."""
+        """(the component it is read from, the path) of what an end of a wire can name, the
+        places that are there before all others; nothing for a name the top level never
+        had."""
         parts = self._wire_parts(value)
         if not parts or parts[0] == "..":
             return []
@@ -392,7 +443,8 @@ class _Fold:
             hosts = [n for n in self.homes if parts[0].startswith(n + "_")]
             homes = [h[:-1] + (parts[0],) for h in self.homes[max(hosts, key=len)]] \
                 if hosts else []
-        return [(home[:-1], home + tuple(parts[1:])) for home in homes]
+        ends = [(home[:-1], home + tuple(parts[1:])) for home in homes]
+        return [end for end in ends if self._is_there(end[1])] or ends
 
     def _wire_parts(self, value) -> list:
         parts = _wires.own_level([p for p in value.split("/") if p], None) \
@@ -425,11 +477,17 @@ class _Fold:
             sources = self._beside(given[0], targets)
         elif not targets:
             targets = self._beside(given[1], sources)
-        pairs = [(s, d) for s in sources for d in targets if s[0] == d[0]]
-        if not pairs and len(sources) == len(targets) == 1:
-            pairs = [(sources[0], targets[0])]
+        pairs = [(s, d) for s in sources for d in targets]
+        both = [p for p in pairs if p[0][0] == p[1][0]]              # read from one component
+        drawn = [p for p in pairs if self._drawable(p[0][1], p[1][1])]
+        by_path = [p for p in drawn if () in (p[0][0], p[1][0])]     # one end from the top
+        readings = ([p for p in both if p[0][0] == ()],              # the top level has both
+                    [p for p in both if p in drawn],                 # each component that has
+                    by_path if len(by_path) == 1 else [],
+                    drawn if len(drawn) == 1 else [],
+                    both, pairs if len(pairs) == 1 else [])          # the wire rules name it
         out = []
-        for ends in pairs:
+        for ends in next(filter(None, readings), []):
             changed = {}
             for keys, value, end in zip((_design.WIRE_SOURCE_KEYS, _design.WIRE_TARGET_KEYS),
                                         given, ends):
@@ -447,14 +505,13 @@ class _Fold:
         now: by name beside it, by path from the top level."""
         if id(node) not in self.names or not isinstance(node.get("inputs"), list):
             return node
-        here = self._home(node)[:-1]
+        me = self._home(node)
+        here = me[:-1]
 
         def named(value):
-            ends = self._ends(value)
-            beside = [e for e in ends if e[0] == here]
-            if not beside and len(ends) != 1:
-                return value
-            path = (beside or ends)[0][1]
+            ends = sorted(self._ends(value), key=lambda e: (e[0] != here, e[0] != ()))
+            path = next((p for _at, p in ends if self._drawable(p, me)),
+                        ends[0][1] if len(ends) == 1 else here)
             if path[:len(here)] != here or len(path) == len(here):
                 return value                       # outside: the wire rules name it
             told = list(path[len(here):])

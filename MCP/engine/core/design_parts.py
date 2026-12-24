@@ -127,11 +127,14 @@ def is_text(value) -> bool:
         (isinstance(value, list) and bool(value))
 
 
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def no_text(value) -> bool:
     """``value`` stands where a text or rows belong and is neither: a number, an object. No
     build writes one."""
-    return isinstance(value, dict) and bool(value) or \
-        isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, dict) and bool(value) or _is_number(value)
 
 
 def _says(value) -> bool:
@@ -868,7 +871,10 @@ def _adapted(tree, specs: dict) -> list:
 
       ``table_data`` under the name of a table the build docks to the operator is the
       operator's own field for it: ``{"ramp1_keys": rows}`` is ``"keys": rows`` on
-      ``ramp1``.
+      ``ramp1``;
+
+      a number as the text of a DAT is that text, as in a cell of a table: ``"content": 5``
+      is ``"content": "5"``. (As a shader or as callbacks it says nothing and is refused.)
 
     Quiet: what cannot be read is left as it is, and named by the checks."""
     out = []
@@ -878,6 +884,11 @@ def _adapted(tree, specs: dict) -> list:
             if node.params_or_none() is None:
                 continue
             one, generic = node.raw, _generic(node, specs)
+            numbers = {field: cell_text(one[field]) for field in SCRIPT_FIELDS
+                       if is_dat(node) and _is_number(one.get(field))
+                       and field not in helper_fields(node, specs)}
+            if numbers:
+                one = {**one, **numbers}
             for spec, given in _helpers(node, specs):
                 role, link_par = spec.get("role", ""), spec.get("host_param")
                 field, text = docked_text(one, role, generic)
@@ -1189,6 +1200,15 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
     # 3. a text field with nothing to hold it
     for node in tree.in_design_order():
         mine, instead = used.get(id(node), set()), rivals.get(id(node), {})
+        if is_dat(node) and not mine:
+            own = [f for f in (TABLE_FIELDS if is_table(node) else SCRIPT_FIELDS)
+                   if node.raw.get(f) is True and f not in helper_fields(node, specs)]
+            if own:
+                parts.notes.append(
+                    f"'{node.name}' gives \"{own[0]}\" as true, which is no "
+                    + ("rows, so the table is built empty. Give them as a list of rows."
+                       if is_table(node) else
+                       "text, so the DAT is built empty. Give the text as one string."))
         for field in TEXT_FIELDS:
             value = node.raw.get(field)
             if not (is_text(value) or no_text(value) and is_dat(node)) or field in mine or \

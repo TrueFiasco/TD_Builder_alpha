@@ -438,6 +438,15 @@ def _type_readings(node: dict, default: str) -> set:
     return out
 
 
+def _tells_the_inside(entry: dict, op: dict) -> bool:
+    """The ``containers`` entry ``entry`` is what goes inside the operator ``op`` of its
+    name though only one of them names a ``"parent"``: the operator can hold something and
+    lists nothing, the entry does."""
+    return (_lists_inside(entry) and not _lists_inside(op)
+            and bool(is_comp_type(op) or op.get("palette") or op.get("external_tox")
+                     or op.get("externaltox")))
+
+
 def _one_component(op: dict, entry: dict, at_op: str, at_entry: str):
     """(the operator ``op`` with the inside of the ``containers`` entry ``entry``, None),
     or (None, the sentence that says why the two cannot be one node)."""
@@ -479,7 +488,7 @@ def _one_component(op: dict, entry: dict, at_op: str, at_entry: str):
             if value:
                 one[key] = value
             continue
-        if key in REMARK_KEYS:
+        if key in REMARK_KEYS or key == "parent":     # (one place, perhaps in other words)
             one.setdefault(key, value)
             continue
         if key not in op:
@@ -502,7 +511,7 @@ def _one_component(op: dict, entry: dict, at_op: str, at_entry: str):
     return one, None
 
 
-def joined(network, copies: Optional[dict] = None, place=None):
+def joined(network, copies: Optional[dict] = None, place=None, named: Optional[dict] = None):
     """(``network`` with every component that is described twice read as one, [one
     sentence per pair that cannot be one node]).
 
@@ -513,6 +522,11 @@ def joined(network, copies: Optional[dict] = None, place=None):
     depth. Where the two cannot be one node the pair is left as it is and the sentence
     names both places (``operators[3]`` and ``containers[0]``).
 
+    ``named`` is where the nodes of the top level stand by their ``"parent"``
+    (``parent_form.named_places``). Two of them in two components are two nodes; where only
+    one names a parent, they are one component when the entry tells what the operator
+    leaves out (``_tells_the_inside``).
+
     The design passed in is not written to: a level that holds such a pair is copied and
     everything else is the same object. A design with no pair comes back as it is, so
     ``joined(d)[0] is d``. ``network`` is the design out of its ``network_design``
@@ -521,7 +535,16 @@ def joined(network, copies: Optional[dict] = None, place=None):
     is where the caller lists a node that has been moved since."""
     problems: List[str] = []
     copies = {} if copies is None else copies
-    place = place or (lambda node: "")
+    place, named = place or (lambda node: ""), named or {}
+
+    def pair_of(entry, ops, found) -> List[int]:
+        """Which operator of its name ``entry`` describes: [its index], or none."""
+        same = [i for i in found if named.get(id(ops[i]), ()) == named.get(id(entry), ())]
+        if not same and len(found) == 1:
+            op = ops[found[0]]
+            if (id(op) in named) != (id(entry) in named) and _tells_the_inside(entry, op):
+                same = found
+        return same if len(same) == 1 else []       # (two: two nodes of one name)
 
     def level(node, where, top=False):
         if not isinstance(node, dict):
@@ -543,7 +566,8 @@ def joined(network, copies: Optional[dict] = None, place=None):
         for j, entry in enumerate(nested):
             found = by_name.get(entry.get("name"), []) \
                 if isinstance(entry, dict) and isinstance(entry.get("name"), str) else []
-            if len(found) != 1:    # no operator of that name (or two: two nodes of one name)
+            found = pair_of(entry, ops, found)
+            if not found:
                 kept.append((j, entry))
                 continue
             i = found[0]
@@ -1055,12 +1079,13 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None,
     out = Design(network, root, as_tox)
     roots = tuple(dict.fromkeys((*(roots or (root.split("/")[0],)), *own_roots(network))))
     try:
-        out.listed_as, out.described_twice = joined(network, out.copies)
+        from . import parent_form
+        out.listed_as, out.described_twice = joined(
+            network, out.copies, named=parent_form.named_places(network))
     except Exception:  # noqa: BLE001 -- lists that cannot be walked; the build names them
         pass
     out.network = out.listed_as
     try:
-        from . import parent_form
         folded = parent_form.folded(out.listed_as, out.copies, out.place_of)
         # (a node moved into a component can be described there once more)
         out.network = folded.network

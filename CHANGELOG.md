@@ -2730,7 +2730,8 @@
     texts.
   - *Two names that differ only in capitals* are one file on Windows and macOS, so both
     tools refuse them: `Noise1` beside `noise1`, two such components, and an operator named
-    like a helper DAT the build makes (`G_Pixel` beside a GLSL TOP `g`).
+    like a helper DAT the build makes (`G_Pixel` beside a GLSL TOP `g`). (Review finding 91:
+    `td_validate` said valid, and the build blamed itself.)
   - *Said twice, and the same* (32) builds: one list under `operators` and `children`, the
     rows of a table in two places, and a component listed as an operator and as a
     `containers` entry that holds only `containers`.
@@ -2749,10 +2750,21 @@
     Refused: a parent that is no component or loads its inside from a file, a name two
     components have, two operators inside each other, and a wire over the component's edge
     that goes through none of its In or Out ops, which TouchDesigner drops.
+  - *One name in two components of that form* (review findings 85 and 88). `p/n` to `p/m`
+    beside `q/n` to `q/m` gave each target the wires of both, behind "valid": the parent was
+    taken off both ends. A wire of the design's list is read from the top level first now,
+    and where the top level has not both its ends, it joins them in each component that has.
+    `"parent": "p/q"` made a second `q` at the top level beside the one in `p`, and an
+    operator with a Noise TOP as its `"parent"` was written inside that TOP. An operator and
+    a `containers` entry of one name were one component whatever their `"parent"`s said; in
+    two places they are two.
+  - *A number as the text of a DAT* is that text (review finding 90). `"content": 5` left
+    the DAT empty behind SUCCESS; a number as a shader ended the build in a Python error and
+    is refused. `true` is no text: the DAT is built empty and both tools say so.
   - *Names in the place of operators* (`"children": ["n1", "n2"]`) are refused with the way
     to write it. The build ended in a Python error.
   - *Given where no build reads it* is refused with the place it belongs in; it was left out
-    behind SUCCESS: a number or an object as the rows or the text of a DAT, operators inside
+    behind SUCCESS: an object as the text of a DAT or a number as its rows, operators inside
     a `containers` entry that is no component (`"type": "noise"`), and wires listed in an
     operator that is no component, in a component with nothing inside, or in a second list
     under `"network"`. The build names a number or an object in a text field of an operator

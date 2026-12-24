@@ -93,6 +93,12 @@ WHOLE = {
             _op("t1", "DAT:text", content="one", file="scripts/a.txt"),
             _op("t2", "DAT:text", content="one", file="scripts/a.txt")]},
         {"t1": "DAT:text", "t2": "DAT:text"}, {"t1": "one", "t2": "one"}, {}),
+    # a number is its text, as it is in a cell of a table (finding 90: the DAT came out empty)
+    "a number as the text of a DAT": (
+        {"operators": [_op("t1", "DAT:text", text=5), _op("t2", "DAT:text", content=0),
+                       _op("c1", "COMP:base", operators=[_op("t3", "DAT:text", script=1.5)])]},
+        {"t1": "DAT:text", "t2": "DAT:text", "c1": "COMP:base", "c1/t3": "DAT:text"},
+        {"t1": "5", "t2": "0", "c1/t3": "1.5"}, {}),
 }
 
 
@@ -193,6 +199,24 @@ def test_true_asks_for_the_dat_the_build_makes_anyway(tmp_path, tox):
 
 
 @BOTH
+def test_true_as_the_text_of_a_dat_is_named_in_a_warning(tmp_path, tox):
+    """It is no text and no rows, and the DAT came out empty without a word (finding 90)."""
+    design = {"operators": [
+        _op("t1", "DAT:text", text=True), _op("t2", "DAT:table", rows=True, data=True),
+        _op("t3", "DAT:text", text=True, content="x"), _op("t4", "DAT:text", text=False),
+        _op("timer1", "CHOP:timer", callbacks=True)]}
+    top, b = run(tmp_path, design, tox)
+    said = [w for w in b.build_warnings if "true" in w]
+    assert [w.split(",")[0] for w in said] == ["'t1' gives \"text\" as true",
+                                               "'t2' gives \"rows\" as true"], said
+    assert all("built empty" in w for w in said)
+    assert "one string" in said[0] and "a list of rows" in said[1]
+    assert shown(top, "t3", tmp_path) == "x"
+    checked = FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
+    assert checked.table_findings == said
+
+
+@BOTH
 @pytest.mark.parametrize("entries", ["tx = 1", 5])
 def test_expressions_that_are_no_list_get_one_warning(tmp_path, entries, tox):
     """A text got a warning for each of its letters, a number ended in a Python error."""
@@ -271,6 +295,9 @@ REFUSED = {
     "a shader given as an object": (
         {"operators": [_op("h2", "TOP:glsl", shader={"pixel": SHADER})]},
         ["'h2' gives the text of its pixel DAT in \"shader\" as an object", "one string"]),
+    "a shader given as a number": (
+        {"operators": [_op("h3", "TOP:glsl", pixel_shader=5)]},
+        ["'h3' gives the text of its pixel DAT in \"pixel_shader\" as a number", "one string"]),
     "operators inside an entry that is no component": (
         {"containers": [{"name": "k1", "type": "noise", "family": "TOP",
                          "operators": [_op("k2", "TOP:null")]}]},

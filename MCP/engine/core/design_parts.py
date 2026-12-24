@@ -29,7 +29,8 @@ What ``settle`` refuses:
       with an empty type, a parent of the ``"parent"`` form that is no component. (An
       operator of the top level has its sentence from td_validate's own check of a type,
       which td_build_project asks too.)
-  ``"flags"`` that is no object; ``"table_data"`` that is no object of rows.
+  ``"flags"`` that is no object, or a flag whose value says neither on nor off;
+  ``"table_data"`` that is no object of rows.
   an operator with no name
       The build wrote it as ``op0``, a name no wire of the design can know. A
       ``containers`` entry that leaves the name out is named ``container``.
@@ -51,6 +52,7 @@ itself, so what ``settle`` expects is what the builder writes.
 """
 from __future__ import annotations
 
+import json
 import re
 import struct
 from pathlib import Path
@@ -60,6 +62,7 @@ from . import design as _design
 from . import node_layout as _layout
 from . import op_names as _op_names
 from . import op_types as _op_types
+from . import operator_flags as _operator_flags
 from . import param_names as _param_names
 from . import param_values as _values
 
@@ -372,6 +375,10 @@ def _form_problems(tree) -> List[str]:
         if flags is not None and not isinstance(flags, dict):
             out.append(f"{label}: \"flags\" is {_design.kind_of(flags)}. Write it as an "
                        f"object, \"flags\": {{\"viewer\": true}}.")
+        for flag, value in _operator_flags.unreadable(flags):
+            said = (json.dumps(value, ensure_ascii=False) if isinstance(value, (str, int, float))
+                    else _design.kind_of(value))
+            out.append(f"{label}: the flag \"{flag}\" is {said}. Write true or false.")
         if node.is_palette or node.is_external:
             continue
         kind, family = raw.get("type"), raw.get("family")

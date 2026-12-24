@@ -32,7 +32,7 @@ You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after ha
 
 Both leave the render empty and report nothing (seen on 2025.33550 only):
 
-- **A POP made by a script inside a Geometry COMP starts with its render flag off.** Switch it on for the output POP: `op('geo1/null1').render = True`. The display flag is not needed.
+- **A POP or SOP inside a Geometry COMP starts with its render flag off**, made by a script or built from a design. Switch it on for the last one of the chain: `op('geo1/null1').render = True`, in a design `"flags": {"render": true, "display": true}` (`td_validate` and the build warn when none is on). The display flag is not needed for the render.
 - **Points without primitives are not drawn.** `op('pop1').numPrims()` is 0 then. How an operator makes point primitives is in the KB: `hybrid_search('render the points of a POP')`.
 
 ## Instancing: read the field names from the source

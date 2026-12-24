@@ -314,5 +314,7 @@ def test_a_wire_that_repeats_a_reference_is_refused_by_td_validate_and_written_b
     assert any("Cannot connect COMP to TOP" in message for message in _stage_errors(design))
     built = _build(tmp_path, design)
     root = Path(built.output_dir) / "p.toe.dir" / "project1"
-    assert built.wires_written == 1 and built.build_warnings == []
+    assert built.wires_written == 1
+    [empty] = built.build_warnings       # the Geometry COMP's own (ticket 212), none on the wire
+    assert empty.startswith("'geo1' (Geometry COMP) will draw nothing")
     assert "geo1" in (root / "r.parm").read_text(encoding="utf-8")

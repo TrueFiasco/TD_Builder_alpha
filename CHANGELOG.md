@@ -1249,6 +1249,33 @@
   now speak of the declared default and name what else is in a file: the value a new operator
   starts with, where that is another one (a Camera COMP at `tz` 5), and the unchanged parts of
   a vector, which TouchDesigner writes together with the changed one.
+- **A Geometry COMP is built with its render flag on, and an operator starts with the flags a
+  new one has** (ticket 212). A design that gave its Geometry COMP no `flags` got one with
+  render and display off, so the Render TOP that named it drew nothing: a black, empty
+  picture, with SUCCESS, "valid" and no warning anywhere (seen in TouchDesigner 2025.33550).
+  - *The flags a design leaves out* are now the ones an operator made in TouchDesigner starts
+    with, from one list read there (`MCP/engine/core/starting_flags.json`, 494 types; the
+    types that reach a device, a window or the network were not read and get none, as
+    before). 19 components start with a flag on: render, display and pickable on a Geometry,
+    Geo Text, FBX, USD, glTF, Actor and Bullet Solver COMP; display and pickable on cameras,
+    lights, Null, Blend, Bone and Handle COMP; the viewer on Button and Slider COMP; display
+    and the active viewer on an Annotate COMP.
+  - *A flag the design gives wins*, also `false`, and leaves the others at their start.
+    `"render": "off"` is off (`td_validate` refused it, a build wrote it as on), `pickable`,
+    `activate` and `"expose": false` are written (they were dropped without a word), and `null`
+    is not given. A value that says neither on nor off (`"render": "banana"`, `2`, a list) is
+    refused by both tools with the operator's place; a build wrote it as on.
+  - *Both tools warn about a Geometry COMP that draws nothing*, in the same words
+    (`GEOMETRY_DRAWS_NOTHING` in `td_validate`): a SOP or POP starts with its render flag off,
+    also in TouchDesigner, so one inside must be given `"flags": {"render": true, "display":
+    true}`. It is not switched on for the design, which alone knows the one of a chain to draw.
+    Of 108 designs models sent in recorded runs, 32 hold a Geometry COMP and 30 of them get this
+    warning: 18 have nothing switched on inside, 12 have nothing inside.
+  - *Flags on a palette component or an `external_tox`* have no effect: TouchDesigner takes the
+    ones saved in the component's own file. Both tools say so now (`FLAGS_NO_EFFECT`).
+  - *A file that is read keeps its flags*: written back they are the same bytes, and a design
+    that `td_convert` makes from the canonical form names a flag that is off where a new
+    operator has it on.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a

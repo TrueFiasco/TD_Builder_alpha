@@ -65,6 +65,9 @@ class Flags:
     lock: bool = False      # Lock parameters
     viewer: bool = False    # Viewer active
     current: bool = False   # Current operator
+    pickable: bool = False  # Can be picked in a render or a geometry viewer (object COMPs)
+    activate: bool = False  # Viewer active: it takes the mouse
+    expose: bool = True     # Shown in its network; a file names it only when it is off
 
 
 @dataclass

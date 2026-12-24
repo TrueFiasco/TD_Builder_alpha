@@ -332,6 +332,12 @@ class TOEBuilder:
                 flags_parts.append("viewer on")
             if op.flags.current:
                 flags_parts.append("current on")
+            if op.flags.pickable:
+                flags_parts.append("pickable on")
+            if op.flags.activate:
+                flags_parts.append("activate on")
+            if not op.flags.expose:
+                flags_parts.append("expose off")
 
         if op.custom_data and "parlanguage" in op.custom_data:
             flags_parts.append(f"parlanguage {op.custom_data['parlanguage']}")

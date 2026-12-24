@@ -967,6 +967,32 @@ def designs() -> dict:
             "attr0name": "color", "attr0value0": 1, "attr0value1": 0.5, "attr0value3": 0.5, **named})]}
     out["point defaults/four components of its own"] = {"operators": [
         op("l1", "line", "POP", parameters={"attr0customname": "foo", "attr0numcomps": "4", **named})]}
+    # The flags a new operator has on (ticket 212), and a Geometry COMP with nothing to draw
+    on, ball = {"render": True, "display": True}, {"name": "sphere1", "type": "SOP:sphere"}
+    scene = [op("cam1", "cam", "COMP"), op("light1", "light", "COMP"),
+             op("render1", "render", "TOP", parameters={"geometry": "geo1", "camera": "cam1",
+                                                        "lights": "light1"})]
+    for name, geo in {
+            "a scene without flags": {"operators": [ball]},
+            "a scene whose sphere is on": {"operators": [dict(ball, flags=on)]},
+            "a scene switched off": {"operators": [dict(ball, flags=on)],
+                                     "flags": {"render": False}},
+            "one flag given": {"operators": [dict(ball, flags=on)], "flags": {"viewer": True}},
+            "nothing inside": {}, "words for on and off": {"flags": {"render": "off"}},
+            "no value of a flag": {"flags": {"render": "banana", "display": 2}},
+            "not picked and not shown": {"flags": {"pickable": False, "expose": False}}}.items():
+        out[f"operator flags/{name}"] = {"operators": [op("geo1", "geo", "COMP", **geo), *scene]}
+    out["operator flags/inside a component"] = {"operators": [
+        op("outer", "base", "COMP", operators=[op("geo1", "geo", "COMP", operators=[ball])])]}
+    out["operator flags/the parent form"] = {"operators": [
+        op("geo1", "geo", "COMP"), dict(ball, parent="geo1", flags=on)]}
+    out["operator flags/on what is loaded from a file"] = {"operators": [
+        {"name": "t1", "palette": "teapotExample", "flags": {"render": False}},
+        op("x1", "base", "COMP", external_tox="x.tox", flags={"viewer": True})]}
+    out["operator flags/every component type"] = {"operators": [
+        op(f"{kind}1", kind, "COMP") for kind in (
+            "actor annotate base blend bone bulletsolver button camera camerablend container "
+            "environmentlight fbx geotext gltfin gltfout handle light null slider usd").split()]}
     out["writer/list items beside another parameter"] = {"operators": [
         op("l1", "line", "POP", parameters={"pt0pos": [1, 2, 3], "pt1posx": 4, "numpts": 2})]}
     out["writer/a list field by its label"] = {"operators": [

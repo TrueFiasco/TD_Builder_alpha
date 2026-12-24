@@ -1635,9 +1635,9 @@
   - The failure of a DAT's callback is not called gone while the DAT may still be there
     (ticket 297). TouchDesigner drops it as soon as the DAT's text is written, also when the
     same broken text is, and reports it again only when the callback runs. The answer now says
-    "Not known to be repaired until the callback runs again". The how-to skill says it too, and no longer that a failed
-    `onCook` of a Script CHOP or Script DAT leaves `errors()` empty: on 2025.33550 the
-    traceback stands there.
+    "Not known to be repaired until the callback runs again". The how-to skill says it too,
+    and no longer that a failed `onCook` of a Script CHOP or Script DAT leaves `errors()`
+    empty: on 2025.33550 the traceback stands there.
   - The timeline is read with the check, and a sentence says when it is paused or stands
     still. The frame number runs in a loop, so four equal numbers are needed, the last two after
     a wait of a third of a second in all. A component older than 1.7.0 does not send the

@@ -1476,7 +1476,8 @@ def _component_wire_shapes():
             ("externaltox", op("c", "COMP", "base", parameters={"externaltox": "x.tox"})),
             ("clone", op("c", "COMP", "base", parameters={"clone": "k"})),
             ("an Engine COMP's file", op("c", "COMP", "engine", parameters={"file": "x.tox"})),
-            ("nothing", op("c", "COMP", "base")), ("nothing, a Camera COMP", op("c", "COMP", "cam"))):
+            ("nothing", op("c", "COMP", "base")), ("nothing, a Camera COMP", op("c", "COMP", "cam")),
+            ("nothing, a Slider COMP", op("c", "COMP", "slider"))):
         for wired in (["c/out1"], ["c/out1", "c/out2"], ["c/picOut"], ["c"]):
             ops = [master, node, op("d", kind="composite", inputs=wired)]
             what = f"filled by {label}/{' and '.join(wired)}"

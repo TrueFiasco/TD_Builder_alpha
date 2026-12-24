@@ -13,6 +13,7 @@ is. The rules are the shared ones of ``core/wires.py`` (``filled_by``, ``not_che
 KB-free but for the tests marked ``requires_kb``: td_validate reads the KB to judge a wire.
 """
 import copy
+import json
 import sys
 from pathlib import Path
 
@@ -26,6 +27,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 from core import input_limits, wires  # noqa: E402
+from core.component_registry import load_registry  # noqa: E402
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
@@ -356,6 +358,95 @@ def test_nor_is_it_a_source_itself(tmp_path, name, path, mode):
 def test_whatever_it_is_wired_into(target):
     said = _problems(_at("", [_comp("c"), target], [_wire("c/out1", "d")]))
     assert "'c' contains no Out operators" in said[0]
+
+
+# --------------------------------------------------------------------------------------
+# The advice in a refusal, followed word for word
+# --------------------------------------------------------------------------------------
+
+def _refusal(design):
+    """The one sentence td_validate and the build say."""
+    with pytest.raises(DesignError) as said:
+        FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
+    sentence, = said.value.problems
+    return sentence
+
+
+def _json_in(sentence, start):
+    return json.JSONDecoder().raw_decode(sentence, sentence.index(start))[0]
+
+
+@BOTH
+@LEVELS
+@pytest.mark.parametrize("source", ["speed", "speed/out1"])
+@pytest.mark.parametrize("kind,family", [("slider", "CHOP"), ("button", "CHOP"), ("field", "DAT")])
+def test_the_widget_for_a_gadget_touchdesigner_fills(tmp_path, kind, family, source, path, mode):
+    """A built Slider COMP is empty, one made in TouchDesigner is not. "Add an Out op" was
+    valid and SUCCESS, and carried nothing."""
+    def design(node, wired):
+        return _at(path, [node, _op("d", "null", family, inputs=[wired])])
+    gadget = design(_op("speed", kind, "COMP"), source)
+    said = _refusal(gadget)
+    assert f"fills a {kind.capitalize()} COMP itself" in said
+    with pytest.raises(ValueError) as stopped:
+        _build(tmp_path / "gadget", gadget, mode)
+    assert str(stopped.value) == said
+
+    node, wired = _json_in(said, '{"name"'), _json_in(said[said.index('"from": '):], '"speed/')
+    followed = design(node, wired)
+    assert _problems(followed) == [] and _warned(followed) == []
+    _, folder = _build(tmp_path / "followed", followed, mode)
+    assert _rows(folder, "d") == [["0", "speed/valueOut"]]
+    # ... and the output is there: the component is the palette's, with that Out op
+    spec = load_registry()["components"][node["palette"]]
+    assert {(o["out_op"], o["family"]) for o in spec["outputs"]} == {("valueOut", family)}
+    parm, = folder.rglob("speed.parm")
+    assert f"{node['palette']}.tox" in parm.read_text(encoding="utf-8")
+
+
+@BOTH
+@pytest.mark.parametrize("source", ["c", "c/out1"])
+@pytest.mark.parametrize("kind", ["table", "animation", "time"])
+def test_the_inside_of_a_component_touchdesigner_fills(tmp_path, kind, source, mode):
+    """No widget of the palette does the same: the inside is listed."""
+    d = _op("d", "null", "CHOP", inputs=[source])
+    said = _refusal(_at("", [_op("c", kind, "COMP"), d]))
+    assert f"fills a{'n' * (kind == 'animation')} {kind.capitalize()} COMP itself" in said
+    ops, wired = _json_in(said, '[{"name"'), _json_in(said[said.index('"from": '):], '"c/')
+    followed = _at("", [_op("c", kind, "COMP", operators=ops), dict(d, inputs=[wired])])
+    assert _problems(followed) == [] and _warned(followed) == []
+    _, folder = _build(tmp_path, followed, mode)
+    assert _rows(folder, "d") == [["0", wired]]
+    out = wired.partition("/")[2]
+    source, = _rows(folder, out)        # the Out op has a wire, from an operator that is there
+    assert (next(folder.rglob(f"{out}.n")).parent / f"{source[1]}.n").exists()
+
+
+@BOTH
+@LEVELS
+@pytest.mark.parametrize("how", ["clone", "the file of an Engine COMP"])
+def test_the_in_op_of_a_component_a_parameter_fills(tmp_path, how, path, mode):
+    """A wire into one was refused with a pointer to the "external_tox" field, which neither
+    has. TouchDesigner's own files hold the In and Out ops inside such a component."""
+    by, comp = FILLED[how]
+    n = _op("n")
+    said, = _problems(_at(path, [MASTER, comp, n], [_wire("n", "c")]))
+    assert f'its "{by}" parameter' in said and "external_tox" not in said
+    listed = dict(comp, operators=[_json_in(said, '{"name"'), _op("out1", "out")])
+    wired = _json_in(said[said.index("wire to "):], '"c/')
+    followed = _at(path, [MASTER, listed, n, _op("d", "null", inputs=["c/out1"])],
+                   [_wire("n", wired)])
+    assert _problems(followed) == [] and _warned(followed) == []
+    _, folder = _build(tmp_path, followed, mode)
+    assert _rows(folder, "c", ".network") == [["0", "n"]]
+    assert _rows(folder, "d") == [["0", "c/out1"]]
+    parm, = folder.rglob("c.parm")      # the parameter still fills it
+    assert any(line.startswith(f"{by} ") for line in parm.read_text(encoding="utf-8").splitlines())
+
+
+def test_the_file_of_a_component_goes_into_the_field():
+    said, = _problems(_at("", [FILLED["externaltox"][1], _op("n")], [_wire("n", "c")]))
+    assert 'its "externaltox" parameter' in said and '"external_tox" field' in said
 
 
 # --------------------------------------------------------------------------------------

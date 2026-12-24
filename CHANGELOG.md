@@ -2937,6 +2937,12 @@
   *One name in two parents* of the `"parent"` form of a `.tox`: a Noise TOP `q/c` beside a
   filled component `p/c` stays an operator without outputs of its own, and the other way
   round. `td_validate` said of the one what holds for the other, and refused right designs.
+  *A Slider, Button, Field, Table, Animation or Time COMP* is filled by TouchDesigner when it
+  makes one, and empty in a built file. Named as a source it was refused with "Add an Out op
+  inside", which was then valid, SUCCESS, and carried nothing. The sentence says so and gives
+  the palette's widget (`sliderVert`, `buttonToggle`, `fieldString`, each with `valueOut`), or
+  for the other three what to list. *A wire into a clone or an Engine COMP* is refused with the
+  way that works: list its In and Out ops inside it as well, as TouchDesigner's own files do.
   *A component that nothing fills has no outputs*: `c/out1` from an empty Base or Camera
   COMP was valid and written as `c`. Both tools refuse it now, as they refuse `c` alone. The
   wire from one empty COMP into another, the parent wire of a 3D scene, is as it was.

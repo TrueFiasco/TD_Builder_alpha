@@ -526,9 +526,13 @@ def test_an_object_beside_another_path_is_named_as_the_one_used():
 
 # ---- a file whose name only TouchDesigner can work out -----------------------------------------
 
-BY_EXPRESSION = ("'t': its \"file\" is an expression, and a build reads no file through one. The "
-                 "design gives it no {0}, so 't' comes out of the build empty.{1} Put the {0} in "
-                 "the design, or give the path as plain text.")
+EMPTY_BY_EXPRESSION = ("'t': its \"file\" is an expression, and a build reads no file through one. "
+                       "The design gives it no {0}, so 't' comes out of the build empty.{1}")
+BY_EXPRESSION = EMPTY_BY_EXPRESSION + (
+    " Put the {0} in the design, give the path as plain text, or switch on \"loadonstart\" in its "
+    "parameters: TouchDesigner loads the file then.")
+FILLED_LATER = EMPTY_BY_EXPRESSION + (
+    " TouchDesigner fills it when it loads the built file, if the file is there.")
 EXPRESSION = {"expr": "me.name + '.csv'"}
 
 
@@ -544,6 +548,18 @@ def test_a_file_named_by_an_expression_is_not_read_and_said(tmp_path, type, word
                {"t.csv": b"a,b\n"})
     assert [w for w in b.build_warnings if "expression" in w] == [BY_EXPRESSION.format(word, "")]
     assert _lines(tmp_path, kind) == ["file 49 0 \"me.name + '.csv'\""]
+
+
+@needs_kb
+@pytest.mark.parametrize("switches, filled", [
+    ({"loadonstart": True}, True), ({"syncfile": "on"}, True),
+    ({"LoadOnStart": {"value": 1}}, True),
+    ({"loadonstart": False}, False), ({"syncfile": {"value": False}}, False)])
+def test_a_switch_beside_an_expression_fills_the_dat_later(tmp_path, switches, filled):
+    """Read on 2025.33550: either switch loads the file an expression names."""
+    b = _build(tmp_path, _design(_dat(parameters={"file": EXPRESSION, **switches})))
+    assert [w for w in b.build_warnings if "expression" in w] == [
+        (FILLED_LATER if filled else BY_EXPRESSION).format("rows", "")]
 
 
 @needs_kb
@@ -587,17 +603,55 @@ def test_a_file_no_build_can_take_is_refused_before_anything_is_written(tmp_path
 @KINDS
 @pytest.mark.parametrize("type", ["table", "text"])
 @pytest.mark.parametrize("encoding, at", [("cp1252", "byte 0xfc at position 2"),
-                                          ("utf-16", "byte 0xff at position 0"),
                                           ("utf-16-le", "byte 0xfc at position 4")])
 def test_a_linked_file_that_is_not_utf_8_is_said(tmp_path, encoding, at, type, kind):
-    """The build leaves the file alone, and tells TouchDesigner to read it as UTF-8."""
+    """The build leaves the file alone, and tells TouchDesigner to read it as UTF-8. What becomes
+    of it was read for cp1252 only (2025.33550)."""
     data = "n,ü\n".encode(encoding)
     b = _build(tmp_path, _design(_dat(type=type, file="t.csv"), standalone=False), kind,
                {"t.csv": data})
-    assert [w for w in b.build_warnings if "UTF-8" in w] == [
-        f"'t': the file 't.csv' is not UTF-8 ({at}), and TouchDesigner is told to read it as "
-        f"UTF-8. Save it as UTF-8, or name its encoding in the parameter \"defaultreadencoding\"."]
+    told = (f"'t': the file 't.csv' is not UTF-8 ({at}), and TouchDesigner is told to read it as "
+            f"UTF-8")
+    empty = "the DAT" if type == "text" else "each cell with such a letter"
+    assert [w for w in b.build_warnings if "UTF-8" in w] == [told + (
+        f": it leaves {empty} empty, without a word. Save it as UTF-8, or set the parameter "
+        f"\"defaultreadencoding\" to \"autodetect\"." if encoding == "cp1252" else
+        ". Save it as UTF-8, or name its encoding in the parameter \"defaultreadencoding\".")]
     assert (tmp_path / "t.csv").read_bytes() == data
+
+
+@pytest.mark.parametrize("type", ["table", "text"])
+def test_a_linked_utf_16_file_with_its_mark_is_read_and_not_said(tmp_path, type):
+    b = _build(tmp_path, _design(_dat(type=type, file="t.csv"), standalone=False),
+               files={"t.csv": b"\xff\xfe" + "n;ü\n".encode("utf-16-le")})
+    assert not [w for w in b.build_warnings if "UTF-8" in w or "is empty" in w]
+    assert len(_told(b)) == (type == "table")       # its semicolons are
+
+
+@KINDS
+@pytest.mark.parametrize("standalone", [True, False])
+@pytest.mark.parametrize("data, line", [(b"a\tb\r1\t2\r", 1), (b"a\tb\n1\t2\r3\t4\n", 2),
+                                        (b"a\tb\r\n1\t2\r3\t4", 2)])
+def test_a_lone_carriage_return_in_a_file_cut_at_tabs_is_said(tmp_path, data, line, standalone,
+                                                              kind):
+    """TouchDesigner drops it: a, b1, 2 in one row (2025.33550). In a .csv it ends the line."""
+    b = _build(tmp_path, _design(_dat(file="t.tsv"), standalone=standalone), kind, {"t.tsv": data})
+    assert [w for w in b.build_warnings if "carriage return" in w] == [
+        f"'t': line {line} of the file 't.tsv' ends with a carriage return alone. TouchDesigner "
+        f"drops it and runs the two cells beside it together"
+        + (", where this build ended the line" if standalone else "")
+        + ". Save the file with the line ends of Windows or Unix."]
+    if standalone:
+        assert _rows(tmp_path, kind)[line - 1:line + 1] in ([["a", "b"], ["1", "2"]],
+                                                            [["1", "2"], ["3", "4"]])
+
+
+@pytest.mark.parametrize("name, data", [("t.csv", b"a,b\r1,2\r"), ("t.tsv", b"a\tb\r\n1\t2\r\n"),
+                                        ("t.tsv", b"a\tb\n1\t2\r")])
+def test_a_carriage_return_that_joins_no_cells_is_not_said(tmp_path, name, data):
+    for standalone in (True, False):
+        b = _build(tmp_path, _design(_dat(file=name), standalone=standalone), files={name: data})
+        assert not [w for w in b.build_warnings if "carriage return" in w]
 
 
 @needs_kb

@@ -2957,15 +2957,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 data = data or ((self.output_dir / rel).read_bytes() if there else b"")
             except OSError:             # only a linked build comes here: it leaves the file be
                 continue
-            try:
-                text = _DAT_FILES.text_in(data)
-            except UnicodeDecodeError as e:     # (a linked build: the other one refuses it)
-                text = data.decode("utf-8", "replace")
-                if as_utf8 and not _DAT_FILES.is_own_dat(rel, text):
-                    self._warn(f"'{dat}': the file '{rel}' {_DAT_FILES.not_utf8(e)}, and "
-                               f"TouchDesigner is told to read it as UTF-8. Save it as UTF-8, or "
-                               f"name its encoding in the parameter \"defaultreadencoding\".")
-                    continue
+            text, wrong = _DAT_FILES.linked_file_text(data)     # (another build refuses it)
+            if wrong and as_utf8 and not _DAT_FILES.is_own_dat(rel, text):
+                self._warn(_DAT_FILES.not_utf8_message(dat, td_type, rel, wrong))
+                continue
             if not _DAT_FILES.holds_nothing(td_type, text):
                 fault = td_type == "DAT:table" and _DAT_FILES.table_fault(
                     dat, rel, text, not self.standalone)

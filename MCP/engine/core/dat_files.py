@@ -23,6 +23,8 @@ and the answer said "text embedded" and "self-contained" of it.
 ``cut_as_their_files(parts)``  the rows in place of the text, for the build's own check
 ``by_expression(parts)``   the DATs that come out empty, their ``file`` being an expression
 ``not_utf8(error)``        what is wrong with a file ``text_in`` does not take
+``linked_file_text(...)``  what a linked DAT gets from its file, and ``not_utf8_message(...)`` if
+                           that is not all of it
 ``not_read(parts)``        ``file`` beside the name of an operator where nothing reads it,
                            each with the way that works
 ``findings(parts)``        td_validate's warnings
@@ -92,6 +94,31 @@ def is_own_dat(file, text: Optional[str]) -> bool:
     return str(file).lower().endswith(".dat") and (text or "").startswith(_OWN_DAT)
 
 
+def linked_file_text(data: bytes) -> Tuple[str, Optional[UnicodeDecodeError]]:
+    """What a DAT told to read UTF-8 gets from a file it links, and what is wrong with it, if
+    TouchDesigner does not read it whole. It takes UTF-16 with its byte order mark all the same
+    (2025.33550; read for the little-endian one, which Windows writes)."""
+    try:
+        return text_in(data), None
+    except UnicodeDecodeError as error:
+        if data.startswith(b"\xff\xfe") and not data.startswith(b"\xff\xfe\0\0"):
+            return data[2:].decode("utf-16-le", "replace"), None
+        return data.decode("utf-8", "replace"), error
+
+
+def not_utf8_message(dat: str, token: str, file: str, error: UnicodeDecodeError) -> str:
+    """A linked build's sentence for such a file. What TouchDesigner makes of it was read for a
+    Text and a Table DAT and a file in cp1252; one with zero bytes is another case."""
+    said = (f"'{dat}': the file '{file}' {not_utf8(error)}, and TouchDesigner is told to read it "
+            f"as UTF-8")
+    empty = {"DAT:text": "the DAT", "DAT:table": "each cell with such a letter"}.get(token)
+    if empty and b"\0" not in error.object:
+        return (f"{said}: it leaves {empty} empty, without a word. Save it as UTF-8, or set the "
+                f"parameter \"defaultreadencoding\" to \"autodetect\".")
+    return (f"{said}. Save it as UTF-8, or name its encoding in the parameter "
+            f"\"defaultreadencoding\".")
+
+
 def not_utf8(error: UnicodeDecodeError) -> str:
     return (f"is not UTF-8 (byte 0x{error.object[error.start]:02x} at position "
             f"{error.start})")
@@ -144,8 +171,8 @@ def rows_in(file, text: str) -> List[List[str]]:
     quotes stay in the cells.
 
     Where TouchDesigner reads less than there is (``table_fault``), the cells are kept: one with
-    a quote out of place as it stands, and a .csv that has tabs in place of commas is cut at
-    them."""
+    a quote out of place as it stands, a .csv that has tabs in place of commas is cut at them,
+    and a carriage return alone ends a line everywhere, not only in a .csv."""
     if not is_csv(file) or _heads_with_tabs(text):
         return _parts.tsv_rows(text.replace("\r\n", "\n").replace("\r", "\n"))
     return [cells for cells, _, _ in _csv_rows(text)]
@@ -216,8 +243,17 @@ def table_fault(dat: str, file: str, text: Optional[str], linked: bool,
     if linked and file.lower().endswith(".dat") and not is_own_dat(file, text):
         return (f"'{dat}': TouchDesigner reads a table from a .dat file only in the form it writes "
                 f"itself, and nothing from the text in '{file}'. Name the file .tsv or .csv.")
-    if not is_csv(file) or text is None:
+    if text is None:
         return None
+    if not is_csv(file):
+        alone = None if of_the_design else re.search(r"\r(?!\n|\Z)", text)
+        if not alone or file.lower().endswith(".dat"):
+            return None
+        line = 1 + len(re.findall(r"\r\n?|\n", text[:alone.start()]))
+        return (f"'{dat}': line {line} of the file '{file}' ends with a carriage return alone. "
+                f"TouchDesigner drops it and runs the two cells beside it together"
+                + ("" if linked else ", where this build ended the line")
+                + ". Save the file with the line ends of Windows or Unix.")
     cells, first, _ = next(_csv_rows(text), ([], "", None))
     if of_the_design and "\t" in first:
         cut, other = ("tabs", "commas") if _is_cut_at_tabs(text) else ("commas", "tabs")
@@ -296,6 +332,19 @@ def left_to_a_file(parts) -> List[Tuple[Any, str]]:
     return [(node, file) for node, file in found if _one_spelling(file) not in filled]
 
 
+def _is_loaded(params: dict) -> bool:
+    """Whether a switch is on with which TouchDesigner loads a DAT's file by itself. Either one is
+    enough, also where ``file`` is an expression (read on 2025.33550)."""
+    given = {str(key).lower(): value for key, value in params.items()}
+    for code in ("loadonstart", "syncfile"):
+        value = given.get(code)
+        if isinstance(value, dict):
+            value = value.get("value", value.get("raw"))
+        if value is not None and _flags.is_on(value):
+            return True
+    return False
+
+
 def by_expression(parts) -> List[str]:
     """One sentence for each DAT whose ``file`` is an expression and which gets no text and no
     rows from the design: it was empty without a word. (That the file has to travel with the
@@ -311,7 +360,10 @@ def by_expression(parts) -> List[str]:
                     f"of the build empty."
                     + (" \"sync\" is not read either." if _flags.is_on(node.raw.get("sync"))
                        else "")
-                    + f" Put the {word} in the design, or give the path as plain text.")
+                    + (" TouchDesigner fills it when it loads the built file, if the file is there."
+                       if _is_loaded(node.params_or_none() or {}) else
+                       f" Put the {word} in the design, give the path as plain text, or switch on "
+                       f"\"loadonstart\" in its parameters: TouchDesigner loads the file then."))
     return said
 
 

@@ -908,9 +908,12 @@
   - Both kinds of build name a `.csv` with semicolons or tabs in place of commas. A linked build
     also names one with a quote mark out of place (TouchDesigner reads **no** row of that file and
     says so only in its log), a table in a `.dat`, which it reads only in the form it writes
-    itself, and a file that is not UTF-8. `td_validate` says it where the design shows it.
+    itself, and a file that is not UTF-8, of which TouchDesigner leaves the text or the cells
+    empty without a word. `td_validate` says it where the design shows it.
+  - A carriage return alone ends a line for the build. TouchDesigner drops it in a `.tsv` and runs
+    the two cells beside it together; both kinds of build name the line.
   - A DAT whose `file` is an expression, and which has no text in the design, came out empty
-    without a word. Both tools say so.
+    without a word. Both tools say so, and whether TouchDesigner fills it later.
   - A byte order mark at the start of a file is no part of the text or of the first cell. A file
     with zero bytes, as in UTF-16, is refused as not UTF-8. A refusal that only the output folder
     shows comes before anything is written.

@@ -141,17 +141,55 @@ def discard(path: Path):
 _BY_ITSELF = {".ds_store", "thumbs.db", "desktop.ini"}
 
 
+def make_output_folder(output_dir) -> Path:
+    """The folder a build writes into, made when it is not there. A path that can be no folder
+    is refused in a sentence (ticket 300): the answer was the system's text alone, "[WinError
+    183] Cannot create a file when that file already exists"."""
+    folder = Path(output_dir)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+    except (OSError, ValueError) as e:      # ValueError: a zero character
+        file = next((at for at in (folder, *folder.parents) if _is_file(at)), None)
+        why = ("it is a file" if file == folder else f"'{file}' is a file" if file else
+               getattr(e, "strerror", None) or e)
+        raise ValueError(f"The build cannot use the output_dir '{folder}': {why}. Give the path "
+                         f"of a folder.") from e
+
+
+def _is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def fresh(output_dir: Path, artifact: str) -> Path:
     """An empty folder for one build of `artifact` to write into: `clock.toe.new`, as long as
-    `clock.toe.dir`, so no path in it is longer than it will be. `mkdir` gives it to one build
-    alone, also of another process: the next one gets `clock.toe.new2`."""
+    `clock.toe.dir`, so no path in it is longer than it will be. The next build gets
+    `clock.toe.new2`."""
     for n in itertools.count(1):
         place = Path(output_dir, f"{artifact}.new{n if n > 1 else ''}")
-        try:
-            os.mkdir(place)
+        if made_alone(place):
             return place
-        except FileExistsError:
-            pass
+
+
+def made_alone(place: Path) -> bool:
+    """Make the folder `place` for one build alone, also of another process; False when it is
+    there. One that cannot be made is said with what to change (ticket 300)."""
+    try:
+        os.mkdir(place)
+        return True
+    except FileExistsError:
+        return False
+    except OSError as e:
+        # The folder it goes into is there. Windows says 206 or 3 for a path that is too long.
+        long = e.errno == errno.ENAMETOOLONG or getattr(e, "winerror", None) in (3, 206)
+        raise ValueError(
+            f"The build cannot make its folder '{place.name}' in the output_dir "
+            f"'{place.parent}' ({e.strerror or e}). "
+            + ("Give a shorter output_dir or project_name." if long else
+               "Give an output_dir it may write into.")) from e
 
 
 def digest(path: Path) -> Optional[str]:

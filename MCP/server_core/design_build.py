@@ -228,11 +228,10 @@ async def _under_its_name(build, names_held, project_name, output_dir, kind,
     if name:
         name, ending = names.without_ending(name)
     try:
-        folder = Path(output_dir or Path(__file__).parent / "output")
-        folder.mkdir(parents=True, exist_ok=True)
+        folder = working_folder.make_output_folder(output_dir or Path(__file__).parent / "output")
         if not name:
             name, claim = _name_no_file_has(folder)
-    except OSError as e:
+    except (OSError, ValueError) as e:
         return {"status": "ERROR", "message": what_failed("td_build_project", e)}
     try:
         answer = await build(name, str(folder))
@@ -261,9 +260,7 @@ def _name_no_file_has(folder: Path):
     for number in itertools.count(int(time.time()) % 10000):
         name = f"td_project_{number}"
         claim = folder / f"{name}.new"
-        try:
-            claim.mkdir()       # one build alone gets it, also of another process
-        except FileExistsError:
+        if not working_folder.made_alone(claim):
             continue
         if not any(entry.lower().startswith(f"{name}.") and entry != claim.name
                    for entry in os.listdir(folder)):

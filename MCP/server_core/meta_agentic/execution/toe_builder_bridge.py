@@ -828,6 +828,9 @@ class ToeBuilderBridge:
         (output_guard.py, ticket 271)."""
         self._raise_if_it_loads_itself()
         guard = self._guard()
+        refused = guard.refused(self._dat_links)
+        if refused:
+            raise ValueError(" ".join(refused))
         self.project_dir = guard.put_project(self.project_dir, self._toc)
         self._unfinished = None
         self.project_written = True
@@ -1007,7 +1010,7 @@ class ToeBuilderBridge:
         network = self._settle(network, as_tox=False, root="project1")
 
         # Setup directories
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        working_folder.make_output_folder(self.output_dir)
         self.project_dir = self._fresh_working_folder(self._artifact)
         self.toc_entries = []
 
@@ -1874,6 +1877,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self._named_files = {}
         # Ticket 271: (operator, path) of each component file the built file loads.
         self._loaded = []
+        # Ticket 295: (the path of the DAT, the file it links).
+        self._dat_links = []
 
     def _note_named_file(self, name: str, td_type: str, code: str, value, style=None):
         """Ticket 128: record a constant the design gives a File or Folder parameter.
@@ -2041,6 +2046,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             self.log(f"    {name}: keeping existing {rel} (design gives no text)")
         else:
             self._guard().plan(rel, b"")
+        node = self._parts.design.node_of(op) if getattr(self, "_parts", None) else None
+        self._dat_links.append((node.rel_path if node else name, rel))
         self._linked_files.append(rel)
         return script
 

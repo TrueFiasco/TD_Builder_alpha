@@ -4395,6 +4395,25 @@
   name) are now a `td_validate` error and a build error with the same message
   (`MCP/engine/core/glsl_uniforms.py` decides for both); `uniforms` on an operator
   that does not take them (GLSL MAT, ...) is a warning.
+- **A DAT never takes the place of the file that is built** (tickets 295 and 300;
+  behaviour change). A linked build (`"standalone": false`) writes the text of its DATs
+  last. In the project `glow` a DAT with the file `glow.toe` left its text where the
+  project had been, and the answer said SUCCESS; `glow.toe.toc`, a file inside
+  `glow.toe.dir` and the folder's record `.td_builder_written.json` were lost the same way.
+  - Such a design is refused, and the output folder stays as it was, however the path is
+    written (`./GLOW.toe`, `glow.toe ` with a blank at the end). The sentence names the DAT,
+    the file and what to change. `glow.tox` counts while `glow.toe` is built, because the two
+    are one project, and `glow.components.md` also when no component is loaded. The built file
+    of another project in that folder does not give way to a text either. `text/glow.toe`
+    builds as before, and so does every design without `"standalone": false`.
+  - `td_validate` refuses the record in the same words. It is not told the `project_name`, so
+    for the other names it warns and says which `project_name` would refuse the design.
+  - An `output_dir` that can be no folder (it is a file, its drive is not there) and a
+    `project_name` of more than 241 characters are refused in a sentence that says what to
+    give; the answer was Windows' own (`[WinError 183] ...`). A name of 242 to 247 characters
+    was built once, and every later build of it failed.
+  - A copy in `Backup/` was written over an earlier one when the design named the file with a
+    blank or a dot at its end, which Windows does not count (`notes.txt `).
 - **The live tools tell more** (webserver component MCP API 1.6.0; **swap the
   component in an existing project to get this**: delete it and drag in the new
   `MCP/td-webserver/mcp_webserver_base.tox` with the same `Port`, or restart

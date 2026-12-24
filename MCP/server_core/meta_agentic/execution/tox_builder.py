@@ -46,7 +46,7 @@ class ToxBuilder(ToeBuilderBridge):
         # before any file is written, on a part of the design no build would write.
         network = self._settle(network, as_tox=True, root=component_name)
 
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        working_folder.make_output_folder(self.output_dir)
         self.project_dir = self._fresh_working_folder(self._artifact)
         self.toc_entries = []
         self._placed = {}

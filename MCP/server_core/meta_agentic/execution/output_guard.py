@@ -34,9 +34,12 @@ save of TouchDesigner's (`show.3.toe`); `<name>.toe` and `<name>.tox` are one pr
     same content is one file for both.
   * A path the design names is written as asked; another project's text is first kept under
     Backup/ and the warning names that project.
+  * What a build writes for itself is no path for a DAT: `refused` (ticket 295). The names are
+    core/project_name.py's.
 """
 
 import hashlib
+import itertools
 import json
 import os
 import posixpath
@@ -46,8 +49,10 @@ import threading
 from pathlib import Path
 
 from . import working_folder
+from .param_name_resolver import engine_module
 
-RECORD_NAME = ".td_builder_written.json"
+_NAMES = engine_module("project_name", "own_names")
+RECORD_NAME = _NAMES.RECORD_NAME
 BACKUP_DIR = "Backup"
 _record_lock = threading.Lock()     # one build of this process at a time reads and writes it
 
@@ -60,10 +65,7 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _key(rel: str) -> str:
-    """One spelling for one file: `./Shaders/a.glsl` and `shaders/a.glsl` are the same on
-    Windows and macOS. Elsewhere this only gives a project its own place once too often."""
-    return posixpath.normpath(rel.replace("\\", "/")).casefold()
+_key = _NAMES.one_spelling      # one spelling for one file
 
 
 def _project(artifact: str) -> str:
@@ -77,9 +79,8 @@ def _names(artifacts) -> str:
 
 
 def _for_itself(artifact: str) -> tuple:
-    """What a build of `artifact` writes there beside the files its design gives."""
-    return (artifact, f"{artifact}.dir", f"{artifact}.toc",
-            f"{_project(artifact)}.components.md")
+    """What the builds of its project write there beside the files their designs give."""
+    return _NAMES.own_names(_project(artifact))
 
 
 class OutputGuard:
@@ -228,6 +229,33 @@ class OutputGuard:
         except OSError:
             return False
 
+    def refused(self, links) -> list:
+        """A sentence for each of `links`, [(the DAT, its file)], whose file a build of this
+        project writes for itself, or the build of another project whose built file is in the
+        folder: the text this design gives would take its place (ticket 295). Asked when every
+        file is planned."""
+        said, mine = [], _project(self.artifact)
+        built = {_key(_project(a)): _project(a) for a in self._read_record()[0]
+                 if self._present(a)}
+        folder = working_folder.one_file(self.root)
+        for dat, rel in links:
+            # As the disk has it: a link in the folder may lead back into it.
+            at = os.path.relpath(working_folder.one_file(self.root / rel), folder)
+            record = _NAMES.record_refused(dat, rel, at)
+            if record:
+                said.append(record)
+            for project in (mine, *built.values()):
+                name = _NAMES.own_name(project, rel) or _NAMES.own_name(project, at)
+                if name is None:
+                    continue
+                in_the_way = self.held(rel) is not None and (
+                    _key(project) in built or os.path.lexists(self.root / name))
+                if project == mine or in_the_way:
+                    said.append(_NAMES.own_refused(dat, rel, project, name, self.artifact,
+                                                   another=not in_the_way))
+                break
+        return said
+
     # -- copies --------------------------------------------------------------
     def _backup_path(self, rel: str) -> Path:
         """Backup/<same folders>/<stem>.before-rebuild-<next free number><suffix>.
@@ -243,7 +271,12 @@ class OutputGuard:
                          + r"(\.dir|\.toc)?$", re.IGNORECASE)
         taken = [int(m.group(1)) for p in (folder.iterdir() if folder.is_dir() else [])
                  if (m := pat.match(p.name))]
-        return folder / f"{stem}.before-rebuild-{max(taken, default=0) + 1}{suffix}"
+        for number in itertools.count(max(taken, default=0) + 1):
+            copy = folder / f"{stem}.before-rebuild-{number}{suffix}"
+            # The disk has the last word: `a.txt ` is `a.txt` on Windows, and the pattern
+            # does not know its copies (ticket 295).
+            if not any(os.path.lexists(f"{copy}{more}") for more in ("", ".dir", ".toc")):
+                return copy
 
     def _kept(self, rel: str, copy: Path, others=(), writers=()):
         """`others`: built files that link `rel` too. `writers`: those that wrote what it

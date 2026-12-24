@@ -3220,15 +3220,17 @@
   `design_parts.output_attrs_default`, read by `writer_params` and by the builder's own
   step. `KB/docked_dats.json` says what the two special helpers are (`"family"`,
   `"params"`), edited by hand as in ticket 103; no KB build. Proof
-  (`scripts/design_corpus/`, no model run, no TouchDesigner): of 10,544 designs, 53 of
-  them new with this ticket, 65 come out differently, 31 older ones and 34 new. In 25 the
-  helper is made and the warning of both tools is gone (finding R88's own and 24 new); in
-  6 the map is a DAT; in 5 the status is an Info CHOP, and in 1 more the design's own Info
-  CHOP is taken for it without the warning; in 5 the Info DAT of a GLSL Select POP is
-  gone; in 29 a GLSL Advanced POP has `ptoutputattrs P` or loses the stray line. Two
-  designs that hold every operator type count in four of these. No design is accepted or refused that was not before, and `td_validate` answers
-  differently only where its warning went. 150 of the others, drawn at random, come out of
-  `td_validate` and both builds the same, file for file.
+  (`scripts/design_corpus/`, no model run, no TouchDesigner): of 10,709 designs, 78 of
+  them new with this ticket, 93 come out differently, 50 older ones and 43 new. In 28 the
+  helper is made and the warning of both tools is gone (finding R88's own and 27 new); in
+  6 the map is a DAT; in 12 the status is an Info CHOP, in 1 more the design's own Info
+  CHOP is taken for it without the warning, and in 4 more the warning says which helper
+  is missing; in 5 the Info DAT of a GLSL Select POP is gone; in 29 a GLSL Advanced POP
+  has `ptoutputattrs P` or loses the stray line; in 3 a text goes in the DAT that
+  `{"value": ...}` names, where the build refused it, and 11 generated ones stay refused
+  without the untrue "an expression". Two designs that hold every operator type count in
+  four of these. No design is refused that was not before. 150 of the others, drawn at
+  random, come out of `td_validate` and both builds the same, file for file.
 - **A build no longer leaves a part of the design out and answers SUCCESS** (ticket 78).
   In the second skills A/B round (48 model trials) 11 of the 12 failed trials, in every
   arm, had one cause: the design named the right part, `td_build_project` left it out

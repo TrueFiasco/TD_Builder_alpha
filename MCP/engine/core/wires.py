@@ -127,14 +127,16 @@ def is_reference(node: dict) -> bool:
 
 def filled_elsewhere(node: dict, listed: Optional[dict] = None) -> bool:
     """A node that gets what is inside it from somewhere else when TouchDesigner loads the
-    file: a reference, or a COMP whose parameters load a .tox or clone another COMP."""
+    file: a reference, or a COMP whose parameters load a .tox or clone another COMP. A value
+    with nothing in it, however it is written (``{"value": ""}``), does neither."""
     if is_reference(node):
         return True
     try:
         params = _design.merged_params(node, listed)
     except ValueError:      # a parameter key that is not an object: the build refuses it
         return True
-    return any(_design.value_of(params, name) for name in ("externaltox", "clone"))
+    given = [_values.plain(_design.value_of(params, name)) for name in ("externaltox", "clone")]
+    return any(value and not _values.is_empty(value) for value in given)
 
 
 def ups(parts: List[str]) -> int:

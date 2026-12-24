@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import design as _design
-from . import param_values as _values
+from . import wires as _wires
 
 logger = logging.getLogger(__name__)
 
@@ -127,11 +127,7 @@ MOST = 8
 
 def _loads_its_contents(node) -> bool:
     """What is inside ``node`` is not only what the design lists."""
-    if node.is_palette or node.is_external:
-        return True
-    params = node.params_or_none() or {}
-    return any(str(_values.plain(value) or "").strip() for name, value in params.items()
-               if str(name).lower() in ("clone", "externaltox"))
+    return _wires.filled_elsewhere(node.raw, node.listed)
 
 
 def _renders(node) -> bool:

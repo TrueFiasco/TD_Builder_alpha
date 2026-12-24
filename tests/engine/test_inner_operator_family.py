@@ -475,7 +475,7 @@ def test_both_builders_write_the_entry_as_the_null_comp(kb, tmp_path, tox):
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
 def test_both_builders_write_an_entry_with_nothing_inside_as_before(kb, tmp_path, tox):
     b = _builder(tmp_path, tox)
-    design = _empty_entry(parameters={"ry": 30})
+    design = _empty_entry()      # no parameter: writing one reads the KB's operators.json
     b.build_tox(copy.deepcopy(design), "p") if tox else b.build_from_design(
         copy.deepcopy(design), "p")
     assert any("'null' names no family" in w for w in b.build_warnings), b.build_warnings

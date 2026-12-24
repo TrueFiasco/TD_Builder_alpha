@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import errno
 import importlib.util
 import json
 import os
@@ -1085,6 +1086,7 @@ def _place_files_by(way, monkeypatch, *modules):
 
 
 WAYS = ["this system's way", "a hard link", "a drive that can do neither"]
+EMPTY_ONES = {"no file": None, "empty": b"", "only a mark": b"\xef\xbb\xbf\r\n"}
 
 
 @pytest.mark.parametrize("way", WAYS)
@@ -1106,13 +1108,18 @@ def test_a_second_start_in_the_middle_of_the_first_leaves_one_token(token_file, 
     assert [p.name for p in token_file.parent.iterdir()] == ["api_token"]
 
 
+@pytest.mark.parametrize("before", EMPTY_ONES.values(), ids=EMPTY_ONES)
 @pytest.mark.parametrize("way", WAYS)
-def test_many_starts_at_once_leave_one_token(token_file, start, monkeypatch, way):
+def test_many_starts_at_once_leave_one_token(token_file, start, monkeypatch, way, before):
     parties = [start() for _ in range(8)]
     _place_files_by(way, monkeypatch, *parties)
     for td in parties:
         monkeypatch.setattr(td, "time", time, raising=False)           # the real clock
+        if before is not None:
+            monkeypatch.setattr(td, "READ_WAIT", 0.02)     # each one waits for an empty file
     for _round in range(10):
+        if before is not None:
+            token_file.write_bytes(before)
         gate, got = threading.Barrier(len(parties)), []
         for td in parties:
             td._resolved, td._cached_token = False, None
@@ -1127,6 +1134,100 @@ def test_many_starts_at_once_leave_one_token(token_file, start, monkeypatch, way
             thread.join(20)
         assert len(got) == len(parties) and set(got) == {token_file.read_text(encoding="ascii")}
         token_file.unlink()
+
+
+@pytest.fixture()
+def after_read(token_file, monkeypatch):
+    """``after_read(n, then)``: ``then()`` runs once, right after the n-th read of the token
+    file, before the reader knows what it read."""
+    real, left = Path.read_bytes, [0, None]
+
+    def read(path):
+        raw = real(path)
+        if path == token_file and left[0]:
+            left[0] -= 1
+            if not left[0]:
+                left[1]()
+        return raw
+    monkeypatch.setattr(Path, "read_bytes", read)
+
+    def arm(n, then):
+        left[:] = n, then
+    arm.left = left
+    return arm
+
+
+@pytest.mark.parametrize("before", [b"", EMPTY_ONES["only a mark"]], ids=["empty", "only a mark"])
+@pytest.mark.parametrize("looks", range(1, 9))
+def test_an_empty_file_gets_one_token_whenever_the_second_start_comes(
+        token_file, start, after_read, looks, before):
+    """The first one looks at an empty file eight times before it writes. After the last look
+    it wrote whatever had come in between, and the two had a token each."""
+    token_file.write_bytes(before)
+    first, second, other = start(), start(), []
+    assert 2 * first.READ_TRIES == 8
+    after_read(looks, lambda: other.append(second.get_expected_token()))
+    mine = first.get_expected_token()
+    assert mine and [mine] == other
+    assert token_file.read_bytes() == mine.encode("ascii")
+    assert [p.name for p in token_file.parent.iterdir()] == ["api_token"]
+
+
+def test_a_second_start_while_the_first_one_writes_takes_its_token_later(
+        token_file, start, after_read, capsys):
+    """The ninth look is the one right before the token is written: nobody else may write
+    from there on. The second one says why it has no token yet, and asks again."""
+    token_file.write_bytes(b"")
+    first, second, other = start(), start(), []
+    after_read(9, lambda: other.append(second.get_expected_token()))
+    mine = first.get_expected_token()
+    assert mine and other == [None], "it neither wrote its own nor invented one"
+    assert str(token_file) in capsys.readouterr().out
+    start.clock[0] += 60
+    assert second.token_matches(mine) and token_file.read_bytes() == mine.encode("ascii")
+
+
+def test_words_written_into_the_empty_file_at_the_last_moment_stay(token_file, start, after_read):
+    """Not another TouchDesigner but its owner, who saves the shared token by hand."""
+    token_file.write_bytes(b"")
+    td = start()
+    after_read(8, lambda: token_file.write_bytes(ENCODINGS["utf-8"]))
+    assert td.get_expected_token() == MADE_UP
+    assert token_file.read_bytes() == ENCODINGS["utf-8"]
+
+
+def test_a_start_that_is_slow_between_the_file_and_its_token_leaves_one(token_file, start, monkeypatch):
+    """On a drive that can neither move nor link, the file is there before its token is."""
+    first, second, other = start(), start(), []
+    _place_files_by("a drive that can do neither", monkeypatch)
+    real = os.open
+
+    def slow(path, *args, **kwargs):
+        handle = real(path, *args, **kwargs)
+        if Path(path) == token_file and not other:
+            other.append(None)
+            other[0] = second.get_expected_token()
+        return handle
+    monkeypatch.setattr(os, "open", slow)
+    mine = first.get_expected_token()
+    assert mine and [mine] == other
+    assert token_file.read_bytes() == mine.encode("ascii")
+
+
+@pytest.mark.parametrize("before", EMPTY_ONES.values(), ids=EMPTY_ONES)
+def test_a_drive_that_knows_no_locks_gets_a_token_too(token_file, start, client_mod, monkeypatch, before):
+    """Some network drives: there the second look has to do."""
+    if before is not None:
+        token_file.write_bytes(before)
+    _place_files_by("a drive that can do neither", monkeypatch)
+
+    def cannot(*args):
+        raise OSError(errno.ENOLCK, "No locks available")
+    td = start()
+    monkeypatch.setattr(td.msvcrt or td.fcntl, "locking" if td.msvcrt else "flock", cannot)
+    token = td.get_expected_token()
+    assert token and token_file.read_bytes() == token.encode("ascii")
+    assert client_mod._resolve_token() == start().get_expected_token() == token
 
 
 def test_a_file_that_another_start_is_still_writing_is_waited_for(token_file, start, monkeypatch):

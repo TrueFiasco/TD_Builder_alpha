@@ -1,0 +1,382 @@
+"""Ticket 219: an operator named in a parameter that is not there is said, by both tools.
+
+``"material": "../mat1"`` on a Geometry COMP beside ``mat1`` finds nothing in TouchDesigner,
+and the object renders in the default grey: td_validate said valid, the build said SUCCESS,
+TouchDesigner had no error and no warning. Read on TouchDesigner 2025.33550 (24 December
+2026, 25 cases, the network below): a name is looked up in the network the operator stands
+in, ``../`` goes one network up from there, ``./`` is the operator itself; the same for a
+component and for an operator without an inside.
+
+``core/op_paths.py`` holds that rule (``finds``) and the warning. ``design_parts.settle``
+works the warnings out for td_validate and both builders, so the three say one sentence:
+a warning, never a refusal. Nothing is said where the design cannot tell: an expression, a
+pattern, a path above a ``.tox``, the inside of a palette component, an ``external_tox``,
+a clone or a component that lists no children, a parameter that takes a file or a name as
+well, a parameter the KB does not give as an operator, or no KB at all.
+"""
+import asyncio
+import contextlib
+import copy
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+import bootstrap  # noqa: E402
+bootstrap.setup()
+
+from core import design_parts  # noqa: E402
+from core import menu_index  # noqa: E402
+from core import op_paths  # noqa: E402
+from core.format_converter import FormatConverter  # noqa: E402
+
+# ---------------------------------------------------------------------------
+# The rule, row by row as it was read in TouchDesigner
+# ---------------------------------------------------------------------------
+# /tdb219 holds mat1, noise1, sel1, geo1 and inner; inner holds n_in and sel2.
+NETWORK = {("tdb219",), ("tdb219", "mat1"), ("tdb219", "noise1"), ("tdb219", "sel1"),
+           ("tdb219", "geo1"), ("tdb219", "inner"), ("tdb219", "inner", "n_in"),
+           ("tdb219", "inner", "sel2")}
+GEO1, SEL1, SEL2 = ("tdb219", "geo1"), ("tdb219", "sel1"), ("tdb219", "inner", "sel2")
+MAT1, NOISE1, N_IN = ("tdb219", "mat1"), ("tdb219", "noise1"), ("tdb219", "inner", "n_in")
+
+# (operator, text, what TouchDesigner found: an operator, or None for nothing)
+READ_IN_TOUCHDESIGNER = [
+    (GEO1, "mat1", MAT1),
+    (GEO1, "./mat1", None),
+    (GEO1, "../mat1", None),
+    (GEO1, "./../mat1", MAT1),
+    (GEO1, "../tdb219/mat1", MAT1),
+    (GEO1, "/tdb219/mat1", MAT1),
+    (SEL1, "noise1", NOISE1),
+    (SEL1, "./noise1", None),
+    (SEL1, "../noise1", None),
+    (SEL1, "./inner/n_in", None),
+    (SEL1, "./../noise1", NOISE1),
+    (SEL1, "inner/n_in", N_IN),
+    (SEL2, "noise1", None),
+    (SEL2, "./../noise1", None),
+    (SEL2, "../noise1", NOISE1),
+    (SEL2, "./../../noise1", NOISE1),
+    (SEL2, "n_in", N_IN),
+    (SEL2, "../inner/n_in", N_IN),
+]
+
+
+@pytest.mark.parametrize("at,text,found", READ_IN_TOUCHDESIGNER,
+                         ids=[f"{'/'.join(a[1:])}:{t}" for a, t, _ in READ_IN_TOUCHDESIGNER])
+def test_a_text_finds_what_touchdesigner_found(at, text, found):
+    target = op_paths.finds(at, text)
+    assert (target if target in NETWORK else None) == found
+
+
+@pytest.mark.parametrize("at", [GEO1, SEL1, SEL2])
+@pytest.mark.parametrize("target", [MAT1, NOISE1, N_IN, GEO1, ("tdb219", "inner")])
+def test_the_text_given_back_finds_the_operator(at, target):
+    assert op_paths.finds(at, op_paths.text_for(at, target)) == target
+
+
+def test_the_text_given_back_is_the_short_one():
+    assert op_paths.text_for(GEO1, MAT1) == "mat1"
+    assert op_paths.text_for(SEL2, NOISE1) == "../noise1"
+    assert op_paths.text_for(SEL1, N_IN) == "inner/n_in"
+    # a component's own child, as Derivative's example files write it (Button COMP top ./bg)
+    assert op_paths.text_for(GEO1, GEO1 + ("instdata",)) == "./instdata"
+
+
+def test_a_text_above_the_root_finds_nothing():
+    assert op_paths.finds(("project1", "geo1"), "../../mat1") is None
+
+
+# ---------------------------------------------------------------------------
+# The warning, from a design (no KB: a stand-in index says which parameters take an operator)
+# ---------------------------------------------------------------------------
+TAKE_AN_OPERATOR = {
+    "COMP:geo": ["material", "instanceop"],
+    "COMP:base": ["opviewer"],
+    "TOP:select": ["top"],
+    "TOP:glsl": ["pixeldat", "computedat"],
+    "TOP:render": ["geometry", "camera", "lights"],
+    "SOP:lsystem": ["colormap"],
+}
+STAND_IN = {"operators": [
+    {"name": token, "family": token.split(":")[0], "build_token": token,
+     "parameters": [{"code": code, "type": "op"} for code in codes]}
+    for token, codes in TAKE_AN_OPERATOR.items()]
+    + [{"name": "Noise TOP", "family": "TOP", "build_token": "TOP:noise",
+        "parameters": [{"code": "type", "type": "menu", "menuNames": ["sparse"]}]}]}
+
+
+@pytest.fixture(autouse=True)
+def stand_in_kb(monkeypatch):
+    index = menu_index.MenuIndex(STAND_IN)
+    monkeypatch.setattr(op_paths, "kb_index", lambda: index)
+    return index
+
+
+def _op(name, kind, family, **params):
+    return {"name": name, "type": kind, "family": family, **({"params": params} if params else {})}
+
+
+def geo(name="geo1", **params):
+    return _op(name, "geo", "COMP", **params)
+
+
+def mat(name="mat1"):
+    return _op(name, "constant", "MAT")
+
+
+def warnings(design, toe=True):
+    parts = design_parts.settle(copy.deepcopy(design), toe=toe)
+    assert parts.problems == []
+    return parts.warnings
+
+
+def test_the_ticket_case_is_said_with_the_text_that_works():
+    said, = warnings({"operators": [geo(material="../mat1"), mat()]})
+    assert said == op_paths.not_found("geo1", "material", "../mat1", fix="mat1")
+    for word in ("'geo1'", '"material"', "'../mat1'", "'mat1'"):
+        assert word in said
+
+
+def test_the_text_that_works_is_quiet():
+    assert warnings({"operators": [geo(material="mat1"), mat()]}) == []
+    assert warnings({"operators": [geo(material="./../mat1"), mat()]}) == []
+    assert warnings({"operators": [geo(material="/project1/mat1"), mat()]}) == []
+
+
+def test_a_components_own_child_is_found_with_dot_slash():
+    inside = {"operators": [{**geo(instanceop="./instdata"),
+                             "operators": [_op("instdata", "null", "CHOP")]}]}
+    assert warnings(inside) == []
+    inside["operators"][0]["params"]["instanceop"] = "instdata"
+    said, = warnings(inside)
+    assert said == op_paths.not_found("geo1", "instanceop", "instdata", fix="./instdata")
+
+
+def test_inside_a_container_the_network_it_stands_in_counts():
+    box = {"name": "box", "type": "container", "family": "COMP",
+           "operators": [geo(material="../mat1"), mat()]}
+    said, = warnings({"operators": [box]})
+    assert said == op_paths.not_found("box/geo1", "material", "../mat1", fix="mat1")
+    box["operators"] = [geo(material="../mat1")]
+    assert warnings({"operators": [box, mat()]}) == []          # one network up: found
+
+
+def test_a_name_nothing_in_the_design_has_is_said_without_a_text():
+    said, = warnings({"operators": [geo(material="mat2"), mat()]})
+    assert said == op_paths.not_found("geo1", "material", "mat2")
+
+
+def test_two_operators_of_the_name_give_no_text():
+    boxes = [{"name": b, "type": "container", "family": "COMP", "operators": [mat()]}
+             for b in ("a", "b")]
+    said, = warnings({"operators": [geo(material="../mat1"), *boxes]})
+    assert said == op_paths.not_found("geo1", "material", "../mat1", same_name=2)
+
+
+def test_one_warning_per_parameter():
+    design = {"operators": [geo(material="../mat1", instanceop="pts"), mat(),
+                            _op("sel1", "select", "TOP", top="../noise1"),
+                            _op("noise1", "noise", "TOP")]}
+    assert len(warnings(design)) == 3
+
+
+def test_a_parameter_given_twice_is_judged_by_the_value_the_build_writes():
+    # in two letter cases: the build writes the last one (ticket 156, design.value_of)
+    design = {"operators": [_op("a1", "base", "COMP", Opviewer="b", opviewer="a"),
+                            _op("a", "noise", "TOP")]}
+    assert warnings(design) == []
+    design["operators"][0]["params"] = {"opviewer": "a", "Opviewer": "b"}
+    said, = warnings(design)
+    assert said == op_paths.not_found("a1", "Opviewer", "b")
+
+
+def test_a_constant_given_as_raw_is_judged_like_any_text():
+    said, = warnings({"operators": [geo(material={"raw": "../mat1"}), mat()]})
+    assert "'../mat1'" in said
+
+
+def test_a_top_level_path_above_the_design_is_judged_in_a_toe_only():
+    design = {"operators": [geo(material="../mat1"), mat()]}
+    assert len(warnings(design, toe=True)) == 1
+    assert warnings(design, toe=False) == []      # a .tox: its parent is the user's project
+    assert warnings(design, toe=None) == []       # td_validate with no meta.mode
+
+
+def test_what_touchdesigner_itself_holds_at_the_root_is_not_judged():
+    design = {"operators": [_op("sel1", "select", "TOP", top="/local/x"),
+                            _op("sel2", "select", "TOP", top="../perform"),
+                            _op("sel3", "select", "TOP", top="/sys/x")]}
+    assert warnings(design) == []
+
+
+QUIET = {
+    "an expression": geo(material={"expr": "op('../mat1')"}),
+    "a text the build writes as an expression": geo(material="op('../mat1')"),
+    "a pattern": _op("render1", "render", "TOP", geometry="geo*"),
+    "every operator": _op("render2", "render", "TOP", lights="*"),
+    "several names": _op("render3", "render", "TOP", camera="cam1 cam2"),
+    "a name left out": _op("render4", "render", "TOP", geometry="* ^geo7"),
+    "an empty text": geo("geo2", material=""),
+    "two quotes": geo("geo3", material='""'),
+    "a parameter that takes an image file as well": _op("ls1", "lsystem", "SOP",
+                                                        colormap="map.jpg"),
+    "a parameter that takes no operator": _op("n1", "noise", "TOP", type="sparse"),
+    "an absolute path in a .toe that finds the operator": geo("geo4", material="/project1/mat1"),
+}
+
+
+@pytest.mark.parametrize("label", list(QUIET))
+def test_nothing_is_said_where_the_design_cannot_tell(label):
+    assert warnings({"operators": [QUIET[label], mat()]}) == []
+
+
+def test_the_inside_of_what_the_design_does_not_write_is_not_judged():
+    inside_unknown = [
+        {"name": "bloom1", "palette": "bloom"},
+        {"name": "ext1", "type": "base", "family": "COMP", "external_tox": "parts/ext1.tox"},
+        _op("clone1", "base", "COMP", clone="ext1"),
+        geo("geo9"),                            # lists no children: TouchDesigner's own torus1
+    ]
+    users = [_op(f"sel{i}", "select", "TOP", top=f"{c['name']}/out1")
+             for i, c in enumerate(inside_unknown)]
+    assert warnings({"operators": inside_unknown + users}) == []
+
+
+def test_a_helper_dat_the_build_docks_is_there():
+    glsl = _op("g", "glsl", "TOP")
+    linked = {**_op("g2", "glsl", "TOP", pixeldat="myshader"), "shader": "void main(){}"}
+    users = [_op("sel1", "select", "TOP", top="g_pixel"),
+             _op("sel2", "select", "TOP", top="myshader")]
+    assert warnings({"operators": [glsl, linked, *users]}) == []
+
+
+def test_a_shader_link_that_names_nothing_is_said():
+    said, = warnings({"operators": [_op("g", "glsl", "TOP", pixeldat="mine")]})
+    assert said == op_paths.not_found("g", "pixeldat", "mine")
+
+
+def test_without_a_kb_nothing_is_said(monkeypatch):
+    monkeypatch.setattr(op_paths, "kb_index", lambda: menu_index.MenuIndex({}))
+    assert warnings({"operators": [geo(material="../mat1"), mat()]}) == []
+
+
+def test_a_refused_design_has_its_refusal_and_no_warning():
+    parts = design_parts.settle({"operators": [geo(material="../mat1"), mat(), mat()]})
+    assert parts.problems and parts.warnings == []
+
+
+# ---------------------------------------------------------------------------
+# td_validate's converter and both builder classes say the same sentence (the builders
+# write parameters by the KB's names, so their test needs the KB)
+# ---------------------------------------------------------------------------
+TICKET = {"meta": {"mode": "toe"}, "operators": [geo(material="../mat1"), mat()]}
+NESTED = {"operators": [{"name": "box", "type": "container", "family": "COMP",
+                         "operators": [geo(material="../mat1"), mat()]}]}
+SAID = op_paths.not_found("geo1", "material", "../mat1", fix="mat1")
+SAID_NESTED = op_paths.not_found("box/geo1", "material", "../mat1", fix="mat1")
+
+
+def test_the_converter_hands_the_warning_on():
+    network = FormatConverter(registry=object()).from_builder(copy.deepcopy(TICKET))
+    assert network.operator_name_findings == [SAID]
+    nested = FormatConverter(registry=object()).from_builder(copy.deepcopy(NESTED))
+    assert nested.operator_name_findings == [SAID_NESTED]
+
+
+def test_the_td_rules_stage_gives_it_as_a_warning():
+    from validation.td_rules_validator import TDRulesValidator
+    network = FormatConverter(registry=object()).from_builder(copy.deepcopy(TICKET))
+    report = TDRulesValidator(registry=object()).validate(network)
+    assert report.status == "PASS"
+    found = [w for w in report.warnings if w.code == "OPERATOR_NOT_FOUND"]
+    assert [w.message for w in found] == [SAID]
+
+
+def _class_build(folder, design, mode):
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    design = copy.deepcopy(design)
+    if mode == "tox":
+        b = ToxBuilder(str(folder), verbose=False)
+        b._collapse_tox = lambda name: None
+        b.build_tox(design, "p")
+    else:
+        b = ToeBuilderBridge(str(folder), verbose=False)
+        b._collapse = lambda name: None
+        b.build_from_design(design, "p")
+    return b
+
+
+@pytest.mark.requires_kb            # the builder writes a parameter by the KB's names
+@pytest.mark.parametrize("mode", ["toe", "tox"])
+def test_both_builders_say_it_and_build(tmp_path, mode):
+    built = _class_build(tmp_path / "n", NESTED, mode)
+    assert built.build_warnings.count(SAID_NESTED) == 1
+    top = _class_build(tmp_path / "t", TICKET, mode)
+    assert top.build_warnings.count(SAID) == (1 if mode == "toe" else 0)
+
+
+# ---------------------------------------------------------------------------
+# Through both tools, with the KB
+# ---------------------------------------------------------------------------
+
+@contextlib.contextmanager
+def _no_collapse():
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+
+    def placeholder(ext):
+        def collapse(self, name):
+            path = Path(self.output_dir) / f"{name}.{ext}"
+            path.write_bytes(b"placeholder for a collapsed file " * 4)
+            return path
+        return collapse
+
+    keep = ToxBuilder._collapse_tox, ToeBuilderBridge._collapse
+    ToxBuilder._collapse_tox, ToeBuilderBridge._collapse = placeholder("tox"), placeholder("toe")
+    try:
+        yield
+    finally:
+        ToxBuilder._collapse_tox, ToeBuilderBridge._collapse = keep
+
+
+@pytest.mark.requires_kb
+def test_both_tools_say_it_once(server, tmp_path, monkeypatch):
+    monkeypatch.undo()                                  # the installed KB, not the stand-in
+    verdict = json.loads(asyncio.run(server.call_tool(
+        "td_validate", {"network": copy.deepcopy(TICKET)}))[0].text)
+    assert verdict["valid"] is True, verdict
+    assert [w["message"] for w in verdict["warnings"]].count(SAID) == 1, verdict
+    with _no_collapse():
+        answer = json.loads(asyncio.run(server.call_tool("td_build_project", {
+            "project_name": "p", "output_dir": str(tmp_path), "mode": "toe",
+            "network_design": copy.deepcopy(TICKET)}))[0].text)
+    assert answer["status"] == "SUCCESS", answer
+    assert answer["warnings"].count(SAID) == 1, answer
+
+
+# ---------------------------------------------------------------------------
+# The guidance says the rule once, and its examples find what they say
+# ---------------------------------------------------------------------------
+
+def test_the_guidance_says_the_rule_and_its_examples_hold():
+    yaml = pytest.importorskip("yaml")
+    expertise = _REPO_ROOT / "Agents" / "expertise"
+    said = yaml.safe_load((expertise / "td_parameters.yaml").read_text(encoding="utf-8"))
+    rule = said["operator_paths"]
+    assert "material 'mat1' for the mat1 beside it, not '../mat1'" in rule
+    geo1, mat1 = ("project1", "geo1"), ("project1", "mat1")
+    assert op_paths.finds(geo1, "mat1") == mat1 != op_paths.finds(geo1, "../mat1")
+    # td_python.yaml reached a child container with './', which is the operator itself
+    python = (expertise / "td_python.yaml").read_text(encoding="utf-8")
+    assert "op('./container1/noise1')" not in python and "op('container1/noise1')" in python
+    dat = ("project1", "text1")
+    assert op_paths.finds(dat, "container1/noise1") == ("project1", "container1", "noise1")
+    assert op_paths.finds(dat, "./container1/noise1") == dat + ("container1", "noise1")

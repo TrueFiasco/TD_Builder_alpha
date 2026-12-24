@@ -59,6 +59,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import design as _design
 from . import node_layout as _layout
 from . import op_names as _op_names
+from . import op_paths as _op_paths
 from . import op_types as _op_types
 from . import param_names as _param_names
 from . import param_values as _values
@@ -232,6 +233,9 @@ class Parts:
                    default text of that operator's helper (ticket 167)
     ``docked_as``  {(id(an operator), suffix): name}: the helper DAT the build makes
                    under the name the operator's link parameter gives
+    ``warnings``   one sentence for each parameter whose text finds no operator of the
+                   built file (core/op_paths.py, ticket 219): td_validate and both builds
+                   say them, and build the design
     """
 
     def __init__(self, design):
@@ -241,6 +245,7 @@ class Parts:
         self.given: Dict[int, Any] = {}
         self.defaulted: Dict[int, str] = {}
         self.docked_as: Dict[Tuple[int, str], str] = {}
+        self.warnings: List[str] = []
         self._beside: Dict[int, dict] = {}
         try:
             for nodes in design.scopes().values():
@@ -524,11 +529,13 @@ def _takes_default_text(host, own, spec: dict, link, table_data) -> bool:
 
 
 def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
-           roots=None, specs: Optional[dict] = None) -> Parts:
+           roots=None, specs: Optional[dict] = None, toe: Optional[bool] = None) -> Parts:
     """Read ``design`` (``design.read``, same arguments) and work out what a build of it
     writes: ``Parts``. ``specs`` is the docked-DAT table, keyed by token
-    (``node_layout.load_docked_specs()`` when left out). Quiet: a design that cannot be
-    walked gives no parts and no problems, and the other checks name what is wrong."""
+    (``node_layout.load_docked_specs()`` when left out). ``toe``: the built file is a .toe
+    (True), a .tox (False) or not known (None), for the warnings of ``op_paths``, which a
+    design with problems does not get. Quiet: a design that cannot be walked gives no parts
+    and no problems, and the other checks name what is wrong."""
     tree = _design.read(design, as_tox=as_tox, root=root, roots=roots)
     parts = Parts(tree)
     parts.problems.extend(tree.described_twice)
@@ -543,6 +550,11 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         _settle_texts(parts, _layout.load_docked_specs() if specs is None else specs)
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
         pass
+    if not parts.problems:
+        try:
+            parts.warnings = _op_paths.findings(tree, toe=toe)
+        except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
+            parts.warnings = []
     return parts
 
 

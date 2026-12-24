@@ -206,7 +206,7 @@ class FormatConverter:
         )
 
         written_at = _wires.inputs_at(builder_json)    # before two descriptions are joined
-        builder_json, part_problems = self._as_built(builder_json, meta)
+        builder_json, part_problems, part_warnings = self._as_built(builder_json, meta)
 
         # Every node is checked before conversion: a malformed one becomes a sentence in
         # DesignError (reported as a validation error), never a Python exception.
@@ -315,6 +315,9 @@ class FormatConverter:
         network.item_list_findings = design_item_list_findings(builder_json, as_tox=as_tox)
         # The keys at the top of the design that nothing reads (ticket 164): a warning.
         network.unread_key_findings = unread_keys
+        # Parameters whose text finds no operator of the built file (ticket 219,
+        # core/op_paths.py): a warning, in the words of the build's.
+        network.operator_name_findings = part_warnings
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
         # Nodes the builder would put on top of each other, docked helper DATs included,
@@ -370,7 +373,8 @@ class FormatConverter:
     @staticmethod
     def _as_built(builder_json: Dict[str, Any], meta: Dict[str, Any]):
         """(the design with a component it describes twice joined, the sentences for the
-        parts of it no build would write).
+        parts of it no build would write, the warnings a build of it gives: ticket 219's,
+        for a parameter whose text finds no operator).
 
         Ticket 78: a component the design describes twice (an operator and a
         "containers" entry of its name) is one node, here as in the build; and a part
@@ -378,16 +382,19 @@ class FormatConverter:
         (core/design_parts.py). Read as the build reads it: the "parent" form the way
         the .tox builder groups it, unless the design says it is a .toe."""
         part_problems: List[str] = []
+        part_warnings: List[str] = []
+        mode = str(meta.get("mode") or "").strip().lower()
         if _design.network_of(builder_json) is builder_json:
             try:
                 builder_json = _design.joined(builder_json)[0]
-                part_problems = _design_parts.settle(
+                parts = _design_parts.settle(
                     builder_json,
-                    as_tox=(str(meta.get("mode") or "").strip().lower() != "toe"
-                            and _design.uses_parent_form(builder_json))).problems
+                    as_tox=mode != "toe" and _design.uses_parent_form(builder_json),
+                    toe={"toe": True, "tox": False}.get(mode))
+                part_problems, part_warnings = parts.problems, parts.warnings
             except Exception:  # noqa: BLE001 -- a design no reader can walk; named below
-                part_problems = []
-        return builder_json, part_problems
+                part_problems, part_warnings = [], []
+        return builder_json, part_problems, part_warnings
 
     def _top_level(self, builder_json: Dict[str, Any]):
         """(where, the node, the sentence for what is wrong with it or None, whether that

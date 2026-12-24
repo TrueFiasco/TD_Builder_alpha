@@ -2663,10 +2663,15 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._place_root = str((meta if isinstance(meta, dict) else {}).get("root_comp")
                                or "project1")     # the root td_validate names a path from
         parts = _PARTS.settle(network, as_tox=as_tox, root=root,
-                              roots=self._listed_roots(), specs=_load_docked_dats())
+                              roots=self._listed_roots(), specs=_load_docked_dats(),
+                              toe=not as_tox)
         if parts.problems:
             raise ValueError(" ".join(parts.problems))
         self._parts = parts
+        # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
+        # warning too); the build goes ahead.
+        for w in parts.warnings:
+            self._warn(w)
         return parts.design.network
 
     def _given(self, op: dict):

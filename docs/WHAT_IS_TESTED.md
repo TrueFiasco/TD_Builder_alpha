@@ -265,6 +265,14 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
 
     So the call changes nothing in the two RGBA formats read, and an alpha-only format needs it.
     Neither was read on 2025.33070.
+  - Which operator a text in a parameter finds (ticket 219), on 2026-12-24 in a scratch container
+    deleted afterwards: 25 texts set on a Geometry COMP's `material` and on a Select TOP's `top`,
+    beside each other and one level down, each read back with `par.eval()`. A name is looked up in
+    the network the operator stands in, `../` goes one network up from there and `./` is the
+    operator itself, for a component as for a TOP: `../mat1` on a Geometry COMP beside `mat1`
+    finds nothing, `mat1` finds it. `op('...')` in an expression followed the same rule in the
+    seven texts tried. A text that finds nothing gave no error and no warning; the object drew in
+    the default grey. Each row is a test of `MCP/engine/core/op_paths.py`. Not read on 2025.33070.
 
 Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
 tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);
@@ -281,8 +289,8 @@ proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", 
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with
 2025.33070; ticket 92's report `report-declared-vs-starting-2025.33550.md`; the session notes of
 2026-12-23 `sync-and-live-checks-70-71-72.md` (tickets 70 and 72) and `ticket124-live-read.md`
-(the ten calls), and of 2026-12-24 `live-wires-24-dec.md` and
-`live-acceptance-24-dec.md` (ticket 172).
+(the ten calls), and of 2026-12-24 `live-wires-24-dec.md`,
+`live-acceptance-24-dec.md` (ticket 172) and `live-names-in-parameters-24-dec.md` (ticket 219).
 
 ## Clients
 

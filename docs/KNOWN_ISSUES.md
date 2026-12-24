@@ -5,6 +5,29 @@ Documented limitations, not blockers. The acceptance + smoke gate passes; KB sea
 What has never been tested (operating systems, TouchDesigner builds, clients, kinds of project) is a
 separate list: [WHAT_IS_TESTED.md](WHAT_IS_TESTED.md).
 
+Something else went wrong? [Report it](https://github.com/TrueFiasco/TD_Builder_alpha/issues/new?template=bug_report.yml);
+the [README](../README.md) ("Report a problem") says what to send and what to leave out.
+
+## In short: what it does not do
+
+- **Other systems.** Tested on Windows with Python 3.11 only; the tools have recorded runs from Claude
+  Code only ([WHAT_IS_TESTED.md](WHAT_IS_TESTED.md)).
+- **Judge the result.** `td_validate` and the build check the design and what was written. Neither
+  opens the file, so a shader that does not compile shows only in TouchDesigner.
+- **Know every name.** A parameter name that TouchDesigner does not have can be written as given, and
+  then has no effect: read `warnings` and `adjusted` in the build's answer.
+- **Fill new components.** A new Button, Slider, Field, Table, Animation or Time COMP is built empty.
+- **Look inside a `.tox` before the build.** `td_validate` does not read a file named in
+  `external_tox`, unless it was registered; the build does.
+- **Run the experts by itself.** Planning, building and review are separate prompts; no program runs
+  them one after the other.
+- **Encrypt the connection to TouchDesigner.** It is guarded by a token, over plain HTTP, and its port
+  is open to the network unless you lock it to this machine.
+- **Stop every script that can harm a project.** Scripts run with everything TouchDesigner's Python can
+  do. Some are held back (a save that would open a dialog, closing over unsaved work); others are not.
+
+## In detail
+
 | Area | Issue | Status / workaround |
 |---|---|---|
 | **Palette components** | Per-operator `palette` fields build an **external-tox placeholder** that loads the component from the **user's own TD install** at open time (`app.samplesFolder` expression + `subcompname`) — no Derivative content is bundled. 277 items registered in `KB/palette_components.json`; wires to/from the placeholder survive loading (TD-native `compinputs` + inner-out-op serialization). | **Works.** Caveats: components mirror the palette of the TD version they load on (registry harvested on 2025.32820); an item missing from the user's install loads empty (no crash). Design-level `{"palette": …}` keys are rejected with a pointer to the per-operator form. For unregistered `.tox` files use `external_tox`. |

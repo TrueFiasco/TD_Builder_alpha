@@ -1,7 +1,7 @@
 # Setup — Claude Desktop
 
 Register the two TD Builder MCP servers. Replace `<RELEASE_ROOT>` with this release folder's
-absolute path. **No API key is needed.**
+absolute path, written with `/` (see below). **No API key is needed.**
 
 ## 1. Config location
 - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
@@ -25,15 +25,32 @@ absolute path. **No API key is needed.**
   }
 }
 ```
+- **Write the path with `/`**, also on Windows: `C:/TD_Builder_alpha/.venv/Scripts/python.exe`. A path
+  pasted from Explorer has `\`, which JSON reads as the start of a special character: the whole file is
+  refused, or the path is changed without a word (`\t` becomes a tab). `\\` in place of each `\`
+  works too.
+- For a folder `C:/TD_Builder_alpha`, the first server reads:
+  ```json
+  "td-builder": {
+    "command": "C:/TD_Builder_alpha/.venv/Scripts/python.exe",
+    "args": ["C:/TD_Builder_alpha/MCP/server.py"],
+    "env": { "PYTHONIOENCODING": "utf-8", "TD_BUILDER_ROOT": "C:/TD_Builder_alpha" }
+  }
+  ```
+- If the file already holds other servers, add the two entries inside its `"mcpServers"`.
 - **`command` must be the venv's python** — the interpreter the quick start installed the
   dependencies into: `<RELEASE_ROOT>\.venv\Scripts\python.exe` (Windows) or
   `<RELEASE_ROOT>/.venv/bin/python` (macOS/Linux). A bare `"python"` is the system interpreter,
   which doesn't have the deps — the server dies with `ImportError` before it ever registers.
-  Verify with `.venv\Scripts\python.exe scripts\check_deps.py` (all green) before restarting.
+  Verify with `.\.venv\Scripts\python.exe scripts\check_deps.py` (all green) before restarting.
 - Add **`td-builder-live`** only when TouchDesigner is open (it carries 24 extra tool schemas).
 
 ## 3. Restart Claude Desktop
 Fully quit and reopen. Confirm with **`get_server_info`** — `version` should be `0.2.1`.
+
+If the servers do not appear, the file is most likely not valid JSON. In PowerShell,
+`Get-Content "$env:APPDATA\Claude\claude_desktop_config.json" -Raw | ConvertFrom-Json` prints an error
+when it is not.
 
 ## 4. Live-TD tools
 Open TouchDesigner 2025+ and import `<RELEASE_ROOT>/MCP/td-webserver/mcp_webserver_base.tox`. Its

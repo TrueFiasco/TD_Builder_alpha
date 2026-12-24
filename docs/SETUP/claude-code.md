@@ -58,6 +58,39 @@ How to set it and what it does: [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), 
 
 **On a network you do not control** (a venue, a shared office, public Wi-Fi), switch the lock on: the connection is plain HTTP, so the token crosses the network readable. A client on another machine then reaches TouchDesigner through an SSH tunnel or a VPN.
 
+### Live scripts and the app's permission check
+The live tool `execute_python_script` runs any Python in the open project. So Claude Code may ask you
+before it runs one, and in auto mode the app's own safety check may stop one, even a script you asked
+for. This is Claude Code's rule, not TD Builder's, and it holds in the Claude app's Code tab too. Allow
+a stopped script there, or, if this happens often, let live scripts run without the check. For
+that, add this to `~\.claude\settings.json` (all projects) or to `.claude\settings.local.json` in one
+project folder:
+```json
+{
+  "permissions": {
+    "allow": ["mcp__td-builder-live__execute_python_script"],
+    "ask": [
+      "mcp__td-builder-live__execute_python_script(script:*project.quit*)",
+      "mcp__td-builder-live__execute_python_script(script:*project.load*)"
+    ]
+  }
+}
+```
+If the file already has a `permissions` block, add the lines to its lists.
+- **What you give up:** the `allow` line lets **every** live script run, also one that deletes
+  operators or overwrites a file. Leave it out if the open project matters and has no copy.
+- **Closing a project:** the two `ask` lines keep the question for a script that closes the project or
+  loads another one over it; `ask` counts before `allow`. They need Claude Code 2.1.352 or newer, and
+  they compare text only: a script that reaches the project under another name is not asked about.
+- **What TD Builder does by itself:** with the webserver component from MCP API 1.26.0 on, a script
+  that closes or replaces a project with unsaved work is held back. The answer lists the last unsaved
+  changes, and the script runs only when the call is repeated with the statement that this work will be
+  lost. **The assistant makes that statement, not you**, and not every change made by hand is seen
+  ([details](../../MCP/td-webserver/README.md), "A script that closes or replaces the project"). To be
+  asked yourself, keep the `ask` lines.
+
+The rules themselves: [Claude Code's page on permissions](https://code.claude.com/docs/en/permissions).
+
 ## 4. Install the skills
 The skill in [`Agents/td-builder-howto/`](../../Agents/td-builder-howto/) teaches Claude the
 TouchDesigner and TD Builder gotchas. It is a folder, not one file: `SKILL.md` is its core, and its
@@ -151,6 +184,10 @@ the real Claude Code ran with a scripted stand-in in place of the model, which c
 from a hand copy of the folder). A copy written by the script differs from the repo files by one
 comment after the frontmatter. On 2026-12-23 Claude Code on the maintainer's machine listed both
 skills from copies the script had written.
+
+On 2026-12-24 `claude doctor` of Claude Code 2.1.354 took the settings block of step 3 without a
+complaint, in an empty temporary configuration folder. The rules follow Claude Code's own page, read
+the same day; no live script was run against them.
 
 Not run for this page: a session with a real model; `get_td_info` against a running TouchDesigner;
 setting the lock; macOS or Linux (there, use `$ROOT/.venv/bin/python`, `python3` in place of

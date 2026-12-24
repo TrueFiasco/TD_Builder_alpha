@@ -5,7 +5,7 @@ quality-measurement harness lives in the dev repo, not the release).
 
 ## Run it
 ```powershell
-py -3.11 -m pytest tests\acceptance tests\measure -q     # 54 checks
+.\.venv\Scripts\python.exe -m pytest tests\acceptance tests\measure -q     # 54 checks
 ```
 
 - **Offline checks** (server identity, tool inventory, KB search, `td_validate`/`td_convert`/

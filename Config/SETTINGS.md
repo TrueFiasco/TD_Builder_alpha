@@ -123,7 +123,10 @@ to turn it on. When enabled, each **offline** tool call appends one redacted JSO
   stored. Off is a byte-for-byte no-op — tool output is unchanged whether on or off.
 - **Knobs:** `TD_FEEDBACK_DIR` (records dir), `TD_FEEDBACK_RETENTION_DAYS` (default 14),
   `TD_FEEDBACK_MAX_BYTES` (rotate over 8 MB).
-- **Export a bundle for an issue:** `py -3.11 scripts/export_feedback.py [--since YYYY-MM-DD]
+- **Switch it on in one line**, in the release root: `Add-Content .env "TD_FEEDBACK_ENABLED=true"`, then
+  restart your AI app. If you copied the template to `.env`, change its `TD_FEEDBACK_ENABLED=false`
+  there instead: the first line with a name counts.
+- **Export a bundle for an issue:** `.\.venv\Scripts\python.exe scripts\export_feedback.py [--since YYYY-MM-DD]
   [--last N] [--out PATH]` — writes a redacted `REPORT.md` + `records.jsonl` `.zip` to the
   current dir. Review it before attaching; nothing is uploaded.
 

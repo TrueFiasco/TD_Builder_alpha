@@ -380,12 +380,12 @@ class FormatConverter:
         network.operator_name_findings = list(parts.warnings) if parts else []
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
-        # Geometry COMPs with nothing in them to draw, flags that have no effect
-        # (core/operator_flags.py, ticket 212).
-        network.flag_findings = _operator_flags.design_flag_findings(builder_json, as_tox)
         # Button, Slider, Field, Table, Animation and Time COMPs that list nothing inside
         # (core/built_empty.py, ticket 249): a warning, in the words of the build's.
         network.empty_findings = _built_empty.design_findings(builder_json, as_tox)
+        # Geometry COMPs with nothing in them to draw, flags that have no effect
+        # (core/operator_flags.py, ticket 212).
+        network.flag_findings = _operator_flags.design_flag_findings(builder_json, as_tox)
         # Nodes the builder would put on top of each other, docked helper DATs included,
         # placed by the builder's own numbers and read by its own rules (core/node_layout.py:
         # the token the builder writes, the helpers it docks): advice, never an error.

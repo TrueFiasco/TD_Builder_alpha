@@ -128,6 +128,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="INPUTS_NOT_ALL_WIRED", stage="td_rules", severity="warning",
                     message=note, location="connections", suggestion=None))
+            # A component TouchDesigner fills when it makes one, and a build leaves empty
+            # (core/built_empty.py, ticket 249), in the words of the build's own warning.
+            for note in getattr(network_json, "empty_findings", None) or []:
+                warnings.append(ValidationError(
+                    code=built_empty.CODE, stage="td_rules", severity="warning",
+                    message=note, location="operators", suggestion=None))
             # A Geometry COMP that a Render TOP would draw nothing of (it may be filled
             # later), and flags with no effect: warnings, never errors
             # (core/operator_flags.py, ticket 212).
@@ -135,12 +141,6 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code=code, stage="td_rules", severity="warning",
                     message=note, location="flags", suggestion=None))
-            # A component TouchDesigner fills when it makes one, and a build leaves empty
-            # (core/built_empty.py, ticket 249), in the words of the build's own warning.
-            for note in getattr(network_json, "empty_findings", None) or []:
-                warnings.append(ValidationError(
-                    code=built_empty.CODE, stage="td_rules", severity="warning",
-                    message=note, location="operators", suggestion=None))
             # A parameter given in two spellings (core/menu_values.py, ticket 211): the
             # build writes the last one.
             for note in getattr(network_json, "twice_findings", None) or []:

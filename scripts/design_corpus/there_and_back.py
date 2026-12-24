@@ -73,9 +73,13 @@ def main(argv=None):
     a = ap.parse_args(argv)
     rows = [json.loads(line) for line in a.corpus.read_text(encoding="utf-8").splitlines()
             if line.strip()]
-    out = a.out.resolve() if a.out else None
-    converts, found = there_and_back(
-        a.repo, rows, a.work or Path(tempfile.mkdtemp(prefix="td_corpus_work_")))
+    # Settled here, since a snapshot changes the working directory; and a folder of its own
+    # inside ``--work``, since a snapshot empties the "out" folder it finds there.
+    repo, out = a.repo.resolve(), a.out.resolve() if a.out else None
+    if a.work:
+        a.work.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="there_and_back_", dir=a.work and a.work.resolve()))
+    converts, found = there_and_back(repo, rows, work)
     for entry in found.values():
         print(f"{entry['source']}: {next(iter(entry['differs'].values()))[:300]}")
     print(f"{len(rows)} designs, {converts} convert, {len(found)} do not come back the same")

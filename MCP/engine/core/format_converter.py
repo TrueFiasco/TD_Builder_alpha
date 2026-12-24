@@ -413,12 +413,12 @@ class FormatConverter:
         # Wires an operator's own `inputs` do not already carry (top-level connections,
         # a canonical network's wires), each with its input number.
         carried = {(op.path, inp.index) for op in network.operators for inp in op.inputs}
-        root = f"/{network.metadata.root_comp}/"
+        roots = [f"/{root}/" for root in (network.metadata.root_comp, _design.PROJECT_ROOT)]
 
         def end(path):
-            """Without the root in front: a build knows it as project1 only, and not where
-            an operator has that name (core/wires.py ``below_root``)."""
-            return path[len(root) - 1:] if path.startswith(root) else path
+            """Without the root in front, once: a build knows it as project1 only, and not
+            where an operator has that name (core/wires.py ``below_root``)."""
+            return next((path[len(root) - 1:] for root in roots if path.startswith(root)), path)
 
         wires = [{"from": end(c.source), "to": end(c.target), "to_input": c.target_input}
                  for c in network.connections if (c.target, c.target_input) not in carried]
@@ -911,27 +911,13 @@ class FormatConverter:
 
     def _extract_connections_from_operators(self, operators: List[Operator],
                                             root_comp: str = "project1") -> List[Connection]:
-        """Extract connections from operator inputs."""
-        paths = {operator.path for operator in operators}
+        """Extract connections from operator inputs, each source named as a wire in
+        "connections" names it."""
         connections = []
         for operator in operators:
             for inp in operator.inputs:
-                # Resolve source path
-                source_path = inp.src
-                if not source_path.startswith("/"):
-                    # Relative - resolve to parent
-                    if operator.parent:
-                        source_path = f"{operator.parent}/{source_path}"
-                    elif f"/{source_path}" in paths:
-                        source_path = f"/{source_path}"
-                    else:
-                        # An operator given by its name alone has the path "/<name>". What
-                        # is no such operator (a component's Out op, a docked helper DAT)
-                        # is named from the root, as a wire in "connections" names it.
-                        source_path = f"/{root_comp}/{source_path}"
-
                 connections.append(Connection(
-                    source=source_path,
+                    source=self._resolve_name_to_path(inp.src, operators, root_comp),
                     target=operator.path,
                     target_input=inp.index
                 ))
@@ -992,11 +978,12 @@ class FormatConverter:
             wires.extend(dict(w, op=op, entry=written_at(node, w["at"])) for w in got)
         groups: Dict[str, List[dict]] = {}
         for w in wires:
-            for end in ("from", "to"):      # 'project1/n' and '../project1/n' are 'n'
-                given = [p for p in w[end].split("/") if p]
-                parts = _wires.below_root(_wires.own_level(given, None), by_name)
-                if parts != given:
-                    w[end] = "/".join(parts)
+            # Every end by its path from the top level, with no slash in front: 'project1/n',
+            # '/n' and '../project1/n' are 'n'. With a component called project1,
+            # '/project1/out1' is 'project1/out1', which no later step takes a root off.
+            for end in ("from", "to"):
+                w[end] = "/".join(_wires.below_root(_wires.own_level(
+                    [p for p in w[end].split("/") if p], None), by_name))
             s, d = ([p for p in w[end].split("/") if p] for end in ("from", "to"))
             if homes and s and d:       # "p/a" to "p/b", both placed in p
                 s, d = _wires.in_one_parent(s, d, homes)[:2]

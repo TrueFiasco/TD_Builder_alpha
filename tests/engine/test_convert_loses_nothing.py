@@ -245,6 +245,9 @@ BUILDS = {
     "... without the slash": _wired("project1/out1", "c", _op("project1", "base", "COMP"), C),
     "... in inputs": {"operators": [
         _op("project1", "base", "COMP"), _op("c", "composite", inputs=["/project1/out1"])]},
+    "... in inputs, beside an operator with that path": {"operators": [
+        _op("project1", "base", "COMP"), _op("out1", path="/project1/out1"),
+        _op("c", "composite", inputs=["/project1/out1"])]},
     "a component called like the design's own root": _wired(
         "/show/out1", "c", _op("show", "base", "COMP"), C, meta={"root_comp": "show"}),
     "an operator called project1, another root, and paths": _wired(

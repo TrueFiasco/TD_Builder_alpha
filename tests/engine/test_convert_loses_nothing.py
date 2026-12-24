@@ -206,3 +206,124 @@ def test_a_design_in_its_wrapper_is_judged_by_what_is_inside():
     with pytest.raises(DesignError, match='"parameters" \\(t1\\)'):
         converter.convert({"network_design": LOST["a value under parameters"][0]},
                           "builder", "canonical")
+
+
+# ---------------------------------------------------------------------------
+# Ticket 239: what comes back builds the same files
+# ---------------------------------------------------------------------------
+A, C = _op("a"), _op("c", "composite")
+G, S = _op("g", "glsl"), _op("s", "null", "DAT")
+
+
+def _wired(src, dst, *ops, **more):
+    return {**more, "operators": list(ops or (A, C)), "connections": [{"from": src, "to": dst}]}
+
+
+# Designs that build. The first three are the ticket's.
+BUILDS = {
+    "the root at the source": _wired("project1/a", "c"),
+    "the root at the target": _wired("a", "project1/c"),
+    "a path that ends with another name": {"operators": [_op("n", path="/project1/m")]},
+    "... and a wire from the name": _wired("n", "c", _op("n", path="/project1/m"), C),
+    "the root at both ends": _wired("/project1/a", "project1/c"),
+    "the root in front of a connector": _wired("project1/a/out1", "project1/c/in2"),
+    "the root in front of a helper DAT": _wired("project1/g_info", "s", G, S),
+    "the root in inputs, at a path": {"operators": [
+        A, _op("c", "composite", path="/project1/c", inputs=["project1/a"])]},
+    "a design with a root of its own": _wired("project1/a", "c", meta={"root_comp": "show"}),
+    "... that wires a helper DAT": _wired("g_info", "s", G, S, meta={"root_comp": "show"}),
+    "... whose paths begin with it": _wired(
+        "a", "c", _op("a", path="/show/a"), _op("c", "composite", path="/show/c"),
+        meta={"root_comp": "show"}),
+    "an operator called project1": _wired("project1/out1", "c", _op("project1"), C),
+    "... beside a helper DAT": _wired("g_info", "s", G, S, _op("project1")),
+    "... beside operators with a path": _wired(
+        "a", "c", _op("a", path="/project1/a"), _op("c", "composite", path="/project1/c"),
+        _op("project1")),
+    # a component is not an ordinary operator: its wires keep the connector they name
+    "a component called project1": _wired("/project1/out1", "c", _op("project1", "base", "COMP"), C),
+    "... without the slash": _wired("project1/out1", "c", _op("project1", "base", "COMP"), C),
+    "... in inputs": {"operators": [
+        _op("project1", "base", "COMP"), _op("c", "composite", inputs=["/project1/out1"])]},
+    "... in inputs, beside an operator with that path": {"operators": [
+        _op("project1", "base", "COMP"), _op("out1", path="/project1/out1"),
+        _op("c", "composite", inputs=["/project1/out1"])]},
+    "a component called like the design's own root": _wired(
+        "/show/out1", "c", _op("show", "base", "COMP"), C, meta={"root_comp": "show"}),
+    "an operator called project1, another root, and paths": _wired(
+        "a", "c", _op("a", path="/project1/a"), _op("c", "composite", path="/project1/c"),
+        _op("project1"), meta={"root_comp": "show"}),
+    "a path that is no path": _wired("a", "c", _op("a", path=5), C),
+}
+
+
+def _built(design, folder, tox):
+    """{file: its bytes} of the unpacked folder a build of ``design`` writes."""
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    folder.mkdir()
+    if tox:
+        ToxBuilder(str(folder), verbose=False).build_tox(copy.deepcopy(design), "p")
+    else:
+        ToeBuilderBridge(folder, verbose=False).build_from_design(copy.deepcopy(design), "p")
+    return {p.relative_to(folder).as_posix(): p.read_bytes()
+            for p in folder.rglob("*") if p.is_file()}
+
+
+def _there_and_back(design):
+    converter = FormatConverter()
+    canonical = json.loads(json.dumps(converter.convert(design, "builder", "canonical")))
+    return json.loads(json.dumps(converter.convert(canonical, "canonical", "builder")))
+
+
+@pytest.mark.requires_kb
+@pytest.mark.usefixtures("no_packing")
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+@pytest.mark.parametrize("case", list(BUILDS))
+def test_what_comes_back_builds_the_same_files(case, tox, tmp_path):
+    design = BUILDS[case]
+    was = _built(design, tmp_path / "was", tox)
+    assert len(was) > 4
+    assert _built(_there_and_back(design), tmp_path / "now", tox) == was
+
+
+@pytest.mark.requires_kb
+@pytest.mark.usefixtures("no_packing")
+def test_a_wire_that_names_nothing_still_names_nothing(tmp_path):
+    """The name counts, so a wire from the path's own last part is refused before and after."""
+    design = _wired("m", "c", _op("n", path="/project1/m"), C)
+    for n, one in enumerate((design, _there_and_back(design))):
+        with pytest.raises(ValueError, match="the source 'm' names no operator"):
+            _built(one, tmp_path / str(n), False)
+    # the build knows the root as project1 only, whatever root_comp says
+    design = {"meta": {"root_comp": "show"},
+              "operators": [A, _op("c", "composite", inputs=["show/a"])]}
+    for n, one in enumerate((design, _there_and_back(design))):
+        with pytest.raises(ValueError, match="the source 'show' names no operator"):
+            _built(one, tmp_path / f"show{n}", False)
+    # an operator is called project1, so the path goes into it and finds nothing there
+    design = _wired("/project1/project1", "c", _op("project1"), C)
+    for n, one in enumerate((design, _there_and_back(design))):
+        with pytest.raises(ValueError, match="the source 'project1/project1' names no operator"):
+            _built(one, tmp_path / f"project{n}", False)
+
+
+@pytest.mark.requires_kb
+def test_a_path_into_another_component_is_refused_with_both():
+    """The build puts every one of a design's own operators at its top level, by its name."""
+    design = {"operators": [_op("b", "base", "COMP"), _op("n", path="/project1/b/n"),
+                            _op("k", path="/project1/b/m")]}
+    with pytest.raises(DesignError) as refused:
+        FormatConverter().convert(design, "builder", "canonical")
+    said = str(refused.value)
+    assert "n at /project1/b/n" in said and "k at /project1/b/m" in said
+    assert "at the top level" in said
+
+
+def test_one_rule_takes_the_root_off():
+    from core import wires
+    assert wires.below_root(["project1", "a"], {"a"}) == ["a"]
+    assert wires.below_root(["project1", "a"], {"a", "project1"}) == ["project1", "a"]
+    assert wires.below_root(["project1"], ()) == ["project1"]
+    assert wires.below_root(["box", "a"], {"a"}, "outer/box") == ["a"]
+    assert wires.below_root(["project1", "a"], {"a"}, "outer/box") == ["project1", "a"]

@@ -221,9 +221,9 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
 
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):
-            # Auto-detect expression strings containing TD Python patterns; both
-            # the raw and resolved names are checked against NEVER_EXPR_PARAMS
-            # so constant file paths (externaltox) are never promoted.
+            # Auto-detect expression strings containing TD Python patterns; both the
+            # raw and resolved names are asked for, so a constant file path (externaltox)
+            # and a component's extension (ext0object, ticket 246) are never promoted.
             if _values.is_expression(param_value, param_name, td_param_name):
                 inline_expression = param_value
                 param_value = 0  # Default value for expression parameters
@@ -358,31 +358,68 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
             yield Step(entry.given, entry.written, entry.value, entry.expression)
 
 
+# An expression that reaches a class through a DAT's module (op('./MyExt').module.MyExt(me),
+# me.mod.MyExt.MyExt(me)) gives the extension object itself. One that builds the text names a
+# module inside quotes only, which are taken out before the look.
+_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+_MODULE = re.compile(r"\b(?:module|mod)\b")
+
+
+def extension_findings(parts, *, resolve=None) -> List[str]:
+    """One sentence for each extension of a component that the design (``parts``,
+    ``design_parts.settle``) asks for as an expression, ``{"expr": ...}``, that gives the
+    object: td_validate and both builders say it in these words, and it is written as asked
+    (ticket 246). TouchDesigner does not build the extension from such a one, and does from an
+    expression that gives the text (both read on 2025.33550), so nothing is said of that. Nor
+    of the text given plainly, which is written as it is (``param_values.is_extension``), and
+    nothing at all without a knowledge base, where no name can be read."""
+    said = []
+    for node in parts.design.walk():
+        # only an object holds an expression by name ("expressions" is merged as one)
+        if not any(isinstance(v, dict) for v in (node.params_or_none() or {}).values()):
+            continue
+        try:
+            steps = list(menu_step(node, parts, resolve=resolve))
+        except OSError:
+            return said
+        for step in steps:
+            if not (step.expression and _values.is_extension(step.given, step.written)
+                    and _MODULE.search(_QUOTED.sub("''", str(step.expression)))):
+                continue
+            said.append(
+                f"'{node.name}': parameter '{step.given}' is an expression that gives the "
+                f"extension object. TouchDesigner wants the text and runs it itself: from this "
+                f"expression the component comes up without its extension, and errors() stays "
+                f"empty. Give it as plain text: "
+                f"\"{step.given}\": {_short(step.expression, 200)}")
+    return said
+
+
 # --- the size of a TOP (ticket 214) -----------------------------------------------------
 # A TOP takes its size from the wire on its first input unless its Output Resolution menu says
-# that the two numbers count. A TOP with no wire has the size of the numbers at "useinput" too.
-# Both read on 2025.33550, and so was which TOPs work another way: when TouchDesigner switches
-# the two numbers off (`par.enable`, ticket 220: 93 of the 147 TOPs with the menu, one setting
-# or a wire on the first input at a time).
+# that the two numbers count. A TOP with no wire works from its own numbers: it has their size
+# at "useinput", and half of it at "half". The sizes were read of files this build wrote, on
+# 2025.33550. Which TOPs work another way is known from when TouchDesigner switches the two
+# numbers off (`par.enable`, ticket 220: 93 of the 147 TOPs with the menu, one setting or a
+# wire on the first input at a time).
 SIZE_MENU, CUSTOM = "outputresolution", "custom"
 SIZE = ("resolutionw", "resolutionh")
 # The entries that leave the two numbers unused, by word or label (small letters and digits).
 # "fit" and "limit" use them, as "custom" does.
 _FROM_INPUT = frozenset(("useinput", "eighth", "quarter", "half", "2x", "4x", "8x"))
 _FROM_PANEL = frozenset(("parpanel", "parentpanelsize"))
-# The numbers are off, and so is the menu, whatever is set: no size of their own.
+# The numbers are off, and so is the menu, whatever is set: no size of their own (a Null TOP
+# has its input's, a Script TOP the one its script gives it).
 _NO_SIZE = frozenset("TOP:" + t for t in (
     "analyze", "blobtrack", "cubemap", "depth", "importselect", "in", "null", "opticalflow",
-    "out", "pack", "prefiltermap", "renderpass", "renderselect", "spectrum"))
-# The numbers are off without a wire too, until the menu says that they count.
+    "out", "pack", "prefiltermap", "renderpass", "renderselect", "script", "spectrum"))
+# The file, the CHOP or the TOP a parameter names stands for the wire. The numbers of the two
+# select TOPs stay switched on, but the size read was the named TOP's.
 _SOURCE_DECIDES = frozenset("TOP:" + t for t in (
-    "chopto", "moviefilein", "opview", "pointfilein", "pointfileselect"))
-# Not judged: the numbers of the two Render TOPs are never off, a Script TOP's picture comes
-# from its script, and a POP to TOP's hang on another parameter (`layout`).
-_NOT_JUDGED = frozenset(("TOP:popto", "TOP:render", "TOP:rendersimple", "TOP:script"))
-# The menu is at "custom" on a new one, though its declared default is another word. A KB with
-# `starts_at` says so (starting-values-2025.33550.json); KB 0.2.2 does not.
-_STARTS_CUSTOM = frozenset("TOP:" + t for t in ("fit", "notch", "nvflow", "opview", "webrender"))
+    "cacheselect", "chopto", "moviefilein", "opview", "pointfilein", "pointfileselect", "select"))
+# Not judged: the numbers of the two Render TOPs are never off, and a POP to TOP's hang on
+# another parameter (`layout`).
+_NOT_JUDGED = frozenset(("TOP:popto", "TOP:render", "TOP:rendersimple"))
 
 _size_menus: dict = {}          # {token: (the menu's declared default, its value left out)}
 _size_menus_from = None         # the KB they were read from
@@ -468,8 +505,7 @@ def size_findings(design, wired) -> List[str]:
             continue
         if menu is None:
             known = _size_menu(token)
-            if both or not from_input or known is None or known[1] == CUSTOM \
-                    or token in _STARTS_CUSTOM:
+            if both or not from_input or known is None or known[1] == CUSTOM:
                 continue
             other, = set(SIZE) - numbers
             said.append(f"{lost}It is one number of a size, so {SIZE_MENU} stays at "

@@ -12,7 +12,7 @@ So every packed file is read back with toeexpand, TouchDesigner's own program fo
 temporary folder, and the list it gives is compared with the `.toc`. A file that lacks an
 entry is removed and the build stops with PackedFileIncomplete, which names the first one.
 
-toeexpand can stop half way as well (``half_expanded``, ticket 228).
+toeexpand can stop half way as well: core/unpacking.py, for whoever reads a packed file.
 """
 
 import re
@@ -34,7 +34,6 @@ from . import working_folder
 TIMEOUT_S = 300
 
 _NOT_FOUND = re.compile(r"Unable to find file (.+?)\s*$", re.MULTILINE)
-_NOT_WRITTEN = re.compile(r"Unable to create file '(.+?)'\s*$", re.MULTILINE)
 _UNREADABLE = re.compile(r"[^\x21-\x7e]")   # a space, a control character, not ASCII
 _LONGEST_PATH = 259                          # Windows' limit for a program without long paths
 
@@ -81,38 +80,6 @@ def pack(toecollapse, toc: Path, log, warn) -> Optional[Path]:
                                        f"removed: delete it.") from None
         raise
     return packed
-
-
-def half_expanded(folder: Path, said=b"", toeexpand=None) -> Optional[str]:
-    """What is missing in the folder toeexpand made of a file ("x.tox.dir"), as a sentence
-    for whoever reads it, or None when it is whole as far as can be seen.
-
-    `said` is the program's stderr. It has to be asked first: at a file it cannot write
-    toeexpand stops, and its list ends there too, so list and folder agree. Its return code
-    tells nothing (measured: 0 after such a stop, 1 after a good run)."""
-    folder = Path(folder)
-    packed, toc = folder.stem, folder.with_suffix(".toc")
-    listed = _entries(toc) if toc.is_file() else []
-    stopped = _NOT_WRITTEN.search(_text(said))
-    if stopped:
-        at, reason = stopped.group(1), "It gives no reason."
-        length = len(str(folder / at))
-        if length > _LONGEST_PATH:
-            reason = (
-                f"Its path is {length} characters long here, in a temporary folder, and "
-                f"toeexpand writes {_LONGEST_PATH} at most. To read all of it, copy the file "
-                f"to a folder with a short path, e.g. C:\\t, run '{toeexpand or 'toeexpand'}' "
-                f"on the copy and pass the folder that makes (C:\\t\\{packed}.dir).")
-        return (f"Only a part of '{packed}' was read. TouchDesigner's toeexpand stopped at "
-                f"'{at}' and left out that and everything after it; {len(listed)} files were "
-                f"read. {reason} What is missing in this answer may well be in the file.")
-    lost = [entry for entry in listed if not (folder / entry).is_file()]
-    if lost:
-        return (f"Only a part of '{packed}' was read: {len(lost)} of the {len(listed)} files "
-                f"that '{toc.name}' lists are not in '{folder.name}' or cannot be opened, the "
-                f"first is '{lost[0]}'. What is missing in this answer may well be in the "
-                f"file.")
-    return None
 
 
 def _text(raw) -> str:

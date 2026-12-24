@@ -8,6 +8,9 @@ with:
       one value of a design -> (value, expression or None, may be promoted)
   ``is_expression(text, *names)``
       whether a plain text is written as an expression
+  ``is_extension(*names)``
+      whether the parameter holds a component's extension, whose text is never one
+      (ticket 246)
 
 And the one definition of ``{"raw": X}``, a value the design asks to have written as it is
 (ticket 105): one text or one number, alone in its object. No map, no repair and no
@@ -89,10 +92,22 @@ _EXPR_TOKEN_RE = re.compile(
 # escape hatch for expression-driven paths (e.g. app.samplesFolder-relative loads).
 NEVER_EXPR_PARAMS = {"externaltox"}
 
+# Nor is a component's extension (ticket 246): `ext0object`, and `extension1` as older files
+# name it. It holds Python as its *text*, op('./MyExt').module.MyExt(me), and TouchDesigner
+# runs that text itself. As an expression it gives the object, the component comes up without
+# its extension, and errors() and warnings() stay empty (read on 2025.33550).
+_EXTENSION = re.compile(r"ext\d+object|extension\d+", re.IGNORECASE)
+
+
+def is_extension(*param_names: str) -> bool:
+    """Whether one of these names, as given or as written, is the parameter that holds a
+    component's extension."""
+    return any(_EXTENSION.fullmatch(str(n)) for n in param_names)
+
 
 def is_expression(value: str, *param_names: str) -> bool:
     """True when a plain string param value should auto-promote to a mode-49 expression."""
-    if any(n.lower() in NEVER_EXPR_PARAMS for n in param_names):
+    if any(n.lower() in NEVER_EXPR_PARAMS for n in param_names) or is_extension(*param_names):
         return False
     return bool(_EXPR_TOKEN_RE.search(value))
 

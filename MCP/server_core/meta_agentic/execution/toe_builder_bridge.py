@@ -1019,6 +1019,7 @@ class ToeBuilderBridge:
         self._raise_on_lost_parts()
         self._raise_on_unwritten_wires()
         self._say_what_is_given_twice()
+        self._say_which_extension_is_lost()
         self._say_what_is_unchecked()
         self._say_which_size_is_lost()
         self._say_what_the_flags_do()
@@ -2549,11 +2550,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         lbl = lbl or _WIRES.label(src, dst)
         if not s or not d:
             return None, None, None
-        s, d = _WIRES.own_level(s, scope_name), _WIRES.own_level(d, scope_name)
-        root = "project1" if scope_name is None else scope_name.rsplit("/", 1)[-1]
-        for parts in (s, d):
-            if len(parts) > 1 and parts[0] == root and root not in names:
-                del parts[0]
+        s, d = (_WIRES.below_root(_WIRES.own_level(parts, scope_name), names, scope_name)
+                for parts in (s, d))
         home = None     # the parent of the "parent" form both ends stand in (ticket 235)
         if scope_name is None and self._homes:    # "p/a" to "p/b", both placed in p
             s, d, at, to = _WIRES.in_one_parent(s, d, self._homes)
@@ -2754,6 +2752,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         words (core/menu_values.py, ticket 211)."""
         parts = getattr(self, "_parts", None)
         for said in _MENU.given_twice(parts.design, resolve=resolve_param_name) if parts else []:
+            self._warn(said)
+
+    def _say_which_extension_is_lost(self):
+        """A warning for each component's extension the design asks for as an expression, in
+        td_validate's words (core/menu_values.py, ticket 246)."""
+        parts = getattr(self, "_parts", None)
+        for said in _MENU.extension_findings(parts, resolve=resolve_param_name) if parts else []:
             self._warn(said)
 
     def _say_what_is_unchecked(self):

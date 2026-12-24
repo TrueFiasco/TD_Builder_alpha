@@ -124,7 +124,8 @@ ORIGINAL = [
     ("Invalid number or type of arguments. See help for details. Value:type:baseCOMP "
      "path:/project1/base1 Type:<class 'td.baseCOMP'>.",
      "op('null1').inputConnectors[0].connect(op('base1'))",
-     "`inputConnectors[0].connect()` takes its `outputConnectors[0]`"),
+     "`inputConnectors[0].connect()` takes its `outputConnectors[0]`, once it has an Out "
+     "operator inside."),
     # a Perform CHOP has parameters of nearly these names: never the whole program's setting alone
     ("'td.ParCollection' object has no attribute 'performMode' Context:/project1/perform1",
      "op('perform1').par.performMode = 1", "op('x').par['performMode']"),
@@ -150,6 +151,8 @@ ORIGINAL = [
 SIMILAR = [
     # an operator that is not there, not a parameter's page
     ("'NoneType' object has no attribute 'name'", "print(op('nothing_here').name)"),
+    # ... also where a page is read in the same line
+    ("'NoneType' object has no attribute 'name'", "print(op('gone').name, p.page.index)"),
     ("source code not available", "print(open('a.py').read())"),
     ("module 'td' has no attribute 'chanmixTOP'", "op('/project1').create(td.chanmixTOP)"),
     ("'Settings' object has no attribute 'performMode'", "print(s.performMode)"),

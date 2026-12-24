@@ -510,7 +510,7 @@ _POP_READS = r"\.(?:points|prims|verts|bounds|numPoints|numPrims|numVerts)\s*\["
 # tests/unit/test_script_error_table.py, in both forms an error comes in.
 _SCRIPT_HINTS = tuple(
     (re.compile(error), word and re.compile(word), says) for error, word, says in (
-        (r"'NoneType' object has no attribute 'name'", r"\.page\b",
+        (r"'NoneType' object has no attribute 'name'", r"\.page\.name\b",
          "`Par.page` is None for some built-in parameters: test `p.page` before its name."),
         (r"source code not available", r"\bgetsource\b",
          "`inspect.getsource` cannot read the module of a DAT: its text is `op('x').text`."),
@@ -542,7 +542,7 @@ _SCRIPT_HINTS = tuple(
         (r"Invalid number or type of arguments\..*Type:<class 'td\.\w+COMP'>",
          r"\.inputConnectors\[[^\]]*\]\.connect\(",
          "A component has no output of its own: `inputConnectors[0].connect()` takes its "
-         "`outputConnectors[0]`."),
+         "`outputConnectors[0]`, once it has an Out operator inside."),
         (r"Object of type (?:[a-z]\w*(?:TOP|CHOP|SOP|POP|DAT|MAT|COMP)|Par|Cell) "
          r"is not JSON serializable", None,
          "JSON holds none of TouchDesigner's objects: give an operator's `.path`, a parameter's "

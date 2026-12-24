@@ -674,7 +674,7 @@ def _checked_relative_file(op_name: str, path, output_dir: Path) -> str:
 
 def _table_text(rows) -> str:
     """Table rows (list of lists) as the tab-separated text a Table DAT file holds."""
-    return "".join("\t".join(str(c) for c in row) + "\n" for row in rows)
+    return "".join("\t".join(_PARTS.cell_text(c) for c in row or []) + "\n" for row in rows)
 
 
 class ToeBuilderBridge:
@@ -3226,11 +3226,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         """
         import struct
 
-        # Ensure rows is 2D list
-        if not rows:
-            rows = [[""]]
-        if not isinstance(rows[0], list):
-            rows = [[str(cell) for cell in rows]]
+        rows = _PARTS.table_cells(rows or [[""]])
 
         num_rows = len(rows)
         num_cols = max(len(row) for row in rows) if rows else 1
@@ -3239,7 +3235,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         cell_data = bytearray()
         for row in rows:
             for col_idx in range(num_cols):
-                cell = str(row[col_idx]) if col_idx < len(row) else ""
+                cell = row[col_idx] if col_idx < len(row) else ""
                 cell_bytes = cell.encode('utf-8')
                 cell_len = len(cell_bytes)
 

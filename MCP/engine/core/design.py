@@ -341,10 +341,12 @@ def _child_lists(node: dict, top: bool):
 def _places(network: dict):
     """({id(node object): its place}, {the names from the top level to it: its place}) for
     every node ``network`` lists, as it is written: ``operators[0].operators[2]``,
-    ``containers[1].network.operators[0]``. Read before ``joined`` takes an entry out of a
-    list, so the numbers are the design's own."""
+    ``containers[1].network.operators[0]``; and the places of the entries that are no
+    object, which no reader gives a node (ticket 213). Read before ``joined`` takes an entry
+    out of a list, so the numbers are the design's own."""
     by_id: Dict[int, str] = {}
     by_names: Dict[tuple, str] = {}
+    no_object: List[str] = []
 
     def level(node, before, names, top=False):
         for at, entry in zip(_child_lists(node, top), (False, True)):
@@ -352,9 +354,10 @@ def _places(network: dict):
                 continue
             via = "" if at[0] is node else "network."
             for idx, child in enumerate(at[0][at[1]]):
-                if not isinstance(child, dict):
-                    continue
                 place = f"{before}{via}{at[1]}[{idx}]"
+                if not isinstance(child, dict):
+                    no_object.append(place)
+                    continue
                 default = "container" if entry or is_comp_with_children(child) else f"op{idx}"
                 inner = names + (str(child.get("name", default)),)
                 by_id.setdefault(id(child), place)
@@ -362,7 +365,7 @@ def _places(network: dict):
                 level(child, place + ".", inner)
 
     level(network, "", (), top=True)
-    return by_id, by_names
+    return by_id, by_names, no_object
 
 
 def _lists_inside(node: dict) -> bool:
@@ -581,7 +584,10 @@ def merged_params(node: dict, listed: Optional[dict] = None) -> dict:
     and td_validate's spelling), ``parameters`` over it, with its own ``expressions``
     ({"sx": "op('null1')['scale']"}) and the ones listed elsewhere in the design
     (``listed``, this node's share of ``listed_expressions``) merged in. An expression is
-    kept beside an existing constant value: {"expr": ..., "value": ...}.
+    kept beside an existing constant value: {"expr": ..., "value": ...}. ``null`` or an
+    empty text says that no expression is given: what the design gives beside it stands,
+    and with nothing beside it the parameter has no value, which is refused by name
+    (ticket 213: it was written as 0).
 
     Raises ValueError, with the sentence the build fails with, when one of the keys holds
     something that is not an object of parameter names."""
@@ -599,6 +605,9 @@ def merged_params(node: dict, listed: Optional[dict] = None) -> dict:
             out.update(got)
             continue
         for pname, expr in got.items():
+            if expr is None or expr == "":
+                out.setdefault(pname, {"expr": expr})
+                continue
             old = out.get(pname, 0)
             # an existing constant value is kept beside the expression
             out[pname] = (dict(old, expr=expr) if isinstance(old, dict)
@@ -680,6 +689,9 @@ def listed_expressions(network: dict, roots=(PROJECT_ROOT,)) -> Tuple[Dict[int, 
                        if isinstance(e, dict) and par and isinstance(expr, str) else
                        "it cannot be read.")
                     + ' Write {"operator": "viz/level1", "param": "opacity", "expression": "..."}.')
+                if node is not None and isinstance(par, str) and par and not expr \
+                        and any(e.get(key, 0) in (None, "") for key in ("expression", "expr")):
+                    by_node.setdefault(id(node), {}).setdefault(par, None)
                 continue
             by_node.setdefault(id(node), {})[par] = expr
     return by_node, problems
@@ -963,10 +975,18 @@ class Design:
         """Where the design lists the node, as a sentence names it:
         ``operators[0].operators[2]``. A component described twice is at its operator. A
         parent nobody describes (the ``"parent"`` form) has no place: "" """
-        if self._place is None:
-            self._place = _places(self.given) if isinstance(self.given, dict) else ({}, {})
-        by_id, by_names = self._place
+        by_id, by_names, _ = self._read_places()
         return by_id.get(id(node.raw)) or by_names.get(node.scope + (node.name,), "")
+
+    def no_object_places(self) -> List[str]:
+        """Where the design lists something that is no object among its operators or
+        containers, at any depth: such an entry is no node."""
+        return self._read_places()[2]
+
+    def _read_places(self):
+        if self._place is None:
+            self._place = _places(self.given) if isinstance(self.given, dict) else ({}, {}, [])
+        return self._place
 
     def scopes(self) -> Dict[tuple, List[Node]]:
         """{scope: its nodes in the order they are written}; ``()`` is the top level."""

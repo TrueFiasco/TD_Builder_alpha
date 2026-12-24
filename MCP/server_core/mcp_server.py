@@ -2377,7 +2377,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "table_data": {
                         "type": "object",
-                        "description": "Dict mapping Table DAT names to 2D arrays of cell values"
+                        "description": "Dict mapping Table DAT names to 2D arrays of cell values (null: an empty cell)"
                     },
                     "project_name": {
                         "type": "string",

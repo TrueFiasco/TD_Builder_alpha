@@ -591,6 +591,9 @@ def test_an_argument_can_go_into_the_route():
               contract.Arg("b", _SCHEMA)), route="/t/{aId}")
     assert contract.build_request(row, {"a": "x", "b": 1}) == ("/t/x", {"b": 1})
     assert contract.wire_names(row) == ("b",)       # the query or body only
+    assert contract.build_request(row, {"a": "x/y?z=1&#%", "b": 1}) == (
+        "/t/x%2Fy%3Fz%3D1%26%23%25", {"b": 1})       # one part of the address, whatever it holds
+    assert contract.build_request(row, {"a": 5, "b": 1})[0] == "/t/5"
 
 
 def test_a_list_or_dict_default_is_never_handed_out():

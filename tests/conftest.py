@@ -6,7 +6,9 @@ stdout, exposes a `probe` for sync tool calls + cross-cutting metrics, a
 """
 from __future__ import annotations
 
+import itertools
 import os
+import re
 import socket
 import sys
 from pathlib import Path
@@ -66,6 +68,20 @@ def _user_dir_pin(tmp_path_factory):
     holds the line structurally rather than by convention)."""
     os.environ["TD_BUILDER_USER_DIR"] = str(tmp_path_factory.mktemp("td_user_pin"))
     os.environ["TD_USER_PALETTE_DIR"] = str(tmp_path_factory.mktemp("td_palette_pin"))
+
+
+_folder_numbers = itertools.count()
+
+
+@pytest.fixture
+def tmp_path(request, tmp_path_factory) -> Path:
+    """A test's own empty folder, as pytest's ``tmp_path`` gives it, without its search.
+
+    pytest reads the names of all test folders of the run for each new one, to find a
+    free number: late in a run a folder took four times as long as at its start
+    (ticket 178). Here the number is one more than the last one."""
+    name = re.sub(r"\W", "_", request.node.name)[:28]
+    return tmp_path_factory.mktemp(f"{name}-{next(_folder_numbers)}", numbered=False)
 
 
 @pytest.fixture(scope="session")

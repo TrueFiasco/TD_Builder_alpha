@@ -1455,7 +1455,8 @@ end
         # Ticket 17: a DAT's `file` (op field or parameters["file"]) is checked and taken
         # out of the normal param flow; its text is embedded (standalone, the default) or
         # it is linked relatively ("standalone": false) below.
-        file_link = self._take_file_link(op, params, name) if td_type.startswith("DAT:") else None
+        file_link = (self._take_file_link(op, params, name, td_type)
+                     if td_type.startswith("DAT:") else None)
 
         # Warn if conversion operator is missing required source parameter
         if td_type in CONVERSION_OP_REQUIRED_PARAMS:
@@ -1825,15 +1826,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                    f"{is_} not read and editing {it} changes nothing. Left in place, not "
                    f"deleted; build with \"standalone\": false to link {it} again.")
 
-    def _take_file_link(self, op: dict, params: dict, name: str):
+    def _take_file_link(self, op: dict, params: dict, name: str, td_type: str):
         """Ticket 17: pull a DAT's file link out of the design -- the op fields
         `file` + `sync`, or the parameters route `file`/`syncfile`/`loadonstart` --
         and check the path. Returns {"path", "sync"} or None. The link params are
         removed from `params` (a local copy) so _param_lines never emits them; the
         caller writes them itself (linked build) or drops them (standalone). Which
         parameters are taken, and when they are put back, is core/param_names.py's rule
-        (take_file_link), which core/design_parts.writer_params asks too."""
-        taken = _NAMES.take_file_link(params, op.get("file"))
+        (take_file_link), which core/design_parts.writer_params asks too. Ticket 154: only
+        a DAT that holds its own text in `file` has a link; any other keeps `file` as a
+        parameter, and its operator field `file` becomes that parameter."""
+        taken = _NAMES.take_file_link(params, op.get("file"), td_type)
         if taken is None:
             return None  # nothing to link (or an expression form)
         path = op.get("file") or taken.get("file")

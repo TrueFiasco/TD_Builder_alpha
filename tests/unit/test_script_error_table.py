@@ -324,6 +324,8 @@ def test_the_facts_are_the_class_records(kb):
     for name in ("numPoints", "points", "numVerts", "verts", "numPrims", "prims", "bounds"):
         assert "(" in member("POP", name)["name"], f"POP.{name} is a call"
     assert "operator or another connector" in member("Connector", "connect")["description"]
+    find = member("containerCOMP", "findChildren")["name"]
+    assert "depth=None" in find and "maxDepth=None" in find
     assert "Custom Parameters" in member("Par", "page")["description"]
     assert "Perform Mode" in member("UI", "performMode")["description"]
     assert "frames processed each second" in member("Project", "cookRate")["description"]

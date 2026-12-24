@@ -884,7 +884,7 @@ def test_a_shader_that_was_removed_is_called_gone_only_when_all_were_read(td):
         td.problems.append(_shader())
         td.not_checked = unread
         _removes(td, _GLSL)
-        text = _call("delete_td_node", {"node_path": _GLSL})[1].text
+        text = _whole_project("op('/project1/comp/glsl1').destroy()")
         assert said + "error in /project1/comp/glsl1: " in text, unread
         assert ("Gone" in text) == ("Moved" not in text), unread
 
@@ -914,6 +914,7 @@ def test_it_is_not_called_gone_when_that_question_gets_no_answer(td, fault):
     text = _whole_project("result = 1")
     assert "nothing new" in text and "not run" not in text
     assert "Gone" not in text and "Moved" not in text
+    assert "Of the old problems, 1 was not looked up." in text
 
 
 def _counted(text, words):
@@ -923,10 +924,17 @@ def _counted(text, words):
     return said.count("error in ") + (int(more[1]) if more else 0)
 
 
+def _left_out(text):
+    """How many old problems the answer only counts."""
+    whole = re.search(r"Of the old problems, ([^.]*)\.", text)
+    short = re.search(r"(\d+) old problems? (?:is|are) left out\.", text)
+    return sum(map(int, re.findall(r"\d+", whole[1] if whole else short[1] if short else "")))
+
+
 @pytest.mark.parametrize("unread", [False, True])
 def test_one_read_for_each_component_and_not_more_than_ten(td, unread):
     """30 repaired in one component are one read and all counted; of 12 components ten are
-    read, and nothing is said about the rest."""
+    read, and the problems in the other two are said to be not looked up."""
     call = _whole_project if unread else lambda _script_: _script()[1].text
     td.not_checked = ["/project1/other/glsl9"] if unread else []
     for paths, reads, counted in (
@@ -938,6 +946,17 @@ def test_one_read_for_each_component_and_not_more_than_ten(td, unread):
         text = call("result = 1")
         assert len(td.looked_up()) == reads
         assert _counted(text, "Gone since this edit: ") == counted and "Moved" not in text
+        assert _left_out(text) == len(paths) - counted
+        assert ("Of the old problems, 2 were not looked up." in text) == (counted == 10)
+
+
+def test_the_components_with_the_most_problems_are_looked_up_first(td):
+    td.problems = [_problem(f"/project1/comp/a{n}x/m", "no input") for n in range(12)]
+    td.problems += [_problem(f"/project1/comp/z/m{n}", "no input") for n in range(5)]
+    _repairs(td)
+    text = _script()[1].text
+    assert "/project1/comp/z" in td.looked_up() and len(td.looked_up()) == 10
+    assert _counted(text, "Gone since this edit: ") == 14 and _left_out(text) == 3
 
 
 # A check of one component does not see what left it, and the list of the project may be cut.
@@ -1004,6 +1023,7 @@ def test_an_operator_the_list_of_its_component_leaves_out_is_not_judged(td, monk
     text = _script()[1].text
     assert "Gone since this edit: error in /project1/comp/a: no input." in text
     assert "/comp/z" not in text and "Moved" not in text
+    assert "Of the old problems, 1 was not looked up." in text
 
 
 @_KINDS
@@ -1036,7 +1056,8 @@ def test_what_really_went_beside_one_that_moved_is_still_called_gone(td, message
 
 def test_very_many_with_one_text_are_not_compared_one_by_one(td, monkeypatch):
     """60 moved, one of them was repaired as well: comparing each with each takes too long,
-    so none of them is called gone. The one with another text is."""
+    so none of them is called gone, and that is said. The one with another text is gone."""
+    monkeypatch.setattr(live, "_PAIRED", 2_500)
     paths = [f"/project1/comp/n{n}" for n in range(60)]
     td.problems += [_problem(path, "no input") for path in paths]
     td.problems.append(_problem("/project1/comp/z", "another text"))
@@ -1048,6 +1069,54 @@ def test_very_many_with_one_text_are_not_compared_one_by_one(td, monkeypatch):
     assert "59 new problems" in text and len(compared) == 0
     assert text.count("Gone since this edit") == 1
     assert "Gone since this edit: error in /project1/comp/z: another text." in text
+    assert "Of the old problems, 60 were not compared one by one." in text
+
+
+def _pairs(monkeypatch):
+    """The pairs of an old and a new problem that are compared from now on."""
+    pairs, real = [], live._names_changed
+    monkeypatch.setattr(live, "_names_changed", lambda *two: pairs.append(two) or real(*two))
+    return pairs
+
+
+def test_the_limit_holds_for_all_texts_together(td, monkeypatch):
+    """Four texts, each on six operators renamed in place: 36 pairs for each text."""
+    monkeypatch.setattr(live, "_PAIRED", 100)
+    pairs = _pairs(monkeypatch)
+    td.problems = [_problem(f"/project1/comp/n{n}", f"fault {k}") for n in range(6) for k in range(4)]
+
+    def edit(_request):
+        td.problems = [_problem(f"/project1/comp/m{n}", f"fault {k}") for n in range(6) for k in range(4)]
+    td.edit = edit
+    text = _whole_project()
+    assert len(pairs) == 72 and "24 new problems" in text and "Gone" not in text
+    assert "Of the old problems, 12 were not compared one by one." in text
+
+
+@pytest.mark.parametrize("says", ["fault {k}: no input", "fault {k} in {path} par gain",
+                                  "{name}: fault {k}"], ids=["no path", "its path", "its name"])
+@pytest.mark.parametrize("each", [1, 6])
+def test_operators_renamed_in_place_are_compared_quickly(td, monkeypatch, says, each):
+    """50 operators get another name, every one still broken: 2,500 pairs for each text. A
+    pattern built for each pair took five seconds, after the edit had landed."""
+    def broken(name):
+        return [_problem(f"/project1/comp/{name}{n}", says.format(
+            k=k, path=f"/project1/comp/{name}{n}", name=f"{name}{n}"))
+            for n in range(50) for k in range(each)]
+    td.problems = broken("n")
+
+    def edit(_request):
+        td.problems = broken("m")
+    td.edit = edit
+    pairs, patterns = _pairs(monkeypatch), []
+    for call in ("compile", "sub", "findall", "search", "match"):
+        monkeypatch.setattr(live.re, call, lambda *a, _real=getattr(re, call), **k:
+                            patterns.append(a[0]) or _real(*a, **k))
+    text = _whole_project()
+    monkeypatch.undo()
+    assert f"{50 * each} new problems" in text and "Gone" not in text and _left_out(text) == 0
+    assert len(pairs) == 2_500 * each
+    assert len(patterns) <= 50 * each * 2 * 5       # a few for each problem, none for a pair
 
 
 def test_when_either_may_have_moved_neither_is_called_gone(td):
@@ -1135,13 +1204,45 @@ def test_a_callback_that_ran_again_before_the_check_needs_no_such_sentence(td):
         assert words in text and _CLEARED not in text and "Gone" not in text
 
 
-def test_a_callback_dat_that_was_deleted_is_said_to_be(td):
+def test_a_callback_dat_that_a_script_took_away_may_have_moved(td):
     """In the whole project too: a script moves a DAT by a copy, and the copy says nothing
     until it runs."""
     td.problems.append(_callback())
     _removes(td, _PAREXEC)
-    text = _call("delete_td_node", {"node_path": _PAREXEC})[1].text
+    text = _whole_project(f"op('{_PAREXEC}').destroy()")
     assert _MOVED + _FAULT in text and _CLEARED not in text and "Gone" not in text
+
+
+_DELETES = pytest.mark.parametrize("tool,more", [
+    ("delete_td_node", {}), ("exec_node_method", {"method": "destroy"})], ids=["delete", "destroy"])
+
+
+@_DELETES
+@pytest.mark.parametrize("deleted", [_PAREXEC, "/project1/comp", "/project1/comp/"])
+@pytest.mark.parametrize("problem", [_callback(), _shader(_PAREXEC)], ids=["callback", "shader"])
+def test_what_a_tool_deleted_is_gone(td, tool, more, deleted, problem):
+    """The tool says what it deletes, so it did not move; not even with a shader unread."""
+    td.problems.append(problem)
+    td.not_checked = ["/project1/other/glsl9"]
+
+    def edit(_request):
+        td.paths = {p for p in td.paths if not (p + "/").startswith(deleted.rstrip("/") + "/")}
+        td.problems = [p for p in td.problems if p["nodePath"] in td.paths]
+    td.edit = edit
+    text = _call(tool, {"node_path": deleted, **more})[1].text
+    assert "Gone since this edit: error in /project1/comp/parexec1: " in text
+    assert "Moved" not in text and _CLEARED not in text and _left_out(text) == 0
+
+
+@_DELETES
+@pytest.mark.parametrize("asked", ["/project1/comp/parexec", _PAREXEC], ids=["another one", "it stayed"])
+def test_only_what_the_tool_deleted_is(td, tool, more, asked):
+    """parexec1 is not below parexec; and one that is still there was not deleted."""
+    td.problems.append(_callback())
+    _removes(td, _PAREXEC) if asked != _PAREXEC else setattr(
+        td, "edit", lambda _request: td.write(_PAREXEC))
+    text = _call(tool, {"node_path": asked, **more})[1].text
+    assert (_MOVED if asked != _PAREXEC else _CLEARED) + _FAULT in text and "Gone" not in text
 
 
 def test_a_renamed_callback_dat_that_still_fails_is_a_new_problem(td):
@@ -1392,9 +1493,11 @@ def test_an_answer_grows_by_400_characters_at_most(td, waits, long):
 @pytest.mark.parametrize("scope", ["/project1/comp", "/" + "deep/" * 40 + "comp", None])
 @pytest.mark.parametrize("still", [0, 1, 2, 30])
 @pytest.mark.parametrize("gone", [0, 1, 30])
-@pytest.mark.parametrize("went,cleared", [(0, 0), (30, 0), (1, 1), (30, 30)])
+@pytest.mark.parametrize("went,cleared,boxes", [(0, 0, 0), (30, 0, 12), (1, 1, 0), (30, 30, 12)])
 def test_whatever_there_is_to_say_it_stays_within_the_limit(td, waits, scope, still, gone, went,
-                                                            cleared):
+                                                            cleared, boxes):
+    """And every old problem is named or counted. ``boxes`` components hold one more each
+    that is gone: too many to look up."""
     where = scope or "/project1"
     td.paths.add(where)
     td.not_checked = [f"{where}/g{n}" for n in range(12)]
@@ -1405,6 +1508,8 @@ def test_whatever_there_is_to_say_it_stays_within_the_limit(td, waits, scope, st
                             isCallbackError=word == "cleared")
                        for word, count in (("still", still), ("gone", gone), ("went", went),
                                            ("cleared", cleared)) for n in range(count)]
+        td.problems += [_problem(f"{where}/box{n}x/gone", "gone") for n in range(boxes)]
+        there_were = len(td.problems)
 
         def edit(_request):
             td.paths -= {p["nodePath"] for p in td.problems if "went" in p["message"]}
@@ -1417,9 +1522,11 @@ def test_whatever_there_is_to_say_it_stays_within_the_limit(td, waits, scope, st
         added = "\n".join(block.text for block in out[1:])
         assert len(added) <= 400, added
         assert ("Still there" in added) == bool(still)
-        assert ("Gone since" in added) == bool(gone or went and not scope)
+        assert ("Gone since" in added) == bool(gone or boxes or went and not scope)
         assert went and scope or "Moved" not in added
         assert cleared or "Not known to be" not in added
+        assert there_were == _left_out(added) + sum(_counted(added, words) for words in (
+            "(as of the last cook): ", "Gone since this edit: ", _CLEARED, _MOVED)), added
 
 
 @pytest.mark.parametrize("part", ["_scan_errors", "_timeline_line", "_what_else", "_paths_not_there"])

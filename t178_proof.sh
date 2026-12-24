@@ -8,6 +8,7 @@ set -uo pipefail
 T="$(cygpath -m "$RUNNER_TEMP")"
 export PYTHONPATH="$T/t178" PYTHONIOENCODING=utf-8
 OUT="$T/out"; mkdir -p "$OUT"
+OLDTMP="$(cygpath -w "${TEMP:-/tmp}")"
 ALL="tests/engine tests/unit"
 NOKB='not requires_kb'
 clean() { find tests -name __pycache__ -type d -prune -exec rm -rf {} + ; }
@@ -34,6 +35,13 @@ case "$LANE" in
     for i in $(seq 1 $N); do for how in $FILES; do
       python -m pytest $ALL -m "$M" -q -p t178_sums $how > "$OUT/opt$how-$i.txt" 2>&1 || { bad=1; tail -60 "$OUT/opt$how-$i.txt"; }
       grep -E "^SUMS| in [0-9.]+s" "$OUT/opt$how-$i.txt" | cut -c1-300 | sed "s/^/OPT $how $i: /"
+    done; done ;;
+  hermtemp*)   # the temp folders on the drive of the user, then on the drive of the checkout
+    for i in 1 2; do for how in user checkout; do
+      if [ $how = checkout ]; then mkdir -p "$RUNNER_TEMP/tt"; export TMP="$RUNNER_TEMP\\tt" TEMP="$RUNNER_TEMP\\tt"; else export TMP="$OLDTMP" TEMP="$OLDTMP"; fi
+      python -c "import tempfile; print('TEMP $how:', tempfile.gettempdir())"
+      python -m pytest $ALL -m "$NOKB" -q -p t178_sums > "$OUT/temp-$how-$i.txt" 2>&1 || { bad=1; tail -60 "$OUT/temp-$how-$i.txt"; }
+      grep -E "^SUMS| in [0-9.]+s" "$OUT/temp-$how-$i.txt" | cut -c1-300 | sed "s/^/TEMP $how $i: /"
     done; done ;;
   gc-*)       T178_GC="${LANE#*-}" python -m pytest $ALL -q -p t178_gc ; bad=$? ;;
   hermgc-*)   T178_GC="${LANE#*-}" python -m pytest $ALL -m "$NOKB" -q -p t178_gc ; bad=$? ;;

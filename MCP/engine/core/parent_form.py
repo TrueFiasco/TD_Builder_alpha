@@ -93,6 +93,29 @@ def folded(network: dict, copies: Optional[dict] = None, place=None) -> Folded:
     return _Fold(network, {} if copies is None else copies, place).fold()
 
 
+def out_of_themselves(network: dict, copies: dict, remarks: list) -> dict:
+    """``network`` with the place of each node of the top level whose ``"parent"`` is the node
+    itself (``_Fold._own_place``) written as its ``"parent"``, before the two descriptions of
+    a component are joined by their places (``design.joined``). ``remarks`` receives a
+    sentence for each. A design with no such node comes back as it is."""
+    fold = _Fold(network, {}, None)
+    fold._read_parents()
+    new: Dict[int, dict] = {}
+    for node in fold.tops:
+        place = fold._own_place(node)
+        if place is None:
+            continue
+        name, path = fold.names[id(node)], "/".join(place)
+        remarks.append(
+            f"'{name}' gives its own name as its \"parent\" ('{node['parent']}'), and no node is "
+            f"inside itself: it is built " + (f"in '{path}'" if path else "at the top level")
+            + (f". If a second '{name}' inside '{name}' is meant, list it in the \"operators\" "
+               f"of the first." if fold._can_hold(node) else "."))
+        one = new[id(node)] = {**node, "parent": path or "/"}
+        copies[id(one)] = (one, node)
+    return _design.replaced(network, new, copies) if new else network
+
+
 def named_places(network: dict) -> Dict[int, tuple]:
     """{id(node): the path of the component it is in, by its ``"parent"``, () for the top
     level} for every node of the top level that names one."""
@@ -163,7 +186,6 @@ class _Fold:
                                            or not value.strip().startswith("/")):
                 self.inner_names.update(_parts(value)[:1])
         self.want: Dict[int, tuple] = {}         # the path each "parent" gives
-        self.itself: List[dict] = []             # the nodes whose "parent" is themselves
         self.insides: Dict[int, dict] = {}       # entries that only list what is in a parent
         self.spots: Dict[str, List[Spot]] = {}   # name -> the components that have it
         self.held: Dict[int, Spot] = {}          # id(node) -> the component it goes in
@@ -186,18 +208,14 @@ class _Fold:
             self.want[id(node)] = self._path_named(node) if node.get("parent") else ()
         self.insides = {id(n): n for n in self.tops if id(n) in self.entries
                         and self.want[id(n)] and _only_an_inside(n)}
-        self._note_all()
-        own = {id(n): self._own_place(n) for n in self.tops}
-        self.itself = [n for n in self.tops if own[id(n)] is not None]
-        if self.itself:
-            self.want.update({id(n): own[id(n)] for n in self.itself})
-            self._note_all()
+        for node in self.tops:
+            self._note(Spot(self.want[id(node)] + self._step(node), node, node, ()))
 
     def _own_place(self, node) -> Optional[tuple]:
         """The place of a node whose ``"parent"`` is its own name or path, or None when that
-        is another component. A ``containers`` entry and an operator of that name are not
-        two but one, told in two lists. An operator that holds nothing leaves the name to
-        the others that give it as their ``"parent"``."""
+        is another component. A ``containers`` entry and a component of that name among the
+        operators are not two but one, told in two lists. An operator that holds nothing
+        leaves the name to the others that give it as their ``"parent"``."""
         want, name, entry = self.want[id(node)], self.names[id(node)], id(node) in self.entries
         if not want or want[-1] != name or id(node) in self.insides:
             return None
@@ -210,7 +228,9 @@ class _Fold:
             alone = self._can_hold(node) or not any(
                 self.want[id(n)][:len(want)] == want for n in self.tops if n is not node)
             return want[:-1] if alone else None
-        one = twin is None and len(others) == 1 and (id(others[0].node) in self.entries) != entry
+        other = others[0].node
+        one = twin is None and len(others) == 1 and (id(other) in self.entries) != entry \
+            and self._can_hold(other if entry else node)
         return others[0].path[:-1] if one else None
 
     def _path_named(self, node) -> tuple:
@@ -232,11 +252,6 @@ class _Fold:
                 and parts[0] not in self.top_names | self.inner_names:
             del parts[0]                  # the root, by a name the design does not give it
         return tuple(parts)
-
-    def _note_all(self):
-        self.spots.clear()
-        for node in self.tops:
-            self._note(Spot(self.want[id(node)] + self._step(node), node, node, ()))
 
     def _note(self, spot: Spot):
         """Remember ``spot``, and every component inside it."""
@@ -391,14 +406,6 @@ class _Fold:
                     f"'{'/'.join(self._home(made))}', the \"parent\" given there, so a Base COMP "
                     f"is made for it. Add it to \"operators\" to choose its type, or give the "
                     f"name of the component that is meant.")
-        for node in self.itself:
-            path, name = self._above(node), self.names[id(node)]
-            self.out.remarks.append(
-                f"'{name}' gives its own name as its \"parent\" ('{node['parent']}'), and no "
-                f"node is inside itself: it is built "
-                + (f"in '{'/'.join(path)}'" if path else "at the top level")
-                + (f". If a second '{name}' inside '{name}' is meant, list it in the "
-                   f"\"operators\" of the first." if self._can_hold(node) else "."))
         for node in self.insides.values():
             if id(node) in self.held and id(self.held[id(node)].node) not in self.out.made:
                 path = "/".join(self._home(node))

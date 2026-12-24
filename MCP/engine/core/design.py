@@ -1090,6 +1090,7 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None,
     roots = tuple(dict.fromkeys((*(roots or (root.split("/")[0],)), *own_roots(network))))
     try:
         from . import parent_form
+        network = parent_form.out_of_themselves(network, out.copies, out.remarks)
         out.listed_as, out.described_twice = joined(
             network, out.copies, named=parent_form.named_places(network), remarks=out.remarks)
     except Exception:  # noqa: BLE001 -- lists that cannot be walked; the build names them

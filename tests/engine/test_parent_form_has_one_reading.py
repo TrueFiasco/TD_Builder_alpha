@@ -156,6 +156,17 @@ PAIRS = {
     "a component told in two lists, its inside beside both": (
         {"operators": [BASE, *_in("g", A)], "containers": _in("g", _op("g", "COMP:base"))},
         {"operators": [{**BASE, "operators": [A]}]}),
+    "a component told in two lists beside one of its name elsewhere": (        # (a random design)
+        {"operators": [BASE, _op("r", "COMP:base")],
+         "containers": [*_in("r", {"name": "g", "operators": [C]}),
+                        *_in("g", {"name": "g", "operators": [A]})]},
+        {"operators": [{**BASE, "operators": [A]}, {**_op("r", "COMP:base"), "containers": [
+            {"name": "g", "operators": [C]}]}]}),
+    "an operator in a containers entry of its name": (                         # (another)
+        {"operators": [*_in("a", A, B)], "containers": [{"name": "a", "operators": [C]}],
+         "connections": [{"from": "a/a", "to": "a/b"}]},
+        {"operators": [], "containers": [{"name": "a", "operators": [C, A, B]}],
+         "connections": [{"from": "a/a", "to": "a/b"}]}),
     # (two of one name in one list are two)
     "an entry in one of its name": (
         {"operators": [], "containers": [{"name": "g", "operators": [C]},

@@ -85,12 +85,16 @@ def _build_design(design, output: Path, mode: str, verbose: bool) -> int:
     # run's, or that of a project the build gave up because a wire was missing.
     if design_build.not_packed(answer):
         toc = folder / f"{name}.{mode}.toc"
+        linked = answer.get("files_not_written")      # ticket 208: not without the packed file
         print(f"The project is written but not packed: {toc.with_suffix('.dir')}\n"
-              f"To pack it by hand: toecollapse \"{toc}\"", file=sys.stderr)
+              + (f"Packing it by hand is not enough: the files it links were not written "
+                 f"({', '.join(linked)}). Build it again when toecollapse works, or leave "
+                 f"out \"standalone\": false to have their text inside." if linked else
+                 f"To pack it by hand: toecollapse \"{toc}\""), file=sys.stderr)
         packed = toc.with_suffix("")
         if packed.is_file():
-            print(f"The {packed.name} in that folder is from before this run. Packing by hand "
-                  "replaces it.", file=sys.stderr)
+            print(f"The {packed.name} in that folder is from before this run."
+                  + ("" if linked else " Packing by hand replaces it."), file=sys.stderr)
     return 1
 
 

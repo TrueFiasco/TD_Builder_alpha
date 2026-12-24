@@ -39,6 +39,12 @@ def _guard(root, artifact="p.toe"):
     return og.OutputGuard(root, artifact, warnings.append), warnings
 
 
+def _write(guard, rel, data):
+    """What a build does with a file it links."""
+    guard.plan(rel, data)
+    guard.commit()
+
+
 def _backups(root):
     b = Path(root) / og.BACKUP_DIR
     return sorted(p.relative_to(root).as_posix() for p in b.rglob("*") if p.is_file()) if b.exists() else []
@@ -49,23 +55,23 @@ def _backups(root):
 # ---------------------------------------------------------------------------
 def test_new_file_and_builder_written_file_are_replaced_quietly(tmp_path):
     g, w = _guard(tmp_path)
-    g.write(REL, b"one")
-    g.write(REL, b"two")            # what the builder last wrote -> no copy
-    g.write(REL, b"two")            # identical -> nothing
+    _write(g, REL, b"one")
+    _write(g, REL, b"two")            # what the builder last wrote -> no copy
+    _write(g, REL, b"two")            # identical -> nothing
     assert (tmp_path / REL).read_bytes() == b"two"
     assert w == [] and _backups(tmp_path) == []
 
 
 def test_changed_file_is_kept_before_the_design_replaces_it(tmp_path):
     g, w = _guard(tmp_path)
-    g.write(REL, b"built")
+    _write(g, REL, b"built")
     (tmp_path / REL).write_bytes(b"hand edit 1")
-    g.write(REL, b"built")
+    _write(g, REL, b"built")
     assert (tmp_path / REL).read_bytes() == b"built", "the design must still win"
     assert (tmp_path / "Backup/shaders/px_compute.before-rebuild-1.glsl").read_bytes() == b"hand edit 1"
     assert len(w) == 1 and REL in w[0] and "Backup/shaders/px_compute.before-rebuild-1.glsl" in w[0], w
     (tmp_path / REL).write_bytes(b"hand edit 2")
-    g.write(REL, b"built")
+    _write(g, REL, b"built")
     assert (tmp_path / "Backup/shaders/px_compute.before-rebuild-2.glsl").read_bytes() == b"hand edit 2"
 
 
@@ -86,7 +92,7 @@ def test_identical_content_needs_no_copy_even_without_a_record(tmp_path):
     (tmp_path / "shaders").mkdir()
     (tmp_path / REL).write_bytes(b"same")
     g, w = _guard(tmp_path)
-    g.write(REL, b"same")
+    _write(g, REL, b"same")
     assert w == [] and _backups(tmp_path) == []
 
 
@@ -94,7 +100,7 @@ def test_a_file_with_no_record_counts_as_changed(tmp_path):
     (tmp_path / "shaders").mkdir()
     (tmp_path / REL).write_bytes(b"from an older build")
     g, w = _guard(tmp_path)
-    g.write(REL, b"new")
+    _write(g, REL, b"new")
     assert _backups(tmp_path) == ["Backup/shaders/px_compute.before-rebuild-1.glsl"] and len(w) == 1
 
 
@@ -103,8 +109,8 @@ def test_a_file_with_no_record_counts_as_changed(tmp_path):
 def test_a_damaged_record_never_fails_a_build(tmp_path, damage):
     (tmp_path / og.RECORD_NAME).write_bytes(damage)
     g, w = _guard(tmp_path)
-    g.write(REL, b"one")
-    g.write(REL, b"two")
+    _write(g, REL, b"one")
+    _write(g, REL, b"two")
     assert (tmp_path / REL).read_bytes() == b"two" and w == []
     assert json.loads((tmp_path / og.RECORD_NAME).read_text(encoding="utf-8"))["builds"]
 
@@ -112,9 +118,9 @@ def test_a_damaged_record_never_fails_a_build(tmp_path, damage):
 def test_builds_sharing_a_folder_keep_their_own_records(tmp_path):
     a, wa = _guard(tmp_path, "a.toe")
     b, wb = _guard(tmp_path, "b.tox")
-    a.write("shaders/a.glsl", b"A")
-    b.write("shaders/b.glsl", b"B")
-    a.write("shaders/a.glsl", b"A2")   # still known: b's write must not have erased a's entry
+    _write(a, "shaders/a.glsl", b"A")
+    _write(b, "shaders/b.glsl", b"B")
+    _write(a, "shaders/a.glsl", b"A2")   # still known: b's write must not have erased a's entry
     assert wa == [] and wb == []
     builds = json.loads((tmp_path / og.RECORD_NAME).read_text(encoding="utf-8"))["builds"]
     assert set(builds) == {"a.toe", "b.tox"}
@@ -123,7 +129,7 @@ def test_builds_sharing_a_folder_keep_their_own_records(tmp_path):
 
 def test_the_record_holds_no_absolute_paths(tmp_path):
     g, _ = _guard(tmp_path)
-    g.write(REL, b"x")
+    _write(g, REL, b"x")
     text = (tmp_path / og.RECORD_NAME).read_text(encoding="utf-8")
     assert str(tmp_path) not in text and str(tmp_path).replace("\\", "/") not in text
     assert ":\\" not in text and ":/" not in text
@@ -131,11 +137,11 @@ def test_the_record_holds_no_absolute_paths(tmp_path):
 
 def test_no_copy_possible_means_no_replacement(tmp_path):
     g, _ = _guard(tmp_path)
-    g.write(REL, b"built")
+    _write(g, REL, b"built")
     (tmp_path / REL).write_bytes(b"precious edit")
     (tmp_path / og.BACKUP_DIR).write_bytes(b"a FILE where the Backup folder would go")
     with pytest.raises(og.OutputKeepError, match="was not replaced"):
-        g.write(REL, b"built")
+        _write(g, REL, b"built")
     assert (tmp_path / REL).read_bytes() == b"precious edit"
 
 
@@ -249,6 +255,7 @@ def _toe(tmp_path, ops):
 
 
 @pytest.mark.requires_kb
+@pytest.mark.usefixtures("can_pack")
 def test_rebuild_keeps_a_hand_edited_shader_as_a_copy(tmp_path):
     _toe(tmp_path, [POP])
     shader = tmp_path / REL
@@ -262,6 +269,7 @@ def test_rebuild_keeps_a_hand_edited_shader_as_a_copy(tmp_path):
 
 
 @pytest.mark.requires_kb
+@pytest.mark.usefixtures("can_pack")
 def test_rebuild_keeps_a_hand_edited_dat_file_as_a_copy(tmp_path):
     dat = {"name": "sh", "type": "text", "family": "DAT", "file": "scripts/sh.py",
            "text": "print('design')\n"}

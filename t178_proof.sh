@@ -74,10 +74,11 @@ case "$LANE" in
     done ;;
   hermcommonpair*|commonpair*|hermsamepair*|samepair*)   # the commit to compare with as its lane ran then (temp folders on the drive of the user),
     # the commit to test as the lane runs now (on the drive of the checkout); the tests both have
-    case "$LANE" in herm*) M="$NOKB"; N=3 ;; *) M="requires_kb or not requires_kb"; N=2 ;; esac
+    case "$LANE" in herm*) M="$NOKB"; N=4 ;; *) M="requires_kb or not requires_kb"; N=2 ;; esac
     A=""; B=""
     for i in $(seq 1 $N); do
-      for which in before after; do
+      [ $((i % 2)) = 1 ] && TURN="before after" || TURN="after before"   # neither is always the second one
+      for which in $TURN; do
         rm -rf "$RUNNER_TEMP/tt" "$(cygpath -u "$OLDTMP")"/pytest-of-* ; mkdir -p "$RUNNER_TEMP/tt"
         [ $which = before ] && D="$RUNNER_TEMP/base" || D="$PWD"
         # samepair: both write on the drive of the checkout; commonpair: the first as its lane ran then

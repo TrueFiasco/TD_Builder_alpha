@@ -601,6 +601,17 @@ def test_the_advice_for_a_null_top_wires_it(tmp_path):
     assert "noise1" in (root / "null1.n").read_text(encoding="utf-8")
 
 
+@pytest.mark.requires_kb
+def test_a_script_under_the_label_of_a_callbacks_dat_is_refused_as_under_its_name(server,
+                                                                                  tmp_path):
+    """Ticket 270's refusal. The label was not found, and the script was lost."""
+    design = _design(_op("s1", "CHOP", "script",
+                         parameters={"Callbacks DAT": "def onCook(scriptOp):\n    return\n"}))
+    with pytest.raises((ValueError, DesignError), match="own field \"callbacks\""):
+        _build(tmp_path, design)
+    assert _ask(server, "td_validate", network=design)["valid"] is False
+
+
 def test_the_walk_says_which_names_a_build_writes(fake_kb):
     assert menu_values.names_written(
         {"freq": 2, "nosuch": 1, "samplerate": 120}, "CHOP:lfo", "lfo") == {

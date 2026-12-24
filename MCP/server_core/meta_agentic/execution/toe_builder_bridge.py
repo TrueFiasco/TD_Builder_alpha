@@ -2775,7 +2775,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         """One warning for the parameters of an operator that TouchDesigner has switched off,
         in td_validate's words (core/switched_off.py, ticket 220)."""
         parts = getattr(self, "_parts", None)
-        for said in _OFF.findings(parts, self._reached, resolve=resolve_param_name) if parts else ():
+        for said in _OFF.findings(parts.design, self._reached,
+                                  resolve=resolve_param_name) if parts else ():
             self._warn(said)
 
     def _say_what_the_flags_do(self):

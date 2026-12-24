@@ -380,7 +380,8 @@ class FormatConverter:
         network.size_findings = _menu_values.size_findings(
             _design.read(builder_json, as_tox=as_tox), reached)
         # Values of parameters a switch beside them leaves off (core/switched_off.py, ticket 220).
-        network.switched_off_findings = _switched_off.findings(parts, reached) if parts else []
+        network.switched_off_findings = _switched_off.findings(
+            parts.design, reached) if parts else []
 
         return network
 

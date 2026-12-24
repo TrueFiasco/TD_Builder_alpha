@@ -77,7 +77,7 @@ def _findings(design, as_tox=False):
     wires.design_wire_problems(design, lambda node: None, lambda node: None, [],
                                docked_specs=node_layout.load_docked_specs(), as_tox=as_tox,
                                reached=reached)
-    return switched_off.findings(design_parts.settle(design, as_tox=as_tox), reached)
+    return switched_off.findings(design_parts.settle(design, as_tox=as_tox).design, reached)
 
 
 # ---------------------------------------------------------------------------
@@ -266,6 +266,16 @@ def test_the_data_holds_names_and_words_only():
             for switch, words in on.items():
                 assert words and switch not in pars, (token, switch)
                 assert all(isinstance(w, (bool, str)) for w in words), (token, switch)
+
+
+def test_what_a_build_sets_by_itself_switches_nothing_but_a_size():
+    """``design_parts.writer_params`` sets these where the design gives no value. The rule does
+    not ask for them, so none may be the switch of a parameter it judges."""
+    set_by_the_build = {"outputresolution", "attribscope", "outputattrs"}
+    hang_on_them = {p for entry in _data()["operators"].values()
+                    for pars, on in entry.get("on_with", []) if set_by_the_build & set(on)
+                    for p in pars}
+    assert hang_on_them == {"resolutionw", "resolutionh"}
 
 
 @needs_kb

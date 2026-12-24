@@ -51,12 +51,11 @@ _TRUE, _FALSE = ("1", "1.0", "true", "on", "yes"), ("0", "0.0", "false", "off", 
 
 
 class Given(NamedTuple):
-    """A parameter as the build writes it: the name to call it by, its value, whether it runs
-    on an expression, and whether the design gives it or the build sets it by itself."""
+    """A parameter of the design: the name to call it by, its value, and whether it runs on
+    an expression."""
     name: str
     value: Any
     expression: bool
-    by_design: bool
 
 
 @functools.lru_cache(maxsize=1)
@@ -124,24 +123,21 @@ def _same(record: dict, value, other) -> bool:
         return False
 
 
-def _as_written(node, parts, token: str, op_type: str, asked: dict, resolve) -> Dict[str, Given]:
-    """{code: what the build writes for it} of ``asked``, the parameters the design gives, and
-    of what the build sets beside them."""
-    added = {k: v for k, v in _parts.writer_params(node, parts).items() if k not in asked}
+def _by_code(node, token: str, op_type: str, asked: dict, resolve) -> Dict[str, Given]:
+    """{the name a parameter is written under: what the design gives for it}. What a build
+    sets by itself (``design_parts.writer_params``) is no switch of the reading but for the
+    size of a TOP, so nobody asks for it here."""
     out: Dict[str, Given] = {}
-    for entry in _menus.entries({**added, **asked}, token, op_type, node.name,
-                                resolve=resolve, strict=False):
-        by_design = entry.given in asked
+    for entry in _menus.entries(asked, token, op_type, node.name, resolve=resolve, strict=False):
         if entry.kind in (_menus.STEP, _menus.RAW):
-            out[str(entry.written)] = Given(entry.given, entry.value, bool(entry.expression),
-                                            by_design)
+            out[str(entry.written)] = Given(entry.given, entry.value, bool(entry.expression))
         elif entry.kind not in (_menus.NO_LABEL, _menus.TWICE):     # a list: one for each field
             for code, value in zip(_menus.component_names(entry.given, entry.value), entry.value):
                 try:
                     value, expression, _promote = _values.value_and_expr("", code, value)
                 except ValueError:      # no value: the build refuses it
                     continue
-                out[code] = Given(code, value, bool(expression), by_design)
+                out[code] = Given(code, value, bool(expression))
     return out
 
 
@@ -185,12 +181,12 @@ def _counts_with(on: dict) -> str:
     return _or(ways + (["a wire on the first input"] if WIRE in on else []))
 
 
-def findings(parts, wired, *, resolve=None) -> List[str]:
+def findings(design, wired, *, resolve=None) -> List[str]:
     """One sentence for the parameters of one operator that the same switch leaves off, in
-    the design's order. ``parts``: ``design_parts.settle``; ``wired``: the ``id`` of each
-    design object with a wire on its first input (``wires.design_wire_problems``)."""
+    the order of ``design`` (``design.read``). ``wired``: the ``id`` of each design object
+    with a wire on its first input (``wires.design_wire_problems``)."""
     said: List[str] = []
-    for node in parts.design.in_design_order():
+    for node in design.in_design_order():
         token = node.token if node.parent_form else _parts.written_token(node)
         off, op_type = reading().get(token), _menus.design_type(node)
         own = _custom_pars.declared_names(node.raw)
@@ -202,11 +198,11 @@ def findings(parts, wired, *, resolve=None) -> List[str]:
         records = _kb_records()
         if records is None:
             return said
-        given = _as_written(node, parts, token, op_type, asked, resolve)
+        given = _by_code(node, token, op_type, asked, resolve)
         lost: Dict[tuple, List[str]] = {}
-        for code, (name, value, expression, by_design) in given.items():
+        for code, (name, value, expression) in given.items():
             on, record = off.get(code), records.get((token, code)) or {}
-            if (not on or not by_design or code in _menus.SIZE or _BLOCK.match(code)
+            if (not on or code in _menus.SIZE or _BLOCK.match(code)
                     or record.get("default") is None):
                 continue
             starts = (record.get("starts_at") or {}).get("val")

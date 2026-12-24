@@ -39,7 +39,8 @@ from validation.pipeline import ValidationPipeline  # noqa: E402
 
 class _Registry:
     KNOWN = {("TOP", "noise"), ("TOP", "null"), ("TOP", "in"), ("TOP", "out"),
-             ("CHOP", "topto"), ("COMP", "base")}
+             ("CHOP", "topto"), ("POP", "topto"), ("SOP", "datto"), ("DAT", "table"),
+             ("COMP", "base")}
 
     def validate_operator_type(self, family, type_name):
         return (family.value, type_name.split(":")[-1]) in self.KNOWN
@@ -351,6 +352,28 @@ def test_such_a_wire_beside_a_parameter(ask, up):
     for named in ("st/sub/noise2", "n"):
         assert "name two operators" in _refused(ask, design(named))
     _warned(ask, design("st/sub/noise1"))
+
+
+def test_such_a_wire_into_an_operator_with_several_source_parameters(ask):
+    """TOP to POP (ticket 286) reads ``input0top``, ``input1top`` ...: the wire sets the first.
+    One from the operator another of them names is that source, and does not set the first."""
+    def design(**named):
+        return {"operators": [_st("external_tox"), _op("n", "noise"), _op(
+            "x", "topto", "POP", parameters=named, inputs=["st/sub/noise1"])]}
+    assert "name two operators" in _refused(ask, design(input0top="n"))
+    for named, first in (({}, True), ({"input1top": "n"}, True), ({"input1top": "st/sub/noise1"}, False)):
+        _, folders = _warned(ask, design(**named))
+        for folder in folders:
+            text = "".join(f.read_text(encoding="utf-8") for f in folder.rglob("x.parm"))
+            assert ("input0top" in text) is first and ("op('st/sub/noise1')" in text) is first
+
+
+@pytest.mark.parametrize("named", ["st/sub/table2", "n"])
+def test_such_a_wire_beside_the_points_of_a_dat_to_sop(ask, named):
+    """It has an input of its own, and its source parameter is not called by a family."""
+    assert "name two operators" in _refused(ask, {"operators": [
+        _st("external_tox"), _op("n", "table", "DAT"),
+        _op("x", "datto", "SOP", parameters={"pointsdat": named}, inputs=["st/sub/table1"])]})
 
 
 @KINDS

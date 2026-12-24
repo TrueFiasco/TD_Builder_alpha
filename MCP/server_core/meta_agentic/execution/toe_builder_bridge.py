@@ -2394,6 +2394,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self._reached = set()     # the design's objects with a wire on their first input
         self._repeated = set()    # ... whose wire is a source they name already (ticket 286)
         joined = []     # the parent wires between two components (ticket 231)
+        empty = []      # each DAT to SOP that has a table and holds nothing (ticket 286)
         self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
         self._homes = _WIRES.parent_homes(network, self._docked) if self._as_tox else {}
         problems = _WIRES.design_wire_problems(
@@ -2401,7 +2402,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
             docked=self._docked, as_tox=self._as_tox, misfits=misfits, reached=self._reached,
             unchecked=unchecked, joined=joined, counted=counted,
-            repeated=self._repeated)
+            repeated=self._repeated, empty=empty)
         self._parent_wires = {j["pair"] for j in joined}
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
@@ -2409,8 +2410,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
-        for found in unchecked:
-            self._warn(found["sentence"])
+        for sentence in [found["sentence"] for found in unchecked] + empty:
+            self._warn(sentence)
         for j in joined:
             if j["sentence"]:       # it may have been meant for data, or nobody checked it
                 self._warn(_WIRES.with_place(j["sentence"], (

@@ -928,7 +928,8 @@ choptoSOP and a dattoSOP take a SOP and a toptoCHOP a CHOP as their own input:
 - dattoPOP, dattoSOP and toptoPOP read several sources. The wire sets the first; name the
   others in their parameters (`primsdat`, `verticesdat`, `input1top` ...) without a wire.
 - A dattoSOP with points alone is empty, with an error: name a table of primitives in
-  `primsdat`, or set `build` (`"all"`, `"pts3"`, `"polyrow"` ...; it starts at `"dat"`).
+  `primsdat`, or set `build` (`"all"`, `"pts3"`, `"polyrow"` ...; it starts at `"dat"`). With
+  primitives alone it is empty too: name the points in `pointsdat`.
 
 ### 4. soptoCHOP DEFAULT SAMPLING (CRITICAL - BUG FIX)
 

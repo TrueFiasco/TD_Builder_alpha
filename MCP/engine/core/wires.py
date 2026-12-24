@@ -35,7 +35,8 @@ parameters already name (a Render TOP wired from the ``geometry`` it names), and
 conversion operator's first wire, which the builder turns into its source parameter.
 Fewer wires than an operator needs is work in progress, never refused: it is reported
 only to a caller that asks for ``notes`` (td_validate, as a warning). So is a conversion
-operator without a source, and a DAT to SOP with points and nothing that joins them.
+operator without a source. Both tools warn of a DAT to SOP that has a table and comes out
+empty all the same (``empty_sop_note``).
 
 A wire that names two components and no In or Out op can be their parent wire
 (``parent_link``, ticket 231). It is no wire of data: it stands in the target's own
@@ -1251,10 +1252,14 @@ def layer_mix_note(target: str, node: dict, listed: Optional[dict] = None) -> Op
             f"layer.")
 
 
-def no_primitives_note(target: str, node: dict, listed: Optional[dict] = None) -> Optional[str]:
-    """A DAT to SOP that makes its own geometry with "build" left at "dat", the table of
-    primitives, and none named: it holds nothing and shows an error, though its table of
-    points is there (read in 2025.33550). Which shape the points make is the design's to say."""
+def empty_sop_note(target: str, node: dict, listed: Optional[dict] = None, wired: bool = False,
+                   again: Optional[str] = None) -> Optional[str]:
+    """A DAT to SOP that comes out empty when it makes its own geometry (read in 2025.33550),
+    or None. It takes both tables: with one of points alone and "build" left at "dat", the
+    table of primitives, it holds nothing and shows an error; with one of primitives alone it
+    holds nothing and shows none. Which shape the points make is the design's to say.
+    ``wired``: a wire sets "pointsdat". ``again``: the label of one that does not, because it
+    comes from a table that another parameter names. With no table at all: ``source_note``."""
     try:
         params = _design.merged_params(node, listed)
     except ValueError:      # the build refuses it
@@ -1262,6 +1267,13 @@ def no_primitives_note(target: str, node: dict, listed: Optional[dict] = None) -
     points = _design.value_of(params, "pointsdat")
     if _values.is_raw(points) and _values.is_empty(_values.plain(points)):
         return None         # empty on purpose
+    if not wired and _values.is_empty(points):
+        if not _other_sources(params, "dattoSOP", "pointsdat"):
+            return None
+        wire = (f" ({again} comes from a table another parameter names, so it does not set it)"
+                if again else "")
+        return (f"'{target}' (dattoSOP) names no table of points{wire}: TouchDesigner shows it "
+                f"empty, whatever its other tables hold. Name it in \"pointsdat\".")
     if not _values.is_empty(_values.plain(_design.value_of(params, "primsdat"))):
         return None
     build = _values.plain(_design.value_of(params, "build"))
@@ -1301,7 +1313,8 @@ def design_wire_problems(design: dict,
                          unchecked: Optional[List[dict]] = None,
                          joined: Optional[List[dict]] = None,
                          counted: Optional[List[dict]] = None,
-                         repeated: Optional[set] = None) -> List[str]:
+                         repeated: Optional[set] = None,
+                         empty: Optional[List[str]] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
     two wires on one input, an input number a component does not have, a wire that
     enters or leaves a component the design defines other than through its In and Out
@@ -1355,7 +1368,9 @@ def design_wire_problems(design: dict,
     in ``missing``, "sentence": ``counted_by_name``}. Both tools warn of them (ticket 277).
     ``repeated``, when given, receives the ``id`` of each conversion operator's object whose
     first wire comes from what another of its source parameters names
-    (``is_another_source``): the build does not set the first one from it (ticket 286)."""
+    (``is_another_source``): the build does not set the first one from it (ticket 286).
+    ``empty``, when given, receives a sentence for each DAT to SOP that comes out empty though
+    a table reaches it (``empty_sop_note``). Both tools warn."""
     problems: List[str] = []
     not_seen: Dict[Tuple[str, str], List[str]] = {}   # (component, what fills it) -> its wires
     turned_down: set = set()    # (its component, its label) of a wire in misfits or missing
@@ -1448,8 +1463,8 @@ def design_wire_problems(design: dict,
             return family or "", outs[0] if left_open else None
 
         def no_source(node, ws, lim):
-            """Whether nothing gives a conversion operator its source. One that reads several
-            may have another of them alone: a DAT to SOP with a table of primitives."""
+            """Whether nothing gives a conversion operator its source. Not said of one that
+            reads several and names another of them (a DAT to SOP: ``empty_sop_note``)."""
             try:
                 params = _design.merged_params(node, listed.get(id(node)))
             except ValueError:      # the build refuses it
@@ -2097,16 +2112,27 @@ def design_wire_problems(design: dict,
                                                               lim):
                     short.append((name, source_note(shown, lim[0], lim[3],
                                                     groups.get((name, None), []))))
-                elif lim is not None and lim[0] == "dattoSOP" and all(
-                        source_of(w)[0] == "DAT"    # a SOP is its geometry; "" may be one
-                        for w in groups.get((name, None), [])):
-                    hint = no_primitives_note(shown, o, listed.get(id(o)))
-                    if hint:
-                        short.append((name, hint))
                 elif lim is not None and lim[0] == "layermixTOP" and not wired:
                     hint = layer_mix_note(shown, o, listed.get(id(o)))
                     if hint:
                         short.append((name, hint))
+        for o in ops if empty is not None else ():
+            # Both tools say it, and of the "parent" form too, unlike the hints above.
+            name, flags = o.get("name"), o.get("flags")
+            home = _design.parent_name(o["parent"]) if top and parents and o.get("parent") \
+                else None
+            lim = limits_of(o, scope_name)
+            if (lim is None or lim[0] != "dattoSOP" or standing(name, home) is not o
+                    or isinstance(flags, dict) and flags.get("lock")):
+                continue
+            ws = groups.get((name, home), [])
+            if all(source_of(w)[0] == "DAT" for w in ws):   # a SOP is its geometry; "" may be
+                again = [w["label"] for w in ws if repeats(w, o, lim)]
+                at = home if top else scope_label
+                said = empty_sop_note(f"{at}/{name}" if at else name, o, listed.get(id(o)),
+                                      len(ws) > len(again), again[0] if again else None)
+                if said:
+                    empty.append(said)
         for comp, ws in bare.items():
             # A wire that names no In op takes the only one, when no other wire has it.
             ins = in_out(comp)[0]

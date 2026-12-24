@@ -306,15 +306,17 @@ def test_the_parent_form_of_a_tox(tmp_path, wire):
 
 
 # ---------------------------------------------------------------------------
-# A DAT to SOP with points alone
+# A DAT to SOP that comes out empty
 # ---------------------------------------------------------------------------
 # Read in TouchDesigner 2025.33550: its "build" starts at "dat", the table of primitives, and
 # with none named it holds no point and shows an error, though "pointsdat" finds its table.
+# With a table of primitives and none of points it holds nothing and shows no error.
 
-def _hints(*ops, conns=()):
+def _empty(*ops, conns=(), as_tox=False):
     got = []
     assert wires.design_wire_problems({"operators": list(ops), "connections": _wires(conns)},
-                                      None, input_limits.limits_for_node, notes=got) == []
+                                      None, input_limits.limits_for_node, as_tox=as_tox,
+                                      empty=got) == []
     return got
 
 
@@ -324,8 +326,8 @@ def _hints(*ops, conns=()):
 ], ids=str)
 def test_points_without_primitives_are_said(given):
     table = _op("a", "DAT", "table")
-    by_wire, = _hints(table, _conv("SOP:datto", **given), conns=[("a", "c")])
-    by_name, = _hints(table, _conv("SOP:datto", pointsdat="a", **given))
+    by_wire, = _empty(table, _conv("SOP:datto", **given), conns=[("a", "c")])
+    by_name, = _empty(table, _conv("SOP:datto", pointsdat="a", **given))
     assert by_wire == by_name
     assert "'c' (dattoSOP)" in by_wire and '"primsdat"' in by_wire and '"build"' in by_wire
 
@@ -336,26 +338,61 @@ def test_points_without_primitives_are_said(given):
 ], ids=str)
 def test_points_with_a_way_to_join_them_are_not(given):
     ops = _op("a", "DAT", "table"), _op("b", "DAT", "table"), _conv("SOP:datto", **given)
-    assert _hints(*ops, conns=[("a", "c")]) == []
+    assert _empty(*ops, conns=[("a", "c")]) == []
+
+
+@pytest.mark.parametrize("given", [
+    {"primsdat": "a"}, {"primsdat": "a", "build": "all"}, {"primsdat": "a", "pointsdat": ""},
+    {"PrimsDat": "op('a')"}, {"verticesdat": "a"}, {"primsdat": "a", "detaildat": "b"},
+], ids=str)
+def test_primitives_without_points_are_said(given):
+    """The wire comes from the table that is named already, so it does not name the points."""
+    ops = _op("a", "DAT", "table"), _op("b", "DAT", "table"), _conv("SOP:datto", **given)
+    for conns in ([("a", "c")], []):
+        said, = _empty(*ops, conns=conns)
+        assert "'c' (dattoSOP)" in said and 'Name it in "pointsdat"' in said
+        assert ("'a' -> 'c'" in said) == bool(conns)
+    # what it says to do is taken, beside the wire too
+    named = dict(ops[2], parameters={**{k: v for k, v in given.items() if k != "pointsdat"},
+                                     "pointsdat": "b", "build": "all"})
+    for conns in ([("a", "c")], []):
+        assert _empty(*ops[:2], named, conns=conns) == []
+
+
+@pytest.mark.parametrize("given", [{}, {"primsdat": "a"}], ids=["points", "primitives"])
+def test_the_parent_form_says_it_too(given):
+    """The same operators, listed inside ``x`` or naming it as their "parent"."""
+    ops = _op("a", "DAT", "table"), _conv("SOP:datto", **given)
+    listed, = _empty(_comp("x", *ops, conns=[("a", "c")]))
+    assert "'x/c' (dattoSOP)" in listed
+    put = [dict(o, parent="x") for o in ops]
+    for form in ([_op("x", "COMP", "base"), *put], put):    # the parent listed, or only named
+        assert _empty(*form, conns=[("a", "c")], as_tox=True) == [listed]
+    # one name in two parents: each is judged by its own wire, quoted as it is written
+    other = [dict(o, parent="y") for o in (ops[0], _conv("SOP:datto", build="all"))]
+    said, = _empty(*put, *other, conns=[("x/a", "x/c"), ("y/a", "y/c")], as_tox=True)
+    assert said.replace("'x/a' -> 'x/c'", "'a' -> 'c'") == listed
 
 
 def test_only_a_dat_to_sop_that_makes_its_own_geometry_is_said():
     table, shape = _op("a", "DAT", "table"), _op("g", "SOP", "grid")
     # a SOP wired in is the geometry the points change
-    assert _hints(table, shape, _conv("SOP:datto", pointsdat="a"), conns=[("g", "c")]) == []
+    assert _empty(table, shape, _conv("SOP:datto", pointsdat="a"), conns=[("g", "c")]) == []
+    assert _empty(table, shape, _conv("SOP:datto", primsdat="a"), conns=[("g", "c")]) == []
     # a DAT to POP makes its points without primitives
-    assert _hints(table, _conv("POP:datto"), conns=[("a", "c")]) == []
+    assert _empty(table, _conv("POP:datto"), conns=[("a", "c")]) == []
     # a component whose Out ops nobody knows may give that geometry
     loaded = _op("f", "COMP", "base", external_tox="f.tox")
-    assert _hints(table, loaded, _conv("SOP:datto", pointsdat="a"), conns=[("f", "c")]) == []
+    assert _empty(table, loaded, _conv("SOP:datto", pointsdat="a"), conns=[("f", "c")]) == []
     # empty on purpose
-    assert _hints(table, _conv("SOP:datto", pointsdat={"raw": ""}), conns=[("a", "c")]) == []
-    # without any table the one hint is that it has no source
-    hint, = _hints(_conv("SOP:datto"))
-    assert "has no source" in hint
-    # inside a component, by its path
-    hint, = _hints(_comp("p", table, _conv("SOP:datto"), conns=[("a", "c")]))
-    assert "'p/c' (dattoSOP)" in hint
+    assert _empty(table, _conv("SOP:datto", pointsdat={"raw": ""}), conns=[("a", "c")]) == []
+    # locked, it keeps what it holds
+    assert _empty(table, dict(_conv("SOP:datto"), flags={"lock": True}), conns=[("a", "c")]) == []
+    # without any table the one hint is that it has no source, as for the others
+    assert _empty(_conv("SOP:datto")) == []
+    notes = []
+    assert _rules({"operators": [_conv("SOP:datto")]}, notes) == []
+    assert len(notes) == 1 and "has no source" in notes[0]
 
 
 # ---------------------------------------------------------------------------
@@ -378,6 +415,33 @@ def test_both_tools_take_it_without_a_word(server, tmp_path, mode, token, parame
     root = _write(tmp_path, design, mode)
     for at in ("c", "x/c"):
         assert _line(root, at, parameter) == [f"{parameter} 49 0 op('a')"]
+
+
+def _warned(folder, design, mode):
+    """The warnings of a build that succeeds."""
+    logging.disable(logging.CRITICAL)
+    try:
+        b = ToxBuilder(str(folder), verbose=False) if mode == "tox" else \
+            bridge.ToeBuilderBridge(folder, verbose=False)
+        (b.build_tox if mode == "tox" else b.build_from_design)(copy.deepcopy(design), "p")
+    finally:
+        logging.disable(logging.NOTSET)
+    return [w for w in b.build_warnings if "dattoSOP" in w]
+
+
+@pytest.mark.parametrize("given", [{}, {"primsdat": "a"}], ids=["points", "primitives"])
+@pytest.mark.parametrize("form,mode", [("levels", "toe"), ("levels", "tox"), ("parent", "tox")])
+@pytest.mark.requires_kb
+def test_an_empty_dat_to_sop_is_said_by_both_tools(server, tmp_path, given, form, mode):
+    ops = _op("a", "DAT", "table"), _conv("SOP:datto", **given)
+    design = _levels(*ops, conns=[("a", "c")]) if form == "levels" else {
+        "operators": [_op("x", "COMP", "base"), *(dict(o, parent="x") for o in ops)],
+        "connections": _wires([("a", "c")])}
+    answer = json.loads(asyncio.run(server.call_tool("td_validate", {"network": design}))[0].text)
+    assert answer["valid"] is True, answer.get("errors")
+    said = [w["message"] for w in answer["warnings"] if "dattoSOP" in w["message"]]
+    assert len(said) == (2 if form == "levels" else 1)
+    assert _warned(tmp_path, design, mode) == said
 
 
 @pytest.mark.requires_kb

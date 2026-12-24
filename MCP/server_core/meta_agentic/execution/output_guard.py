@@ -247,7 +247,8 @@ class OutputGuard:
     def _cannot_keep(self, rel: str, err) -> OutputKeepError:
         return OutputKeepError(
             f"Build stopped: '{rel}' in the output folder was changed since the builder last "
-            f"wrote it and a copy could not be kept under '{BACKUP_DIR}/' ({err}), so it was "
+            f"wrote it and a copy could not be kept under '{BACKUP_DIR}/' "
+            f"({getattr(err, 'strerror', None) or err}), so it was "
             f"not replaced. Free that folder (or close the file), or build to another "
             f"output_dir or project name.")
 
@@ -323,8 +324,14 @@ class OutputGuard:
                 kept = (rel, copy, others, [a for a in writers if not self._mine(a)])
             step["old"] = old
         done.append(step)
-        step["made"] += self._mkdirs(path.parent)
-        path.write_bytes(data)
+        try:
+            step["made"] += self._mkdirs(path.parent)
+            path.write_bytes(data)
+        except OSError as e:
+            raise OutputKeepError(
+                f"Build stopped: '{rel}' could not be written in the output folder "
+                f"({e.strerror or e}). Close it in any program holding it, or build to another "
+                f"output_dir.") from e
         return kept
 
     def _undo(self, done: list) -> str:
@@ -340,7 +347,7 @@ class OutputGuard:
                 if step["copy"]:
                     step["copy"].unlink()
             except OSError as e:
-                stuck.append(f"'{step['rel']}' ({e})" + (
+                stuck.append(f"'{step['rel']}' ({e.strerror or e})" + (
                     f", kept as '{step['copy'].relative_to(self.root).as_posix()}'"
                     if step["copy"] else ""))
             self._drop_dirs(step["made"])
@@ -378,8 +385,8 @@ class OutputGuard:
             if known:
                 raise OutputKeepError(
                     f"Build stopped: could not move the previous '{rel}' aside to replace it "
-                    f"({e}); it is unchanged. Close it in any program holding it and build "
-                    f"again.") from e
+                    f"({e.strerror or e}); it is unchanged. Close it in any program holding it "
+                    f"and build again.") from e
             raise self._cannot_keep(rel, e) from e
         return {"rel": rel, "aside": aside, "kept": not known, "made": made}
 
@@ -401,7 +408,8 @@ class OutputGuard:
             self._log(f"    previous '{token['rel']}' left in place")
         except OSError as e:
             self._warn(f"The build failed and the previous '{token['rel']}' could not be put "
-                       f"back ({e}); it is at '{token['aside'].relative_to(self.root).as_posix()}'.")
+                       f"back ({e.strerror or e}); it is at "
+                       f"'{token['aside'].relative_to(self.root).as_posix()}'.")
 
     def settle(self, token, rel: str):
         """The new file is in place: record it, and drop the set-aside file unless it held

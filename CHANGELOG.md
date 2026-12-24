@@ -807,10 +807,15 @@
     one of two that differ, are still not read: both tools now name them, with what works
     there: `parameters` for a Movie File In TOP; for a GLSL TOP or a Script CHOP the field that
     takes its text, or a Text DAT with the name of its helper; `external_tox` for a component.
-  - An address (`https://...`) and a folder as the `file` of such a DAT are refused by both
-    tools like a path that leaves the output folder. A linked build ended with a bare
-    "WinError 123" on an address, and an address or a folder was taken for a missing file. A
-    folder that shows only on disk is refused by the build when it needs the file.
+  - `td_validate` refuses a `file` no build can use, in the build's words. An absolute path,
+    one with a drive and one with `..` were valid there and refused by the build. Both now
+    refuse an address (`https://...`), a folder, and a name with a character Windows takes in
+    no file name (`a?.py`) too: a linked build ended with a bare "WinError 123" on the first
+    and the last, and an address or a folder was taken for a missing file. What only the
+    output folder shows, a folder of that name, is the build's to refuse. The text the design
+    gives makes no difference to any of them.
+  - A file in the output folder that cannot be read or written is named as the design names
+    it. The answer held the whole path on this computer.
   - The rule is in one place, `MCP/engine/core/dat_files.py`, which both tools ask.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files

@@ -330,15 +330,31 @@ NO_FILE = {
     "shaders/": "it names a folder",
     "shaders\\": "it names a folder",
     "shaders/.": "it names a folder",
+    ".": "it names a folder",
+    " ": "it names a folder",
+    "C:/a.py": "it names a drive",
+    "C:a.py": "it names a drive",
+    "a:b.py": "it names a drive",
+    "C:/x/": "it names a drive",
+    "/abs/a.py": "it is absolute",
+    "//server/share/a.py": "it is absolute",
+    "\\\\server\\share\\a.py": "it is absolute",
+    "..": "it contains '..'",
+    "../a.py": "it contains '..'",
+    "a/../b.py": "it contains '..'",
+    "a?.py": "it contains '?', which Windows takes in no file name",
+    "a/b|c*.txt": "it contains '|' or '*', which Windows takes in no file name",
+    "a/b:c.txt": "it contains ':', which Windows takes in no file name",
 }
 
 
 @pytest.mark.parametrize("more", [{}, {"text": "x"}, {"type": "table", "rows": [["a"]]}])
 @pytest.mark.parametrize("standalone", [True, False])
 @pytest.mark.parametrize("file", NO_FILE)
-def test_an_address_or_a_folder_is_refused_by_both_tools(tmp_path, file, standalone, more):
-    """A linked build ended with "WinError 123" on an address, and said of a folder that it
-    puts an empty file there."""
+def test_a_path_no_build_can_use_is_refused_by_both_tools(tmp_path, file, standalone, more):
+    """td_validate called "C:/a.py" valid and advised to put the file there, and the build
+    refused it. A linked build ended with "WinError 123" on an address and on "a?.py", and
+    said of a folder that it puts an empty file there."""
     said = [_refused(file, NO_FILE[file])]
     for op in (_dat(**{"file": file, **more}), _dat(**{"parameters": {"file": file}, **more})):
         design = _design(op, standalone=standalone)
@@ -357,8 +373,10 @@ def test_td_validate_refuses_it_in_the_same_words(file):
 
 
 @KINDS
-@pytest.mark.parametrize("more, standalone", [({}, True), ({}, False), ({"text": "x"}, False)])
+@pytest.mark.parametrize("standalone", [True, False])
+@pytest.mark.parametrize("more", [{}, {"text": "x"}])
 def test_a_folder_that_is_there_is_no_file(tmp_path, more, standalone, kind):
+    """Only the build can see it. With a text in the design too, as for every other path."""
     _put(tmp_path, "shaders/mine.glsl", "mine")
     with pytest.raises(ValueError) as refusal:
         _build(tmp_path, _design(_dat(file="shaders", **more), standalone=standalone), kind)
@@ -368,12 +386,25 @@ def test_a_folder_that_is_there_is_no_file(tmp_path, more, standalone, kind):
 
 
 @KINDS
-def test_a_folder_is_in_nobodys_way_when_the_file_is_not_used(tmp_path, kind):
-    """The text is embedded, and the build neither reads nor writes the file."""
-    _put(tmp_path, "shaders/mine.glsl", "mine")
-    b = _build(tmp_path, _design(_dat(file="shaders", text="x")), kind)
-    assert (_root(tmp_path, kind) / "f.text").read_bytes().endswith(b"x")
-    assert len(_said(b)) == 1 and "text embedded" in _said(b)[0]
+@pytest.mark.parametrize("standalone", [True, False])
+def test_a_file_that_cannot_be_read_or_written_is_named_as_the_design_does(
+        tmp_path, monkeypatch, standalone, kind):
+    """The answer held Windows' own sentence, with the whole path on this computer."""
+    _put(tmp_path, FILE, "mine")
+
+    def locked(path, *_):
+        raise PermissionError(13, "Permission denied", str(path))
+    design = _design(_dat(file=FILE, **{"text": "x"} if not standalone else {}),
+                     standalone=standalone)
+    for name in ("read_bytes", "write_bytes"):
+        real = getattr(Path, name)
+        monkeypatch.setattr(Path, name, lambda self, *a, real=real: (
+            locked if self.name == "a.glsl" else real)(self, *a))
+    with pytest.raises((ValueError, RuntimeError)) as stopped:
+        _build(tmp_path, design, kind)
+    said = str(stopped.value)
+    assert f"'{FILE}'" in said and "Permission denied" in said
+    assert tmp_path.name not in said
 
 
 @pytest.mark.parametrize("file", ["https/a.glsl", "http.txt", "a.b/c", "notes//a.txt", "./a.txt"])
@@ -453,6 +484,11 @@ NOT_READ = {
     "a GLSL TOP": (_glsl(file=FILE), (
         f"'g' (TOP:glsl) {NO_PARAMETER} Give its text as \"shader\" or \"compute\", or the "
         f"file to a Text DAT named 'g_pixel' or 'g_compute' beside it.")),
+    "a GLSL TOP given an address": (_glsl(file="https://example.com/a.glsl"), (
+        f"'g' (TOP:glsl) {NO_PARAMETER} Give its text as \"shader\" or \"compute\".")),
+    "a Script CHOP given a path no DAT can link": (
+        {"name": "s", "type": "script", "family": "CHOP", "file": "../a.py"},
+        f"'s' (CHOP:script) {NO_PARAMETER} Give its text as \"callbacks\"."),
     "a GLSL TOP that names its DAT": (_glsl(file=FILE, parameters={"pixeldat": "sim"}), (
         f"'g' (TOP:glsl) {NO_PARAMETER} Give its text as \"shader\" or \"compute\", or the "
         f"file to a Text DAT named 'sim' or 'g_compute' beside it.")),

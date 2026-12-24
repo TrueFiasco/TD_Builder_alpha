@@ -650,7 +650,6 @@ _NODE_KEYS = frozenset((
 _DATS_WITH_READ_ENCODING = frozenset((
     "DAT:text", "DAT:table", "DAT:filein", "DAT:execute", "DAT:chopexec", "DAT:datexec",
     "DAT:opexec", "DAT:panelexec", "DAT:parexec", "DAT:pargroupexec"))
-_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
 def _truthy(value) -> bool:
@@ -661,28 +660,18 @@ def _truthy(value) -> bool:
 
 
 def _checked_relative_file(op_name: str, path, output_dir: Path) -> str:
-    """The design's DAT `file` path, backslashes normalised to '/', or a ValueError that
-    names the operator and the path. Refused: absolute (incl. //server and \\\\server
-    UNC), a drive letter, any '..' segment, anything that lands outside the output
-    folder. Refused, never clamped: a silently rewritten path links the wrong file."""
-    raw = str(path)
-    rel = raw.replace("\\", "/")
-    why = None
-    if rel.startswith("/"):
-        why = "it is absolute"
-    elif _DRIVE_RE.match(rel):
-        why = "it names a drive"
-    elif ".." in rel.split("/"):
-        why = "it contains '..'"
-    else:
-        root = Path(output_dir).resolve()
-        target = (root / rel).resolve()
-        if target == root or root not in target.parents:
-            why = "it lands outside the output folder"
-    if why:
-        raise ValueError(
-            f"operator '{op_name}': file path '{raw}' refused ({why}). Give a path "
-            f"relative to the output folder with forward slashes, e.g. 'shaders/{op_name}.glsl'.")
+    """The design's DAT `file` path with forward slashes, or a ValueError that names the
+    operator and the path. The rule is core/dat_files.relative_file's; here comes what only
+    the disk shows: a link in the output folder that leads out of it, and a folder of the
+    file's name."""
+    rel, wrong = _DAT_FILES.relative_file(op_name, path)
+    root = Path(output_dir).resolve()
+    if not wrong and root not in (root / rel).resolve().parents:
+        wrong = _DAT_FILES.refused(op_name, path, "it lands outside the output folder")
+    if not wrong and (root / rel).is_dir():
+        wrong = _DAT_FILES.refused(op_name, path, "there is a folder of that name")
+    if wrong:
+        raise ValueError(wrong)
     return rel
 
 
@@ -1900,12 +1889,14 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if text is None:
             node = self._parts.design.node_of(op) if getattr(self, "_parts", None) else None
             self._left_to_a_file.append((node.rel_path if node else name, td_type, rel))
-        if (text is None or not self.standalone) and fpath.is_dir():
-            raise ValueError(_DAT_FILES.refused(name, rel, "there is a folder of that name"))
         if self.standalone:
             if text is None and fpath.is_file():
                 # bytes -> str with no newline translation: CRLF/tabs survive as-is
-                script = fpath.read_bytes().decode("utf-8")
+                try:
+                    script = fpath.read_bytes().decode("utf-8")
+                except OSError as e:
+                    raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
+                                     f"could not be read ({e.strerror or e}).") from e
             self._files_spoken_for.add(rel)   # this warning names it already
             if text is None and not script:
                 return script

@@ -619,7 +619,9 @@ def designs() -> dict:
             out[f"files/{label} in table_data" + ", linked" * (not standalone)] = {
                 "operators": [left["table"]], "standalone": standalone,
                 "table_data": {"d1": rows}}
-    for label, file in (("an address", "https://example.com/a.glsl"), ("a folder", "shaders/")):
+    for label, file in (("an address", "https://example.com/a.glsl"), ("a folder", "shaders/"),
+                        ("a drive", "C:/a.glsl"), ("an absolute path", "/shaders/a.glsl"),
+                        ("a path out of the folder", "../a.glsl"), ("a question mark", "a?.glsl")):
         for standalone in (True, False):
             out[f"files/{label}" + ", linked" * (not standalone)] = {
                 "operators": [dict(left["text"], file=file)], "standalone": standalone}

@@ -1,6 +1,6 @@
-"""The file a design names for a DAT: what is said when the DAT comes out empty, when the
-name is not read, and when it is no file's (ticket 237). td_validate and both builders ask
-here.
+"""The file a design names for a DAT: which paths a build can use, and what is said when the
+DAT comes out empty and when the name is not read (ticket 237). td_validate and both builders
+ask here.
 
 A Text DAT, a Table DAT and the Execute DATs keep their own text in ``file``
 (``param_names.text_file``). A design may name the file and give no text: the build then takes
@@ -10,8 +10,9 @@ and the answer said "text embedded" and "self-contained" of it.
 ``left_to_a_file(parts)``  the DATs whose text the design leaves to a file. td_validate has no
                            output folder, so it can say no more than that
 ``empty_message(...)``     the build's sentence for one of them that came out empty
-``unusable(tree)``         the refusals of an address and of a folder, for
-                           ``design_parts.settle``, which both tools ask
+``relative_file(...)``     the one rule for a path: below the output folder, and a file's
+``unusable(tree)``         its refusals in a design, for ``design_parts.settle``, which both
+                           tools ask
 ``not_read(parts)``        ``file`` beside the name of an operator where nothing reads it,
                            each with the way that works
 ``findings(parts)``        td_validate's warnings: the first and the third
@@ -33,6 +34,9 @@ from . import param_values as _values
 
 # "https://...", "file:///...": no path, although only the first letters say so.
 _ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+://")
+# What Windows takes in no file name. A project is opened there and on macOS, so the rule is
+# the same wherever it is built.
+_NOT_TAKEN = re.compile(r'[<>:"|?*\x00-\x1f]')
 
 
 def text_given(raw: dict, given, table_data, name):
@@ -84,24 +88,34 @@ def _one_spelling(file: str) -> str:
     return posixpath.normpath(file.replace("\\", "/")).casefold()
 
 
-def refused(name: str, file: str, why: str) -> str:
-    """The refusal of a path outside the output folder (toe_builder_bridge), in its words."""
+def refused(name: str, file, why: str) -> str:
     return (f"operator '{name}': file path '{file}' refused ({why}). Give a path relative to the "
             f"output folder with forward slashes, e.g. 'shaders/{name}.glsl'.")
 
 
+def relative_file(name: str, file) -> Tuple[str, Optional[str]]:
+    """The path the design gives the DAT ``name`` for its text, with forward slashes, and the
+    refusal of one that names no file below the output folder, or None. Refused and never
+    mended: a path rewritten without a word links the wrong file. What only a disk can show is
+    the build's to refuse (toe_builder_bridge)."""
+    rel = str(file).replace("\\", "/")
+    bad = [f"'{c}'" if c.isprintable() else repr(c) for c in dict.fromkeys(_NOT_TAKEN.findall(rel))]
+    why = ("it is an address, not a path" if _ADDRESS.match(rel) else
+           "it is absolute" if rel.startswith("/") else
+           "it names a drive" if re.match(r"[A-Za-z]:", rel) else
+           "it contains '..'" if ".." in rel.split("/") else
+           "it names a folder" if not rel.rsplit("/", 1)[-1].strip(". ") else
+           f"it contains {_or(bad)}, which Windows takes in no file name" if bad else None)
+    return rel, why and refused(name, file, why)
+
+
 def unusable(tree) -> List[str]:
-    """One sentence for each DAT whose own text is to come from an address or a folder, also
-    when the design gives the text: a linked build would write it there. A folder that shows
-    only on disk is the build's to refuse."""
-    said = []
-    for node, token in _dats(tree):
-        file = _names.text_file(node.params_or_none() or {}, node.raw.get("file"), token)
-        if file and _ADDRESS.match(file):
-            said.append(refused(node.name, file, "it is an address, not a path"))
-        elif file and re.search(r"(^|[^.])[\\/]\.?$", file):
-            said.append(refused(node.name, file, "it names a folder"))
-    return said
+    """One sentence for each DAT whose own text is to come from a path no build can use, also
+    when the design gives the text: a linked build would write it there."""
+    named = [(node.name, _names.text_file(node.params_or_none() or {}, node.raw.get("file"),
+                                          token)) for node, token in _dats(tree)]
+    said = [relative_file(name, file)[1] for name, file in named if file]
+    return [sentence for sentence in said if sentence]
 
 
 def _held(token: str) -> str:
@@ -165,6 +179,8 @@ def _way(node, token: str, file) -> str:
     if not fields:
         return ""
     held, kind = ("rows", "Table DAT") if set(kinds) == {"table"} else ("text", "Text DAT")
+    if isinstance(file, str) and relative_file(node.name, file)[1]:
+        return f" Give its {held} as {_or(fields)}."            # no DAT takes this path
     return (f" Give its {held} as {_or(fields)}, or the file to a {kind} named {_or(dats)} "
             f"beside it.")
 

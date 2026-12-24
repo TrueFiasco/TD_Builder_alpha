@@ -25,7 +25,9 @@ def test_this_test_has_its_limit_and_no_thread_of_its_own(request):
     assert test is request.node
     assert settings.timeout == limit
     assert 0 < over - time.monotonic() <= limit
-    assert not [t.name for t in threading.enumerate() if t.name.startswith("pytest_timeout")]
+    names = [t.name for t in threading.enumerate()]
+    assert names.count("time limit of the tests") == 1
+    assert not [n for n in names if n.startswith("pytest_timeout")]
 
 
 @pytest.fixture
@@ -60,21 +62,20 @@ def test_a_test_that_ended_is_not_stopped(at):
 
 
 def test_the_run_ends_and_shows_where_the_test_hangs(monkeypatch):
-    """The plugin's own last step from the watcher's own thread; only the exit is held back."""
+    """The plugin's own last step, called from another thread; only the exit is held back."""
     shown, codes, ended = io.StringIO(), [], threading.Event()
     config = SimpleNamespace(get_terminal_writer=lambda: TerminalWriter(shown),
                              pluginmanager=SimpleNamespace(getplugin=lambda name: None))
-    monkeypatch.setattr(os, "_exit", codes.append)
-
-    def stop(test, settings):
-        pytest_timeout.timeout_timer(test, settings)
-        ended.set()
-        raise SystemExit                # this watcher's thread ends too
-
-    watcher = time_limit.Watcher(stop)
+    monkeypatch.setattr(os, "_exit", lambda code: (codes.append(code), ended.set()))
+    watcher = time_limit.Watcher(pytest_timeout.timeout_timer)
     watcher.begin(SimpleNamespace(config=config),
                   pytest_timeout.Settings(0.01, "thread", False, False))
-    watcher.start()
+
+    def watch():                        # what the watcher's thread does, until the exit
+        while not codes:
+            time.sleep(watcher.look())
+
+    threading.Thread(target=watch).start()
     assert ended.wait(60)               # here the test hangs
     assert codes == [1]
     assert "Timeout" in shown.getvalue()

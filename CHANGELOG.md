@@ -2010,6 +2010,13 @@
 
   The keys that are read are one list, `TOP_KEYS` in `core/design.py`; a test compares it
   with what the reader and the builders take.
+
+  Asked of 6,606 designs before and after: 73 answers move, 68 of them of shapes written
+  for this ticket. 27 designs are refused that were not refused for this, all of them such
+  shapes. The other five are warned about: two of a review's, three with a `meta`,
+  `project` or `standalone` beside `network_design`. The 73 and 300 others also went
+  through `td_validate` and both builders: no built file of a design that is still built
+  differs, and the 300 are the same in every part.
 - **One reader for a design** (ticket 59, stages 1 and 2). A design can hold a node's
   children under `operators`, `network.operators`, `children` or the `"parent"` form, and
   its parameters under `params`, `parameters`, `expressions` or a list of expressions

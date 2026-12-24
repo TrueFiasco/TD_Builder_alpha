@@ -316,7 +316,8 @@ def designs() -> dict:
     for key, value in (("operator", ops), ("Operators", ops), ("container", box),
                        ("connection", wires), ("children", ops), ("links", wires),
                        ("network", sound), ("design", sound)):
-        out[f"unread key/alone/{key}"] = {key: value}
+        if key not in ("network", "design"):    # these two are among ticket 151's
+            out[f"unread key/alone/{key}"] = {key: value}
         out[f"unread key/beside empty lists/{key}"] = {**empty, key: value}
         out[f"unread key/beside operators/{key}"] = {"operators": [top("c"), top("d")], key: value}
     out["unread key/beside wires/operator"] = {"operator": ops, "connections": wires}

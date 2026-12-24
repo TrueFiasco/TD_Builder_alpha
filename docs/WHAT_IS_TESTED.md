@@ -207,6 +207,13 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     that DAT. In pixel mode both answers say that this shader was not compiled and name the Mode
     that runs it; in compute mode both give the compiler's error.
   - MCP API 1.21.0 (ticket 184) has not run live yet.
+  - MCP API 1.22.0 (the component's half of tickets 198, the token file, and 194, the rest of
+    199 and 201, and 221) has not run live yet: the numbers of a long CHOP, the limits of a
+    capture, the count of edits not in a checkpoint, the refused methods on the bridge's own
+    nodes, the note about another open project, a node or a wire left by an edit that failed,
+    and a script the save guard refuses because the project can be in more than 32 folders. The
+    tests use stand-ins for TouchDesigner's objects. What TouchDesigner does with a save into a
+    folder that cannot be written is not measured.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

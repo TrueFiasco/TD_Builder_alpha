@@ -475,6 +475,20 @@ case("viewer.sop_geometry_note", "capture_op_viewer", {"operator_path": "/projec
 case("viewer.chop_other", "capture_op_viewer", {"operator_path": "/project1/noise_chop"},
      D({"type": "channel_data", "operator_path": "/project1/noise_chop",
         "channels": {"chan1": [0.1, 0.2]}}))
+# A component older than 1.22.0 read the first 1,000 samples and did not say so.
+_LONG_CHOP = {"type": "chop_data", "family": "CHOP", "operator_path": "/project1/wave1",
+              "chop_type": "waveCHOP", "num_channels": 1, "num_samples": 5000, "sample_rate": 60.0,
+              "channels": [{"name": "chan1", "index": 0, "current_value": 1.0,
+                            "min": 0.0, "max": 0.0, "avg": 0.0}]}
+case("viewer.chop_older_long", "capture_op_viewer", {"operator_path": "/project1/wave1"},
+     D(_LONG_CHOP), lacks="chop_numbers_of_all_samples", twin="viewer.chop_all_samples")
+for _id, _chop in {
+        "older_short": plus(_LONG_CHOP, num_samples=1000),
+        "older_no_numbers": plus(_LONG_CHOP, channels=[{"name": "chan0", "error": "not cooked"}]),
+        "all_samples": plus(_LONG_CHOP, min_max_avg_of="all 5,000 samples"),
+        "first_samples": plus(_LONG_CHOP, channels=[plus(
+            _LONG_CHOP["channels"][0], min_max_avg_of="the first 1,000 of 5,000 samples")])}.items():
+    case(f"viewer.chop_{_id}", "capture_op_viewer", {"operator_path": "/project1/wave1"}, D(_chop))
 case("viewer.two_phase", "capture_op_viewer", {"operator_path": "/project1/geo1"},
      D(VIEW_PRIME), D(VIEW_POP))
 case("viewer.two_phase_warming", "capture_op_viewer",

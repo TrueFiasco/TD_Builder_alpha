@@ -302,7 +302,7 @@ def captureNetworkLayout(**kwargs) -> Result:
     log_message(f"captureNetworkLayout called with kwargs: {kwargs}", LogLevel.DEBUG)
 
     comp_path = kwargs.get("comp_path") or kwargs.get("compPath")
-    depth = int(kwargs.get("depth", 1))
+    depth = kwargs.get("depth", 1)    # the service reads it, and refuses what is no depth
 
     if not comp_path:
         return {

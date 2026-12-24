@@ -258,7 +258,7 @@ OLDER_STAGE = (
 
 def test_the_receipt_names_a_missing_shader_that_came_with_a_compile_error(answers):
     assert answers("update.measured_top_dat_emptied") == "\n".join([
-        "Updated 1 parameters, read back as asked.",
+        f"Updated 1 parameters on {G}top_empty, read back as asked.",
         "",
         f"{MISSING} on `{G}top_empty` after this edit: `{G}top_empty_pixel` (named by "
         "`pixeldat`) is empty. TouchDesigner also reports a compile error, so this is not a "

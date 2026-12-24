@@ -11,6 +11,7 @@ import asyncio
 import os
 import sys
 import types
+from unittest import mock
 
 import httpx
 import pytest
@@ -471,6 +472,78 @@ def test_a_wire_not_made_without_an_error_carries_the_inputs_and_undo(wiring, mo
     r = wiring.svc.wire_node("/project1/level1", 0, "/project1/noise1")
     assert r["success"] is False and "raised no error" in r["error"]
     assert r["inputs"] == [] and r["undo"]["recorded"] is True
+
+
+def _recorded(wiring):
+    status = wiring.svc.get_mutation_status()["data"]
+    last = status["last_mutation"]
+    return status["api_dirty_since_snapshot"], last and (last["tool"], last["target"], last["outcome"])
+
+
+_WIRE_RECORDED = (True, ("wire_td_node", "/project1/level1", "error"))
+
+
+def _through_the_client(live, r, **more):
+    return live("wire_td_node", {"node_path": "/project1/level1", **more}, r)[1]
+
+
+def test_a_wire_that_was_made_and_then_refused_is_recorded(wiring, live, monkeypatch):
+    """The answer said "The input CHANGED", and get_mutation_status knew of no edit
+    (ticket 194; the connector is the review's)."""
+    connector = wiring.ops["level1"].inputConnectors[0]
+    real = connector.connect
+
+    def makes_and_raises(other):
+        real(other)
+        raise RuntimeError("Unable to connect. See help for details.")
+    monkeypatch.setattr(connector, "connect", makes_and_raises)
+    r = wiring.svc.wire_node("/project1/level1", 0, "/project1/noise1")
+    assert r["success"] is False
+    assert "The input CHANGED: input 0 holds /project1/noise1 (output 0)" in r["error"]
+    assert _recorded(wiring) == _WIRE_RECORDED
+    text = _through_the_client(live, r, source_path="/project1/noise1")
+    assert "Ctrl+Z there takes it back" in text and "changes nothing" not in text
+
+
+def test_a_refused_wire_that_changed_nothing_is_not_recorded(wiring, monkeypatch):
+    monkeypatch.setattr(wiring.ops["level1"].inputConnectors[0], "connect",
+                        mock.Mock(side_effect=RuntimeError("Unable to connect.")))
+    assert "Nothing was wired" in wiring.svc.wire_node(
+        "/project1/level1", 0, "/project1/noise1")["error"]
+    assert _recorded(wiring) == (False, None)
+
+
+def test_an_old_wire_that_is_gone_without_an_error_is_recorded(wiring, live, monkeypatch):
+    wiring.svc.wire_node("/project1/level1", 0, "/project1/split1", 1)
+    wiring.svc._last_mutation, wiring.svc._dirty_since_snapshot = None, False
+    connector = wiring.ops["level1"].inputConnectors[0]
+    monkeypatch.setattr(connector, "connect", lambda other: connector.disconnect())
+    r = wiring.svc.wire_node("/project1/level1", 0, "/project1/noise1")
+    assert r["success"] is False and "raised no error" in r["error"]
+    assert "The input CHANGED: input 0 holds nothing, before /project1/split1 (output 1)" in r["error"]
+    assert _recorded(wiring) == _WIRE_RECORDED
+    assert "changes nothing" not in _through_the_client(live, r, source_path="/project1/noise1")
+
+
+@pytest.mark.parametrize("gone", [True, False])
+def test_a_disconnect_that_raises_says_what_the_input_holds(wiring, live, monkeypatch, gone):
+    wiring.svc.wire_node("/project1/level1", 0, "/project1/noise1")
+    wiring.svc._last_mutation, wiring.svc._dirty_since_snapshot = None, False
+    connector = wiring.ops["level1"].inputConnectors[0]
+    real = connector.disconnect
+
+    def raises():
+        if gone:
+            real()
+        raise RuntimeError("busy")
+    monkeypatch.setattr(connector, "disconnect", raises)
+    r = wiring.svc.wire_node("/project1/level1", 0, action="disconnect")
+    assert r["success"] is False and "RuntimeError: busy" in r["error"]
+    holds = "nothing" if gone else "/project1/noise1 (output 0)"
+    assert f"input 0 holds {holds}" in r["error"]
+    assert ("The input CHANGED" if gone else "Nothing changed") in r["error"]
+    assert _recorded(wiring) == (_WIRE_RECORDED if gone else (False, None))
+    assert "changes nothing" not in _through_the_client(live, r, action="disconnect")
 
 
 def test_an_unknown_action_is_refused(wiring):

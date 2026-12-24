@@ -840,6 +840,29 @@ def _saved_file() -> Optional[tuple]:
 		return None
 
 
+# Restore copies: ``<project>.<16 hex digits>.toe`` in the restore folder, as
+# ``_restore_point_path`` names them, and the ``.tmp`` of one that was cut short. A
+# checkpoint that went there (``.tdbuilder-restore.toe``) was asked for and stays.
+_RESTORE_COPY = re.compile(r".+\.[0-9a-f]{16}\.toe(\.tmp)?")
+RESTORE_COPIES_KEPT_DAYS = 30
+
+
+def _remove_old_restore_copies(folder: str) -> int:
+	"""Remove the restore copies older than RESTORE_COPIES_KEPT_DAYS and return how many
+	(ticket 201, F16): each is a whole project file, one for every numbered save an agent
+	worked on. Anything else in the folder is not the component's. Never raises."""
+	oldest, removed = time.time() - RESTORE_COPIES_KEPT_DAYS * 24 * 3600, 0
+	with contextlib.suppress(OSError):
+		for entry in list(os.scandir(folder)):
+			with contextlib.suppress(OSError):
+				if (_RESTORE_COPY.fullmatch(entry.name)
+						and entry.is_file(follow_symlinks=False)
+						and entry.stat(follow_symlinks=False).st_mtime < oldest):
+					os.remove(entry.path)
+					removed += 1
+	return removed
+
+
 def _storage_bytes(storage) -> int:
 	"""Approximate saved size of an operator's storage (pickled, as TD saves it)."""
 	try:
@@ -1713,6 +1736,13 @@ class TouchDesignerApiService(IApiService):
 				f"(unsaved in-session edits are NOT captured).",
 				LogLevel.INFO,
 			)
+			removed = _remove_old_restore_copies(os.path.dirname(dst))
+			if removed:
+				log_message(
+					f"Restore copies older than {RESTORE_COPIES_KEPT_DAYS} days removed "
+					f"from {os.path.dirname(dst)}: {removed}.",
+					LogLevel.INFO,
+				)
 		except Exception as e:  # noqa: BLE001 — safety net must not block work
 			self._restore_point_status = f"unavailable: {e}"
 			# The next edit tries again. One that took long to fail (a full disk, a big

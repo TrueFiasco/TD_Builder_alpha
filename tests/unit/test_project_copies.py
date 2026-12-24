@@ -165,3 +165,52 @@ def test_a_copy_that_fails_slowly_does_not_slow_every_edit(api, service, monkeyp
     clock[0] += 60.0
     service._ensure_restore_point_tracked()
     assert len(tries) == 2
+
+
+# ---- F16: old copies ---------------------------------------------------------------
+
+def _aged(folder, name, days):
+    folder.mkdir(exist_ok=True)
+    f = folder / name
+    f.write_bytes(b"x")
+    then = time.time() - days * DAY
+    os.utime(f, (then, then))
+    return name
+
+
+KEY = "0123456789abcdef"
+
+
+def test_only_old_copies_the_component_made_are_removed(service, tmp_path):
+    copies = tmp_path / "copies"
+    gone = [_aged(copies, f"show.2.{KEY}.toe", 31), _aged(copies, f"a b.c.{KEY}.toe", 400),
+            _aged(copies, f"show.2.{KEY}.toe.tmp", 31)]
+    stay = [
+        _aged(copies, f"new.{KEY}.toe", 29),
+        _aged(copies, f"show.{KEY}.tdbuilder-restore.toe", 90),     # asked for: a checkpoint
+        _aged(copies, "show.12.toe", 90),                            # somebody's project
+        _aged(copies, f"show.{KEY.upper()}.toe", 90),
+        _aged(copies, f"show.{KEY}.tox", 90),
+        _aged(copies, "notes.txt", 90)]
+    (copies / f"folder.{KEY}.toe").mkdir()
+    os.utime(copies / f"folder.{KEY}.toe", (1, 1))
+    service._ensure_restore_point_tracked()
+    left = _copies(tmp_path)
+    assert not set(gone) & set(left)
+    assert set(stay) <= set(left) and f"folder.{KEY}.toe" in left
+    assert len(left) == len(stay) + 2, "and the copy just made"
+
+
+def test_nothing_is_removed_when_the_new_copy_failed(api, service, tmp_path, monkeypatch):
+    """The old one is all there is then."""
+    old = _aged(tmp_path / "copies", f"show.2.{KEY}.toe", 90)
+    monkeypatch.setattr(api.shutil, "copyfile", mock.Mock(side_effect=OSError(28, "full")))
+    service._ensure_restore_point_tracked()
+    assert _copies(tmp_path) == [old]
+
+
+def test_a_copy_that_cannot_be_removed_stops_nothing(api, service, tmp_path, monkeypatch):
+    old = _aged(tmp_path / "copies", f"show.2.{KEY}.toe", 90)
+    monkeypatch.setattr(api.os, "remove", mock.Mock(side_effect=PermissionError(13, "in use")))
+    service._ensure_restore_point_tracked()
+    assert service._restore_point_triple()["status"] == "ok" and old in _copies(tmp_path)

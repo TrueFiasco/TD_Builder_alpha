@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "MCP" / "server_core"))
 
 import mcp_server as srv  # noqa: E402
-import repeating_blocks as rb  # noqa: E402
+from core import repeating_blocks as rb  # noqa: E402
 
 
 def _p(code, kind="float", **more):

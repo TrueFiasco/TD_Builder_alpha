@@ -19,6 +19,7 @@ import asyncio
 import copy
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -492,3 +493,23 @@ def test_without_a_knowledge_base_only_the_exact_name_is_taken(monkeypatch):
     monkeypatch.setattr(param_names, "load_kb", no_kb)
     taken = custom_pars.take(_ctl([{"name": "Tx"}]), {"tx": 5, "Tx": 7}, "ctl", "COMP:geo")
     assert taken.entries == [("Tx", 64, 7, None)] and taken.rest == {"tx": 5}
+
+
+def test_any_module_of_the_engine_can_be_the_first_one_loaded():
+    """Two modules that need each other load only in one order, and the reader of this module's
+    rule changed that order: ``operator_flags`` first failed on a name ``built_empty`` took
+    out of it before it was there."""
+    core = Path(custom_pars.__file__).parent
+    names = sorted(p.stem for p in core.glob("*.py") if p.stem != "__init__")
+    script = (
+        "import importlib, sys\n"
+        "for name in sys.argv[1:]:\n"
+        "    for loaded in [m for m in sys.modules if m == 'core' or m.startswith('core.')]:\n"
+        "        del sys.modules[loaded]\n"
+        "    try:\n"
+        "        importlib.import_module('core.' + name)\n"
+        "    except ImportError as e:\n"
+        "        print(name, e)\n")
+    done = subprocess.run([sys.executable, "-c", script, *names], cwd=core.parent,
+                          capture_output=True, text=True, timeout=120)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")

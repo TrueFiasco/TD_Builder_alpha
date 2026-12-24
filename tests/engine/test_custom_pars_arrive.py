@@ -431,7 +431,8 @@ def test_a_script_operator_is_told_the_way_that_works(tools, family, mode):
     assert not [line for line in files["script1.parm"] if line.startswith("Speed")]
     # the advice, word by word
     text = re.search(r'"callbacks": ("(?:[^"\\]|\\.)*")', sentence)
-    assert "onSetupParameters" in json.loads(text[1]) and "setuppars.pulse()" in sentence
+    assert re.findall(r"def (\w+)\(scriptOp\)", json.loads(text[1])) == ["onCook",
+                                                                        "onSetupParameters"]
     compile(json.loads(text[1]), "callbacks", "exec")
     files, _ = _built(tools, {"operators": [
         {"name": "script2", "type": "script", "family": family,

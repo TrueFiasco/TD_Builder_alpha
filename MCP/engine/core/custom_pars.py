@@ -862,7 +862,10 @@ def findings_in(design):
 
 
 # What a Script operator's callbacks hold to give it a parameter of its own.
-SCRIPT_FORM = ("def onSetupParameters(scriptOp):\n\tpage = scriptOp.appendCustomPage('Controls')"
+# Read in TouchDesigner 2025.33550 from a loaded .tox with a Script CHOP: the control was there
+# without a press of Setup Parameters, and a text without onCook left an error on the operator.
+SCRIPT_FORM = ("def onCook(scriptOp):\n\treturn\n\ndef onSetupParameters(scriptOp):"
+               "\n\tpage = scriptOp.appendCustomPage('Controls')"
                "\n\tpage.appendFloat('Speed')\n\treturn\n")
 
 
@@ -879,8 +882,8 @@ def no_effect_message(op_name, op_type, values=()) -> str:
     if str(op_type).lower().endswith(":script"):
         return (f"{lead}; a build writes them for a component only. A Script operator makes "
                 f"its own in onSetupParameters, in its callbacks: "
-                f"\"callbacks\": {json.dumps(SCRIPT_FORM)}. TouchDesigner runs it when Setup "
-                f"Parameters is pressed on the operator, by script "
-                f"op('{op_name}').par.setuppars.pulse().{lost}")
+                f"\"callbacks\": {json.dumps(SCRIPT_FORM)}. Keep an onCook in that text: without "
+                f"one the operator has an error. Where the controls are not there after the "
+                f"load, press Setup Parameters on the operator.{lost}")
     return (f"{lead}; a build writes them for a component only. Put them on a COMP "
             f"(e.g. type \"base\").{lost}")

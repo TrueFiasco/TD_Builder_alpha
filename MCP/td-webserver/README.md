@@ -229,8 +229,8 @@ For a component whose `External .tox` parameter (Common page) names the
 or drag the new `.tox` in instead. `Enable External .tox` can stay off, as the build
 writes it: that switch is for loading the file when the project opens, and
 Re-Init Network loads it either way. The test project was brought to MCP API 1.13.1,
-1.14.0, 1.15.0 and 1.19.0 this way on 2025.33550 (the last on 2026-12-23), with the
-switch off in the files saved before the last three.
+1.14.0, 1.15.0, 1.19.0 and 1.20.0 this way on 2025.33550 (the last on 2026-12-24), with
+the switch off in the files saved before the last four.
 
 1. Read the version that runs now: `get_td_info` ("MCP API"). Switch **Reload Custom
    Parameters** off on the component (Common page) if it is on, so that Port, Active and
@@ -267,8 +267,8 @@ switch off in the files saved before the last three.
    component's own `import_modules` and `mcp_webserver_script` DATs hold
    `import_modules.py` and `webserver_callbacks.py`; every other entry is a text
    DAT in the component's `embedded` base, named by its path with `/` and `.`
-   written as `_`. The `manifest` DAT there is not in the file. At 1.19.0 all 34
-   entries matched their 34 DATs.
+   written as `_`. The `manifest` DAT there is not in the file. At 1.20.0 all 35
+   entries matched their 35 DATs.
 4. Compare the component's own parameters with what they were before (see below).
 5. The reload is in memory only. To keep it in the project file, save the project
    (`save_td_project(mode="increment")`).
@@ -292,10 +292,11 @@ that, and in a project the new `.tox` was dragged into, nothing has to be done. 
 that only the new file has arrives either way.
 
 Measured on 2025.33550: the bridge component's reload to 1.19.0 with the option on switched
-Follow Agent off (2026-12-23). Everything else about the option was read on two small
-components with a toggle and a number of their own (2026-12-24). The table's last row is
-read from the code, not measured. Write the component's parameters down before a reload,
-and compare them after it.
+Follow Agent off (2026-12-23); its reload to 1.20.0, with the option switched off right
+before, left Port, Active and Follow Agent as they were set (2026-12-24). Everything else
+about the option was read on two small components with a toggle and a number of their own
+(2026-12-24). The table's last row is read from the code, not measured. Write the
+component's parameters down before a reload, and compare them after it.
 
 ## Request size limit
 

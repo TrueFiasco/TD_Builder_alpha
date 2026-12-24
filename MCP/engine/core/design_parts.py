@@ -903,7 +903,8 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     SOP to CHOP, ``outputattrs`` "P" on a GLSL POP, and ``own``.
 
     ``own``     what the build adds at write time and no reading of the design alone
-                gives: a conversion operator's source, taken from its first wire.
+                gives: a conversion operator's source, taken from its first wire. It
+                takes the place of the empty value the design may give (ticket 174).
     ``linked``  the link parameters the build pointed at a helper DAT. Left out, they are
                 worked out as the build does it: each link parameter of the operator's
                 helpers that the design leaves empty, also when the design's own DAT has
@@ -953,6 +954,8 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
         if not errors:
             params = rest
     if own:
+        names = {k.lower() for k in own}
+        params = {k: v for k, v in params.items() if str(k).lower() not in names}
         params.update(own)
     host = glsl_uniforms.uniform_host(token)
     codes = param_names.codes_given(params, token)      # the parameter each name is written as

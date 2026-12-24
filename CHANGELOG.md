@@ -3067,6 +3067,16 @@
   the previous `.toe` / `.tox` and its `.toc` are as they were. The old `.toc` is now
   removed with the old folder at the start of a build, rather than written over at the
   end.
+- **A build opens its new files side by side** (ticket 178; no built file changes). On
+  Windows the first program to open a new file waits until the virus scanner has looked at
+  it. The build's own check read the files back one after another, then TouchDesigner's
+  toecollapse did the same, and each waited 20 ms and more for every file on a computer in
+  full use. Now the build opens all of them once, eight at a time, before anybody reads them.
+  - 31 operators (74 files): the check takes 0.2 s instead of 1.4 s, the packing 0.9 s
+    instead of 2.1 s. 80 operators (171 files): the packing 0.8 s instead of 4.4 s, the
+    opening included.
+  - Where the first three files open at once, as on Linux or in a folder no scanner looks
+    at, the rest is left alone: the threads would cost more than they win.
 - **A build asks the disk half as often** (ticket 178; no built file changes). Before each
   file it wrote, a build asked for the file's folder, which a component makes with itself:
   52 of the 111 disk calls of a seven-operator project. The folder is now made only when a

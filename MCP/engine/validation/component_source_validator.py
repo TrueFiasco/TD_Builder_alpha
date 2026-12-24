@@ -37,7 +37,8 @@ by identity (never basename) also keeps two same-basename components distinct.
 
 NOT A SOURCE OF DATA AT ALL: the parent wire of two objects or two panels (ticket 231). The
 converter names those in ``parent_wires``, by the rule the build uses (core/wires.py
-``parent_link``), and this stage leaves them out.
+``parent_link``), and this stage leaves them out. It warns about one that may have been
+meant for data: an In or Out op beside it stays without a wire (``no_data``).
 
 CRITICAL (fixed in W3a review): a bare-COMP source's inner ops are only visible when the
 DESIGN is present. ``FormatConverter.from_builder`` FLATTENS a container's inner ops away
@@ -421,6 +422,11 @@ class ComponentSourceValidator:
                 f"the .tox and stops with a clear error if a wire does not fit (the file must "
                 f"exist then); register it with register_component to have them checked here.",
                 head)
+
+        # A parent wire beside an In or Out op that stays without a wire, at any depth: the
+        # sentence the build says too (core/wires.py ``no_data``, ticket 231).
+        for found in getattr(network_json, "idle_parent_wires", None) or []:
+            add("warning", "PARENT_WIRE_CARRIES_NO_DATA", found["sentence"], found["place"])
 
         status = "PASS" if not errors else "FAIL"
         return StageReport(stage="component_wiring", status=status, errors=errors, warnings=warnings)

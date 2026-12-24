@@ -71,6 +71,16 @@ def _validate(design):
     return [e.message for e in ComponentSourceValidator().validate(network).errors]
 
 
+def _warnings(design):
+    """What td_validate warns about a parent wire, with the place it names."""
+    network = FormatConverter().from_builder(copy.deepcopy(design))
+    return [(w.message, w.location) for w in ComponentSourceValidator().validate(network).warnings]
+
+
+def _warned(b):
+    return [w for w in b.build_warnings if "is the parent wire" in w]
+
+
 def _build(folder, design, mode):
     if mode == "tox":
         b = ToxBuilder(str(folder), verbose=False)
@@ -85,7 +95,10 @@ def _build(folder, design, mode):
 
 def _rows(folder, name):
     """The rows of the target's own ``inputs`` block, where TouchDesigner saves this wire."""
-    node, = Path(folder).rglob(f"{name}.n")
+    return _rows_of(*Path(folder).rglob(f"{name}.n"))
+
+
+def _rows_of(node):
     block = re.search(r"^inputs\n\{\n(.*?)^\}", node.read_text(encoding="utf-8"), re.S | re.M)
     return [tuple(line.split("\t")) for line in block.group(1).splitlines()] if block else []
 
@@ -134,19 +147,64 @@ def test_the_build_writes_it_where_touchdesigner_does(tmp_path, name, path, mode
     b = _build(tmp_path, _at(path, ops, conns), mode)
     assert _rows(tmp_path, "t") == rows
     assert b.wires_written == len(rows)
+    assert len(_warned(b)) == (name == "a Geometry with an Out op into a Null")
     assert not list(tmp_path.rglob("t.network"))    # that block is for the In ops
 
 
 @BOTH
 def test_a_parent_and_a_wire_into_the_in_op(tmp_path, mode):
     """As TouchDesigner saved it in its own help examples: both blocks, each its own."""
-    design = _at("a", [_op("n", "null"), _op("b", "box", "SOP"), _full("t", "geo", "in1:in:SOP")],
+    design = _at("a", [_full("n", "geo"), _op("b", "box", "SOP"), _full("t", "geo", "in1:in:SOP")],
                  [_wire("n", "t"), _wire("b", "t/in1")])
     assert _rules(design) == []
     b = _build(tmp_path, design, mode)
     assert _rows(tmp_path, "t") == [("0", "n")] and b.wires_written == 2
+    assert _warned(b) == []     # the In op has a wire of its own
     network, = tmp_path.rglob("t.network")
     assert re.search(r"0 \tb\n\tin1\n\tSOP", network.read_text(encoding="utf-8"))
+
+
+# name -> (operators, what the sentence holds): a wire 's' to 't' that may be meant for data
+WARNED = {
+    "an In op that gets nothing": (
+        [_full("s", "geo"), _full("t", "geo", "in1:in:SOP", "in2:in:SOP")],
+        ["In op ['in1', 'in2'] of '{}t' gets nothing", "add an Out op inside '{}s'"]),
+    "an Out op that feeds nothing": (
+        [_full("s", "geo", "out1:out:SOP"), _full("t", "geo")],
+        ["Out op ['out1'] of '{}s' feeds nothing", "add an In op inside '{}t'"]),
+    "... into an empty one": (
+        [_full("s", "geo", "out1:out:SOP"), _op("t", "geo")], ["add an In op inside '{}t'"]),
+}
+
+
+@BOTH
+@LEVELS
+@pytest.mark.parametrize("name", WARNED)
+def test_the_build_warns_when_the_wire_leaves_an_in_or_out_op_alone(tmp_path, name, path, mode):
+    """It was refused before ticket 231. TouchDesigner keeps it as the parent wire, so it is
+    built, but a design may have meant the SOP to go through it."""
+    ops, holds = WARNED[name]
+    b = _build(tmp_path, _at(path, ops, [_wire("s", "t")]), mode)
+    assert _rows(tmp_path, "t") == [("0", "s")]
+    said, = _warned(b)
+    for part in ["Connection 's' -> 't'", "no data goes through it", "connections[0].to", *holds]:
+        assert part.format(f"{path}/" if path else "") in said
+
+
+@pytest.mark.requires_kb
+@LEVELS
+@pytest.mark.parametrize("name", WARNED)
+def test_td_validate_warns_in_the_same_words(tmp_path, name, path):
+    design = _at(path, WARNED[name][0], [_wire("s", "t")])
+    (sentence, place), = _warnings(design)
+    assert _warned(_build(tmp_path, design, "toe")) == [f"{sentence[:-1]} ({place})."]
+
+
+@pytest.mark.parametrize("extra", [_wire("s/out1", "k"), _wire("s", "k")])
+def test_an_out_op_with_another_wire_is_no_oversight(tmp_path, extra):
+    ops = [_full("s", "geo", "out1:out:SOP"), _full("t", "geo"), _op("k", "null", "SOP")]
+    b = _build(tmp_path, {"operators": ops, "connections": [_wire("s", "t"), extra]}, "toe")
+    assert _rows(tmp_path, "t") == [("0", "s")] and _warned(b) == []
 
 
 @BOTH
@@ -181,6 +239,64 @@ def test_the_parent_form_of_a_tox(tmp_path):
         [("0", "n")], [("0", "g")], [("0", "in")]]
 
 
+def _in(parent, *ops):
+    return [dict(o, parent=parent) for o in ops]
+
+
+# name -> (the design's own list, its wires, {file below the project: its rows})
+PARENTED = {
+    "a target that lists operators": (
+        [_op("p", "base"), *_in("p", _op("n", "null"), _full("g", "geo"))], [_wire("n", "g")],
+        {"p/g": [("0", "n")]}),
+    "a chain of them": (
+        [_op("p", "base"), *_in("p", _full("n", "geo"), _full("g", "geo"), _op("e", "null"))],
+        [_wire("n", "g"), _wire("p/g", "p/e")], {"p/g": [("0", "n")], "p/e": [("0", "g")]}),
+    "written on the target": (
+        [_op("p", "base"), *_in("p", _op("n", "null"), dict(_full("g", "geo"), inputs=["n"]))], [],
+        {"p/g": [("0", "n")]}),
+    "both names in two parents": (
+        [_op("p", "base"), _op("q", "base"), *_in("p", _op("n", "null"), _full("g", "geo")),
+         *_in("q", _op("n", "null"), _full("g", "geo"))], [_wire("q/n", "q/g")],
+        {"p/g": [], "q/g": [("0", "n")]}),
+    "both names at the top level too": (
+        [_op("p", "base"), _op("n", "null"), _full("g", "geo"),
+         *_in("p", _op("n", "null"), _full("g", "geo"))], [_wire("n", "g")],
+        {"g": [("0", "n")], "p/g": []}),
+    "... and the wire in the parent": (
+        [_op("p", "base"), _op("n", "null"), _op("g", "geo"),
+         *_in("p", _op("n", "null"), _full("g", "geo"))], [_wire("p/n", "p/g")],
+        {"g": [], "p/g": [("0", "n")]}),
+    "the parent itself": (
+        [_op("p", "geo"), _op("n", "null"), *_in("p", _op("box1", "box", "SOP"))],
+        [_wire("n", "p")], {"p": [("0", "n")]}),
+    "inside a component that names its parent": (
+        [_op("p", "base"), *_in("p", _op("g", "geo", operators=[
+            _op("ab", "null"), _full("cd", "geo")], connections=[_wire("ab", "cd")]))], [],
+        {"p/g/cd": [("0", "ab")], "p/g": []}),
+}
+
+
+@pytest.mark.parametrize("name", PARENTED)
+def test_a_parent_wire_stands_where_its_parent_is(tmp_path, name):
+    """The row is in the target of the same place, whatever the target holds, and the build
+    does not stop after its files are written."""
+    ops, conns, files = PARENTED[name]
+    design = {"meta": {"mode": "tox"}, "operators": ops, "connections": conns}
+    assert _rules(design, as_tox=True) == []
+    b = _build(tmp_path, design, "tox")
+    root = next(tmp_path.rglob("p.n")).with_suffix("")      # the .tox itself is called p too
+    for place, rows in files.items():
+        assert _rows_of(root / f"{place}.n") == rows, place
+    assert b.wires_written == sum(len(rows) for rows in files.values())
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("name", PARENTED)
+def test_td_validate_takes_it_in_any_parent(name):
+    ops, conns, _files = PARENTED[name]
+    assert _validate({"meta": {"mode": "tox"}, "operators": ops, "connections": conns}) == []
+
+
 # name -> (operators, wires, what the sentence holds)
 REFUSED = {
     "an object into a panel": (
@@ -192,7 +308,13 @@ REFUSED = {
         [_op("s", "base"), _op("t", "base")], [_wire("s", "t")],
         ["'{}s' (COMP:base)", "Add an Out op inside 's' and an In op inside 't'"]),
     "into a Constraint": (
-        [_op("s", "null"), _op("t", "constraint")], [_wire("s", "t")], ["COMP:constraint"]),
+        [_op("s", "null"), _op("t", "constraint")], [_wire("s", "t")],
+        ["'{}t' (COMP:constraint)", "\"actor1\" and \"actor2\""]),
+    "into a Constraint that lists operators": (
+        [_op("s", "null"), _full("t", "constraint")], [_wire("s", "t")],
+        ["can be the parent of an object and has none itself"]),
+    "a Geometry into a Constraint that lists operators": (
+        [_full("s", "geo"), _full("t", "constraint")], [_wire("s", "t")], ["has none itself"]),
     "two parents": (
         [_op("s", "null"), _full("s2", "geo"), _full("t", "geo")],
         [_wire("s", "t"), _wire("s2", "t")], ["'{}t'", "one parent", "'s2' -> 't'"]),

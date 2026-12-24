@@ -854,9 +854,10 @@ Use these shorthand names (NOT the full names):
 
 ### 3. Conversion Operators Auto-Populate from Wires
 
-The builder turns a conversion operator's FIRST wire into its source parameter, when the
-design has not set that parameter itself (one wire only; these operators have no inputs in
-TouchDesigner):
+The builder turns a conversion operator's FIRST wire into its source parameter, when it comes
+from the family that parameter reads and the design has not set it (one wire only). Five of
+the seven have no input in TouchDesigner, so a wire of their own family (a CHOP into a
+soptoCHOP) is refused; a choptoSOP takes a SOP and a toptoCHOP a CHOP as their own input:
 - `sphere1 → sopto1` sets `sopto1.sop` to `op('sphere1')`
 - `noise1 → chopto1` sets `chopto1.chop` to `op('noise1')`
 - `shape → sopto1` (a component with one Out op) sets it to `op('shape/out1')`

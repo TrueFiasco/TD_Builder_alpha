@@ -1207,18 +1207,18 @@
   new one. `td_validate` warns about an old name instead of refusing it; a name
   TouchDesigner never had is still an error. Needs KB 0.2.2.
 - **Three lookups answer from data the KB file already held** (ticket 224; server only, no
-  KB build, no text of the search changes). Found by counting real calls whose answer was
-  "not found" or "no example" although the file had it.
+  KB build, no text of the search changes). The answer was "not found" or "no example"
+  although the file had it.
   - *Python classes by name.* `get_operator_info` now reads the 591 class records of
     `KB/operators.json`, which no server code used: `Matrix`, `Channel Class`, `tdu.Matrix`
-    or `class:Project` give each member with its type and one sentence. The short answer
-    holds what a class adds to the classes above it and names those; `compact=false` gives
-    every member with the class it comes from. An operator keeps its name, and so does a
-    guide page worth reading; both name the class. Where the page is marked "not useful"
-    and the class has members, the class now answers and names the page: `Channel`, `COMP`,
-    `OP`, `Pane`, `Network Editor`. So it does for a redirect page without text (`NatNet In
-    CHOP`). The file has no class record for 176 operators; asked for one of those classes,
-    the answer points to the family's class.
+    or `class:Project` give each recorded member with its type and one sentence. No record
+    is the whole class: none has a read-only member (`owner` of a Channel, `path` of an OP).
+    Every such answer says so and names `get_td_class_details`, which reads the class in an
+    open TouchDesigner. The short answer holds what a class adds to the classes above it
+    and names those; `compact=false` gives every recorded member with the class it comes
+    from. An operator keeps its name, and so does a guide page; both name the class
+    (`Channel` is the page, `Channel Class` the class). The file has no class record for 176
+    operators; asked for one of those classes, the answer points to the family's class.
   - *Block N of a repeating block.* The file describes block 0 (`const0value`). Asked for
     `const3value`, `sampler1top` or `vec1valuex`, `get_parameter_detail` answers from that
     entry and says so, with how to give the operator that many blocks
@@ -1950,6 +1950,27 @@
   name twice in one parent, and any of these designs read as a `.toe`, are still refused by
   both tools in one sentence. Proof: 8,784 designs, 6 moved from refused to valid, all of
   this shape.
+- **A wire of the `"parent"` form stays in its parent** (ticket 235). With `n` and `m` in `p`
+  and in `q`, the wires `p/n` to `p/m` and `q/n` to `q/m` were joined under the bare names, by
+  `td_validate` and by the `.tox` build alike, so every `m` got the wires of both parents: two
+  wires `n`, `n` in each Composite TOP, and both tools said valid and SUCCESS. A Null TOP's
+  "second" wire, and the same wires written as `"inputs": ["n"]` on each `m`, were refused
+  ("Input 0 of 'm' is wired 2 times"). Now:
+  - an operator's `"inputs"` are read in its own parent first;
+  - the wires into an operator are kept under the place it stands in, and a sentence about
+    them names it there (`'p/m'`);
+  - a bare wire (`"from": "n", "to": "m"`) whose ends both stand in two parents or more is
+    refused by both tools, with those parents. Where one end stands in one parent only, the
+    wire is in that parent; where both ends also stand at the top level, it is the top
+    level's, whose own list names its own operators by name.
+  The rule is `wire_parent` in `core/wires.py`, read by both tools. Proof: 826 designs of the
+  form, through `td_validate` and both builds, before and after; 778 are the same. Of the
+  48 that differ, 16 move from refused to valid and built; 2, where one bare wire was
+  written into two parents, are now refused; 12 build with one wire per target where they
+  had several. 18 were refused for other reasons and still are: 15 name the target by its
+  place, and 3 have one sentence more or fewer, because a wire is now judged against the
+  operator it meets. The other 8,220 designs of the corpus get the same `td_validate`
+  answer; their builds take the same path as before.
 - **The live tools never send the bridge token through a proxy** (ticket 182). With a proxy
   set in the environment (`HTTP_PROXY`, `ALL_PROXY`) or switched on in the Windows settings,
   each live call went to that proxy first, in plain text, with the token and the script in
@@ -2890,6 +2911,9 @@
   into one with an In op stays a wire of data. The wires TouchDesigner drops without an
   error are refused by both tools: an object into a panel, into a Base or a Constraint COMP,
   a second parent for anything but a Blend or Camera Blend COMP, a component into itself.
+  Between two objects of which only one has the In or Out op, such a wire was refused and is
+  the parent wire now, so no data goes through it: both tools warn when that op has no other
+  wire.
 - **A conversion operator reads a component above it** (ticket 216). For `../shape` into a
   SOP to CHOP the build set `op('../shape')`, and the operator stayed empty. It sets
   `op('../shape/out1')` now, as for a component on the operator's own level.
@@ -3677,6 +3701,13 @@
   - A palette or `external_tox` component wired into a CHOP to SOP that sets its `chop` is no
     longer refused for two sources. The rules do not know what its Out op gives, and took
     it for a CHOP.
+- **A wire into a conversion operator that has no input is refused** (ticket 232). Five of the
+  seven have none (SOP to CHOP, DAT to CHOP, CHOP to TOP, CHOP to DAT, SOP to DAT). A wire
+  of the family they read sets their source parameter; one of their own family, a CHOP into
+  a SOP to CHOP, was valid, was written, and TouchDesigner dropped it. `td_validate` and
+  both builds refuse it at every level, whatever the source parameter says: `Connection 'c'
+  -> 's' … would take input 0 of 's' (soptoCHOP), which takes no inputs`. CHOP to SOP and
+  TOP to CHOP have an input for such a wire and keep it.
 - **A parameter given in two spellings gets one answer** (ticket 211). `td_validate` and
   both builds go by the last one, the one that is written, and name every spelling in the
   same words: `'x': the parameter sop is given more than once: "SOP": "s2", "sop": "s". Only

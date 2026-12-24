@@ -372,13 +372,15 @@ def read_wire(conn, where: str) -> Tuple[Optional[dict], Optional[str]]:
     return {"from": ends[0], "to": ends[1], "input": number, "label": label(*ends)}, None
 
 
-def read_op_inputs(op: dict, where: str) -> Tuple[List[dict], List[str]]:
+def read_op_inputs(op: dict, where: str, name: Optional[str] = None) -> Tuple[List[dict], List[str]]:
     """An operator's own ``inputs`` list -> (wires into it, problems). ``"at"`` is a wire's
-    place in that list."""
+    place in that list. ``name`` is what the caller calls the operator, for one that may
+    give no name of its own (ticket 215: its wires had no target, and the checks after this
+    ended in a Python error)."""
     items = op.get("inputs")
     if items is None or items == []:
         return [], []
-    name = op.get("name") or op.get("path")
+    name = name or op.get("name") or op.get("path")
     if not isinstance(items, list):
         return [], [f"{where}: \"inputs\" must be a list of the operators wired into "
                     f"'{name}', in input order: {INPUTS_FORM}."]
@@ -1111,7 +1113,7 @@ def design_wire_problems(design: dict,
                 wires.append(dict(w, entry=f"{prefix}[{i}]", nested=not top))
         for o in ops + nested:
             where = f"'{name_of[id(o)]}'" + ("" if top else f" in '{scope_label}'")
-            got, probs = read_op_inputs(o, f"operator {where}")
+            got, probs = read_op_inputs(o, f"operator {where}", name_of[id(o)])
             problems.extend(probs)
             wires.extend(dict(w, nested=not top, entry=(
                 (written_at(o, w["at"]) if written_at else None) if top else

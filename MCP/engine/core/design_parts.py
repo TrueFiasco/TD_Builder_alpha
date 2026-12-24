@@ -227,6 +227,8 @@ class Parts:
                    joined; ``design.network`` is what a builder writes from
     ``problems``   one sentence for each part no build would write: td_validate refuses
                    the design with them, a build stops on them
+    ``notes``      one sentence for each entry of ``table_data`` that is ``null`` or an
+                   empty text and leaves a table empty: a warning in both tools
     ``texts``      every text and every set of rows, with the DAT that holds it
     ``given``      {id(a DAT of the design): text or rows}: the text of the operator that
                    links this DAT, which carries none of its own; or the helper's default
@@ -240,6 +242,7 @@ class Parts:
     def __init__(self, design):
         self.design = design
         self.problems: List[str] = []
+        self.notes: List[str] = []
         self.texts: List[Text] = []
         self.given: Dict[int, Any] = {}
         self.defaulted: Dict[int, str] = {}
@@ -321,16 +324,24 @@ def no_name(where: str) -> str:
             f"{{\"name\": \"noise1\", \"type\": \"TOP:noise\"}}.")
 
 
+def no_rows(value) -> bool:
+    """``value``, the rows of a table, is ``null`` or a text with nothing in it: it gives no
+    rows, so rows given in another place stand (ticket 215). An empty list is a table that
+    is meant to be empty."""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def table_data_problem(value) -> Optional[str]:
     """What is wrong with a ``"table_data"``, in the design or as the tools' argument, or
     None. Its rows were left out without a word when it was no object, and those of a table
-    that gives no list and no text (ticket 153)."""
+    that gives no list (ticket 153). Rows given as text are named here as well: the refusal
+    they got said that the Table DAT is no DAT (ticket 215)."""
     if value and not isinstance(value, dict):
         return (f"\"table_data\" is {_design.kind_of(value)}. Write it as an object of "
                 f"{{table name: rows}}, e.g. \"table_data\": {{\"table1\": "
                 f"[[\"name\", \"value\"], [\"a\", 1]]}}.")
     for name, rows in (value or {}).items():
-        if not (rows is None or rows == {} or isinstance(rows, (list, str))):
+        if not (no_rows(rows) or rows == {} or isinstance(rows, list)):
             return (f"\"table_data\" gives '{name}' {_design.kind_of(rows)} and no rows. "
                     f"Write them as a list of rows, e.g. \"{name}\": "
                     f"[[\"name\", \"value\"], [\"a\", 1]].")
@@ -424,7 +435,8 @@ def _names_not_taken(tree) -> List[str]:
     taken = {scope: {n.name.lower() for n in nodes} for scope, nodes in tree.scopes().items()}
     out: List[str] = []
     for node in tree.in_design_order():
-        if not _design.usable_name(node.name) or _op_names.is_legal(node.name):
+        if not _design.usable_name(node.raw.get("name", node.name)) \
+                or _op_names.is_legal(node.name):       # 5 or ["x"] is no name: ``no_name``
             continue                     # no name: _form_problems says so
         better = _op_names.free_name(node.name, taken[node.scope])
         taken[node.scope].add(better.lower())
@@ -741,8 +753,9 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                                     "table" if is_table else "text"))
         elif has_script:
             rivals.setdefault(id(node), {})[field] = rows_field
-        if has_rows and rows_field != "table_data" and is_text(table_data.get(node.name)) \
-                and not same_text(table_data[node.name], rows):
+        listed = table_data.get(node.name)      # (text: table_data_problem)
+        if has_rows and rows_field != "table_data" and isinstance(listed, list) and listed \
+                and not same_text(listed, rows):
             parts.problems.append(
                 f"'{node.name}' gets its rows twice, from its own \"{rows_field}\" and "
                 f"from \"table_data\", and they differ: only \"{rows_field}\" would be "
@@ -779,19 +792,31 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     f"for it: no build writes it. Put it in a Text DAT (\"content\"); if "
                     f"it is the value of a parameter, give it under \"parameters\".")
 
-    # 4. rows in table_data for a name no DAT has
+    # 4. rows in table_data for a name no DAT has, and no rows for a name
     by_name: Dict[str, list] = {}
     for node in tree.walk():
         by_name.setdefault(node.name, []).append(node)
     for name, rows in table_data.items():
-        if not is_text(rows) or name in rows_used:
-            continue
         found = by_name.get(name) or []
+        dats = [node for node in found if is_dat(node)]
+        no_dat = (f"which is a {written_token(found[0]) or 'component'} and not a DAT"
+                  if found else "and the design has no operator of that name")
+        if no_rows(rows):
+            empty = [node for node in dats if id(node.raw) not in parts.given
+                     and _own_text(node, table_data)[1] is None]
+            if empty or not dats:
+                given = "null" if rows is None else "an empty text"
+                parts.notes.append(
+                    f"\"table_data\" gives '{name}' {given} and no rows, "
+                    + (f"so '{name}' is built empty" if empty else no_dat)
+                    + f". Give the rows as a list, e.g. \"{name}\": "
+                    f"[[\"name\", \"value\"], [\"a\", 1]], or leave the entry out.")
+            continue
+        if not isinstance(rows, list) or not is_text(rows) or name in rows_used:
+            continue        # (rows that are no list: table_data_problem)
         parts.problems.append(
-            f"\"table_data\" gives rows for '{name}', "
-            + (f"which is a {written_token(found[0]) or 'component'} and not a DAT"
-               if found else "and the design has no operator of that name")
-            + f": no build writes them. Name a Table DAT of the design, e.g. "
+            f"\"table_data\" gives rows for '{name}', {no_dat}"
+            f": no build writes them. Name a Table DAT of the design, e.g. "
             f"{{\"name\": \"{name if not found else 'table1'}\", \"type\": \"table\", "
             f"\"family\": \"DAT\"}}.")
 

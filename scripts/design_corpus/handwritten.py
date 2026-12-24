@@ -459,6 +459,18 @@ def designs() -> dict:
                         ("no rows", {"t": []}), ("an empty object as rows", {"t": {}})):
         out[f"table_data/{label}"] = {"operators": [{"name": "t", "type": "DAT:table"}],
                                       "table_data": rows}
+    # rows of a table that are null or text (ticket 215), alone and beside rows of its own
+    for label, rows in (("null", None), ("an empty text", ""), ("tab-separated text", "a\tb")):
+        for own in ({}, {"rows": [["a", "b"]]}):
+            beside = " beside rows of its own" if own else ""
+            table = {"name": "t", "type": "table", "family": "DAT", **own}
+            out[f"table_data/rows as {label}{beside}"] = {
+                "operators": [table], "table_data": {"t": rows}}
+            out[f"table_data/rows as {label}{beside}, one level down"] = {
+                "operators": [box("c", table)], "table_data": {"t": rows}}
+    out["table_data/rows as null for a name no operator has"] = {
+        "operators": [{"name": "t", "type": "table", "family": "DAT"}],
+        "table_data": {"nope": None}}
     # --- docked DATs -----------------------------------------------------------------
     out["docked/glsl top with uniforms"] = {"operators": [
         _glsl("g1", uniforms={"uTime": {"expr": "absTime.seconds"}, "uCol": [1, 0.5, 0, 1]},
@@ -1380,6 +1392,29 @@ def _component_wire_shapes():
         out[f"same name/a component named {name}"] = {
             "operators": [dict(box, name=name), op("z")],
             "connections": [{"from": name, "to": "z"}]}
+    # a node without a name that lists inputs, and a word of the builder's alias table with
+    # its family (ticket 215)
+    source, level = op("s", kind="noise"), {"type": "level", "family": "TOP", "inputs": ["s"]}
+    filled = {"operators": [op("in1", kind="in")], "inputs": ["s"]}
+    for label, given in (("no name", {}), ("an empty name", {"name": ""}),
+                         ("a number as name", {"name": 5}), ("a list as name", {"name": ["x"]})):
+        for what, node, key in (("operator", level, "operators"), ("entry", filled, "containers"),
+                                ("palette entry", {"palette": "bloom", "inputs": ["s"]},
+                                 "containers")):
+            here = {"operators": [source]}
+            here[key] = [*here.get(key, []), {**given, **node}]
+            out[f"nameless with inputs/{what}, {label}"] = here
+            out[f"nameless with inputs/{what}, {label}, one level down"] = {
+                "operators": [{"name": "c", "type": "base", "family": "COMP", **here}]}
+    for word, family in (("audioosc", "CHOP"), ("glsl_top", "TOP"), ("dattochop", "CHOP"),
+                         ("createtable", "DAT"), ("hsvAdjust", "TOP"), ("audioosc", "TOP")):
+        for label, node in (("a field", {"type": word, "family": family}),
+                            ("a prefix", {"type": f"{family}:{word}"}),
+                            ("an ending", {"type": word + family})):
+            node = {"name": "a", **node}
+            out[f"alias word/{word}, {family} as {label}"] = {"operators": [node]}
+            out[f"alias word/{word}, {family} as {label}, one level down"] = {
+                "operators": [comp("c", [node])]}
     # one name in two parents of the "parent" form: two operators in a .tox, one name
     # twice at the top level in a .toe (ticket 217)
     two = [{"name": "p", "type": "base", "family": "COMP"},

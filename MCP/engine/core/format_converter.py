@@ -337,6 +337,9 @@ class FormatConverter:
         # Parameters given more than once: the build writes the last one, and says so in
         # the same words (core/menu_values.py, ticket 211).
         network.twice_findings = _menu_values.given_twice(parts.design) if parts else []
+        # A table "table_data" gives null (core/design_parts.py, ticket 215): the build
+        # writes an empty one, with the same warning.
+        network.table_findings = parts.notes if parts else []
         # The keys at the top of the design that nothing reads (ticket 164): a warning.
         network.unread_key_findings = unread_keys
         # Operators wired below the inputs they need: a hint, never an error.
@@ -446,7 +449,8 @@ class FormatConverter:
         no name, or it names its component with something that is not text."""
         if not isinstance(node, dict):
             return _design_parts.not_an_object(where)
-        name = node.get("path") or node.get("name")
+        entry = where.startswith("containers[")     # called "container" when it leaves it out
+        name = node.get("path") or node.get("name", "container" if entry else None)
         if not isinstance(name, str) or not name.strip("/").strip():
             return _design_parts.no_name(where)
         label = f"{where} ('{name}')"
@@ -709,7 +713,7 @@ class FormatConverter:
         # td_validate/td_convert callers actually send). Without this,
         # name-only operators collapse to path "/" and fail schema with
         # "'' does not match ..." (cascading to duplicate-path errors).
-        path = node.get("path") or node.get("name") or ""
+        path = node.get("path") or node.get("name", "container") or ""
 
         # Ensure absolute path
         if not path.startswith("/"):
@@ -960,7 +964,7 @@ class FormatConverter:
             if w:
                 wires.append(dict(w, op=None, entry=f"connections[{i}]"))
         for node, op in zip(nodes, operators):
-            got, _ = _wires.read_op_inputs(node, "")
+            got, _ = _wires.read_op_inputs(node, "", None if "name" in node else op.name)
             wires.extend(dict(w, op=op, entry=written_at(node, w["at"])) for w in got)
         groups: Dict[str, List[dict]] = {}
         for w in wires:

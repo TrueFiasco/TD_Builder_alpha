@@ -571,7 +571,8 @@ def parent_groups(network: dict):
             parents.setdefault(parent_name(parent), []).append(op)
         else:
             root.append(op)
-            named[op.get("name")] = op
+            if usable_name(op.get("name")):     # a list or an object cannot be a key
+                named[op["name"]] = op
     return parents, root, named
 
 
@@ -1065,7 +1066,7 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None) 
             out.top.append(node)
             out._order.append(node)
         for idx, op in enumerate(root_ops):            # the other top-level operators
-            if op.get("name") not in parents:
+            if not usable_name(op.get("name")) or op["name"] not in parents:
                 node = make(op, (), idx, "operator")
                 out.top.append(node)
                 out._order.extend(node.walk())

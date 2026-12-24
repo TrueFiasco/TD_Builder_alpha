@@ -97,6 +97,23 @@ _HOW = {
 }
 
 
+def _free_attribute(params, told=None) -> int:
+    """The first attribute number neither the design uses (attr0name, attr1name, ...) nor
+    the advice has given another missing attribute (``told``: field -> number). Two missing
+    attributes get two numbers: one attribute holds one (ticket 251)."""
+    used = {int(m.group(1)) for m in (re.match(r"attr(\d+)", str(k), re.I) for k in params)
+            if m} | set((told or {}).values())
+    return next(i for i in range(len(used) + 1) if i not in used)
+
+
+def _how(field: str, params, told: dict) -> str:
+    if field in _ATTRIBUTES:
+        if field not in told:
+            told[field] = _free_attribute(params, told)
+        return f'give it an attribute: attr{told[field]}name "{field}"'
+    return _HOW[field]
+
+
 _EXPRESSION = "\0expression"
 # the setting's value -> whether it switches a field on; any other value (an expression, a
 # label) cannot be judged here, and the field then exists when the design uses it
@@ -258,6 +275,7 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
         ends.setdefault(f, (f, None))
     guess = any(re.match(r"attr\d", str(k), re.I) and _plain(v) == _EXPRESSION
                 for k, v in params.items())
+    told: dict = {}       # a missing attribute -> the number the advice gave it
 
     def give(item, field, suffix, value, code):
         if (item, field, suffix) in got:
@@ -299,7 +317,7 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
                 why = "only the points of a Line POP have it"
             elif known and (known != "pos" or td_type == "POP:point"):
                 why = (f"a {what} of this operator has it only once the operator is set up for "
-                       f"it: {_HOW[known]}")
+                       f"it: {_how(known, params, told)}")
             elif any(end.startswith(u) for u in unknown):
                 why = (f"the builder does not know how TouchDesigner stores the attribute '{end}' "
                        f"with this name or type")

@@ -371,10 +371,15 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             continue
 
         # The name it is written under: the KB-derived resolver, then the sibling rule
-        # (core/param_names.py).
-        td_param_name = (split[1][0] if split is not None else
-                         _names.written_name(op_type, td_type, param_name, fed_codes_lower,
-                                             resolve))
+        # (core/param_names.py). A turn on an operator with one angle needs neither, so it has
+        # its place without a KB too (ticket 291).
+        if split is not None:
+            td_param_name = split[1][0]
+        elif _one_plane.axis(td_type, param_name):
+            td_param_name = param_name
+        else:
+            td_param_name = _names.written_name(op_type, td_type, param_name,
+                                                fed_codes_lower, resolve)
 
         if re.search(r"\s", str(td_param_name)):
             # no parameter of TouchDesigner has a space in its name: the line would be junk

@@ -98,7 +98,10 @@ TURNS = {
     "rz as an expression": ({"rz": {"expr": EXPR}}, [f"rotate 49 0 {EXPR}"], []),
     "rotate": ({"rotate": 45}, ["rotate 0 45"], []),
 }
-EVERY_TURN = pytest.mark.parametrize("label", list(TURNS))
+# "rotate" alone is an ordinary name, and no build finds the name of one without a KB.
+EVERY_TURN = pytest.mark.parametrize("label", [
+    pytest.param(label, marks=pytest.mark.requires_kb if label == "rotate" else ())
+    for label in TURNS])
 _TURN_LINE = re.compile(r"^(r|rx|ry|rz|rotate\w*) ", re.IGNORECASE)
 
 
@@ -153,13 +156,14 @@ def test_a_transform_top_gets_its_one_angle(tmp_path, label, place, mode):
     assert _about_turns(warnings) == _placed(said, place) == _checked(design, mode)
 
 
-@EVERY_TURN
+@pytest.mark.parametrize("label", [label for label in TURNS if label != "rotate"])
 def test_it_never_gets_rx_or_ry_without_a_knowledge_base(tmp_path, monkeypatch, label):
     """These two lines open a window in TouchDesigner, so the one operator known to do so is
-    known by name (``one_plane.MEASURED``)."""
+    known by name (``one_plane.MEASURED``). Nothing an earlier test read may answer here."""
     def no_kb(path=None):
         raise OSError("no knowledge base")
     monkeypatch.setattr(param_names, "load_kb", no_kb)
+    monkeypatch.setattr(param_names, "_param_cache", {})
     params, lines, said = TURNS[label]
     design = PLACES["top level"]([_op(parameters=params)])
     files, warnings = _build(tmp_path / "out", design, "tox")
@@ -168,7 +172,8 @@ def test_it_never_gets_rx_or_ry_without_a_knowledge_base(tmp_path, monkeypatch, 
 
 @pytest.mark.parametrize("spelled", [{"type": "transform", "family": "TOP"},
                                      {"type": "transformTOP"}, {"type": "TOP:transform"},
-                                     {"type": "Transform", "family": "TOP"}])
+                                     pytest.param({"type": "Transform", "family": "TOP"},
+                                                  marks=pytest.mark.requires_kb)])
 def test_however_the_type_is_spelled(tmp_path, spelled):
     design = {"operators": [{"name": "t1", **spelled, "parameters": {
         "rotatex": 10, "rotatez": 45}}]}

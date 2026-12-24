@@ -293,6 +293,7 @@ def _expand(tmp_path, tox):
     return dirs[0]
 
 
+@pytest.mark.requires_toecollapse      # the real programs, no stand-ins (can_pack)
 @pytest.mark.skipif(not _HAS_TD_TOOLS, reason="TouchDesigner tools not installed")
 @pytest.mark.parametrize("standalone", [True, False])
 def test_roundtrip_glsl_top_both_ways(tmp_path, standalone):
@@ -478,6 +479,7 @@ def test_a_stray_folder_for_other_operators_is_left_alone_and_unmentioned(tmp_pa
     assert (tmp_path / "shaders" / "other_pixel.glsl").is_file()
 
 
+@pytest.mark.requires_toecollapse      # the real programs, no stand-ins (can_pack)
 @pytest.mark.skipif(not _HAS_TD_TOOLS, reason="TouchDesigner tools not installed")
 def test_roundtrip_default_toe_is_one_self_contained_file(tmp_path):
     # The offline proof: the collapsed .toe, expanded again by TouchDesigner's own

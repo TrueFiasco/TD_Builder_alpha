@@ -89,10 +89,12 @@ def stand_in(tmp_path):
 
 
 @pytest.fixture
-def can_pack(monkeypatch):
+def can_pack(request, monkeypatch):
     """A build in this process reaches its end on a computer without TouchDesigner too. A
-    linked build writes the files it links only then (ticket 208)."""
-    return _stand_in_tools().install(monkeypatch)
+    linked build writes the files it links only then (ticket 208). A test that asks for the
+    real programs (``requires_toecollapse``) keeps them."""
+    if request.node.get_closest_marker("requires_toecollapse") is None:
+        _stand_in_tools().install(monkeypatch)
 
 
 _folder_numbers = itertools.count()

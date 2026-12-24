@@ -26,7 +26,8 @@ may point at something the user adds later. Nothing is said where the design can
 
   - an expression, or a text the build writes as one (``param_values.is_expression``),
     but for the one name below;
-  - a pattern or several names (``*``, ``?``, ``[...]``, ``^``, a space);
+  - a pattern or several names in one text (``*``, ``?``, ``[...]``, ``^``, a space); the
+    names of a list are judged one by one (``names_as_text``, ticket 251);
   - a text that leaves a ``.tox`` (its parent is the user's project) or that leaves the
     top level when the kind of file is not known, unless the design has an operator of
     the name it ends in beside the one that asks: then ``leaves`` says so and gives the
@@ -198,6 +199,24 @@ def takes_an_operator(index, token: str, code: str) -> bool:
     return bool(found) and found.menu.get("type") == "op"
 
 
+def names_as_text(token: str, code: str, value, index=None) -> Optional[str]:
+    """A list of operator names for a parameter that takes operators, as TouchDesigner
+    writes several in one: the names with a space between (``["a", "b"]`` -> ``"a b"``).
+    More than one name only where the KB says the parameter takes several
+    (``MenuIndex.takes_several``): a Select TOP's "top" takes one TOP. None for anything
+    else, which stays as it is given (ticket 251). ``index``: the KB's parameter records
+    (``kb_index()`` when left out)."""
+    if not isinstance(value, (list, tuple)) or not value or not all(
+            isinstance(v, str) and v.strip() and not _PATTERN.search(v.strip())
+            for v in value):
+        return None
+    index = kb_index() if index is None else index
+    if not takes_an_operator(index, token, code) or (
+            len(value) > 1 and not index.takes_several(token, code)):
+        return None
+    return " ".join(v.strip() for v in value)
+
+
 def _judged_text(owner: str, code: str, value) -> Optional[str]:
     """The text a parameter's value is written as, or None for one nothing can judge: an
     expression, a text the build writes as one, a number, nothing, a pattern."""
@@ -244,10 +263,13 @@ def _expressions(name: str, value) -> Iterator[str]:
                 yield from _expressions(name, one)
 
 
-def _names_given(owner: str, code: str, value) -> List[str]:
-    """The names a parameter that takes operators is given as a plain text."""
+def _names_given(node, code: str, value, index) -> List[str]:
+    """The names a parameter that takes operators is given as a plain text, or as a list."""
+    joined = names_as_text(node.token, code, value, index)
+    if joined is not None:
+        return joined.split(" ")
     try:
-        value, expr, promote = _values.value_and_expr(owner, code, value)
+        value, expr, promote = _values.value_and_expr(node.rel_path, code, value)
     except ValueError:
         return []
     if expr or not isinstance(value, str) or (promote and _values.is_expression(value, code)):
@@ -255,28 +277,29 @@ def _names_given(owner: str, code: str, value) -> List[str]:
     return value.split()
 
 
-def _from_the_project(nodes, texts, index, judged: set, of_the_design) -> List[str]:
+def _from_the_project(nodes, texts, index, judged, of_the_design) -> Tuple[List[str], set]:
     """One warning (``right_in_a_toe_only``) for each parameter, set of uniforms and script
-    of a design that names one of its operators from a .toe's project. The parameters it
-    speaks of are added to ``judged``. ``of_the_design(names, here)`` is
+    of a design that names one of its operators from a .toe's project, and {(id(a node),
+    parameter, name)} of the names in parameters they speak of. ``of_the_design(names, here)`` is
     ``_of_the_project`` for this design. A palette component's parameters are not written."""
     out: List[str] = []
+    spoken: set = set()
 
     def begins(value) -> bool:        # a quick look, before anything is read as Python
         return value is not None and f"/{TOE_ROOT}/" in str(value)
 
-    def say(node, where: str, names: Iterable[Tuple[str, str]], here: Path) -> bool:
+    def say(node, where: str, names: Iterable[Tuple[str, str]], here: Path) -> List[str]:
         found = of_the_design(names, here)
         if found:
             out.append(right_in_a_toe_only(node.rel_path, where, found))
-        return bool(found)
+        return [name for name, _instead_of_it in found]
 
     def plain(names: Iterable[str]) -> List[Tuple[str, str]]:
         return [(name, "") for name in names]
 
-    def in_python(node, name: str, value, here: Path, takes: bool = False) -> bool:
+    def in_python(node, name: str, value, here: Path, takes: bool = False) -> None:
         # an expression that only gives a text names an operator where one is taken
-        return say(node, f'the expression of "{name}"', (
+        say(node, f'the expression of "{name}"', (
             (text, use) for source in _expressions(name, value)
             for text, use in _python.texts(source, expression=True)
             if takes or use != _python.VALUE), here)
@@ -298,22 +321,23 @@ def _from_the_project(nodes, texts, index, judged: set, of_the_design) -> List[s
         declared = _custom_pars.declared_names(node.raw)
         # given in two spellings: the last counts (design.value_of, ticket 211)
         for code, given in {codes.get(g, str(g).lower()): g for g in params}.items():
-            value, key = _design.value_of(params, code, codes), (id(node.raw), code)
+            value = _design.value_of(params, code, codes)
             if not begins(value):
                 continue
             takes = given in own if given in declared else (
-                key not in judged and takes_an_operator(index, node.token, code))
+                (id(node.raw), code) not in judged
+                and takes_an_operator(index, node.token, code))
+            names = plain(_names_given(node, code, value, index)) if takes else []
+            found = say(node, f'"{given}"', names, here)
+            spoken.update((id(node.raw), code, name) for name in found)
             # a text of a component's own parameter is written as it is, never as Python
-            if (takes and say(node, f'"{given}"',
-                              plain(_names_given(node.rel_path, code, value)), here)) \
-                    or not (given in declared and isinstance(value, str)) \
-                    and in_python(node, str(given), value, here, takes):
-                judged.add(key)
+            if not found and not (given in declared and isinstance(value, str)):
+                in_python(node, str(given), value, here, takes)
     for text in texts:
         if text.kind == "text" and begins(text.value):
             say(text.node, f'the script in "{text.field}"', _python.texts(text.value),
                 ("",) + tuple(text.dat.split("/")[1:]))
-    return out
+    return out, spoken
 
 
 def _instead(use: str, here: Path, target: Path) -> str:
@@ -375,11 +399,9 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
         by_name.setdefault(place[-1], []).append(place)
     top = (TOE_ROOT,) if toe else ("",)       # a .tox's own name in the user's project is unknown
     copies = _copies(nodes, top)
-    out: List[str] = []
-    judged = set(judged)
-    if not toe:
-        out += _from_the_project(nodes, texts, index, judged, lambda names, here: (
-            _of_the_project(names, here, top, there, unknown)))
+    out, spoken = ([], set()) if toe else _from_the_project(
+        nodes, texts, index, judged,
+        lambda names, here: _of_the_project(names, here, top, there, unknown))
     for node in nodes:
         params = node.params_or_none()
         if not params or not node.token:
@@ -394,25 +416,29 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
                     or (id(node.raw), code) in judged:
                 continue
             value = _design.value_of(params, code, codes)
-            text = _judged_text(node.rel_path, code, value)
-            if text is None:
-                continue
-            target = finds(here, text)
-            if target is None:
-                continue
-            if not toe and target[:len(top)] != top:          # it leaves the component
-                beside = node.scope + target[-1:]
-                if target and target[-1] != node.name and beside in there:
-                    out.append(leaves(node.rel_path, str(given), text,
-                                      fix=text_for(here, top + beside)))
-                continue
-            if not _finds_nothing(target, top, toe, there, unknown, copies):
-                continue
-            name = target[-1]
-            same = by_name.get(name, [])
-            fix = text_for(here, top + same[0]) if len(same) == 1 else None
-            out.append(not_found(node.rel_path, str(given), text, fix=fix,
-                                 same_name=len(same)))
+            # a list of names is written as the names with a space between: each is judged
+            joined = names_as_text(node.token, code, value, index)
+            each = [_judged_text(node.rel_path, code, v)
+                    for v in (joined.split(" ") if joined is not None else [value])]
+            for text in each:
+                if text is None or (id(node.raw), code, text) in spoken:
+                    continue
+                target = finds(here, text)
+                if target is None:
+                    continue
+                if not toe and target[:len(top)] != top:          # it leaves the component
+                    beside = node.scope + target[-1:]
+                    if target and target[-1] != node.name and beside in there:
+                        out.append(leaves(node.rel_path, str(given), text,
+                                          fix=text_for(here, top + beside)))
+                    continue
+                if not _finds_nothing(target, top, toe, there, unknown, copies):
+                    continue
+                name = target[-1]
+                same = by_name.get(name, [])
+                fix = text_for(here, top + same[0]) if len(same) == 1 else None
+                out.append(not_found(node.rel_path, str(given), text, fix=fix,
+                                     same_name=len(same)))
     return out
 
 

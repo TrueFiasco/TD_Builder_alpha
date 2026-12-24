@@ -135,6 +135,18 @@ def test_several_names_in_one_parameter(toe):
 
 
 @NOT_A_TOE
+def test_a_list_of_names_is_judged_name_by_name(toe, monkeypatch):
+    # ticket 251: a list is written as the names with a space between, and each is judged
+    monkeypatch.setattr(menu_index.MenuIndex, "takes_several", lambda *_: True)
+    render = _op("render1", "render", "TOP", parameters={
+        "geometry": ["/project1/geo1", "nowhere", "geo2", "/project1/geo2"]})
+    operators = [_op(name, "geo", "COMP") for name in ("geo1", "geo2")]
+    assert warnings({"operators": operators + [render]}, toe) == [
+        said("render1", '"geometry"', ("/project1/geo1", "'geo1'"), ("/project1/geo2", "'geo2'")),
+        op_paths.not_found("render1", "geometry", "nowhere")]
+
+
+@NOT_A_TOE
 def test_from_inside_a_component_the_name_goes_up(toe):
     box = _op("box", "base", "COMP", children=[
         _op("select1", "select", "TOP", parameters={"top": "/project1/noise1"})])

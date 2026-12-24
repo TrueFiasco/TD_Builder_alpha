@@ -446,6 +446,18 @@ def operator_defaults(op) -> dict:
     return {p["name"]: p["defaults"][0][1] for p in pars if p["style"] in _OPERATOR_STYLES}
 
 
+def loaded_names(op) -> set:
+    """The names an operator that loads a .tox (``external_tox``) gives in the form of a
+    custom parameter: a capital, then small letters and digits. That .tox declares its
+    own custom parameters, which no design lists, so these are taken for them, as a
+    palette component's are never looked up (ticket 251). A built-in parameter's name is
+    all small letters, and is still looked up."""
+    if not isinstance(op, dict) or not (op.get("external_tox") or op.get("externaltox")):
+        return set()
+    return {k for key in ("params", "parameters") if isinstance(op.get(key), dict)
+            for k in op[key] if isinstance(k, str) and _NAME.match(k)}
+
+
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------

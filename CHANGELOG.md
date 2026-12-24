@@ -1478,7 +1478,8 @@
   component that its `externaltox` parameter fills while the design lists something in it, and
   the copies a Replicator COMP makes when the project runs (`item1/out1`), where it advised the
   hidden master in their place. Now one rule says that something else fills a component, for
-  the wires, the flags and the names (`filled_elsewhere` in `MCP/engine/core/wires.py`), and a
+  the wires, the flags and the names (`filled_elsewhere` in `MCP/engine/core/wires.py`; a
+  `clone` or `externaltox` with nothing in it, `{"value": ""}` or `" "`, fills nothing), and a
   name that begins with a Replicator's `opprefix` in the network of its `destination` is not
   judged; any name is not, where the design gives one of these as an expression.
 - **A component named by something that is no text is refused in one sentence at every level**

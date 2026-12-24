@@ -303,6 +303,21 @@ def test_what_a_parameter_fills_is_not_judged_though_something_is_listed_in_it()
     assert "finds no operator" in said
 
 
+@pytest.mark.parametrize("name", ["clone", "externaltox"])
+@pytest.mark.parametrize("empty", ["", " ", {"value": ""}, {"value": "", "mode": "constant"},
+                                   {"raw": ""}], ids=str)
+def test_a_parameter_with_nothing_in_it_fills_nothing(empty, name):
+    """However the empty value is written: the wires, the flags and the names ask one rule."""
+    from core import design as reader, operator_flags, wires
+    comp = {**_op("g", "geo", "COMP", **{name: empty}), "operators": [_op("box1", "box", "SOP")]}
+    design = {"operators": [comp, _op("sel1", "select", "TOP", top="g/out1")]}
+    assert not wires.filled_elsewhere(comp)
+    said, = warnings(design)
+    assert "'g/out1', which finds no operator" in said
+    drawn, = operator_flags.draws_nothing(reader.read(design))
+    assert "'g'" in drawn
+
+
 # ---------------------------------------------------------------------------
 # Ticket 290: the copies a Replicator COMP makes when the project runs
 # ---------------------------------------------------------------------------

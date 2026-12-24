@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import time
 import types
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -232,6 +233,28 @@ def test_a_folder_that_cannot_be_written_is_found_out_before_the_save(api, servi
     assert r["success"] is False and saves == []
     assert folder in r["error"] and "Permission denied" in r["error"]
     assert "Nothing was saved" in r["error"]
+
+
+def test_the_check_uses_one_name_and_a_file_left_behind_stops_nothing(api, tmp_path, monkeypatch):
+    """One name, so that a TouchDesigner that ends in the middle leaves one file at most; the
+    next check takes it away and does not read it as a folder that cannot be written."""
+    folder, made, real = tmp_path / "project", [], os.open
+    folder.mkdir()
+
+    def note(path, *more, **named):
+        made.append(os.fspath(path))
+        return real(path, *more, **named)
+    monkeypatch.setattr(os, "open", note)
+    assert [api._cannot_write_in(str(folder)) for _ in range(3)] == ["", "", ""]
+    [name] = set(made)
+    Path(name).write_bytes(b"")
+    assert api._cannot_write_in(str(folder)) == "" and os.listdir(folder) == []
+
+
+def test_a_file_left_behind_in_a_folder_now_closed_is_no_yes(api, tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "open", mock.Mock(side_effect=FileExistsError(17, "File exists")))
+    monkeypatch.setattr(os, "remove", mock.Mock(side_effect=PermissionError(13, "Permission denied")))
+    assert api._cannot_write_in(str(tmp_path)) == "Permission denied"
 
 
 def test_the_check_leaves_nothing_in_the_folder(api, service):

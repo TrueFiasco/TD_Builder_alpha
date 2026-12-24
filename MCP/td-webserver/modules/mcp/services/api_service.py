@@ -20,7 +20,6 @@ import pydoc
 import re
 import shutil
 import time
-import uuid
 from typing import Any, Optional, Protocol
 
 import td
@@ -853,12 +852,22 @@ def _saved_file() -> Optional[tuple]:
 
 
 def _cannot_write_in(folder: str) -> str:
-	"""Why no file can be made in the folder; "" when one can (ticket 201, F18). A small
+	"""Why no file can be made in the folder; "" when one can (ticket 201, F18). An empty
 	file is made and removed: ``os.access`` does not see the rights of a Windows folder,
-	and ``tempfile`` goes on trying names in one that refuses them all."""
-	probe = os.path.join(folder, f".tdbuilder-{uuid.uuid4().hex}.tmp")
-	try:
+	and ``tempfile`` would hang TouchDesigner in one that refuses new files (it goes on
+	trying names). One name for all, so a TouchDesigner that ends in between leaves one
+	file at most; the next check takes it away."""
+	probe = os.path.join(folder, ".tdbuilder-can-write.tmp")
+
+	def make():
 		os.close(os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
+	try:
+		try:
+			make()
+		except FileExistsError:
+			with contextlib.suppress(FileNotFoundError):
+				os.remove(probe)
+			make()
 	except OSError as e:
 		return e.strerror or type(e).__name__
 	with contextlib.suppress(OSError):

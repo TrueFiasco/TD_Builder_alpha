@@ -610,6 +610,23 @@ def test_every_file_of_the_modules_folder_is_one_that_is_read():
 	assert there == set(boot_mod.read_folder(str(MODULES)))
 
 
+def test_no_module_of_the_component_uses_tempfile():
+	"""In a folder that refuses new files Python's tempfile takes the refusal for a taken name
+	on Windows and tries up to 2,147,483,647 more: on TouchDesigner's main thread that is a
+	hang (review of ticket 177, for ticket 201, F18)."""
+	files = {**boot_mod.read_folder(str(MODULES)),
+			 **{n: (WEBSERVER / n).read_text(encoding="utf-8")
+				for n in ("import_modules.py", "webserver_callbacks.py")}}
+	users = []
+	for name, text in files.items():
+		if name.endswith(".py"):
+			for node in ast.walk(ast.parse(text)):
+				names = ([a.name for a in node.names] if isinstance(node, ast.Import)
+						 else [node.module] if isinstance(node, ast.ImportFrom) else [])
+				users += [name for n in names if n == "tempfile"]
+	assert len(files) > 20 and users == []
+
+
 def test_a_module_file_that_cannot_be_read_is_named(tmp_path):
 	broken = tmp_path / "modules"
 	shutil.copytree(MODULES, broken, ignore=shutil.ignore_patterns("__pycache__"))

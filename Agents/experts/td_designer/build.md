@@ -901,7 +901,7 @@ Text DAT content CAN be set using the `content` field in the operator specificat
 | DAT Type | Field | Example |
 |----------|-------|---------|
 | Text DAT | `content` | `"content": "Hello World"` |
-| Script DAT | `content` | `"content": "def onCook(dat):\n    pass"` |
+| Script DAT | `callbacks` | `"callbacks": "def onCook(dat):\n    pass"` |
 | Table DAT | `table_data` | See Table DAT section above |
 
 **Example - Text DAT with content:**

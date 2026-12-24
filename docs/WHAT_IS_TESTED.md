@@ -1,6 +1,6 @@
 # What is tested, and what is not
 
-Last updated 2026-12-23, for `main` after v0.2.1 (checked on `34c32f27`).
+Last updated 2026-12-24, for `main` after v0.2.1 (checked on `34c32f27`).
 
 This page says what TD Builder has been run on and what it has never been run on, so you can
 decide how far to rely on it. Every line comes from the test suite, the CI lanes in
@@ -417,6 +417,19 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     The same text in expression mode, as every build wrote it before, gives no extension:
     `errors()` and `warnings()` are empty, `scriptErrors()` holds a `SyntaxError`. An expression
     that gives the text (`op('./code').text`) works. Not read on 2025.33070, nor from a `.toe`.
+  - Where a failed callback is reported, and what a write to its DAT does (tickets 289 and 297;
+    scratch components, deleted afterwards). Read on a Parameter Execute, a CHOP Execute, a DAT
+    Execute and an Execute DAT, the last with `onFrameStart` and with `onStart`: the traceback is in `scriptErrors()` of the DAT. It is gone in the same call as any write to the
+    text (the repair, another fault, the same broken text), stays when nothing is written, and is
+    back when the callback fails again; a counter in the callback showed when it ran. A syntax
+    error, tried on the last three, is reported only when the callback should run, and then also in
+    `errors()` of the DAT Execute and the Execute DAT. When a script pulsed `startpulse` of the
+    Execute DAT, `onStart` ran, its traceback was in that script's Stderr (the syntax error too)
+    and the DAT reported no failure; with the syntax error it said only
+    `Cannot find function named: onStart`. A failed `onCook` of a Script CHOP and a Script DAT is
+    in `errors()` of the operator, and a write to the text leaves it there until the next cook
+    (the write: Script CHOP only); of a Script TOP that a script cooked it was only in that
+    script's Stderr. Not read: the start of a whole project, and 2025.33070.
 
 Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
 tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);
@@ -437,7 +450,8 @@ outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written 
 `live-acceptance-24-dec.md` and `live-acceptance-round-2.md` (the 37 built files),
 `live-flags-24-dec.md` and `t212-starting-flags` (ticket 212), `ticket189-197-live-results.md` and
 `swap-1-20-0.md` (MCP API 1.20.0), `live-names-in-parameters-24-dec.md` (ticket 219),
-`live-readings-223-225-227.md` (ticket 223) and `t246-live-check.md` with its answer (ticket 246).
+`live-readings-223-225-227.md` (ticket 223) and `t246-live-check.md` with its answer (ticket 246),
+`range20-live-answer.md` (ticket 289) and `t297-live-check.md` with its answer (ticket 297).
 
 For MCP API 1.22.0: `swap-1-22-0.md` with its two lists, `ticket184-live-list.md` and
 `ticket198-199-201-live-list.md`.

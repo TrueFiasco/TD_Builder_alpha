@@ -26,6 +26,7 @@ from . import menu_values as _menu_values
 from . import switched_off as _switched_off
 from . import wires as _wires
 from . import node_layout as _node_layout
+from . import dat_files as _dat_files
 from . import operator_flags as _operator_flags
 from .component_registry import (
     connectors as _registry_connectors,
@@ -392,6 +393,9 @@ class FormatConverter:
         # Geometry COMPs with nothing in them to draw, flags that have no effect
         # (core/operator_flags.py, ticket 212).
         network.flag_findings = _operator_flags.design_flag_findings(builder_json, as_tox)
+        # DATs whose text the design leaves to a file, a "file" nothing reads
+        # (core/dat_files.py, ticket 237).
+        network.dat_file_findings = _dat_files.findings(parts)
         # Nodes the builder would put on top of each other, docked helper DATs included,
         # placed by the builder's own numbers and read by its own rules (core/node_layout.py:
         # the token the builder writes, the helpers it docks): advice, never an error.

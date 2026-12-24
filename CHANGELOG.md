@@ -858,6 +858,42 @@
   corpus, 10 build differently, each one of these DATs with `file` set (5 from Track A, 5
   from the new tests); the 57 Text, Table and Execute DATs that set `file` build as before,
   and no `td_validate` answer changed.
+- **A DAT that comes out empty is said, and a DAT's own `file` is never lost** (ticket 237, a
+  fix). A Text, Table or Execute DAT that names a file, in a design that gives no text, gets
+  its text from that file in the output folder. When the file was not there the DAT was built
+  empty, and the answer said "text embedded" and "self-contained" of it, also for the shader
+  of a GLSL TOP.
+  - The build now warns that the DAT is empty, names the file it looked for in the output
+    folder and says what to do. `files_needed` lists that file and no longer says
+    "self-contained". A file that is there and holds nothing is said too.
+  - `td_validate` has no output folder to look in. It warns that the text is left to a file.
+  - A linked build (`"standalone": false`) makes an empty file in that place, as before, and
+    now says so.
+  - A linked Table DAT with its rows in `table_data` got an empty file although the design has
+    the rows. They are written into the file now, as those of `rows` always were, also over a
+    file that is there already: its old content is kept in `Backup/` and a warning says so.
+    Until now such a file was left as it was. A list of one cell that is no list in a list
+    (`"rows": ["key"]`) is one row in the linked file too; it was cut into letters, and a
+    number ended the build with an internal error.
+  - `file` beside `name` on a DAT, given as `{"expr": ...}`, `{"value": ...}` or
+    `{"raw": ...}`, was dropped without a word. It is written as under `parameters`, and what
+    is refused there is refused here.
+  - `file` beside `name` on an operator that is no DAT, or that has no parameter `file`, and
+    one of two that differ, are still not read: both tools now name them, with what works
+    there: `parameters` for a Movie File In TOP; for a GLSL TOP or a Script CHOP the field that
+    takes its text, or a Text DAT with the name of its helper; `external_tox` for a component.
+    When the operator reads a DAT of the design already, that DAT is named. Where its link is
+    an expression, no build can tell which DAT is meant, and the sentence says that.
+  - `td_validate` refuses a `file` no build can use, in the build's words. An absolute path,
+    one with a drive and one with `..` were valid there and refused by the build. Both now
+    refuse an address (`https://...`), a folder, and a name with a character Windows takes in
+    no file name (`a?.py`) too: a linked build ended with a bare "WinError 123" on the first
+    and the last, and an address or a folder was taken for a missing file. What only the
+    output folder shows, a folder of that name, is the build's to refuse. The text the design
+    gives makes no difference to any of them.
+  - A file in the output folder that cannot be read or written, or is not UTF-8, is named as
+    the design names it. The answer held the whole path on this computer, or no name at all.
+  - The rule is in one place, `MCP/engine/core/dat_files.py`, which both tools ask.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
   do not change). The command had a writer of its own that checked nothing and read a design

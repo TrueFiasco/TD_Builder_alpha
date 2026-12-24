@@ -6,9 +6,12 @@
   ``"fromrange": [0, 1, 2]`` on a Math CHOP, ``"t": [1, 2, 3]`` on a Transform TOP: more
                             than this operator has, which only the knowledge base knows.
                             Built, with a warning in both tools that names the rest.
+  ``"color": [1, 0, 0, 0.5]`` on a Constant TOP: the fourth value was written as ``colora``,
+                            which that operator does not have. It is its ``alpha``.
   ``"text": 5``             left the DAT empty, and ``"pixel_shader": 5`` ended the build
-                            in a Python error. A number, true, false or an object is
-                            refused in every field a text is read from, as a list is.
+                            in a Python error. A number, true or an object is refused in
+                            every field a text is read from, as a list is. ``false`` says
+                            that there is none, and nothing is lost with it.
 """
 import asyncio
 import copy
@@ -70,9 +73,19 @@ MORE_THAN_THIS_ONE_HAS = {
                                  ("fromrange1 0 0", "fromrange2 0 1")),
     "t of a Transform TOP": (("transform", "TOP"), {"t": [0.5, 2, 3]}, "t", "tx, ty", 3, "3",
                              ("tx 0 0.5", "ty 0 2")),
-    "the alpha of a Constant TOP": (("constant", "TOP"), {"color": [1, 0, 0, 0.5]}, "color",
-                                    "colorr, colorg, colorb", 4, "0.5",
-                                    ("colorr 0 1", "colorg 0 0", "colorb 0 0")),
+    "an alpha nobody has": (("cregion", "SOP"), {"color": [1, 0, 0, 0.5]}, "color",
+                            "colorr, colorg, colorb", 4, "0.5",
+                            ("colorr 0 1", "colorg 0 0", "colorb 0 0")),
+}
+# More values than any operator has fields, on operators whose fields are not those of the
+# table: the parameter named, its fields there, how many values, what is left over.
+OF_THIS_OPERATOR = {
+    "one field": (("blur", "TOP"), {"size": [1, 2, 3, 4]}, "size", "size", 4, "2, 3, 4"),
+    "two of the three": (("transform", "TOP"), {"t": [1, 2, 3, 4]}, "t", "tx, ty", 4, "3, 4"),
+    "fields of other names": (("plane", "POP"), {"size": [1, 2, 3, 4]}, "size", "sizeu, sizev", 4,
+                              "3, 4"),
+    "a colour with its alpha": (("constant", "TOP"), {"color": [1, 0, 0, 0.5, 7]}, "color",
+                                "colorr, colorg, colorb, alpha", 5, "7"),
 }
 # Lists with a field for every value, or whose operator the knowledge base has no fields of.
 FITS = {
@@ -83,6 +96,8 @@ FITS = {
     "two of t": (("noise", "TOP"), {"t": [1, 2]}),
     "a colour of three": (("constant", "TOP"), {"color": [1, 0, 0]}),
     "a colour of four where alpha is a field": (("camera", "COMP"), {"bgcolor": [1, 0, 0, 1]}),
+    "a colour of four where alpha has its own name": (
+        ("constant", "TOP"), {"color": [1, 0, 0, 1]}),
     "resolution": (("noise", "TOP"), {"resolution": [100, 200]}),
     "a numbered list whose names the knowledge base does not have": (
         ("constant", "CHOP"), {"const": [1, 2, 3, 4, 5]}),
@@ -97,8 +112,13 @@ PLACES = {
 
 def _said(named, fields, values, left):
     count = len(fields.split(", "))
-    return (f"parameter '{named}' has {count} fields, {fields}, and the list gives {values} "
-            f"values. Left over: {left}.")
+    return (f"parameter '{named}' has {count} field{'s' * (count > 1)}, {fields}, and the list "
+            f"gives {values} values. Left over: {left}.")
+
+
+def _as_split(sentence):
+    """The same where the knowledge base does not say which fields the operator has."""
+    return sentence.replace(" has ", " is split into ", 1)
 
 
 def _converted(design):
@@ -138,7 +158,58 @@ def _refused_by_the_builder(folder, design, mode):
 def test_a_list_with_too_many_values_is_refused(label, place):
     kind, params, *says = TOO_MANY[label]
     problem, = _refused(PLACES[place](kind, params))
-    assert problem == f"'n1': {_said(*says)}"
+    assert problem in (f"'n1': {_said(*says)}", _as_split(f"'n1': {_said(*says)}"))
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("label", list(TOO_MANY) + list(OF_THIS_OPERATOR))
+def test_the_sentence_names_the_fields_this_operator_has(label):
+    """A Blur TOP was said to have the fields sizex, sizey and sizez."""
+    kind, params, *says = {**TOO_MANY, **OF_THIS_OPERATOR}[label]
+    assert _refused(PLACES["parameters"](kind, params)) == [f"'n1': {_said(*says)}"]
+
+
+@pytest.mark.requires_kb
+def test_a_field_named_in_the_sentence_is_in_the_knowledge_base():
+    """Every operator with a parameter of one of these names, with one value too many."""
+    from core import param_names
+    tokens, seen = param_names._by_token()[0], 0
+    for token, codes in tokens.items():
+        for name, table in menu_values.VECTOR_PARAMS.items():
+            if name not in codes:
+                continue
+            said, refuses = menu_values.left_over(name, [1] * (len(table) + 1), token)
+            assert refuses is True
+            if said.startswith("has "):
+                seen += 1
+                count, named = int(said.split()[1]), said.split(", and ")[0].split(", ")[1:]
+                assert len(named) == count, said
+                known = set(codes) | set(param_names.fields_of(token).get(name, ()))
+                assert set(named) <= known, (token, said)
+    assert seen > 300
+
+
+@pytest.mark.requires_kb
+def test_a_list_with_a_field_for_each_value_that_no_build_splits():
+    """Three values for the three fields of a Texture Map POP: none is left over, and the
+    build knows two fields of other names."""
+    problem, = _refused(_one(kind="texturemap", family="POP",
+                             parameters={"offset": [0.1, 0.2, 0.3]}))
+    assert problem == ("'n1': parameter 'offset' has 3 fields, offsetu, offsetv, offsetw, and "
+                       "no build splits a list into them. Give each value under its own name: "
+                       "{\"offsetu\": 0.1, \"offsetv\": 0.2, \"offsetw\": 0.3}.")
+
+
+def test_without_a_knowledge_base_no_field_is_claimed(monkeypatch):
+    from core import param_names
+
+    def gone(*_a, **_k):
+        raise FileNotFoundError("operators.json")
+    monkeypatch.setattr(param_names, "load_kb", gone)
+    said, refuses = menu_values.left_over("size", [1, 2, 3, 4], "TOP:blur")
+    assert refuses and said == ("is split into 3 fields, sizex, sizey, sizez, and the list gives "
+                                "4 values. Left over: 4.")
+    assert menu_values.component_names("color", [1, 0, 0, 1], "TOP:constant")[3] == "colora"
 
 
 @BOTH_MODES
@@ -151,12 +222,9 @@ def test_no_builder_leaves_the_rest_out(tmp_path, label, mode):
 
 @pytest.mark.parametrize("name,values", [("color", 5), ("rgba", 5), ("rgb", 4)])
 def test_a_colour_with_too_many_values_is_refused(name, values):
-    """``color`` has four fields and a Constant TOP three of them, which the sentence says
-    when the knowledge base is there."""
     problem, = _refused(_one(kind="constant", parameters={name: [1] * values}))
-    assert problem.startswith(f"'n1': parameter '{name}' has ")
-    assert f" fields, colorr, colorg, colorb, and the list gives {values} values." in \
-        problem.replace("colorb, colora", "colorb")
+    assert problem.startswith(f"'n1': parameter '{name}' ")
+    assert problem.endswith(f"and the list gives {values} values. Left over: 1.")
 
 
 def test_every_list_the_build_splits_has_a_limit():
@@ -164,7 +232,7 @@ def test_every_list_the_build_splits_has_a_limit():
     for name, fields in {**menu_values.VECTOR_PARAMS, "resolution": ("w", "h")}.items():
         assert len(_converted(_one(parameters={name: [1] * len(fields)})).operators) == 1
         problem, = _refused(_one(parameters={name: [1] * (len(fields) + 1)}))
-        assert f"has {len(fields)} fields, " in problem, problem
+        assert " Left over: 1" in problem or "no build splits a list" in problem, problem
 
 
 # ---------------------------------------------------------------------------
@@ -215,6 +283,57 @@ def test_both_tools_warn_of_what_this_operator_has_no_field_for(
         assert line in parm
 
 
+ALPHAS = [("TOP:constant", "color", "alpha"), ("TOP:constant", "rgba", "alpha"),
+          ("MAT:constant", "color", "alpha"), ("MAT:pointsprite", "color", "alpha"),
+          ("MAT:wireframe", "color", "alpha"), ("TOP:text", "bgcolor", "bgalpha"),
+          ("COMP:container", "bgcolor", "bgalpha"), ("COMP:cam", "bgcolor", "bgcolora")]
+
+
+@pytest.mark.requires_kb
+@BOTH_MODES
+@pytest.mark.parametrize("token,name,alpha", ALPHAS)
+def test_the_fourth_value_of_a_colour_is_the_alpha_the_operator_has(
+        server, tmp_path, monkeypatch, token, name, alpha, mode):
+    base = {"TOP:constant": "color"}.get(token) if name == "rgba" else name
+    design = _one(kind=token, family=token.partition(":")[0],
+                  parameters={name: [1, 0, 0, {"expr": "me.digits / 9"}]})
+    verdict, answer, files = _through_the_tools(server, monkeypatch, tmp_path / "out", design, mode)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    assert _about_lists([w["message"] for w in verdict["warnings"]]
+                        + list(answer.get("warnings") or [])) == []
+    parm = next(v for k, v in files.items() if k.endswith("n1.parm")).decode().splitlines()
+    written = [line for line in parm if line.split()[0] in
+               (f"{base}r", f"{base}g", f"{base}b", f"{base}a", "alpha", "bgalpha")]
+    assert [line.split()[0] for line in written] == [f"{base}r", f"{base}g", f"{base}b", alpha]
+    assert written[3].split()[1] == "49" and "me.digits / 9" in written[3]
+
+
+@pytest.mark.requires_kb
+def test_every_operator_with_an_alpha_of_its_own_gets_it():
+    """No operator the knowledge base lists is left with an alpha it does not have, where it
+    has one under the other name."""
+    from core import param_names
+    tokens, changed = param_names._by_token()[0], []
+    for token, codes in tokens.items():
+        for name, own in (("color", "alpha"), ("bgcolor", "bgalpha")):
+            last = menu_values.component_names(name, [1, 0, 0, 1], token)[3]
+            if f"{name}r" in codes and f"{name}a" not in codes and own in codes:
+                assert last == own, token
+                changed.append(token)
+            else:
+                assert last == f"{name}a", token
+    assert {"TOP:constant", "MAT:constant", "TOP:text"} <= set(changed)
+
+
+@pytest.mark.requires_kb
+def test_an_alpha_in_the_list_and_by_itself_is_given_twice(server, tmp_path, monkeypatch):
+    design = _one(kind="constant", parameters={"color": [1, 0, 0, 0.5], "alpha": 0.25})
+    verdict, answer, _f = _through_the_tools(server, monkeypatch, tmp_path / "out", design, "tox")
+    want = ("'n1': the parameter alpha is given more than once: \"color\": [1, 0, 0, 0.5], "
+            "\"alpha\": 0.25. Only the last, \"alpha\", counts.")
+    assert want in [w["message"] for w in verdict["warnings"]] and want in answer["warnings"]
+
+
 @pytest.mark.requires_kb
 @pytest.mark.parametrize("label", list(FITS))
 def test_nothing_is_said_of_a_list_that_fits(server, tmp_path, monkeypatch, label):
@@ -246,7 +365,7 @@ def test_a_component_s_own_parameter_and_a_palette_component_are_left_alone(
 # A number where a text belongs
 # ---------------------------------------------------------------------------
 NO_TEXT = {"an integer": (5, "a number"), "a decimal": (1.5, "a number"), "zero": (0, "a number"),
-           "true": (True, "true or false"), "false": (False, "true or false"),
+           "true": (True, "true or false"),
            "an object": ({"code": "void main() {}"}, "an object")}
 NO_TEXT_VALUES = pytest.mark.parametrize("label", list(NO_TEXT))
 
@@ -321,12 +440,34 @@ def test_no_builder_ends_in_a_python_error(tmp_path, token, field, value, mode):
     assert _refused_by_the_builder(tmp_path, design, mode) == _refused(design)[0]
 
 
-@pytest.mark.parametrize("value", [None, "", "  ", [], {}])
+@pytest.mark.parametrize("value", [None, "", "  ", [], {}, False])
 @pytest.mark.parametrize("token,field", [("DAT:text", "text"), ("DAT:table", "rows"),
                                          ("TOP:glsl", "pixel_shader"), ("TOP:noise", "text")])
 def test_a_field_with_nothing_in_it_is_not_given(token, field, value):
     design = _one(kind=token, family=token.partition(":")[0], **{field: value})
     assert len(_converted(design).operators) == 1
+
+
+@pytest.mark.requires_kb
+@BOTH_MODES
+@pytest.mark.parametrize("token,name,field", [
+    ("TOP:glsl", "glsl1", "compute"), ("TOP:script", "script1", "callbacks"),
+    ("TOP:noise", "noise1", "text"), ("DAT:text", "text1", "text")])
+def test_false_says_that_there_is_none(server, tmp_path, monkeypatch, token, name, field, mode):
+    """The files are those of the design without the field."""
+    kind = {"kind": token, "family": token.partition(":")[0], "name": name}
+    text = {"shader": "void main() {}"} if token == "TOP:glsl" else {}
+    out = []
+    for i, given in enumerate(({field: False}, {})):
+        verdict, answer, files = _through_the_tools(
+            server, monkeypatch, tmp_path / str(i), _one(**kind, **text, **given), mode)
+        assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+        out.append((verdict["warnings"], answer.get("warnings"), files))
+    assert out[0] == out[1]
+
+
+def test_false_does_not_hide_the_text_beside_it():
+    assert len(_converted(_one(kind="glsl", shader=False, pixel="void main() {}")).operators) == 1
 
 
 @pytest.mark.parametrize("first,second", [("text", "content"), ("content", "text"),

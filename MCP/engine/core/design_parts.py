@@ -105,9 +105,11 @@ def is_text(value) -> bool:
 
 
 def is_no_text(value) -> bool:
-    """``value`` is given and can be neither text nor rows: a number (also 0), true or
-    false, an object. No build writes it as a text, so ``settle`` refuses it (ticket 242)."""
-    return isinstance(value, (int, float)) or (isinstance(value, dict) and bool(value))
+    """``value`` is given and can be neither text nor rows: a number (also 0), true, an
+    object. No build writes it as a text, so ``settle`` refuses it (ticket 242). ``false``
+    says that there is none, as ``null`` and an empty text do."""
+    return isinstance(value, (int, float)) and value is not False \
+        or isinstance(value, dict) and bool(value)
 
 
 def _first_text(op: dict, fields) -> Tuple[Optional[str], Any]:
@@ -686,7 +688,7 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                     f"'{node.name}': parameter '{pname}' {more[0]}")
                 if more[1]:
                     continue
-            names = menu_values.component_names(pname, value)
+            names = menu_values.component_names(pname, value, token)
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):
                 continue

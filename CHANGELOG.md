@@ -128,16 +128,21 @@
   the build left the value out or ended in a Python error. Both tools give one answer now.
   - A list with more values than the parameter has fields on any operator (`"t": [1, 2, 3, 4]`,
     `"resolution": [100, 200, 3]`) lost the rest. It is refused, as a list with too few is,
-    with the names of the fields and the values left over.
+    with the names of the fields this operator has and the values left over.
   - A list with more values than this operator has fields (`"fromrange": [0, 1, 2]` on a
-    Math CHOP, `"t": [1, 2, 3]` on a Transform TOP, a fourth value of `color` on a Constant
-    TOP) is built as before, and both tools name the values left over in a warning. Only the
-    knowledge base knows this number, and its lists of parameters do not refuse a design yet.
-  - A number, `true`, `false` or an object as a text (`"text": 5` on a Text DAT,
+    Math CHOP, `"t": [1, 2, 3]` on a Transform TOP) is built as before, and both tools name
+    the values left over in a warning. Only the knowledge base knows this number, and its
+    lists of parameters do not refuse a design yet.
+  - The fourth value of a colour was written as `colora` or `bgcolora` on operators that do
+    not have it, so it set nothing (`"color": [1, 0, 0, 0.5]` on a Constant TOP). It goes into
+    the operator's own `alpha` (Constant TOP; Constant, Point Sprite and Wireframe MAT) or
+    `bgalpha` (Text, Circle and Rectangle TOP, Container COMP and the other panels).
+  - A number, `true` or an object as a text (`"text": 5` on a Text DAT,
     `"pixel_shader": 5` on a GLSL TOP) left the DAT empty, or ended the build with
     "AttributeError: 'int' object has no attribute 'encode'". It is refused in every field a
     text is read from, in the sentence a list gets there, and also on an operator that has no
-    DAT for a text. Write it as a string: `"text": "5"`.
+    DAT for a text. Write it as a string: `"text": "5"`. `false` says that there is no text
+    and stays valid.
 - **A TOP that is given a size gets that size** (ticket 214). `"resolution": [64, 32]` wrote
   the two numbers and left the Output Resolution menu at "Use Input". Behind a 16 x 16 input
   the TOP then came out 16 x 16 (read on 2025.33550), and neither tool said a word.

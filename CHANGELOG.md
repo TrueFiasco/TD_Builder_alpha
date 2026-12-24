@@ -2003,6 +2003,20 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A name that starts with a digit is taken by both tools** (ticket 240, finding 87 of the
+  review of 23 December). `1n` or `9` as an operator, a component or a palette component at
+  the top level was refused by `td_validate` only, with the JSON schema's pattern as the whole
+  reason (`'1n' does not match '^[a-zA-Z_][a-zA-Z0-9_]*$'`), and both builds made it.
+  TouchDesigner takes such a name (ticket 209). The schema's pattern is now `op_names.PATTERN`,
+  the rule of `engine/core/op_names.py`, and a test holds the two together; a name the rule
+  refuses gets its own sentence first, so no answer shows a pattern. Read on 2025.33550: a
+  built `.tox` with `1n`, `9` and `c/1n` loads with their names, values, insides and wires,
+  without an error, and `op('1n')`, a Select TOP and an expression find them. By script,
+  `create()` takes `2n` but refuses a name of digits only (`7`: "Illegal node name
+  specified"), so such a name comes in from a file only. Of the 8,775 recorded designs, three
+  change: `1abc` as an operator, a DAT and a component at the top level is now valid in
+  `td_validate`. The builds do not read the schema and change nothing. Two names that differ
+  only in letter case are ticket 97's (pull request 258).
 - **The guidance says where a name in a parameter leads, and a text that leaves a `.tox` is
   named** (ticket 234, after ticket 219's rule: a name is looked up in the network the
   operator stands in, `../` goes one network up from there and `./` is the operator itself).

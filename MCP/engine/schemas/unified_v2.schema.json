@@ -172,8 +172,8 @@
         },
         "name": {
           "type": "string",
-          "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$",
-          "description": "Operator name (must be valid identifier)"
+          "pattern": "^[A-Za-z0-9_]+$",
+          "description": "Operator name: the letters A to Z, digits and underscores, in any order (core/op_names.py, PATTERN)"
         },
         "parent": {
           "type": "string",

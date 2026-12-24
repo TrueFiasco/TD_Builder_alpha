@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Changed
+- **The search re-scores the first 60 entries of its merged list, not the first 45**
+  (ticket 06). What stands behind that cut can never come up as an answer, and 45 was set
+  for a KB of 6,332 chunks. The KB built for TouchDesigner 2025.33550 holds 7,949, and its
+  further parameter chunks (ticket 210) pushed the only right chunk of one labeled question
+  from 34th to 55th. Measured on that KB: build instruction recall@5 0.5833 to 0.6667, the
+  72 scored questions 0.9167 to 0.9306, no category lower by more than 0.002. A search takes
+  about 1.36 times as long. `RS_RERANK_TOP` still sets another cut.
 - **The parameter writer's steps are engine modules that a check of a design can read**
   (ticket 104, menu check slice 2; a move: no built file and no `td_validate` answer
   changes, and nothing judges a value yet). A check of a design's menu values (tickets 106

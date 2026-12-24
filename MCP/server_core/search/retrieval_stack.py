@@ -12,7 +12,7 @@ Pipeline (plan §6.3 / §7), all offline:
      |               operator's parameter_group; apply chunk_type boosts per class
      -> RRF fuse(A,B) k=60  (ported from kb_pipeline/hybrid_retrieval_enhanced.py)
      -> graph_expand (optional; existing knowledge graph)
-     -> cross-encoder rerank fused top-30  (ms-marco-MiniLM-L-6-v2, bundled, OFFLINE)
+     -> cross-encoder rerank fused top-60  (ms-marco-MiniLM-L-6-v2, bundled, OFFLINE)
      -> router boosts applied in logit space; score = sigmoid(boosted_logit) in (0,1)
      -> score-floor (on the reranker score) + dedup
      -> top-k
@@ -201,7 +201,10 @@ class RetrievalConfig:
 
         self.dense_top = int(os.environ.get("RS_DENSE_TOP", "40"))
         self.bm25_top = int(os.environ.get("RS_BM25_TOP", "40"))
-        self.rerank_top = int(os.environ.get("RS_RERANK_TOP", "45"))
+        # How many of the merged list the reranker scores; what stands behind the cut
+        # can never come up. 45 was set for a KB of 6,332 chunks; with 7,949 a right
+        # chunk stood 55th. A search takes about 1.36 times as long as with 45.
+        self.rerank_top = int(os.environ.get("RS_RERANK_TOP", "60"))
         # Most processor threads the models may use. Reranking is ~99% of a search:
         # on a 6-core machine one thread took 7 s, four took 3 s, more did not help.
         self.threads = int(os.environ.get("RS_THREADS", "4"))

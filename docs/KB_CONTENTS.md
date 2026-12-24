@@ -34,7 +34,7 @@ receipt anyway). See the `kb_integrity.py` module docstring for the full threat 
 
 ## Retrieval stack (v0.2)
 Search runs a hybrid pipeline: dense (`all-MiniLM-L6-v2`) + BM25 → RRF(k=60) → operator-aware router →
-cross-encoder rerank → calibrated score-floor + dedup (`MCP/server_core/search/retrieval_stack.py`).
+cross-encoder rerank of the first 60 → calibrated score-floor + dedup (`MCP/server_core/search/retrieval_stack.py`).
 The v0.1.x `graphrag.json` is gone — those chunks now live as condensed pointer chunks in `vector_db/`
 and hydrate from `operators.json` at query time, which is what shrank the store from ~34k docs to about 6,500.
 

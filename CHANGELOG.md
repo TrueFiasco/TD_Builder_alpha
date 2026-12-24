@@ -908,9 +908,12 @@
   - Both kinds of build name a `.csv` with semicolons or tabs in place of commas. A linked build
     also names one with a quote mark out of place (TouchDesigner reads **no** row of that file and
     says so only in its log), a table in a `.dat`, which it reads only in the form it writes
-    itself, and a file that is not UTF-8. `td_validate` says it where the design shows it.
+    itself, and a file that is not UTF-8, of which TouchDesigner leaves the text or the cells
+    empty without a word. `td_validate` says it where the design shows it.
+  - A carriage return alone ends a line for the build. TouchDesigner drops it in a `.tsv` and runs
+    the two cells beside it together; both kinds of build name the line.
   - A DAT whose `file` is an expression, and which has no text in the design, came out empty
-    without a word. Both tools say so.
+    without a word. Both tools say so, and whether TouchDesigner fills it later.
   - A byte order mark at the start of a file is no part of the text or of the first cell. A file
     with zero bytes, as in UTF-16, is refused as not UTF-8. A refusal that only the output folder
     shows comes before anything is written.
@@ -3462,6 +3465,8 @@
   right. Now each output is written as given, at every level, and into a conversion
   operator's parameter (`op('c/out1')`, also `op('../c/out1')`, which both tools refused).
   Both tools warn that the wires were not checked, in one sentence that names the parameter.
+  A wire that is refused is not among them: `td_validate` first said of one into an empty
+  component, or to a name that is not there, that "the build writes them as given" as well.
   The `file` parameter of an Engine COMP counts too. The `external_tox` field, whose file
   the build reads, is as it was.
   *Into an empty component* such a wire is refused, `c/out1` to `d` and to `d/in1`, as every

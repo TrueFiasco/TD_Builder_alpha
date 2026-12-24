@@ -129,17 +129,20 @@
   - Both numbers and no `outputresolution`: the build writes the menu as `custom`, for
     `resolution` and for `resolutionw` with `resolutionh`, at every depth, in a `.toe` and a
     `.tox`, from the tool and the command line. Every TOP that has the menu gets it, but for
-    the four whose menu is `custom` in a new file anyway (Render, Render Simple, Script and
-    NVIDIA Flex TOP) and the fourteen below. A size given in two spellings (ticket 211) is
+    the three whose menu is `custom` in a new file anyway (Render, Render Simple and NVIDIA
+    Flex TOP) and the fifteen below. A size given in two spellings (ticket 211) is
     one size, the last. The size of a TOP without an input does not change.
   - An `outputresolution` the design gives stays. Where it leaves the numbers unused (`useinput`
     or a fraction or multiple of the input with a wire on the TOP's first input, or the parent
     panel's size), `td_validate` and the build say so in one and the same warning.
   - What works another way was read in TouchDesigner (ticket 220, 93 of the 147 TOPs with the
-    menu). Fourteen have no size of their own, whatever the menu says (Null, In, Out, Analyze
-    TOP and others): no menu is written and the warning says it. A Movie File In, Point File
-    In, Point File Select, CHOP to and OP Viewer TOP leave the numbers unused without a wire
-    too. A Render TOP never does, so nothing is said there.
+    menu; the sizes of 52 built TOPs of 21 types read on 24 December). Fifteen have no size of
+    their own, whatever the menu says (Null, In, Out, Script, Analyze TOP and others): no menu
+    is written and the warning says it. A Movie File In, Point File In, Point File Select,
+    Select, Cache Select, CHOP to and OP Viewer TOP leave the numbers unused without a wire
+    too. So does a wire on the second input alone of a TOP that takes any number (Composite,
+    Switch TOP): TouchDesigner puts it on the first. A Render TOP never does, so nothing is
+    said there.
   - One number without the menu stays as given: the other would be the 256 a file starts with,
     which no design asked for. With a wire into the TOP it counts for nothing, and both tools
     say so. The count behind it: in 2,498 recorded designs 25 TOPs give a size without the
@@ -394,6 +397,10 @@
     calls, 127 without, on build two's inputs; no entry the server rewrites), and on
     today's KB the `COMP` hit no longer points at a page of 10 characters. Build code
     takes effect at the next KB rebuild; no KB was built here.
+- **KB build: the four example files are unpacked and read side by side** (ticket 178).
+  `kb_build/opsnippets.recaptured` took them one after another. Each now has a temporary
+  folder of its own, and the largest of the four sets the time: 100 and 98 s before, 64 and
+  67 s now, measured in turn on a computer in full use. The examples are the same.
 - **KB build: a stub file with no stub in it stops the build** (ticket 125; review finding 44
   of pull request 163; build code only, no KB built). The changelog of ticket 85 says the
   KB build stops on a `KB/guide_stubs.json` of the wrong shape. On 12 of the 41 shapes the
@@ -815,6 +822,23 @@
   - The canonical file keeps `root_comp`, which it already read. Builder to builder gives the
     design back as it is, in the tool as on the command line.
   - `td_validate` and the build are not changed.
+- **A design `td_convert` gives back builds the same files** (ticket 239). Some designs were
+  converted without a word and came back as ones that do not build, or that build something else.
+  - *The root in front of an end* (`{"from": "project1/a", "to": "c"}`, at either end, or in front
+    of a helper DAT such as `project1/g_info`) came back as `/project1/project1/a`: "the source
+    'project1' names no operator". The conversion reads it by the build's own rule now
+    (`below_root` in `core/wires.py`, the one place for the build, `td_validate` and the
+    conversion).
+  - *A `path` that ends with another name than `name`*: the build reads the name alone, the
+    conversion took the end of the path. `"path": "/project1/m"` with `"name": "n"` came back as
+    `m`, and a wire from `n` then named nothing. The name counts in both now, also in
+    `td_validate`.
+  - *A `path` into another component* (`/project1/b/n`) is refused with the name and the path: the
+    build puts every operator of the design's own list at the top level.
+  - *A design with a `root_comp` of its own*, or with an operator called `project1`, came back with
+    wires the build cannot follow. What comes back has no root in front of a wire's ends any more.
+  - `scripts/design_corpus/there_and_back.py` converts every design of a corpus there and back,
+    builds both and compares the files; a test runs it over the hand-written designs.
 - **The skill's `offline.md` names the right script for an expanded folder** (ticket 187):
   `td_validate_expanded.py`, not `td_validate.py`, which takes a design and answered "Permission
   denied" for a folder. It has a row of its own for checking a design.

@@ -208,11 +208,18 @@ def no_packing(monkeypatch):
 
     Where TouchDesigner is installed, a build ends by starting its packing program: half a
     second on a free computer, two and more on a busy one, for a file such a test never
-    opens. Where it is not installed, as on GitHub, nothing is packed anyway."""
+    opens. Where it is not installed, as on GitHub, nothing is packed anyway.
+
+    A linked build (``"standalone": false``) needs ``can_pack``: it writes the files it links
+    with the packed one, so without packing "that file is as it was" is true of any build."""
     from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
     from meta_agentic.execution.tox_builder import ToxBuilder
-    monkeypatch.setattr(ToeBuilderBridge, "_collapse", lambda self, name: None)
-    monkeypatch.setattr(ToxBuilder, "_collapse_tox", lambda self, name: None)
+
+    def end_here(self, name):
+        assert self.standalone, "a linked build under no_packing: ask for can_pack instead"
+
+    monkeypatch.setattr(ToeBuilderBridge, "_collapse", end_here)
+    monkeypatch.setattr(ToxBuilder, "_collapse_tox", end_here)
 
 
 def _is_first_party_module(root: str) -> bool:

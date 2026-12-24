@@ -16,6 +16,8 @@ one and lost in the other, and both tools were silent:
 import asyncio
 import copy
 import json
+import posixpath
+import re
 import sys
 from pathlib import Path
 
@@ -391,6 +393,61 @@ def test_the_advice_has_the_form_the_text_is_used_in(line, beside, above):
     text = _op("text1", "text", "DAT", content=line.format("/project1/box"))
     assert warnings({"operators": [_op("box", "base", "COMP", children=[text])]}) == [
         said("box/text1", 'the script in "content"', ("/project1/box", above))]
+
+
+FOLLOWED = {
+    "a path to go on from": ("B = '/project1/a/'\nop(B + 'b').cook()", ["a/b"]),
+    "in a formatted text": ("B = '/project1/a/'\nop(f'{B}b').cook()", ["a/b"]),
+    "without the slash": ("A = '/project1/a'\nop(A + '/b').cook()", ["a/b"]),
+    "a loop": ("for p in ['/project1/a/', '/project1/b/']:\n    op(p + 'b').cook()",
+               ["a/b", "b/b"]),
+    "alone": ("A = '/project1/a'\nop(A).cook()\nop('/project1/b').cook()", ["a", "b"]),
+    "compared": ("if op('a').path == '/project1/a':\n    op('b').cook()", ["b"]),
+}
+
+
+@pytest.mark.parametrize("script, cooked", FOLLOWED.values(), ids=FOLLOWED)
+def test_a_script_that_follows_the_advice_works_in_both_kinds_of_file(script, cooked):
+    inside = [_op("b", "null", "TOP")]
+    design = {"operators": [_op(n, "base", "COMP", children=inside) for n in ("a", "b")]
+              + [_op("text1", "text", "DAT", content=script)]}
+    one, = warnings(design)
+    paths = re.findall(r"'(/project1/[^']*)'", one.split(", which ")[0])
+    advice = re.search(r"Write (.*?), which find", one)[1]
+    advised = [re.sub(r" for '/project1.*", "", part) for part in advice.split(" and ")]
+    followed = script
+    for path, instead in zip(paths, advised, strict=True):
+        followed = followed.replace(repr(path), instead)
+    assert "/project1" not in followed
+
+    def cooks(source, root):
+        log, there = [], {f"{root}/{n}" for n in ("a", "a/b", "b", "b/b")}
+
+        class Op:
+            def __init__(self, path):
+                self.path = posixpath.normpath(posixpath.join(root, path))
+                assert self.path in there, self.path
+
+            def cook(self):
+                log.append(self.path[len(root) + 1:])
+        exec(source, {"op": Op})
+        return log
+    assert cooks(script, "/project1") == cooked          # the design's own, in a .toe
+    assert cooks(followed, "/project1") == cooked
+    assert cooks(followed, "/show/glow") == cooked       # a .tox, loaded somewhere
+
+
+def test_a_long_chain_of_names_in_any_order_takes_no_time():
+    import random
+    from core import python_names
+    lines = [f"n{i} = n{i + 1}" for i in range(6000)] + [f"n6000 = {PATH!r}"]
+    random.Random(1).shuffle(lines)
+    walked = []
+    real = python_names.ast.walk
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(python_names.ast, "walk", lambda n: walked.append(1) or real(n))
+        assert python_names.texts("\n".join(lines) + "\nop(n0)") == [(PATH, "kept")]
+    assert len(walked) < 7000        # each value once, whatever the order
 
 
 def test_one_path_used_in_two_ways_is_named_once_with_both():

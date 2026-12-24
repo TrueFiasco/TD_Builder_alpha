@@ -408,6 +408,9 @@ class Parts:
                    say them, and build the design
     ``link_texts`` one sentence for each parameter that names a helper DAT and holds a
                    space or a bracket (ticket 270): the same, a warning in both tools
+    ``retired``    one sentence for each operator of a type TouchDesigner deprecated
+                   (core/op_types.py, ticket 278): a warning in both tools. A renamed or
+                   replaced type is refused by the semantic stage instead
     """
 
     def __init__(self, design):
@@ -425,6 +428,7 @@ class Parts:
         self.warnings: List[str] = []
         self.link_texts: List[str] = []
         self._links_judged: set = set()     # {(id(node), link parameter)} of link_texts
+        self.retired: List[str] = []
         self._beside: Dict[int, dict] = {}
         try:
             for nodes in design.scopes().values():
@@ -656,13 +660,14 @@ def _same_name_problems(tree, helpers) -> List[str]:
     in letter case (ticket 240). An operator and one ``containers`` entry of its name are one
     component, or a sentence of their own (``design.joined``). ``helpers`` are the helper
     DATs the build makes: [(scope, name, operator's name)]."""
-    out, how = [], {}       # (how: the two came together where two descriptions were read as one)
+    out, how = [], {}       # (how: they came together where two descriptions were read as one)
     at: Dict[tuple, list] = {}
     for node in tree.in_design_order():
         if not _design.usable_name(node.name):    # no name: _form_problems says so
             continue
         at.setdefault((node.scope, one_file(node.name)), []).append(node)
     for nodes in at.values():
+        said = len(out)
         names = [f"'{name}'" for name in dict.fromkeys(n.name for n in nodes)]
         if len(names) > 1:
             pair = len(names) == 2
@@ -683,7 +688,8 @@ def _same_name_problems(tree, helpers) -> List[str]:
             out.append(f"'{name}' names {len(same)} nodes {_where(same[0])} ({kinds}): each "
                        "would be written over the one before. Give every node of one place a "
                        "name of its own.")
-            how.update({k: v for k, v in tree.read_as_one.items() if k in same[0].scope[-1:]})
+        if len(out) > said:
+            how.update({k: v for k, v in tree.read_as_one.items() if k in nodes[0].scope[-1:]})
     for scope, name, host in helpers:
         for node in at.get((scope, one_file(name)), ()):
             if node.name != name:
@@ -1015,7 +1021,22 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
             parts.warnings = _op_paths.findings(tree, toe=toe, judged=parts._links_judged)
         except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
             parts.warnings = []
+    try:
+        parts.retired = retired_findings(tree)
+    except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
+        parts.retired = []
     return parts
+
+
+def retired_findings(tree) -> List[str]:
+    """One warning for each operator of ``tree`` (``design.read``) of a type TouchDesigner
+    deprecated and still has (core/op_types.py, ticket 278), by its path below the root."""
+    out = []
+    for node in tree.walk():
+        gone = _op_types.retired(node.token)
+        if gone is not None and not gone.refused:
+            out.append(_op_types.retired_sentence(node.rel_path, node.token))
+    return out
 
 
 def _value_problems(tree, left_over: List[str]) -> List[str]:

@@ -704,6 +704,11 @@ REFUSED = {
          "containers": _in("r", {"name": "g", "operators": [C, A]})},
         ["'a' names 2 nodes inside 'r/g'", "'g' is described twice", "read as one component, in 'r'",
          '"parent": "/project1"']),
+    "the same, two names that are one file": (
+        {"operators": [BASE, _op("r", "COMP:base"), *_in("g", A)],
+         "containers": _in("r", {"name": "g", "operators": [{**A, "name": "A"}]})},
+        ["'A' and 'a' inside 'r/g' differ only in upper and lower case", "'g' is described twice",
+         "read as one component, in 'r'"]),
     "an entry with no name, its parent a name two components have": (
         {"operators": [{**_op("p", "COMP:base"), "operators": [BASE]},
                        {**_op("q", "COMP:base"), "operators": [BASE]}],

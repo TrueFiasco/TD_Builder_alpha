@@ -48,7 +48,9 @@ EXPAND_TIMEOUT_S = 120
 
 # verdict precedence (worst first)
 VERDICT_RANK = ["BUILD_FAIL", "EXPAND_FAIL", "OP_NOT_FOUND", "TOKEN_MISMATCH",
-                "PARAM_DROP", "PARAM_VALUE", "VALIDATE_FAIL", "PASS"]
+                "PARAM_DROP", "PARAM_VALUE", "VALIDATE_FAIL", "RETIRED", "PASS"]
+# RETIRED: a type TouchDesigner renamed or replaced, which td_validate and td_build_project
+# refuse (ticket 278). Nothing is built: a file with one can stop TouchDesigner on loading.
 
 
 # ---------------------------------------------------------------------------
@@ -75,7 +77,8 @@ def td_validate_builder(design: dict) -> dict:
         network = converter.from_builder(design)
         report = validator.validate(network, design.get("project", "network"))
         return {"pass": bool(report.valid),
-                "errors": [{"stage": e.stage, "message": e.message} for e in report.get_errors()][:6]}
+                "errors": [{"stage": e.stage, "code": e.code, "message": e.message}
+                           for e in report.get_errors()][:6]}
     except Exception as e:
         return {"pass": False, "errors": [{"stage": "exception", "message": str(e)}]}
 
@@ -262,6 +265,15 @@ def run_one(op_name: str, rec: dict, feed: str, out_dir: Path, toeexpand: Path) 
            "coverage": rec["coverage"], "type_in": type_in,
            "builder_token": rec["builder_token"], "expected_n_token": rec["n_token"]}
 
+    # A type both tools refuse as retired (ticket 278) is not built.
+    validated = td_validate_builder(design)
+    if retired_only(validated):
+        out.update({"built": False, "build_error": None, "expanded": False,
+                    "expand_error": None, "got_n_token": None, "token_exact": None,
+                    "token_norm": None, "params": compare_params(set_codes, {}, {}),
+                    "validate": validated, "verdict": "RETIRED"})
+        return out
+
     be = build_and_expand(design, out_dir, toeexpand)
     out["built"] = be["built"]
     out["build_error"] = be["build_error"]
@@ -283,11 +295,18 @@ def run_one(op_name: str, rec: dict, feed: str, out_dir: Path, toeexpand: Path) 
     out["params"] = compare_params(set_codes, be["parm"], cap)
 
     # validate (always on the builder design)
-    out["validate"] = td_validate_builder(design)
+    out["validate"] = validated
 
     # verdict
     out["verdict"] = _verdict(out)
     return out
+
+
+def retired_only(validated: dict) -> bool:
+    """td_validate refused the design for a retired operator type and nothing else."""
+    errors = validated.get("errors") or []
+    return (not validated.get("pass") and bool(errors)
+            and all(e.get("code") == "RETIRED_OPERATOR_TYPE" for e in errors))
 
 
 def _verdict(o: dict) -> str:

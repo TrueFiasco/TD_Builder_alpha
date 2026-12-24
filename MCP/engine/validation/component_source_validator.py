@@ -83,7 +83,7 @@ from core.component_registry import (  # noqa: E402
     connectors, load_registry, palette_param_drop_message, unknown_component_message)
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
 from core.wires import (  # noqa: E402
-    connection_place, into_loaded, node_at, out_of_loaded, two_wires)
+    below_root, connection_place, into_loaded, node_at, out_of_loaded, two_wires)
 
 _OUT_ALNUM = "out"
 _INPUT_CODES = {"no_inputs": "COMPONENT_HAS_NO_INPUTS", "unknown": "UNKNOWN_COMPONENT_INPUT",
@@ -109,10 +109,7 @@ def _is_in_op(op: dict) -> bool:
 
 def _norm_identity(path, root: str) -> str:
     """See ComponentSourceValidator._norm_identity."""
-    segs = [s for s in str(path or "").split("/") if s]
-    if len(segs) > 1 and root and segs[0] == root:     # alone it is a component of that name
-        segs = segs[1:]
-    return "/".join(segs)
+    return "/".join(below_root([s for s in str(path or "").split("/") if s], (), own=root))
 
 
 def _default_palette_components() -> _Path:
@@ -274,7 +271,8 @@ class ComponentSourceValidator:
     @staticmethod
     def _norm_identity(path, root: str) -> str:
         """Canonical component identity for an operator path OR a connection source: drop
-        empty segments and a single leading root_comp segment, then rejoin.
+        empty segments and the root in front, by either of its names and once (core/wires.py
+        ``below_root``; ticket 298), then rejoin.
 
         from_builder is INCONSISTENT — a top-level op lands at '/mixer' (root_comp dropped)
         while a multi-segment / root-qualified connection source resolves to

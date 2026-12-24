@@ -241,7 +241,7 @@ design_patterns:
       - name: "Frame animation"
         expression: "me.time.frame * 0.1"
       - name: "Relative reference"
-        expression: "op('../control/slider1')['v1']"
+        expression: "op('../control/slider1').panel.u"
     common_errors:
       - error: "op() returns None"
         cause: "Operator doesn't exist at path"

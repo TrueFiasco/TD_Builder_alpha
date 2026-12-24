@@ -19,7 +19,7 @@ problems:
   PROB-005:
     problem: "A conversion operator (SOP to CHOP, CHOP to TOP, CHOP to SOP, CHOP to DAT ...) exists but gives nothing, or the wrong channels"
     cause: "It reads its source from a parameter, not only from a wire, and needs to be told what to take"
-    fix: "Set the source parameter (sop, chop, dat, top or pop; get_operator_info names it) and what to take: SOP to CHOP attribscope='P'; CHOP to SOP chanscope='tx ty tz' with attscope='P(0) P(1) P(2)'; CHOP to DAT names='on' and output='rowperchan'; CHOP to TOP dataformat='rgb'"
+    fix: "Set the source parameter (sop, chop, dat, top or pop; get_operator_info names it) and what to take: SOP to CHOP custom='on' with position='off', attribscope='P' and renamescope='tx ty tz'; CHOP to SOP chanscope='tx ty tz' with attscope='P(0) P(1) P(2)'; CHOP to DAT names='on' and output='rowperchan'; CHOP to TOP dataformat='rgb'"
 
   PROB-008:
     problem: "A range is given as a list, such as torange: [2, 7]"

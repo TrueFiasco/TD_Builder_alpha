@@ -6,11 +6,11 @@ working_patterns: {}
 failing_patterns: {}
 build_rules:
 - rule: 'Docked DATs are builder-owned -- never hand-create them. When get_operator_info
-    lists a docked_dats block, the builder auto-creates, docks, file-backs, and wires
-    the helper DATs (GLSL *_pixel/*_compute/*_vertex/*_info, *_callbacks script DATs,
+    lists a docked_dats block, the builder creates, docks and wires the helper DATs, their
+    text embedded (GLSL *_pixel/*_compute/*_vertex/*_info, *_callbacks script DATs,
     table DATs). Supply only the content (shader -> shader, callbacks -> callbacks/script,
     table data); do NOT add the DATs as separate operators or set their link params
-    (pixeldat/computedat/callbacks/dat). Hand-adding them creates duplicates.'
+    (pixeldat/computedat/callbacks/dat).'
   confidence: 1.0
   source: docked_dats census + builder verification (KB/docked_dats.json, 73 ops)
   validated: true
@@ -46,10 +46,10 @@ build_rules:
       td_type: "CHOP:sopto"
       required_param: "sop"
       description: "Converts SOP geometry data to CHOP channels"
-      example: '"sop": "sphere1", "attribscope": "P"'
+      example: '"sop": "sphere1", "custom": true, "position": false, "attribscope": "P", "renamescope": "tx ty tz"'
       default_params:
         attribscope: "P"  # CRITICAL: Position only by default (BUG-016 FIX)
-        custom: "on"      # Enable custom attribute mode
+        custom: "on"      # attribscope and renamescope count only with it
         position: "off"   # Disable legacy position toggle (use attribscope instead)
 
       # === ATTRIBSCOPE DOCUMENTATION (BUG-016) ===
@@ -117,7 +117,7 @@ build_rules:
       td_type: "TOP:chopto"
       required_param: "chop"
       description: "Path to CHOP operator to convert"
-      optional_params: ["dataformat", "rchan", "gchan", "bchan"]
+      optional_params: ["dataformat", "chanmask"]
       example: '"chop": "null1", "dataformat": "rgb"'
     dattoCHOP:
       td_type: "CHOP:datto"
@@ -174,7 +174,6 @@ connection_rules:
     TOP_to_TOP: true
     SOP_to_SOP: true
     DAT_to_DAT: true
-    MAT_to_COMP: true
   requires_conversion:
     TOP_to_CHOP: toptoCHOP
     CHOP_to_TOP: choptoTOP
@@ -182,6 +181,7 @@ connection_rules:
     SOP_to_CHOP: soptoCHOP
   invalid_connections:
     MAT_to_CHOP: Materials cannot connect to CHOPs
+    MAT_to_COMP: Name the material in the Geometry COMP's material parameter instead
     DAT_to_TOP: Use parameter references instead
 build_history: []
 learning_queue: []

@@ -37,7 +37,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 from core import design as reader  # noqa: E402
-from core import op_types  # noqa: E402
+from core import kb_operators, op_types  # noqa: E402
 
 # (FAMILY, name as a design may give it) -> the token TouchDesigner writes
 _SMALL_KB = {
@@ -347,14 +347,11 @@ def test_the_build_writes_the_button_as_a_button(no_kb, tmp_path, tox):
 # With the KB: every operator TouchDesigner has
 # ---------------------------------------------------------------------------
 def _kb_operators():
-    from paths import KB_OPERATORS
-    with open(KB_OPERATORS, "r", encoding="utf-8") as f:
-        data = json.load(f)
     out = []
-    for o in data.get("operators", []):
-        token, family, cls = o.get("build_token"), o.get("family"), o.get("python_class") or ""
+    for o in kb_operators.entries():
+        token, family, cls = o.build_token, o.family, o.python_class or ""
         if token and family and cls.endswith("_Class"):
-            out.append((cls[:-len("_Class")], family, token, o.get("name") or ""))
+            out.append((cls[:-len("_Class")], family, token, o.name))
     return out
 
 
@@ -388,13 +385,10 @@ def _kb_operators_without_a_token():
     """(the word before the family, FAMILY, the name the wiki shows) of every operator the
     KB gives no build token: the word from its Python class when the KB has one, else
     from the name."""
-    from paths import KB_OPERATORS
-    with open(KB_OPERATORS, "r", encoding="utf-8") as f:
-        data = json.load(f)
     out = []
-    for o in data.get("operators", []):
-        family, cls, shown = o.get("family"), o.get("python_class") or "", o.get("name") or ""
-        if o.get("build_token") or not family:
+    for o in kb_operators.entries():
+        family, cls, shown = o.family, o.python_class or "", o.name
+        if o.build_token or not family:
             continue
         if cls.endswith(family + "_Class"):
             stem = cls[:-len(family + "_Class")]

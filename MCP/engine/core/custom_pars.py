@@ -82,6 +82,23 @@ STYLES = {
     "int2":      (0x02, 0x12, ("1", "2"), "number", 32),
     "int4":      (0x02, 0x14, ("1", "2", "3", "4"), "number", 7),
 }
+_WORD_OF = {(code, layout): word for word, (code, layout, *_rest) in STYLES.items()}
+# The high half of the layout byte names the letters its components end in, the low half
+# counts them (0x33 = three of "xyzw").
+_LETTERS = {2: "rgba", 3: "xyzw", 4: "uvw", 5: "wh"}
+
+
+def style_of(typecode: int) -> tuple:
+    """(the word a design uses for the type, how many numbers "size" counts) of the number a
+    saved .cparm line begins with. A style no example was seen of is named by its number."""
+    code, layout = typecode & 0xFF, typecode >> 8 & 0xFF
+    kind, count = layout >> 4, layout & 0xF
+    word = _WORD_OF.get((code, 0x11), f"style {code}")
+    if word == "float" and kind in _LETTERS:
+        return _LETTERS[kind][:count], 1
+    return word, max(count, 1)
+
+
 _ALIASES = {"string": "str", "integer": "int", "bool": "toggle", "boolean": "toggle",
             "button": "pulse"}
 SUPPORTED = ("float, int, toggle, str, pulse, momentary, menu, strmenu, file, folder, "

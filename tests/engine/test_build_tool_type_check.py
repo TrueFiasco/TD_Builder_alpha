@@ -364,6 +364,35 @@ def test_a_palette_component_below_the_top_level_states_no_type_to_judge(server,
         assert "unknown_types" not in answer and "must be a string" not in str(answer.get("message"))
 
 
+NO_NAME_OF_A_COMPONENT = {
+    "a list": {"palette": ["bloom"]}, "an object": {"palette": {"name": "bloom"}},
+    "a number": {"palette": 5}, "true": {"palette": True},
+    "a list of files": {"external_tox": ["parts/fx.tox"]},
+    "an object for a file": {"externaltox": {"file": "parts/fx.tox"}},
+}
+
+
+@pytest.mark.parametrize("place", ["at the top", "among the containers", "in a component",
+                                   "two levels down"])
+@pytest.mark.parametrize("label", list(NO_NAME_OF_A_COMPONENT))
+def test_a_component_named_by_something_that_is_no_text_is_refused(server, tmp_path, label,
+                                                                   place):
+    """Ticket 290: below the top level td_validate answered with a Python error, and the build
+    did at every level. One sentence now, that of the top level."""
+    named = NO_NAME_OF_A_COMPONENT[label]
+    node, key = {"name": "fx", **named}, next(iter(named))
+    design = {"at the top": {"operators": [node]},
+              "among the containers": {"operators": [], "containers": [node]},
+              "in a component": {"operators": [_base(node)]},
+              "two levels down": {"operators": [_base(_base(node, name="d"))]}}[place]
+    said, = [e["message"] for e in _validate(server, design)["errors"]]
+    assert f"('fx'): \"{key}\" must be a string: a registered component name" in said, said
+    for mode in ("toe", "tox"):
+        answer = _build(server, tmp_path, design, mode)
+        assert answer["status"] == "ERROR" and answer["message"] == said, (mode, answer)
+        assert not list((tmp_path / mode).rglob("*.n")), mode
+
+
 def test_every_refused_type_of_a_design_is_named(server, tmp_path):
     design = {"operators": [{"name": "a", "type": "TOP:sparkle"}, {"name": "b", "type": "noise"},
                             _base({"name": "x", "type": "CHOP:madeup"})]}

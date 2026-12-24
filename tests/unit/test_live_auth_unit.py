@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import errno
 import importlib.util
 import json
 import os
@@ -1087,6 +1088,16 @@ def _place_files_by(way, monkeypatch, *modules):
 WAYS = ["this system's way", "a hard link", "a drive that can do neither"]
 
 
+def _all_hold(token_file, held) -> bool:
+    """Every start has a token, and it is the one in the file. Kept in a name before the
+    assert, so that a failure prints neither."""
+    inside = token_file.read_bytes()
+    return bool(inside) and all(one and one.encode("ascii") == inside for one in held)
+
+
+EMPTY_ONES = {"no file": None, "empty": b"", "only a mark": b"\xef\xbb\xbf\r\n"}
+
+
 @pytest.mark.parametrize("way", WAYS)
 def test_a_second_start_in_the_middle_of_the_first_leaves_one_token(token_file, start, monkeypatch, way):
     """Between the first one's look and its file, another TouchDesigner writes its own."""
@@ -1106,27 +1117,147 @@ def test_a_second_start_in_the_middle_of_the_first_leaves_one_token(token_file, 
     assert [p.name for p in token_file.parent.iterdir()] == ["api_token"]
 
 
+@pytest.mark.parametrize("before", EMPTY_ONES.values(), ids=EMPTY_ONES)
 @pytest.mark.parametrize("way", WAYS)
-def test_many_starts_at_once_leave_one_token(token_file, start, monkeypatch, way):
+def test_many_starts_at_once_leave_one_token(token_file, start, monkeypatch, way, before):
     parties = [start() for _ in range(8)]
     _place_files_by(way, monkeypatch, *parties)
     for td in parties:
         monkeypatch.setattr(td, "time", time, raising=False)           # the real clock
+        if before is not None:
+            monkeypatch.setattr(td, "READ_WAIT", 0.02)     # each one waits for an empty file
     for _round in range(10):
+        if before is not None:
+            token_file.write_bytes(before)
         gate, got = threading.Barrier(len(parties)), []
         for td in parties:
             td._resolved, td._cached_token = False, None
 
         def run(td):
             gate.wait()
-            got.append(td.get_expected_token())
+            until = time.monotonic() + 20
+            while not (token := td.get_expected_token()) and time.monotonic() < until:
+                td._try_again_at = None     # it gave up waiting for the one that writes: ask again
+            got.append(token)
         threads = [threading.Thread(target=run, args=(td,)) for td in parties]
         for thread in threads:
             thread.start()
         for thread in threads:
-            thread.join(20)
-        assert len(got) == len(parties) and set(got) == {token_file.read_text(encoding="ascii")}
+            thread.join(30)
+        one_token = len(got) == len(parties) and _all_hold(token_file, got)
+        assert one_token, f"{len(set(got))} different answers from {len(got)} starts"
         token_file.unlink()
+
+
+@pytest.fixture()
+def after_read(token_file, monkeypatch):
+    """``after_read(n, then)``: ``then()`` runs once, right after the n-th read of the token
+    file, before the reader knows what it read."""
+    real, left = Path.read_bytes, [0, None]
+
+    def read(path):
+        raw = real(path)
+        if path == token_file and left[0]:
+            left[0] -= 1
+            if not left[0]:
+                left[1]()
+        return raw
+    monkeypatch.setattr(Path, "read_bytes", read)
+
+    def arm(n, then):
+        left[:] = n, then
+    arm.left = left
+    return arm
+
+
+@pytest.mark.parametrize("before", [b"", EMPTY_ONES["only a mark"]], ids=["empty", "only a mark"])
+@pytest.mark.parametrize("looks", range(1, 9))
+def test_an_empty_file_gets_one_token_whenever_the_second_start_comes(
+        token_file, start, after_read, looks, before):
+    """The first one looks at an empty file eight times before it writes. After the last look
+    it wrote whatever had come in between, and the two had a token each."""
+    token_file.write_bytes(before)
+    first, second, other = start(), start(), []
+    assert 2 * first.READ_TRIES == 8
+    after_read(looks, lambda: other.append(second.get_expected_token()))
+    one_token = _all_hold(token_file, [first.get_expected_token(), *other]) and len(other) == 1
+    assert one_token, "the two starts and the file do not hold the same one"
+    assert [p.name for p in token_file.parent.iterdir()] == ["api_token"]
+
+
+def test_a_second_start_while_the_first_one_writes_takes_its_token_later(
+        token_file, start, after_read, capsys):
+    """The ninth look is the one right before the token is written: nobody else may write
+    from there on. The second one says why it has no token yet, and asks again."""
+    token_file.write_bytes(b"")
+    first, second, other = start(), start(), []
+    after_read(9, lambda: other.append(second.get_expected_token()))
+    mine = first.get_expected_token()
+    none_yet = other == [None]
+    assert none_yet, "it neither wrote its own nor invented one"
+    said = capsys.readouterr().out
+    assert f"Another TouchDesigner is writing the token file {token_file}." in said
+    assert "TD_API_TOKEN environment" not in said, "asking again is enough"
+    start.clock[0] += 60
+    one_token = _all_hold(token_file, [mine, second.get_expected_token()])
+    assert one_token
+
+
+def test_words_written_into_the_empty_file_at_the_last_moment_stay(token_file, start, after_read):
+    """Not another TouchDesigner but its owner, who saves the shared token by hand."""
+    token_file.write_bytes(b"")
+    td = start()
+    after_read(8, lambda: token_file.write_bytes(ENCODINGS["utf-8"]))
+    kept = td.get_expected_token() == MADE_UP and token_file.read_bytes() == ENCODINGS["utf-8"]
+    assert kept, "what was written by hand was replaced"
+
+
+@pytest.mark.parametrize("before", [b"\xef\xbb\xbf\r\n", b"\r\n", b"\xff\xfe\r\x00\n\x00"],
+                         ids=["a mark", "an empty line", "an empty line in utf-16"])
+def test_a_read_in_the_middle_of_the_write_is_not_taken_for_the_token(
+        token_file, start, monkeypatch, capsys, before):
+    """Another start fills the file while this one reads it: the beginning is from before,
+    the rest from after, and the first letters of the token are missing."""
+    whole = MADE_UP.encode("ascii")
+    token_file.write_bytes(whole)
+    real, half = Path.read_bytes, [before + whole[len(before):]]
+    monkeypatch.setattr(Path, "read_bytes", lambda path: half.pop() if path == token_file and half else real(path))
+    right = start().get_expected_token() == MADE_UP
+    assert right and not half
+    assert capsys.readouterr().out == "", "nothing is wrong with the file"
+
+
+def test_a_start_that_is_slow_between_the_file_and_its_token_leaves_one(token_file, start, monkeypatch):
+    """On a drive that can neither move nor link, the file is there before its token is."""
+    first, second, other = start(), start(), []
+    _place_files_by("a drive that can do neither", monkeypatch)
+    real = os.open
+
+    def slow(path, *args, **kwargs):
+        handle = real(path, *args, **kwargs)
+        if Path(path) == token_file and not other:
+            other.append(None)
+            other[0] = second.get_expected_token()
+        return handle
+    monkeypatch.setattr(os, "open", slow)
+    one_token = _all_hold(token_file, [first.get_expected_token(), *other]) and len(other) == 1
+    assert one_token, "the two starts and the file do not hold the same one"
+
+
+@pytest.mark.parametrize("before", EMPTY_ONES.values(), ids=EMPTY_ONES)
+def test_a_drive_that_knows_no_locks_gets_a_token_too(token_file, start, client_mod, monkeypatch, before):
+    """Some network drives: there the second look has to do."""
+    if before is not None:
+        token_file.write_bytes(before)
+    _place_files_by("a drive that can do neither", monkeypatch)
+
+    def cannot(*args):
+        raise OSError(errno.ENOLCK, "No locks available")
+    td = start()
+    monkeypatch.setattr(td.msvcrt or td.fcntl, "locking" if td.msvcrt else "flock", cannot)
+    one_token = _all_hold(token_file, [
+        td.get_expected_token(), client_mod._resolve_token(), start().get_expected_token()])
+    assert one_token
 
 
 def test_a_file_that_another_start_is_still_writing_is_waited_for(token_file, start, monkeypatch):

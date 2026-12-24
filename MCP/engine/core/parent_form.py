@@ -553,11 +553,8 @@ class _Fold:
         return [end for end in ends if self._is_there(end[1])] or ends
 
     def _wire_parts(self, value) -> list:
-        parts = _wires.own_level([p for p in value.split("/") if p], None) \
-            if isinstance(value, str) else []
-        root = _design.PROJECT_ROOT
-        return parts[1:] if len(parts) > 1 and parts[0] == root and root not in self.homes \
-            else parts
+        return _wires.below_root(_wires.own_level([p for p in value.split("/") if p], None),
+                                 self.homes) if isinstance(value, str) else []
 
     def _beside(self, value, others) -> List[Tuple[tuple, tuple]]:
         """``_ends`` of an end no node of the top level has: it is looked for in each

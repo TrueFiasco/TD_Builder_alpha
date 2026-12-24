@@ -8,7 +8,7 @@ Enables seamless conversion:
 
 import json
 import re
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Tuple
 from .models import (
     TDNetwork, Operator, Connection, Metadata, Position, Flags,
     OperatorFamily, FormatLayer, LosslessData, CanonicalData,
@@ -72,6 +72,19 @@ def _root_comp(meta: Dict[str, Any]) -> str:
     nodes inside the components, and none of them was judged (ticket 145)."""
     root = meta.get("root_comp")
     return root if isinstance(root, str) and root.strip() else "project1"
+
+
+def _called(node: Dict[str, Any], default: Optional[str] = None):
+    """What one of a design's own operators is called: its ``name``, which is all the build
+    reads, whatever its ``path`` says (ticket 239). The ``path`` where it gives no name a
+    build can write."""
+    name = node.get("name", default)
+    return name if _design.usable_name(name) else node.get("path") or name
+
+
+def _above(node: Dict[str, Any]) -> List[str]:
+    """What the ``path`` of an operator says it is in, from the root down."""
+    return [part for part in str(node.get("path") or "").split("/") if part][:-1]
 
 
 def _key_not_text(node: Dict[str, Any]) -> Optional[str]:
@@ -143,9 +156,9 @@ def declared_paths(builder_json: Dict[str, Any], root_comp: str = "project1") ->
         if not (named or node.raw.get("name") or node.kind == "parent"):
             continue        # a node that gives no name: nothing can be wired to it by name
         if isinstance(named, str) and named.startswith("/"):
-            paths.add(named)
+            paths.add("/".join(["", *_above(node.raw), node.name]))
         else:
-            paths.add("/".join((root,) + node.scope + (str(named or node.name),)))
+            paths.add("/".join((root,) + node.scope + (node.name,)))
     return paths
 
 
@@ -265,17 +278,14 @@ class FormatConverter:
         paths = ["/".join((*scope, operator.name)) for scope, operator in zip(scopes, operators)]
 
         # The input each wire goes to, decided as the builder decides it (per-operator
-        # `inputs` and top-level `connections` together).
+        # `inputs` and top-level `connections` together): the wires the operators' own
+        # `inputs` give, and those of the list.
         entries: Dict[int, str] = {}    # id(Input or Connection) -> where the caller wrote it
         wires = tree.network.get("connections")
-        top_wires = self._place_top_level_wires(wires if isinstance(wires, list) else [],
-                                                nodes, operators, paths,
-                                                metadata.root_comp, registry_cache,
-                                                written_at, entries)
-
-        # Extract connections from per-operator inputs (existing path)
-        connections = self._extract_connections_from_operators(operators, metadata.root_comp)
-        # ... and in step with it where each of them is written (ticket 157)
+        connections, top_wires = self._place_top_level_wires(
+            wires if isinstance(wires, list) else [], nodes, operators, paths,
+            metadata.root_comp, registry_cache, written_at, entries)
+        # ... and in step with them where each of them is written (ticket 157)
         wire_places = [entries.get(id(inp)) for op in operators for inp in op.inputs]
 
         # Also accept top-level `connections` array — same shape ToeBuilderBridge accepts.
@@ -391,7 +401,14 @@ class FormatConverter:
         # Wires an operator's own `inputs` do not already carry (top-level connections,
         # a canonical network's wires), each with its input number.
         carried = {(op.path, inp.index) for op in network.operators for inp in op.inputs}
-        wires = [{"from": c.source, "to": c.target, "to_input": c.target_input}
+        roots = [f"/{root}/" for root in (network.metadata.root_comp, _design.PROJECT_ROOT)]
+
+        def end(path):
+            """Without the root in front, once: a build knows it as project1 only, and not
+            where an operator has that name (core/wires.py ``below_root``)."""
+            return next((path[len(root) - 1:] for root in roots if path.startswith(root)), path)
+
+        wires = [{"from": end(c.source), "to": end(c.target), "to_input": c.target_input}
                  for c in network.connections if (c.target, c.target_input) not in carried]
         if wires:
             builder["connections"] = wires
@@ -433,8 +450,8 @@ class FormatConverter:
         if not isinstance(node, dict):
             return _design_parts.not_an_object(where, node)
         entry = where.startswith("containers[")     # called "container" when it leaves it out
-        name = node.get("path") or node.get("name", "container" if entry else None)
-        if not isinstance(name, str) or not name.strip("/").strip():
+        name = _called(node, "container" if entry else None)
+        if not _design.usable_name(name):
             return _design_parts.no_name(where)
         return _design_parts.no_component(f"{where} ('{name}')", node)
 
@@ -444,7 +461,7 @@ class FormatConverter:
         family that is none. A palette / external .tox reference states no type to judge."""
         if _is_component_node(node):
             return None
-        name = node.get("path") or node.get("name")
+        name = _called(node)
         label = f"{where} ('{name}')" if name else where
         for key in ("type", "family"):
             if node.get(key) is not None and not isinstance(node.get(key), str):
@@ -546,8 +563,8 @@ class FormatConverter:
                     unreadable.append({"message": problem, "stated": node.get("type")})
                 continue
             family, type_name = self._top_level_type(_built(tree, node))
-            name = str(node.get("path") or node.get("name") or f"op{at}").strip("/") or f"op{at}"
-            operators.append({"path": "/" + name, "name": name.split("/")[-1],
+            name = str(_called(node) or "").strip("/").split("/")[-1] or f"op{at}"
+            operators.append({"path": "/".join(["", *_above(node), name]), "name": name,
                               "family": family, "type": type_name, "parameters": {},
                               "location": where, "stated": node.get("type")})
         unreadable.extend(self._types_not_text(tree, top_level, root_comp))
@@ -670,25 +687,11 @@ class FormatConverter:
                                   scope: tuple = ()) -> Operator:
         """Convert builder node to Operator. ``scope`` are the names of the components it
         is built in, for a node of the top level that names a ``"parent"``."""
-        # Accept the AI-friendly builder shape: prefer explicit "path", but
-        # fall back to "name" (what td_build_project accepts and what
-        # td_validate/td_convert callers actually send). Without this,
-        # name-only operators collapse to path "/" and fail schema with
-        # "'' does not match ..." (cascading to duplicate-path errors).
-        path = node.get("path") or node.get("name", "container") or ""
-        if scope and not node.get("path"):
-            path = "/" + "/".join((root_comp, *scope, path.strip("/")))
-
-        # Ensure absolute path
-        if not path.startswith("/"):
-            # If path already includes root_comp, don't duplicate
-            if path.startswith(root_comp + "/") or path == root_comp:
-                path = "/" + path
-            else:
-                path = f"/{path}"
-
-        name = path.split("/")[-1]
-        parent = "/".join(path.split("/")[:-1]) if "/" in path and path.count("/") > 1 else None
+        # The name is what the build reads. A "path" (td_convert's shape) says what the
+        # operator is in, and ends with that name whatever is written there (ticket 239).
+        name = [part for part in _called(node, "container").split("/") if part][-1]
+        path = "/".join(["", *((root_comp, *scope) if scope else _above(node)), name])
+        parent = "/".join(path.split("/")[:-1]) or None
 
         family_str, type_str = self._top_level_type(node)
         try:
@@ -850,34 +853,6 @@ class FormatConverter:
 
         return node
 
-    def _extract_connections_from_operators(self, operators: List[Operator],
-                                            root_comp: str = "project1") -> List[Connection]:
-        """Extract connections from operator inputs."""
-        paths = {operator.path for operator in operators}
-        connections = []
-        for operator in operators:
-            for inp in operator.inputs:
-                # Resolve source path
-                source_path = inp.src
-                if not source_path.startswith("/"):
-                    # Relative - resolve to parent
-                    if operator.parent:
-                        source_path = f"{operator.parent}/{source_path}"
-                    elif f"/{source_path}" in paths or source_path.startswith(f"{root_comp}/"):
-                        source_path = f"/{source_path}"
-                    else:
-                        # An operator given by its name alone has the path "/<name>". What
-                        # is no such operator (a component's Out op, a docked helper DAT)
-                        # is named from the root, as a wire in "connections" names it.
-                        source_path = f"/{root_comp}/{source_path}"
-
-                connections.append(Connection(
-                    source=source_path,
-                    target=operator.path,
-                    target_input=inp.index
-                ))
-        return connections
-
     def _wire_input_limits(self, node: Dict[str, Any], scope_name=None):
         """(OPType, minimum, maximum inputs, source parameter set from the first wire or
         None) of an ordinary operator for the shared wire rules, by the token the builder
@@ -909,13 +884,15 @@ class FormatConverter:
 
     def _place_top_level_wires(self, top_level, nodes, operators, paths, root_comp: str,
                                registry_cache: Dict[str, Any], written_at,
-                               entries: Dict[int, str]) -> List[Connection]:
+                               entries: Dict[int, str]
+                               ) -> Tuple[List[Connection], List[Connection]]:
         """Top-level wires and the top-level operators' own `inputs`, numbered the way
         the builder numbers them (core/wires.py): a wire's number decides its input,
         'op/in2' on an ordinary operator is input 1, a number into a registered palette
         component names its In op, and wires without a number take the free inputs in
-        the order given. Fills each operator's `inputs`; returns the top-level wires as
-        Connections. Only readable wires arrive here (the rest are DesignErrors).
+        the order given. Fills each operator's `inputs`; returns the wires those make and the
+        top-level ones, as Connections. Only readable wires arrive here (the rest are
+        DesignErrors).
         ``paths`` are the paths of the operators below the top level, as the wires name
         them: ``g/noise1`` for one that names the ``"parent"`` ``g``. ``entries`` receives
         where the design holds each Input and Connection made here (``written_at``:
@@ -925,24 +902,23 @@ class FormatConverter:
                  if not (op.custom_data or {}).get("component_io")}
 
         def steps(end, home=()):
-            """The names of an end from the top level down: 'project1/n', '../project1/n'
-            and 'p/../n' are 'n' (core/wires.py ``own_level``)."""
-            got = _wires.own_level([p for p in end.split("/") if p], None)
-            if len(got) > 1 and got[0] == root_comp and root_comp not in by_path:
-                got = got[1:]
+            """The names of an end from the top level down: 'project1/n', '/n', '../project1/n'
+            and 'p/../n' are 'n'. With a component called project1, '/project1/out1' is its
+            'out1' (core/wires.py ``own_level``, ``below_root``)."""
             down = []
-            for step in [*home, *got]:
+            for step in [*home, *_wires.below_root(_wires.own_level(
+                    [p for p in end.split("/") if p], None), by_path)]:
                 if step == ".." and down and down[-1] != "..":
                     down.pop()
                 else:
                     down.append(step)
             return down
 
-        def path_of(end):
-            at, below = _wires.node_at(by_path, "/".join(steps(end)))    # "project1/a" is a
-            if at is not None:
-                return "/".join([by_path[at][1].path if not below else f"/{root_comp}/{at}", *below])
-            return end if end.startswith("/") else f"/{root_comp}/{end}"
+        def path_of(names):
+            """The path of what the names of an end lead to. What is no operator of this list
+            (a component's Out op, a docked helper DAT) is named from the root."""
+            at = by_path.get("/".join(names))
+            return at[1].path if at else "/".join(["", root_comp, *names])
 
         wires = []
         for i, conn in enumerate(top_level):
@@ -956,21 +932,17 @@ class FormatConverter:
                               entry=written_at(node, w["at"])) for w in got)
         groups: Dict[str, List[dict]] = {}
         for w in wires:
-            home, source = w["home"], steps(w["from"], w["home"])
+            home, source, target = w["home"], steps(w["from"], w["home"]), steps(w["to"])
             at, below = _wires.node_at(by_path, "/".join(source))
             if at in plain and len(below) == 1 and _wires.out_suffix(below[0]):
                 source = source[:-1]    # 'noise1/out1' on an ordinary one is 'noise1'
-            if source[:len(home)] == home and len(source) > len(home):
-                w["from"] = "/".join(source[len(home):])    # as the operator sees it
-            elif source:
-                w["from"] = path_of("/".join(source))
             n = w["input"]
             w["slot"] = n or 0
-            at, below = _wires.node_at(by_path, "/".join(steps(w["to"])))
+            at, below = _wires.node_at(by_path, "/".join(target))
             if w["op"] is None and at in plain and len(below) == 1:
                 is_in, sn, problem = _wires.in_suffix(below[0])
                 if is_in and not problem:
-                    w["to"], n, below = at, (sn if sn is not None else n), []
+                    target, n, below = [at], (sn if sn is not None else n), []
                     w["input"] = n
             if at in plain and not below:
                 groups.setdefault(at, []).append(w)
@@ -980,24 +952,29 @@ class FormatConverter:
                     name, problem = _wires.component_input(
                         at, io[2], io[0], io[1], n, "/".join(below) or None, "")
                     if name and not problem:
-                        w["to"], w["slot"] = f"{at}/{name}", 0
+                        target, w["slot"] = [at, name], 0
+            beside = source[:len(home)] == home and len(source) > len(home)
+            w["src"] = "/".join(source[len(home):]) if beside else path_of(source)
+            w["ends"] = path_of(source), path_of(target)
         for target, ws in groups.items():
             placed, _ = _wires.place(target, ws)
             for slot, w in placed:
                 w["slot"] = slot
-        top_wires = []
+        top_wires, own_wires = [], {}
         for w in wires:
+            wire = Connection(source=w["ends"][0], target=w["ends"][1], source_output=0,
+                              target_input=w["slot"])
             if w["op"] is not None:
-                made = Input(index=w["slot"], src=w["from"])
+                made = Input(index=w["slot"], src=w["src"])     # as the operator sees it
                 w["op"].inputs.append(made)
+                own_wires[id(made)] = wire
             else:
-                made = Connection(source=path_of(w["from"]), target=path_of(w["to"]),
-                                  source_output=0, target_input=w["slot"])
+                made = wire
                 top_wires.append(made)
             entries[id(made)] = w["entry"]
         for op in operators:
             op.inputs.sort(key=lambda i: i.index)
-        return top_wires
+        return [own_wires[id(inp)] for op in operators for inp in op.inputs], top_wires
 
     # =========================================================================
     # Layer 3: Canonical JSON ↔ Extended JSON
@@ -1300,6 +1277,7 @@ class FormatConverter:
             lose(f'"{key}" of the design', "",
                  '"meta": ' + json.dumps({"project_name": value}) if key == "project" else "")
         meta = flat.get("meta")
+        roots = (_design.PROJECT_ROOT, _root_comp(meta if isinstance(meta, dict) else {}))
         for key, _ in left_over(meta if isinstance(meta, dict) else {}, "meta"):
             lose(f'"{key}" of "meta"', "")
         for raw in (raw for key in ("containers", "operators") for raw in flat.get(key) or []):
@@ -1319,6 +1297,9 @@ class FormatConverter:
                     name, text = next(iter(value.items()))
                     instead = '"params": ' + json.dumps({name: {"expr": text}})
                 lose(f'"{key}"', node.name, instead)
+            above = _above(raw)
+            if len(above) > 1 or above and above[0] not in roots:
+                lose('a "path" into another component', f"{node.name} at {raw['path']}")
             family, kind = self._top_level_type(raw)
             if not _is_component_node(raw) and node.token != _design.token(
                     dict(raw, family=family, type=kind), node.container_path, node.is_container):
@@ -1333,6 +1314,8 @@ class FormatConverter:
                 lose('"position"', node.name,
                      '"position": ' + json.dumps({"tile": got}) if got else "")
         advice['"containers"'] = " with what is inside them"
+        advice['a "path" into another component'] = (
+            ', which the build puts at the top level, by "name"')
         phrases = []
         for what, names in lost.items():
             shown = ", ".join(names[:5]) + (

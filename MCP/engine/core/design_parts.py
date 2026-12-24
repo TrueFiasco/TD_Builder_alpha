@@ -325,6 +325,18 @@ OPERATOR_FORM = '{"name": "noise1", "type": "TOP:noise"}'
 COMPONENT_FORM = '{"name": "fx", "palette": "<component name>"}'
 
 
+def component_not_text(label: str, raw: dict) -> Optional[str]:
+    """What is wrong with a node that names its component with something that is no text, or
+    None, for td_validate's check of the top level and for ``_form_problems`` at every level
+    (ticket 290: the build looked the name up and stopped on a Python error)."""
+    for key in ("palette", "external_tox", "externaltox"):
+        if raw.get(key) and not isinstance(raw.get(key), str):
+            return (f"{label}: \"{key}\" must be a string: a registered component name "
+                    f"for \"palette\" (e.g. {COMPONENT_FORM}), a .tox file path for "
+                    f"\"external_tox\".")
+    return None
+
+
 def not_an_object(where: str) -> str:
     """The sentence for an entry among the operators or the containers that is no object,
     for td_validate's check of the top level and for ``_form_problems`` at every level."""
@@ -409,6 +421,8 @@ def _form_problems(tree) -> List[str]:
                     else _design.kind_of(value))
             out.append(f"{label}: the flag \"{flag}\" is {said}. Write true or false.")
         if node.is_palette or node.is_external:
+            wrong = component_not_text(label, raw)
+            out.extend([wrong] if wrong else [])
             continue
         kind, family = raw.get("type"), raw.get("family")
         if not (blank(kind) or isinstance(kind, str)) or \
@@ -640,7 +654,8 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
 
     So is ``null``, for a parameter or in a list of components, and a list that has too few
     values for a parameter of several fields (tickets 207 and 213), or too many (ticket 242:
-    ``menu_values.left_over``; where that is a warning, the sentence goes to ``left_over``).
+    ``menu_values.left_over``; where that is a warning, the sentence goes to ``left_over``),
+    or no list at all for the size of a TOP (ticket 290).
 
     ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
     rest a value is left alone where the build does not write the parameter from it: a
@@ -660,7 +675,8 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                 rest[pname] = value
         if node.is_palette and not node.parent_form:
             continue
-        if not any(v is None or isinstance(v, (dict, list, tuple)) for v in rest.values()):
+        if not any(v is None or isinstance(v, (dict, list, tuple))
+                   or menu_values.is_resolution(k) for k, v in rest.items()):
             continue
         own = custom_pars.declared_names(node.raw)
         token = node.token if node.parent_form else written_token(node)
@@ -671,13 +687,16 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
             rest, items = ((left, items) if not faults else
                            ({k: v for k, v in renamed.items()
                              if not item_lists.is_item(token, str(k))}, []))
-        for pname, value in [(k, v) for k, v in rest.items() if k not in own] + list(items):
+        for pname, given in [(k, v) for k, v in rest.items() if k not in own] + list(items):
             try:
-                value, expr, _promote = _values.value_and_expr(node.name, pname, value)
+                value, expr, _promote = _values.value_and_expr(node.name, pname, given)
             except ValueError as e:
                 said.append(str(e))
                 continue
             if not isinstance(value, (list, tuple)):
+                one = None if _values.is_raw(given) else menu_values.size_in_one(pname, token)
+                if one:
+                    said.append(f"'{node.name}': parameter '{pname}' is {str(given)[:80]}. {one}")
                 continue
             needs = menu_values.list_needs(pname, value)
             if needs:

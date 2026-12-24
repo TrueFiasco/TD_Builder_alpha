@@ -7,13 +7,15 @@ false` links the files by relative path. In the owner's head-to-head run (21 Dec
 so -- it carried no `warnings` at all, because only a linked .tox said where its files go.
 
 These drive `_run_build` (what the sync and async tool calls both use) and read the
-answer and the output folder. They need TouchDesigner's toecollapse for a SUCCESS answer
-and skip without it.
+answer and the output folder. A stand-in packs the file (``can_pack``), so they run without
+TouchDesigner too.
 """
 import asyncio
 from pathlib import Path
 
 import pytest
+
+pytestmark = pytest.mark.usefixtures("can_pack")
 
 SHADER = "// T72_MARKER\nout vec4 fragColor;\nvoid main() { fragColor = vec4(1.0); }\n"
 DESIGN = {"operators": [
@@ -27,8 +29,7 @@ def _build(server, out: Path, mode: str, **extra):
         pytest.skip("EXPERT_WORKFLOW_ENABLED is False")
     design = {**DESIGN, **extra}
     result = asyncio.run(server._run_build(design, None, {}, "clock", str(out), mode))
-    if result.get("status") != "SUCCESS":
-        pytest.skip(f"no collapsed file on this machine: {result.get('message')}")
+    assert result.get("status") == "SUCCESS", result
     return result
 
 
@@ -66,6 +67,5 @@ def test_tox_answers_carry_it_too(server, tmp_path, network):
     # network=True: the advanced route; False: the simple td_build_project() route.
     args = (dict(DESIGN), None) if network else (None, dict(DESIGN))
     r = asyncio.run(server._run_build(*args, {}, "clock", str(tmp_path), "tox"))
-    if r.get("status") != "SUCCESS":
-        pytest.skip(f"no collapsed file on this machine: {r.get('message')}")
+    assert r.get("status") == "SUCCESS", r
     assert r["files_needed"].startswith("none: clock.tox is self-contained"), r

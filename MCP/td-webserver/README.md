@@ -908,6 +908,7 @@ on each side, and no change to this component). The answer always says what it f
 | `Error check: 1 new problem in ... since this edit:` and the list | something broke |
 | `Still there from before (as of the last cook): ...` | it was there before the edit and still is: a fix that changed nothing. An operator that has not cooked since keeps its old error |
 | `Gone since this edit: ...` | it was there before the edit and is not any more |
+| `Moved or deleted with its operator: ...` | the operator is not at its path any more, and it may be at a place the check did not read. If it moved, look there: the problem may have gone along |
 | `2 GLSL COMPs were not checked (...)` | their shaders were not read, so nothing is claimed about them |
 | `The timeline is paused at frame 120, ...` or `stands still ...` | only when it is so. "Stands still" needs the same frame number four times, the last two after a wait |
 | `op('/project1/a/b') does not exist.` | a script failed on `None`; the paths written as `op('...')` on the line that failed, and on the lines that called it, were looked up, ten at most. A component before 1.20.0 names no line: then those of the whole script |
@@ -917,10 +918,16 @@ before warnings; everything beside the list of new problems stays within 400 cha
 problem is called gone only when the read after the edit looked at that place and the operator
 has no new problem: the next error of the same shader is no repair. A problem that moved with a
 renamed operator is not gone either: it is in the list of new ones, at its new path. The two are
-compared without the names that changed, wherever the path stands in the text, so a failed
-shader and a failed callback are known again as well. While a GLSL COMP is left unread after the
-edit, a failed shader is called gone only when its operator is still at its old path; that takes
-one small read per operator, ten at most.
+compared without the names that changed, wherever they stand in the text, so a failed shader and
+a failed callback are known again as well.
+
+A problem can also have moved to a place that was not read: out of the one component the check
+covers, into a top-level component a cut list leaves out, or, for a shader, to a GLSL COMP left
+unread after the edit. In these cases it is called gone only when its operator is still at its
+path. When it is not, the answer says "Moved or deleted with its operator". That takes one small
+read for each component around such operators, ten at most, and only when a problem went away. Not
+noticed: an operator that left while another one took its path. The path has no error any more, so
+its problem is called gone.
 
 The timeline needs a component of 1.7.0 or newer; the rest works with every component.
 `TD_LIVE_ERROR_CHECK=0` in the live server's environment switches all of it off.

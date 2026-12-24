@@ -1540,9 +1540,11 @@
   - "Moved" holds for every kind of problem (ticket 289). Only the path in front of a message
     was left out of the comparison, so a shader or a callback that failed as before was called
     gone once its operator or a component around it had another name. Now the names that
-    changed are left out wherever a path stands in the text. And while a GLSL COMP is unread
-    after the edit, a failed shader is called gone only when its operator is still at its old
-    path: the unread one may be the same operator under its new name.
+    changed are left out wherever they stand in the text. A problem can also have moved to
+    where the check did not read: out of the one component it covers (`check_path`), into a
+    top-level component a cut list leaves out, or, for a shader, to a GLSL COMP left unread.
+    Then it is called gone only when its operator is still at its path; when it is not, the
+    answer says "Moved or deleted with its operator".
   - The timeline is read with the check, and a sentence says when it is paused or stands
     still. The frame number runs in a loop, so four equal numbers are needed, the last two after
     a wait of a third of a second in all. A component older than 1.7.0 does not send the

@@ -4049,7 +4049,8 @@ ERROR_CHECK_TIMEOUT = 5.0                   # seconds for each read of the check
 ERROR_CHECK_SHOWN = 10                      # new problems listed; the rest are counted
 _ADDED_CHARS = 400                          # all that is said beside the new problems
 _NAMED = 3                                  # old problems and missing paths named; the rest counted
-_LOOKED_UP = 10                             # operators asked for: is there one at this path?
+_LOOKED_UP = 10                             # paths, or the components around them, asked for
+_LISTED = 1_000                             # operators one component names when it is asked
 _PAIRED = 2_500                             # old times new problems with one text, compared
 _TIMELINE_WAITS = (0.1, 0.23)               # seconds before the third and the fourth look
 _ERROR_CHECK_MESSAGE_CHARS = 300
@@ -4201,12 +4202,11 @@ def _names_changed(old: str, new: str) -> Tuple[List[str], int]:
 
 
 def _same_but_for(names: list, one: dict, other: dict) -> bool:
-    """Whether two texts are the same once ``names`` are taken out of every path in them. A
-    docked DAT is called after its operator: glsl1_pixel goes with glsl1."""
-    named = re.compile(r"/(?:%s)(?![^\W_])" % "|".join(sorted(map(re.escape, names), key=len)[::-1]))
-    one, other = (_A_PATH.sub(lambda path: named.sub("", path[0]), _text_of(entry))
-                  for entry in (one, other))
-    return one == other
+    """Whether two texts are the same once ``names`` are taken out of them, in a path or
+    alone. A docked DAT is called after its operator: glsl1_pixel goes with glsl1."""
+    named = re.compile(r"(?:/|(?<!\w))(?:%s)(?![^\W_])"
+                       % "|".join(sorted(map(re.escape, names), key=len)[::-1]))
+    return named.sub("", _text_of(one)) == named.sub("", _text_of(other))
 
 
 def _moved_along(old: list, new: list) -> set:
@@ -4216,10 +4216,13 @@ def _moved_along(old: list, new: list) -> set:
     names the DATs beside it and a traceback its file, by the new path or still by the old
     one. A new one stands for the nearest old one, or for all that are as near."""
     alike: Dict[tuple, tuple] = {}
+    names = {name.partition("_")[0] for entry in (*old, *new)
+             for name in str(entry.get("nodePath")).split("/")}
     for n, entries in enumerate((old, new)):
-        for entry in entries:           # without any path; only these need a closer look
-            words = entry["severity"], _A_PATH.sub("/", _text_of(entry))
-            alike.setdefault(words, ([], []))[n].append(entry)
+        for entry in entries:           # without any path or name; only these need a closer look
+            words = re.sub(r"\w+", lambda word: "" if word[0].partition("_")[0] in names else word[0],
+                           _A_PATH.sub("", _text_of(entry)))
+            alike.setdefault((entry["severity"], words), ([], []))[n].append(entry)
     moved = set()
     for were, are in alike.values():
         if len(were) * len(are) > _PAIRED:      # too many to tell apart: each may have moved
@@ -4310,8 +4313,11 @@ def _in_a_row(items: list, room: int, write, comma: str, last: str) -> str:
             return row(shown, each)
 
 
-def _what_else(head: str, scan_unread: dict, still: list, gone: list, timeline: str,
-               nowhere: list) -> Tuple[str, str]:
+_WENT = "Moved or deleted with its operator: "
+
+
+def _what_else(head: str, scan_unread: dict, still: list, gone: list, went: list,
+               timeline: str, nowhere: list) -> Tuple[str, str]:
     """``(the missing paths, the old problems)``: two texts that stay within _ADDED_CHARS
     together with ``head`` and ``timeline``. Each list gets its share of the room; what
     one does not need goes to the next."""
@@ -4330,6 +4336,9 @@ def _what_else(head: str, scan_unread: dict, still: list, gone: list, timeline: 
     unread = ""
     room = (_ADDED_CHARS - len(head) - len(timeline) - 4
             - sum(len(before) + len(after) + 1 for before, _, _, after in lists))
+    if went and room - len(_WENT) - 2 >= 50 * (len(lists) + 1):
+        lists.append((_WENT, went, problems, "."))
+        room -= len(_WENT) + 2
     if scan_unread:
         whys = list(dict.fromkeys(str(why) for why in scan_unread.values()))
         count = len(scan_unread)
@@ -4447,23 +4456,41 @@ def _paths_in(script: str, said: str) -> List[Tuple[str, bool]]:
     return list(paths.items())
 
 
-async def _are_there(paths: list) -> list:
-    """For each path whether it names an operator; None where TouchDesigner did not say."""
+async def _lists_of(components: list, limit: int) -> list:
+    """What TouchDesigner answers when each component is asked for its operators: the body
+    of the answer, or {} where there is none."""
     async with TDClient(read_timeout=ERROR_CHECK_TIMEOUT) as client:
         answers = await asyncio.gather(*(
-            client.get("/api/nodes", params={"parentPath": path, "limit": 1}) for path in paths
-        ), return_exceptions=True)
+            client.get("/api/nodes", params={"parentPath": path, "limit": limit})
+            for path in components), return_exceptions=True)
     said = []
     for answer in answers:
         try:
-            body = answer.json()
-            why = str(body.get("error")).lower()
-            # An operator that is no component has no children to list; it is there.
-            said.append(True if body.get("success") or "findchildren" in why
-                        else False if "not found at path" in why else None)
+            said.append(dict(answer.json()))
         except Exception:  # noqa: BLE001 - no answer, no word
-            said.append(None)
+            said.append({})
     return said
+
+
+def _is_nowhere(body: dict) -> bool:
+    # An operator that is no component has no children to list; it is there.
+    return not body.get("success") and "not found at path" in str(body.get("error")).lower()
+
+
+async def _still_there(paths) -> Dict[str, bool]:
+    """Whether an operator is at each path, by one read of the component around it, ten at
+    most. A path that could not be looked up is left out."""
+    around: Dict[str, set] = {}
+    for path in paths:
+        around.setdefault(_parent_scope(path), set()).add(path)
+    components = list(around)[:_LOOKED_UP]
+    there: Dict[str, bool] = {}
+    for component, body in zip(components, await _lists_of(components, _LISTED)):
+        data = (body.get("data") or {}) if body.get("success") else {}
+        inside = {node.get("path") for node in data.get("nodes") or []}
+        whole = _is_nowhere(body) or bool(body.get("success")) and not data.get("truncated")
+        there.update((path, path in inside) for path in around[component] if whole or path in inside)
+    return there
 
 
 async def _paths_not_there(script, content) -> list:
@@ -4475,8 +4502,8 @@ async def _paths_not_there(script, content) -> list:
     paths = _paths_in(script, said)[:_LOOKED_UP]
     if not paths:
         return []
-    there = await _are_there([path for path, _ in paths])
-    gone = [item for item, is_there in zip(paths, there) if is_there is False]
+    answers = await _lists_of([path for path, _ in paths], 1)
+    gone = [item for item, body in zip(paths, answers) if _is_nowhere(body)]
     if not all(expected for _, expected in gone):
         gone = [(path, expected) for path, expected in gone if not expected]
     named = [path for path, _ in gone]
@@ -4492,9 +4519,10 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
 
     An old problem is called gone only when the read after the edit looked where it was
     and the operator has no new one: the next error of a shader is no repair. Nor is one
-    gone that moved with a renamed operator. Where the read after the edit left a GLSL COMP
-    unchecked, that can be the renamed one: then a shader problem is gone only when its
-    operator is still at its place, which is asked for ten operators at most.
+    gone that moved with its operator to a place that was read. It can also have moved to
+    one that was not: out of the component that is checked, to where a cut top-level list
+    does not reach, or, for a shader, to a GLSL COMP left unchecked. Then it is gone only
+    when its operator is still at its path, and moved or deleted when it is not.
     A GLSL COMP that is not checked is no problem (ticket 165). Those the read after the
     edit left out because its limit was reached are named in a line of their own: the
     edit may have broken them. A project with more operators at the top level than the
@@ -4504,7 +4532,7 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
     nowhere = list(nowhere)
 
     def only(line: str) -> List[str]:
-        first, _ = _what_else(line, {}, [], [], "", nowhere)
+        first, _ = _what_else(line, {}, [], [], [], "", nowhere)
         return [text for text in (first, "\n".join([line] + notes)) if text]
 
     if isinstance(before, BaseException):
@@ -4533,13 +4561,13 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
     gone = sorted((entry for entry in over
                    if entry.get("nodePath") not in changed and not _not_looked_at(entry, after)
                    and id(entry) not in moved), key=_worst_first)
-    if after.unread:
-        asked = list(dict.fromkeys(str(entry.get("nodePath")) for entry in gone
-                                   if entry.get("isGlslCompileFailure")))[:_LOOKED_UP]
-        there = await _are_there(asked) if asked else []
-        at_its_place = {path for path, is_there in zip(asked, there) if is_there}
-        gone = [entry for entry in gone if not entry.get("isGlslCompileFailure")
-                or entry.get("nodePath") in at_its_place]
+    asked = dict.fromkeys(entry.get("nodePath") for entry in gone
+                          if scope != _PROJECT_SCOPE or after.listed
+                          or after.unread and entry.get("isGlslCompileFailure"))
+    there = await _still_there(asked) if asked else {}
+    went = [entry for entry in gone if there.get(entry.get("nodePath")) is False]
+    gone = [entry for entry in gone if there.get(entry.get("nodePath"))
+            or entry.get("nodePath") not in asked]
     lines, head = [], ""
     if new:
         where = ("the project (TouchDesigner's own /ui and /sys left out)"
@@ -4559,7 +4587,7 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
     timeline = await _timeline_line(before.timeline, after.timeline)
     first, old = _what_else(
         head, {path: why for path, why in after.unread.items() if why != _GLSL_LEFT},
-        still, gone, timeline, nowhere)
+        still, gone, went, timeline, nowhere)
     lines += [text for text in (" ".join(filter(None, (head, old))), *notes, timeline) if text]
     return [text for text in (first, "\n".join(lines)) if text]
 

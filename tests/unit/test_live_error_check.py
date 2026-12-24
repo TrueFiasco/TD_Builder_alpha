@@ -17,6 +17,7 @@ import functools
 import importlib.util
 import json
 import os
+import re
 import sys
 
 import httpx
@@ -68,6 +69,10 @@ class FakeTD:
     def handle(self, request: httpx.Request) -> httpx.Response:
         method, path = request.method, request.url.path
         params = dict(request.url.params)
+        for there in [p["nodePath"] for p in self.problems]:    # what has a problem is there,
+            while there:                                        # and all that is around it
+                self.paths.add(there)
+                there = there.rpartition("/")[0]
         self.requests.append((method, path, params.get("nodePath") or params.get("parentPath")))
         n = len(self.requests)
         if self.fail is not None:
@@ -83,14 +88,18 @@ class FakeTD:
             where = params["parentPath"]
             if where not in self.paths:
                 said = f"Parent node not found at path: {where}"
-            elif where.endswith("1"):              # no component: it has no children to list
+            elif where.endswith("1") and where != "/project1":      # no component: no children
                 said = "'td.mathCHOP' object has no attribute 'findChildren'"
             else:
-                return _ok({"nodes": [], "totalCount": 0, "returnedCount": 0, "truncated": False})
+                inside = sorted(p for p in self.paths if p.rpartition("/")[0] == where)
+                shown = inside[:int(params.get("limit", self.listed))]
+                return _ok({"nodes": [{"name": p.rpartition("/")[2], "path": p} for p in shown],
+                            "totalCount": len(inside), "returnedCount": len(shown),
+                            "truncated": len(inside) > len(shown)})
             return httpx.Response(200, json={"success": False, "data": None, "error": said})
         if method == "GET" and path == "/api/nodes":
             nodes = [{"name": name, "path": "/" + name, "opType": "baseCOMP"}
-                     for name in self.top[:self.listed]]
+                     for name in self.top[:int(params.get("limit", self.listed))]]
             return _ok({"nodes": nodes, "totalCount": len(self.top), "returnedCount": len(nodes),
                         "truncated": len(self.top) > len(nodes)})
         if method == "GET" and path == "/api/nodes/errors":
@@ -807,16 +816,21 @@ def _whole_project(script="op('/project1/comp').name = 'comp2'"):
     _TRACEBACK.format(_GLSL),
     f"Error: Invalid path in {_GLSL} par gain",
     "x" * 280 + f" {_GLSL} " + "y" * 200,
-], ids=["no path", "in front", "shader", "callback", "in the middle", "long"])
+    "glsl1: bad wire into comp",
+    "Cannot find 'glsl1_pixel' in comp/glsl1.",
+], ids=["no path", "in front", "shader", "callback", "in the middle", "long", "only the name",
+        "a relative path"])
 def test_a_problem_that_moved_is_not_called_gone(td, move, keeps, message):
     was, now = move
+    if _GLSL not in message:
+        was, now = (path.rsplit("/", 1)[-1] for path in move)
     td.paths.add(_GLSL)
     td.problems.append(_problem(_GLSL, message))
     _renames(td, *move, says=(lambda text: text.replace(was, now)) if keeps == "the new path"
              else (lambda text: text))
     text = _whole_project()
-    assert "1 new problem in the project" in text and f"- error in {now}" in text
-    assert "Gone" not in text
+    assert "1 new problem in the project" in text and f"- error in {move[1]}" in text
+    assert "Gone" not in text and "Moved" not in text
 
 
 def test_the_helper_dats_may_keep_their_names(td):
@@ -853,21 +867,19 @@ def test_a_shader_that_moved_and_was_not_read_is_not_called_gone(td, move, why, 
         "update_td_node_parameters",
         {"node_path": move[0], "properties": {"name": move[1].rsplit("/", 1)[-1]}})[1].text
     assert "nothing new in the project" in text and said in text
-    assert "Gone" not in text
-    assert td.looked_up() == [_GLSL]                # is it still where it was? once, by a read
+    assert "Gone" not in text and _AWAY in text
+    assert td.looked_up() == ["/project1/comp"]     # is it still where it was? one read
 
 
 def test_a_shader_that_was_removed_is_called_gone_only_when_all_were_read(td):
-    def removes(_request):
-        td.paths.discard(_GLSL)
-        td.problems[:] = [p for p in td.problems if p["nodePath"] != _GLSL]
-
-    for unread, gone in (([], True), (["/project1/other/glsl9"], False)):
-        td.paths.add(_GLSL)
+    """With one unread nobody can tell a deleted shader from one that moved: that is said."""
+    for unread, said in (([], "Gone since this edit: "), (["/project1/other/glsl9"], _MOVED)):
         td.problems.append(_shader())
-        td.not_checked, td.edit = unread, removes
+        td.not_checked = unread
+        _removes(td, _GLSL)
         text = _call("delete_td_node", {"node_path": _GLSL})[1].text
-        assert ("Gone since this edit" in text) == gone, unread
+        assert said + "error in /project1/comp/glsl1: " in text, unread
+        assert ("Gone" in text) == ("Moved" not in text), unread
 
 
 def test_a_repaired_shader_is_gone_though_another_one_was_not_read(td):
@@ -891,21 +903,111 @@ def test_it_is_not_called_gone_when_that_question_gets_no_answer(td, fault):
     td.not_checked = ["/project1/other/glsl9"]
     _repairs(td)
     td.fail = lambda method, path, n: fault() if (
-        method, path) == ("GET", "/api/nodes") and td.requests[-1][2] == _GLSL else None
+        method, path) == ("GET", "/api/nodes") and td.requests[-1][2] == "/project1/comp" else None
     text = _whole_project("result = 1")
-    assert "nothing new" in text and "Gone" not in text and "not run" not in text
+    assert "nothing new" in text and "not run" not in text
+    assert "Gone" not in text and "Moved" not in text
 
 
-def test_not_more_than_ten_shaders_are_looked_up_again(td):
-    shaders = [f"/project1/comp/glsl{n}1" for n in range(12)]
-    td.paths |= set(shaders)
-    td.problems += [_shader(path) for path in shaders]
-    td.not_checked = ["/project1/other/glsl9"]
+def _counted(text, words):
+    """How many problems a sentence names and counts."""
+    said = text.partition(words)[2].partition(". ")[0]
+    more = re.search(r"and (\d+) more", said)
+    return said.count("error in ") + (int(more[1]) if more else 0)
+
+
+@pytest.mark.parametrize("unread", [False, True])
+def test_one_read_for_each_component_and_not_more_than_ten(td, unread):
+    """30 repaired in one component are one read and all counted; of 12 components ten are
+    read, and nothing is said about the rest."""
+    call = _whole_project if unread else lambda _script_: _script()[1].text
+    td.not_checked = ["/project1/other/glsl9"] if unread else []
+    for paths, reads, counted in (
+            ([f"/project1/comp/glsl{n}" for n in range(30)], 1, 30),
+            ([f"/project1/comp/box{n}x/glsl1" for n in range(12)], 10, 10)):
+        td.problems = [_shader(path) for path in paths]
+        td.requests.clear()
+        _repairs(td)
+        text = call("result = 1")
+        assert len(td.looked_up()) == reads
+        assert _counted(text, "Gone since this edit: ") == counted and "Moved" not in text
+
+
+# A check of one component does not see what left it, and the list of the project may be cut.
+
+_MOVED = "Moved or deleted with its operator: "
+_AWAY = _MOVED + "error in /project1/comp/glsl1: "
+
+
+def _removes(td, path):
+    def edit(_request):
+        td.paths.discard(path)
+        td.problems[:] = [p for p in td.problems if p["nodePath"] != path]
+    td.edit = edit
+
+
+_KINDS = pytest.mark.parametrize("message", [
+    "Not enough sources specified.", _GLSL_FAILED, _TRACEBACK.format(_GLSL)],
+    ids=["plain", "shader", "callback"])
+
+
+@_KINDS
+@pytest.mark.parametrize("move", [(_GLSL, "/project1/other/glsl1"), (_GLSL, "/project1/glsl1"), None],
+                         ids=["another component", "one level up", "deleted"])
+def test_what_left_the_checked_component_is_not_called_gone(td, move, message):
+    td.problems.append(dict(_problem(_GLSL, message), isGlslCompileFailure="GLSL" in message))
+    _renames(td, *move) if move else _removes(td, _GLSL)
+    text = _script()[1].text
+    assert text.startswith("Error check: nothing new in /project1/comp. " + _AWAY)
+    assert "Gone" not in text and td.looked_up() == ["/project1/comp"]
+
+
+def test_what_left_with_the_component_around_it_is_not_called_gone(td):
+    td.problems.append(_problem("/project1/comp/base/math1", "no input"))
+    _renames(td, "/project1/comp/base", "/project1/other/base")
+    text = _script()[1].text
+    assert _MOVED + "error in /project1/comp/base/math1: no input." in text and "Gone" not in text
+
+
+def test_what_is_repaired_and_what_left_are_two_things(td):
+    td.problems += [_problem(f"/project1/comp/{name}", "no input") for name in ("a", "b")]
+    _renames(td, "/project1/comp/a", "/project1/other/a", repaired=["/project1/comp/b"])
+    assert _script()[1].text == (
+        "Error check: nothing new in /project1/comp. Gone since this edit: error in "
+        "/project1/comp/b: no input. " + _MOVED + "error in /project1/comp/a: no input.")
+
+
+def test_a_problem_of_the_checked_component_itself_can_be_gone(td):
+    td.problems.append(_problem("/project1/comp", "a bad extension"))
     _repairs(td)
-    text = _whole_project("result = 1")
-    gone = text.partition("Gone since this edit: ")[2]
-    assert len(td.looked_up()) == 10
-    assert gone.count("error in ") + int(gone.partition(" more")[0].rsplit(" ", 1)[1]) == 10
+    assert "Gone since this edit: error in /project1/comp: a bad extension." in _script()[1].text
+    assert td.looked_up() == ["/project1"]
+
+
+def test_an_operator_the_list_of_its_component_leaves_out_is_not_judged(td, monkeypatch):
+    monkeypatch.setattr(live, "_LISTED", 2)
+    td.problems += [_problem(f"/project1/comp/{name}", "no input") for name in ("a", "z")]
+    _repairs(td)
+    text = _script()[1].text
+    assert "Gone since this edit: error in /project1/comp/a: no input." in text
+    assert "/comp/z" not in text and "Moved" not in text
+
+
+@_KINDS
+def test_what_moved_into_a_component_the_cut_list_leaves_out_is_not_called_gone(td, message):
+    td.top, td.listed = ["local", "project1", "zz"], 2
+    td.paths.add("/zz")
+    td.problems.append(dict(_problem(_GLSL, message), isGlslCompileFailure="GLSL" in message))
+    _renames(td, _GLSL, "/zz/glsl1")
+    text = _whole_project()
+    assert _AWAY in text and "Gone" not in text and "so 1 were not checked" in text
+
+
+def test_a_whole_project_that_was_read_needs_no_question(td):
+    td.problems.append(_shader())
+    _removes(td, _GLSL)
+    assert "Gone since this edit: error in /project1/comp/glsl1" in _whole_project()
+    assert td.looked_up() == []
 
 
 @pytest.mark.parametrize("message", ["Not enough sources specified.", None], ids=["same text", "own path"])
@@ -1173,7 +1275,8 @@ def test_an_answer_grows_by_400_characters_at_most(td, waits, long):
 @pytest.mark.parametrize("scope", ["/project1/comp", "/" + "deep/" * 40 + "comp", None])
 @pytest.mark.parametrize("still", [0, 1, 2, 30])
 @pytest.mark.parametrize("gone", [0, 1, 30])
-def test_whatever_there_is_to_say_it_stays_within_the_limit(td, waits, scope, still, gone):
+@pytest.mark.parametrize("went", [0, 1, 30])
+def test_whatever_there_is_to_say_it_stays_within_the_limit(td, waits, scope, still, gone, went):
     where = scope or "/project1"
     td.paths.add(where)
     td.not_checked = [f"{where}/g{n}" for n in range(12)]
@@ -1181,10 +1284,12 @@ def test_whatever_there_is_to_say_it_stays_within_the_limit(td, waits, scope, st
     td.timeline = lambda: {"frame": 1234567.25, "rate": 60.0, "playing": True}
     for length in (3, 60, 700):
         td.problems = [_problem(f"{where}/{word}{'x' * length}{n}", f"{word} {'long ' * length}")
-                       for word, count in (("still", still), ("gone", gone)) for n in range(count)]
+                       for word, count in (("still", still), ("gone", gone), ("went", went))
+                       for n in range(count)]
 
         def edit(_request):
-            td.problems = [p for p in td.problems if "gone" not in p["message"]]
+            td.paths -= {p["nodePath"] for p in td.problems if "went" in p["message"]}
+            td.problems = [p for p in td.problems if "still" in p["message"]]
         td.edit = edit
         _fails_on_none(td, 1)
         out = _call("execute_python_script", {
@@ -1192,7 +1297,9 @@ def test_whatever_there_is_to_say_it_stays_within_the_limit(td, waits, scope, st
             **({"check_path": scope} if scope else {})})
         added = "\n".join(block.text for block in out[1:])
         assert len(added) <= 400, added
-        assert ("Still there" in added, "Gone since" in added) == (bool(still), bool(gone))
+        assert ("Still there" in added) == bool(still)
+        assert ("Gone since" in added) == bool(gone or went and not scope)
+        assert went and scope or "Moved" not in added
 
 
 @pytest.mark.parametrize("part", ["_scan_errors", "_timeline_line", "_what_else", "_paths_not_there"])

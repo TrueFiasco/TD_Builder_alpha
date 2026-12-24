@@ -75,8 +75,12 @@ def _registry_in_place(monkeypatch, registry):
 
 
 @pytest.fixture()
-def registry(monkeypatch):
-    """Inject the test component registry; the real-file cache is back after."""
+def registry(monkeypatch, tmp_path_factory):
+    """Inject the test component registry; the real-file cache is back after. The user's
+    component is where its entry says: a build looks (ticket 267), and never reads it."""
+    palette = tmp_path_factory.mktemp("palette")
+    (palette / "myUserComp.tox").write_bytes(b"")
+    monkeypatch.setenv("TD_USER_PALETTE_DIR", str(palette))
     _registry_in_place(monkeypatch, TEST_REGISTRY)
     return TEST_REGISTRY
 

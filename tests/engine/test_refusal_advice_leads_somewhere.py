@@ -218,8 +218,8 @@ ROWS = {
         {"operators": [{"name": "cc", "palette": "changeColor"}, _op("a", "noise", "TOP"),
                        _op("b", "ramp", "TOP")],
          "connections": [_wire("a", "cc"), _wire("b", "cc")]},
-        f"one wire each. Name the In op of each wire, e.g. \"to\": \"cc/in1\"; when wires "
-        f"outnumber its In ops, {COMBINE}", "both",
+        f"one wire each. Name the In op of each wire explicitly, e.g. \"to\": \"cc/in1\"; "
+        f"when wires outnumber its In ops, {COMBINE}", "both",
         {"operators": [{"name": "cc", "palette": "changeColor"}, _op("a", "noise", "TOP"),
                        _op("b", "ramp", "TOP"), _op("k", "composite", "TOP")],
          "connections": [_wire("a", "k"), _wire("b", "k"), _wire("k", "cc/in1")]},

@@ -641,9 +641,9 @@ def into_loaded(comp: str, tox: str, in_names: List[str], index_authority: bool,
         # Naming each In op only helps as far as they go (ticket 251).
         refused.append(("too_many", f"Cannot wire {len(bare)} bare input(s) into component "
                         f"'{comp}': '{comp}' ({tox}) has {len(free)} unclaimed in op(s) {free} "
-                        f"of {in_names}, one wire each. Name the In op of each wire, e.g. "
-                        f"\"to\": \"{say}/{(free or in_names)[0]}\"; when wires outnumber "
-                        f"its In ops, {_combine(True)}.", bare[0], None))
+                        f"of {in_names}, one wire each. Name the In op of each wire "
+                        f"explicitly, e.g. \"to\": \"{say}/{(free or in_names)[0]}\"; when "
+                        f"wires outnumber its In ops, {_combine(True)}.", bare[0], None))
     elif len(in_names) == 1 and len(bare) == 1 and not named:
         bound[in_names[0]].append(bare[0])
     else:

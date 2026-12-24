@@ -250,13 +250,16 @@ def test_out_of_a_component_the_same_out_op_is_the_same_wire(tmp_path, mode):
     assert _rows(folder, "comp1") == ["0 fx/out1"]
 
 
-def test_in_the_parent_form_too(tmp_path):
+@BOTH
+def test_in_the_parent_form_too(tmp_path, mode):
+    """The operator stands in ``p``, and its ``inputs`` are read from there and from the top."""
     ops = [_op("p", "base", "COMP"), _op("noise1", parent="p"),
            dict(_composite("noise1"), parent="p")]
-    design = {"meta": {"mode": "tox"}, "operators": ops,
+    design = {"meta": {"mode": mode}, "operators": ops,
               "connections": [_wire("p/noise1", "p/comp1")]}
-    _, _, folder = _both_say(tmp_path, design, "tox")
+    _, _, folder = _both_say(tmp_path, design, mode)
     assert _rows(folder, "comp1") == ["0 noise1"]
+    assert len(_network(design).connections) == 1
 
 
 @BOTH

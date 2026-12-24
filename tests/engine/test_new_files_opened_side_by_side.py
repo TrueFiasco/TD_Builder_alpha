@@ -2,13 +2,15 @@
 
 On Windows the first program to open a new file waits until the virus scanner has looked at
 it. The build's own check and toecollapse read the files one after another, and waited for
-each.
+each. Where nobody makes them wait, the threads would only cost time.
 
 KB-free: an empty design builds without the KB, and toecollapse is faked.
 """
 import itertools
 import sys
 import threading
+import time
+import types
 from pathlib import Path
 
 import pytest
@@ -29,13 +31,15 @@ from meta_agentic.execution import working_folder as wf  # noqa: E402
 
 @pytest.fixture
 def opened(monkeypatch):
-    """The files opened ahead, in order. The first two wait for each other: opened one after
-    another, the first would wait in vain."""
+    """The files opened ahead, in order, with a scanner that looks at each for 2 ms. The
+    second and the third wait for each other: opened one after another, the second would wait
+    in vain."""
     files, count, both, real = [], itertools.count(), threading.Barrier(2, timeout=60), wf._open
 
     def _open(path):
-        if next(count) < 2:
+        if next(count) in (1, 2):
             both.wait()
+        time.sleep(2 * wf.SCANNED_S)
         real(path)
         files.append(Path(path))
 
@@ -67,6 +71,15 @@ def test_the_files_are_opened_side_by_side_before_the_check_and_the_packing(
     assert sorted(when["check"]) == written
     assert set(when["packing"][len(written):]) == set(written)     # what changed since is new
     assert tools.calls
+
+
+def test_nothing_more_is_opened_where_no_scanner_makes_us_wait(tmp_path, monkeypatch):
+    now, by = iter(range(100)), []
+    monkeypatch.setattr(wf, "time", types.SimpleNamespace(
+        perf_counter=lambda: next(now) * wf.SCANNED_S / 2))
+    monkeypatch.setattr(wf, "_open", lambda path: by.append(threading.current_thread()))
+    wf.open_ahead(tmp_path, [f"{n}.n" for n in range(20)])
+    assert by == [threading.current_thread()] * 3
 
 
 def test_a_file_that_cannot_be_opened_is_left_to_its_reader(tmp_path, opened):

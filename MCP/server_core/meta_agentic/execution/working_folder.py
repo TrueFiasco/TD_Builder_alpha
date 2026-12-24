@@ -23,6 +23,7 @@ and what comes next reads the files one after another: the build's own check, to
 """
 
 import errno
+import itertools
 import os
 import shutil
 import stat
@@ -38,8 +39,10 @@ WAIT_S = 3.0  # how long a refused removal is tried again before the build stops
 _HELD_WINERRORS = {5, 32, 33, 145}
 
 
-# The threads that open the files. They are started at the first build and kept: starting
-# them anew for each one costs half of what they win.
+SCANNED_S = 0.001   # opening a new file takes longer than this where a scanner looks at it
+
+# The threads that open the files. They are started when they are first needed and kept:
+# starting them anew for each build costs half of what they win.
 _openers = ThreadPoolExecutor(max_workers=8, thread_name_prefix="new files")
 
 
@@ -112,8 +115,18 @@ def open_ahead(folder: Path, entries):
     all have been opened: whoever reads them next no longer waits for each. The 171 files of
     a project with 80 operators, on a computer in full use: 4.4 s to pack them, 0.8 s to open
     them like this and pack them. A file that cannot be opened is left to its reader, who
-    knows what that means."""
-    list(_openers.map(_open, [os.path.join(folder, entry) for entry in entries]))
+    knows what that means.
+
+    Where no scanner makes a program wait there is nothing to win, and handing a file to a
+    thread takes longer than opening it. The first files show which it is: when three open at
+    once, the rest is left alone."""
+    paths = iter([os.path.join(folder, entry) for entry in entries])
+    for path in itertools.islice(paths, 3):
+        began = time.perf_counter()
+        _open(path)
+        if time.perf_counter() - began > SCANNED_S:
+            list(_openers.map(_open, paths))
+            return
 
 
 def _open(path):

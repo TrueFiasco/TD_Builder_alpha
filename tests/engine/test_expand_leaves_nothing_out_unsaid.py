@@ -313,6 +313,29 @@ def test_a_line_the_reader_cannot_take_in_is_named(tmp_path):
     assert "p/null1.n" in said and "first" in said and "2 lines" in said
 
 
+LONG = "x" * 40_000
+
+
+@pytest.mark.parametrize("more", [{}, {"component": "/p/box"}], ids=["summary", "component"])
+@pytest.mark.parametrize("line, named", [(f"zz {LONG}", "zz xxx"), (LONG, "xxx")],
+                         ids=["a long word", "nothing else"])
+def test_a_damaged_custom_parameter_is_named_by_its_beginning(tmp_path, line, named, more):
+    """Its first three words came whole, and the answer had 41,273 bytes instead of the
+    24,576 it may have."""
+    folder = _built(tmp_path, {"name": "box", "type": "base", "family": "COMP"})
+    _add(folder, "p/box.cparm", f"?\npages 0 Controls\n{line}\n?\n")
+    text = asyncio.run(srv.call_tool("expand_toe_file", {"toe_path": str(folder), **more}))[0].text
+    assert len(text.encode()) <= srv.ANSWER_MAX_BYTES
+    said = json.loads(text)["incomplete"]
+    assert named in said and "p/box.cparm" in said and len(said) < 400
+
+
+def test_the_tool_says_what_incomplete_and_in_op_mean():
+    """The skill explains both; a client without it has the tool's own text alone."""
+    tool = next(t for t in asyncio.run(srv.list_tools()) if t.name == "expand_toe_file")
+    assert "`incomplete`" in tool.description and "`in_op`" in tool.description
+
+
 # --- the byte 13 -----------------------------------------------------------------------------
 
 THIRTEEN = [

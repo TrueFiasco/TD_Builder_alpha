@@ -145,6 +145,17 @@ def list_needs(param_name, value) -> Optional[str]:
     return None
 
 
+def size_in_one(param_name, token: str) -> Optional[str]:
+    """What is wrong with one value (a text, a number, an expression) given for the size of
+    a TOP, as the end of a sentence, or None. No TOP has a parameter called "resolution": the
+    value would be a line TouchDesigner drops (ticket 290). A ZED SOP and a ZED POP have one."""
+    if not is_resolution(param_name) or not str(token).startswith("TOP:"):
+        return None
+    return ("The size of a TOP is two numbers, the parameters resolutionw and resolutionh. Write "
+            "a list, \"resolution\": [1280, 720], or give each under its own name; that is "
+            "also the place for an expression.")
+
+
 def _fields_here(param_name, names, token: str) -> tuple:
     """(those of ``names`` the operator ``token`` has, all its fields for the parameter), as
     the KB lists them: twice ``tx`` and ``ty`` for ``t`` of a Transform TOP; none and
@@ -574,12 +585,17 @@ def _size_menu(td_type: str) -> Optional[tuple]:
 def _given_size(params: dict) -> tuple:
     """(the names ``params`` give a size by, the numbers of it they give, the name they give
     the menu by or None). Of two spellings the last counts, as in the file (``given_twice``
-    names the other)."""
+    names the other). A list may stand in an object, ``{"value": [64, 32]}``."""
     by, menu = {}, None             # {number: the name that gives it}
     for name, value in params.items():
         code = str(name).lower()
-        if is_resolution(name) and isinstance(value, (list, tuple)):
-            by.update(dict.fromkeys(SIZE, name))
+        if is_resolution(name):
+            try:
+                value = _values.value_and_expr("", name, value)[0]
+            except ValueError:      # no value: the build refuses it
+                continue
+            if isinstance(value, (list, tuple)):
+                by.update(dict.fromkeys(SIZE, name))
         elif code in SIZE:
             by[code] = name
         elif "".join(code.split()) == SIZE_MENU:
@@ -602,9 +618,30 @@ def with_size_menu(params: dict, td_type: str) -> dict:
     return params if known is None or known[0] == CUSTOM else {**params, SIZE_MENU: CUSTOM}
 
 
+def with_menu_of_a_file(params: dict, td_type: str) -> dict:
+    """``params``, read out of a file, as a design gives them: with the menu at its declared
+    default where the file leaves it out beside both numbers. A file leaves out what stands at
+    its default, so there it says that the TOP keeps its input's size; in a design the same
+    two numbers alone ask for the size (``with_size_menu``)."""
+    if with_size_menu(params, td_type) is params:       # a build writes no menu either
+        return params
+    return {**params, SIZE_MENU: _size_menu(td_type)[0]}
+
+
+def _the_same_once(said: List[tuple], most: int = 5) -> List[str]:
+    """One sentence for each thing said, (place, rest) in ``said``, after the places it holds
+    for: a design read out of a file can have it many times."""
+    places: dict = {}
+    for place, rest in said:
+        places.setdefault(rest, []).append(f"'{place}'")
+    return [", ".join(at[:most]) + (f" and {len(at) - most} more" if len(at) > most else "")
+            + f": {rest}" for rest, at in places.items()]
+
+
 def size_findings(design, wired) -> List[str]:
-    """One sentence for each TOP of ``design`` (``design.read``) whose size counts for
-    nothing in TouchDesigner. td_validate and both builders say it in these words.
+    """What to say of the TOPs of ``design`` (``design.read``) whose size counts for nothing
+    in TouchDesigner, the same thing once with the places of the TOPs. td_validate and both
+    builders say it in these words.
 
     ``wired`` holds the ``id`` of each design object with a wire on its first input
     (``wires.design_wire_problems``): without one the numbers of most TOPs count at any menu
@@ -621,21 +658,21 @@ def size_findings(design, wired) -> List[str]:
         both, source = len(numbers) == len(SIZE), token in _SOURCE_DECIDES
         from_input = source or id(node.raw) in wired
         whose = "its source's size" if source else "the input's size"
-        lost = (f"'{node.name}': {' and '.join(map(str, names))} "
+        lost = (f"{' and '.join(map(str, names))} "
                 f"{'count' if len(names) > 1 else 'counts'} for nothing. ")
         if token in _NO_SIZE:
-            said.append(f"{lost}This type ({token}) has no size of its own: TouchDesigner "
-                        f"switches the numbers off there, whatever {SIZE_MENU} is. Give the "
-                        f"size to a TOP before or after it.")
+            said.append((node.rel_path, f"{lost}This type ({token}) has no size of its own: "
+                         f"TouchDesigner switches the numbers off there, whatever {SIZE_MENU} "
+                         f"is. Give the size to a TOP before or after it."))
             continue
         if menu is None:
             known = _size_menu(token)
             if both or not from_input or known is None or known[1] == CUSTOM:
                 continue
             other, = set(SIZE) - numbers
-            said.append(f"{lost}It is one number of a size, so {SIZE_MENU} stays at "
-                        f"\"{known[1]}\", and the TOP has {whose}. "
-                        f"Give {other} too, or \"resolution\": [width, height].")
+            said.append((node.rel_path, f"{lost}It is one number of a size, so {SIZE_MENU} "
+                         f"stays at \"{known[1]}\", and the TOP has {whose}. "
+                         f"Give {other} too, or \"resolution\": [width, height]."))
             continue
         try:
             value, expression, _promote = _values.value_and_expr(node.name, menu, params[menu])
@@ -645,9 +682,10 @@ def size_findings(design, wired) -> List[str]:
         if expression or not (word in _FROM_PANEL or (word in _FROM_INPUT and from_input)):
             continue
         whose = "the parent panel's size" if word in _FROM_PANEL else whose
-        said.append(f"{lost}{SIZE_MENU} is \"{value}\", so TouchDesigner works from {whose}. "
-                    + (f"For the size given, set {SIZE_MENU} to \"{CUSTOM}\" or leave it out "
-                       f"(the build then writes \"{CUSTOM}\")." if both else
-                       f"For a size of its own, set {SIZE_MENU} to \"{CUSTOM}\" and give both "
-                       f"numbers."))
-    return said
+        said.append((node.rel_path,
+                     f"{lost}{SIZE_MENU} is \"{value}\", so TouchDesigner works from {whose}. "
+                     + (f"For the size given, set {SIZE_MENU} to \"{CUSTOM}\" or leave it out "
+                        f"(the build then writes \"{CUSTOM}\")." if both else
+                        f"For a size of its own, set {SIZE_MENU} to \"{CUSTOM}\" and give both "
+                        f"numbers.")))
+    return _the_same_once(said)

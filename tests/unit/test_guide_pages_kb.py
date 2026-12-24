@@ -26,19 +26,6 @@ import mcp_server as srv  # noqa: E402
 BUDGET = 24 * 1024
 
 
-@pytest.fixture(scope="module")
-def kg():
-    if not (KB / "operators.json").exists():
-        pytest.fail("KB not fetched: KB/operators.json is missing")
-    import unified_graph_query as ugq
-    with contextlib.redirect_stdout(io.StringIO()):
-        return ugq.UnifiedGraphQuery(
-            graphrag_json_path=str(KB / "graphrag.json"),
-            enhanced_graph_path=str(KB / "knowledge_graph_enhanced.gpickle"),
-            enriched_wiki_path=str(KB / "operators.json"),
-        )
-
-
 @pytest.fixture(autouse=True)
 def server_on_real_graph(kg, monkeypatch):
     monkeypatch.setattr(srv, "_KB_STATUS", "ready")

@@ -220,9 +220,10 @@ def table_fault(dat: str, file: str, text: Optional[str], linked: bool,
         return None
     cells, first, _ = next(_csv_rows(text), ([], "", None))
     if of_the_design and "\t" in first:
-        return None if _is_cut_at_tabs(text) else (
-            f"'{dat}': the first line of its text has tabs and commas. Beside a .csv the text is "
-            f"cut at its commas. If the tabs part the cells, give them as \"rows\".")
+        cut, other = ("tabs", "commas") if _is_cut_at_tabs(text) else ("commas", "tabs")
+        return None if len(cells) == 1 else (
+            f"'{dat}': the first line of its text has tabs and commas. The text is cut at its "
+            f"{cut}. If the {other} part the cells, give them as \"rows\".")
     if len(cells) == 1 and ("\t" in first or ";" in first):
         what = "tabs" if "\t" in first else "semicolons"
         return (f"'{dat}': no comma in the first line of "

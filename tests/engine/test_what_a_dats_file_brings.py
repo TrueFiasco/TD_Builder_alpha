@@ -282,7 +282,7 @@ def test_a_tables_text_with_commas_in_its_cells_is_cut_at_its_tabs(tmp_path, tex
     """As many tabs in every line, and not as many commas."""
     b = _build(tmp_path, _design(_dat(file="t.csv", text=text), standalone=standalone))
     assert _rows(tmp_path) == rows
-    assert _told(b) == []
+    assert _told(b) == [EITHER_WAY.format("tabs", "commas")] * ("," in text.split("\n")[0])
     if not standalone:
         assert (tmp_path / "t.csv").read_bytes().decode("utf-8") == linked
 
@@ -291,7 +291,7 @@ def test_a_tables_text_with_commas_in_its_cells_is_cut_at_its_tabs(tmp_path, tex
 def test_a_text_that_may_be_cut_either_way_is_said(tmp_path, standalone):
     b = _build(tmp_path, _design(_dat(file="t.csv", text="a\tb,c\n1\t2,3\n"),
                                  standalone=standalone))
-    assert _told(b) == [EITHER_WAY]
+    assert _told(b) == [EITHER_WAY.format("commas", "tabs")]
 
 
 @pytest.mark.parametrize("text, linked", [
@@ -425,8 +425,8 @@ NO_ROW = ("'t': the file 'd/t.csv' has a quote mark in line {} where a .csv has 
           "inside it.")
 NO_COMMA = ("'t': no comma in the first line of {}, but {}. TouchDesigner cuts a .csv at its "
             "commas only, not at its {}. {}")
-EITHER_WAY = ("'t': the first line of its text has tabs and commas. Beside a .csv the text is cut at "
-              "its commas. If the tabs part the cells, give them as \"rows\".")
+EITHER_WAY = ("'t': the first line of its text has tabs and commas. The text is cut at its {}. If the "
+              "{} part the cells, give them as \"rows\".")
 OWN_FORM = ("'t': TouchDesigner reads a table from a .dat file only in the form it writes itself, "
             "and nothing from the text in '{}'. Name the file .tsv or .csv.")
 
@@ -510,7 +510,8 @@ def test_td_validate_says_what_the_design_shows():
     assert said(_design(_dat(file="d/t.dat", rows=[["a"]]))) == []
     assert said(_design(_dat(file="t.csv", text="a;b\n1;2"))) == [
         NO_COMMA.format("its text", "semicolons", "semicolons", SAVE_IT)]
-    assert said(_design(_dat(file="t.csv", text="a\tb,c\n1\t2,3"))) == [EITHER_WAY]
+    assert said(_design(_dat(file="t.csv", text="a\tb,c\n1\t2,3"))) == [
+        EITHER_WAY.format("commas", "tabs")]
     assert said(_design(_dat(file="t.csv", text="a\tb\n1\t2, 3"))) == []
     assert said(_design(_dat(file="t.csv", text="a,b;c\n1;2"), _dat("u", text="a;b"))) == []
 

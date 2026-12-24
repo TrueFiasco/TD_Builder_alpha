@@ -901,8 +901,8 @@
   - A `.csv` is cut at its commas; a cell in quotes may hold commas, line ends and doubled
     quotes, and an empty line is no row. Any other file is cut at its tabs. The carriage return
     of a file with Windows line ends is in no cell any more. A text the design gives beside a
-    `.csv` is cut the same way; one whose tabs part the cells is cut at them, and one that may be
-    either gets a warning.
+    `.csv` is cut the same way; one whose tabs part the cells is cut at them, and one with both in
+    its first line gets a warning that says which.
   - A linked build (`"standalone": false`) wrote tabs into a `.csv`, which TouchDesigner reads as
     one column. It writes commas, and quotes where a cell needs them.
   - Both kinds of build name a `.csv` with semicolons or tabs in place of commas. A linked build

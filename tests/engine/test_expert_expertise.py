@@ -5,6 +5,8 @@ knowledge reaches the expert. Tested via the loaded server module.
 The roster-wide test below is the schema guard: an expert whose config lists its YAMLs
 under another key gets none, and fails there.
 """
+from pathlib import Path
+
 import pytest
 
 
@@ -106,3 +108,25 @@ def test_the_known_problems_reach_the_experts_that_build(server, expert):
     prompt = server.load_expert_prompt(expert, "build")
     lost = [pid for pid, p in problems.items() if pid not in prompt or not p.get("fix")]
     assert lost == [], f"{expert} never sees {lost}"
+
+
+_AGENTS = Path(__file__).resolve().parents[2] / "Agents"
+
+
+@pytest.mark.parametrize("path", sorted(_AGENTS.rglob("*.y*ml")),
+                         ids=lambda p: p.relative_to(_AGENTS).as_posix())
+def test_every_yaml_file_of_the_agents_can_be_read(path):
+    """An expert gets its files as text, so a file that is no YAML any more looks right
+    there: td_network_building.yaml was broken by a colon in a sentence, and nobody saw."""
+    yaml = pytest.importorskip("yaml")
+    assert isinstance(yaml.safe_load(path.read_text(encoding="utf-8")), (dict, list))
+
+
+def test_the_conversion_operators_come_from_the_expertise_file(server, monkeypatch):
+    """... and not from the built-in list that stands in for a file that cannot be read."""
+    pytest.importorskip("yaml")
+    from core import input_limits
+    monkeypatch.setattr(input_limits, "CONVERSION_DEFAULTS", {})
+    monkeypatch.setattr(input_limits, "_conversions", None)
+    monkeypatch.setattr(input_limits, "_refs", None)
+    assert {"CHOP:sopto", "TOP:chopto", "SOP:chopto"} <= set(input_limits.conversion_params())

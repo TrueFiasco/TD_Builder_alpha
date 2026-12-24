@@ -1779,7 +1779,8 @@ def design_wire_problems(design: dict,
             gives.add(s[0])
             takes.add(d[0])
             for end, parts in (("from", s), ("to", d)):
-                touches(w, end, nodes[parts[0]], path_of(parts[0]))
+                if parts[0] in nodes:       # "..", a helper DAT, a name nobody has
+                    touches(w, end, nodes[parts[0]], path_of(parts[0]))
             if d[0] == "..":
                 problems.append(with_place(to_above(w["label"], scope_label),
                                            w.get("entry"), "to"))

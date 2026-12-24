@@ -26,7 +26,6 @@ import asyncio
 import contextlib
 import copy
 import json
-import os
 import re
 import subprocess
 import sys
@@ -526,10 +525,10 @@ def test_a_background_build_names_them_in_its_result(server, tmp_path):
 # Through the command line, started as a user starts it
 # ---------------------------------------------------------------------------
 
-def _launch(program, tmp_path, design, *options):
+def _launch(tmp_path, env, program, design, *options):
     source = tmp_path / "design.json"
     source.write_text(json.dumps(design), encoding="utf-8")
-    env = {k: v for k, v in os.environ.items() if k != "TD_BUILDER_ROOT"}
+    env = {k: v for k, v in env.items() if k != "TD_BUILDER_ROOT"}
     done = subprocess.run([sys.executable, str(TOOLS / program), str(source), *options],
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           env=env, timeout=600)
@@ -544,20 +543,23 @@ def _launch(program, tmp_path, design, *options):
     INSIDE["network beside empty connections"][0],
 ], ids=["network", "beside network_design", "operator", "container", "connection",
         "network beside empty connections"])
-def test_the_command_line_refuses_in_the_sentence_of_the_tools(tmp_path, design):
-    code, answer = _launch("td_build.py", tmp_path, design, "-o", str(tmp_path / "out" / "p.toe"))
+@pytest.mark.ahead(job=lambda folder, env, design: _launch(
+    folder, env, "td_build.py", design, "-o", str(folder / "out" / "p.toe")))
+def test_the_command_line_refuses_in_the_sentence_of_the_tools(tmp_path, ahead, design):
+    code, answer = ahead
     assert code == 1 and answer["status"] == "ERROR"
     assert answer["message"] == reader.wrapper_problems(design)[0]
     assert _files(tmp_path / "out") == {}
 
 
 @pytest.mark.requires_kb
-def test_the_command_lines_say_what_was_not_read(tmp_path):
-    design = NAMED["connection"][0]
-    note, = reader.unread_notes(design)
-    code, verdict = _launch("td_validate.py", tmp_path, design, "--json")
+@pytest.mark.ahead(job=lambda folder, env: (
+    _launch(folder, env, "td_validate.py", NAMED["connection"][0], "--json"),
+    _launch(folder, env, "td_build.py", NAMED["connection"][0], "-o",
+            str(folder / "out" / "p.toe"))))
+def test_the_command_lines_say_what_was_not_read(ahead):
+    note, = reader.unread_notes(NAMED["connection"][0])
+    (code, verdict), (_code, answer) = ahead
     assert code == 0 and note in [w["message"] for w in verdict["warnings"]], verdict
     # packing needs TouchDesigner's own tool: with or without it the answer has the note
-    _code, answer = _launch("td_build.py", tmp_path, design, "-o",
-                            str(tmp_path / "out" / "p.toe"))
     assert note in answer["warnings"], answer

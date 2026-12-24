@@ -7,6 +7,7 @@ not take was left out without a word. The owner ruled on 23 December 2026 that i
 through the tool's builder. So one design gives the same files, the same refusal and the
 same answer on both roads, and that is what is tested here: the command line as a user
 starts it (the launcher, in a process of its own) beside the tool as a client calls it.
+The starts of the tests run side by side (``ahead`` in tests/conftest.py).
 
 ``toecollapse`` is TouchDesigner's own program. These tests point the documented setting
 ``TD_TOECOLLAPSE`` at a stand-in (``stand_in`` in tests/conftest.py, the programs of
@@ -34,6 +35,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 import handwritten  # noqa: E402  (scripts/design_corpus: the designs written by hand)
+import stand_in_tools  # noqa: E402  (beside this file)
 
 LAUNCHER = _REPO_ROOT / "Tools" / "offline Builder tools" / "td_build.py"
 
@@ -44,19 +46,21 @@ LFO_AND_COMPOSITE = {"operators": [
     "connections": []}
 
 
-def _run(design, output, *options, collapse=None, env=None):
-    """(exit code, stdout, stderr) of the launcher on a design file, as a user starts it."""
+def _run(folder, env, design, output, *options, collapse=stand_in_tools.write_programs):
+    """(exit code, stdout, stderr) of the launcher on a design file, as a user starts it.
+    ``output`` is in ``folder``; ``collapse`` puts a program in toecollapse's place there."""
+    output = folder / output
     output.parent.mkdir(parents=True, exist_ok=True)
     source = output.parent.parent / f"{output.parent.name}.json"
     source.write_text(design if isinstance(design, str) else json.dumps(design),
                       encoding="utf-8")
-    settings = {k: v for k, v in os.environ.items()
+    settings = {k: v for k, v in env.items()
                 if k not in ("TD_BUILDER_ROOT", "TD_BIN_DIR", "TD_TOECOLLAPSE", "TD_TOEEXPAND")}
     if collapse:
-        settings["TD_TOECOLLAPSE"] = str(collapse)
+        settings["TD_TOECOLLAPSE"] = str(collapse(folder))
     done = subprocess.run([sys.executable, str(LAUNCHER), str(source), "--output", str(output),
                            *options], capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", env={**settings, **(env or {})}, timeout=600)
+                          errors="replace", env=settings, timeout=600)
     return done.returncode, done.stdout, done.stderr
 
 
@@ -86,8 +90,9 @@ def _tool(server, design, folder, name, mode, monkeypatch, collapse):
 # The shape the tool takes, built
 # ---------------------------------------------------------------------------
 @pytest.mark.requires_kb
-def test_a_design_in_the_tools_shape_is_built(tmp_path, stand_in):
-    code, out, err = _run(LFO_AND_COMPOSITE, tmp_path / "out" / "two.toe", collapse=stand_in)
+@pytest.mark.ahead(job=lambda *at: _run(*at, LFO_AND_COMPOSITE, "out/two.toe"))
+def test_a_design_in_the_tools_shape_is_built(tmp_path, ahead):
+    code, out, err = ahead
     assert code == 0, (out, err)
     answer = json.loads(out)
     assert (answer["status"], answer["operators"]) == ("SUCCESS", 2), answer
@@ -106,9 +111,10 @@ def test_a_design_in_the_tools_shape_is_built(tmp_path, stand_in):
     ("part", (), "part.toe"),                            # neither: a project
     ("set.v2", ("--mode", "tox"), "set.v2.tox"),         # only .toe/.tox is an ending
 ])
-def test_the_output_names_the_file(tmp_path, stand_in, output, options, built):
-    code, out, err = _run(LFO_AND_COMPOSITE, tmp_path / "out" / output, *options,
-                          collapse=stand_in)
+@pytest.mark.ahead(job=lambda *at, output, options, built:
+                   _run(*at, LFO_AND_COMPOSITE, f"out/{output}", *options))
+def test_the_output_names_the_file(tmp_path, ahead, output, options, built):
+    code, out, err = ahead
     assert code == 0, (out, err)
     assert Path(json.loads(out)["output_file"]).name == built
     assert sorted(p.name for p in (tmp_path / "out").iterdir() if p.suffix in (".toe", ".tox")) \
@@ -149,9 +155,10 @@ SAME = {
 @pytest.mark.requires_kb
 @pytest.mark.parametrize("label,mode", [(label, ("toe", "tox")[n % 2])
                                         for n, label in enumerate(SAME)])
-def test_one_design_one_answer(server, tmp_path, stand_in, monkeypatch, label, mode):
+@pytest.mark.ahead(job=lambda *at, label, mode: _run(*at, SAME[label], f"line/p.{mode}"))
+def test_one_design_one_answer(server, tmp_path, stand_in, monkeypatch, ahead, label, mode):
     asked = _tool(server, SAME[label], tmp_path / "tool", "p", mode, monkeypatch, stand_in)
-    code, out, err = _run(SAME[label], tmp_path / "line" / f"p.{mode}", collapse=stand_in)
+    code, out, err = ahead
     assert _said(json.loads(out), tmp_path / "line") == _said(asked, tmp_path / "tool"), err
     assert code == (0 if asked["status"] == "SUCCESS" else 1)
     assert _files(tmp_path / "line") == _files(tmp_path / "tool")
@@ -200,12 +207,16 @@ def test_every_handwritten_design_gives_the_same_files(server, tmp_path, monkeyp
 # ---------------------------------------------------------------------------
 # The shape the command line alone read
 # ---------------------------------------------------------------------------
+OLD = {"nodes": [{"path": "/project1/noise1", "type": "noise", "family": "TOP"}]}
+
+
 @pytest.mark.parametrize("beside", [{}, {"operators": LFO_AND_COMPOSITE["operators"]}])
-def test_the_old_shape_is_refused_by_name(tmp_path, beside):
+@pytest.mark.ahead(job=lambda *at, beside:
+                   _run(*at, {**OLD, **beside}, "out/old.toe", collapse=None))
+def test_the_old_shape_is_refused_by_name(tmp_path, ahead, beside):
     """``nodes`` was read by this program alone; the tool leaves it unread. Beside
     ``operators`` it is refused too: one of the two lists would be left out."""
-    old = {"nodes": [{"path": "/project1/noise1", "type": "noise", "family": "TOP"}], **beside}
-    code, out, err = _run(old, tmp_path / "out" / "old.toe")
+    code, out, err = ahead
     assert code == 1, (out, err)
     answer = json.loads(out)
     assert answer["status"] == "ERROR"
@@ -215,10 +226,12 @@ def test_the_old_shape_is_refused_by_name(tmp_path, beside):
 
 
 @pytest.mark.parametrize("option", [("--format", "canonical"), ("--no-validate",)])
-def test_options_that_did_nothing_are_gone(tmp_path, option):
+@pytest.mark.ahead(job=lambda *at, option:
+                   _run(*at, LFO_AND_COMPOSITE, "out/x.toe", *option, collapse=None))
+def test_options_that_did_nothing_are_gone(ahead, option):
     """``--format canonical`` read the file as ``nodes`` and built an empty project;
     ``--no-validate`` skipped a check that is now the tool's own, made on every build."""
-    code, out, err = _run(LFO_AND_COMPOSITE, tmp_path / "out" / "x.toe", *option)
+    code, out, err = ahead
     assert code == 2, (out, err)
     assert option[-1] in err
 
@@ -226,26 +239,38 @@ def test_options_that_did_nothing_are_gone(tmp_path, option):
 # ---------------------------------------------------------------------------
 # What the command could not start on, and what it could not finish
 # ---------------------------------------------------------------------------
-def test_a_file_that_cannot_be_read_ends_with_code_2(tmp_path):
+@pytest.mark.ahead(job=lambda *at: _run(*at, "{not json", "out/x.toe", collapse=None))
+def test_a_file_that_cannot_be_read_ends_with_code_2(tmp_path, ahead):
     """The launcher passes the exit code on (it ended with 0 whatever happened)."""
-    code, out, err = _run("{not json", tmp_path / "out" / "x.toe")
+    code, out, err = ahead
     assert code == 2 and "Invalid JSON" in err, (code, out, err)
     done = subprocess.run([sys.executable, str(LAUNCHER), str(tmp_path / "none.json"), "-o",
                            str(tmp_path / "x.toe")], capture_output=True, text=True, timeout=600)
     assert done.returncode == 2 and "File not found" in done.stderr
 
 
-@pytest.mark.requires_kb
-def test_a_project_that_is_not_packed_is_not_a_success(tmp_path):
-    """The project is written, but toecollapse does not pack it (or is not there). The
-    command says why, and names the step to do by hand."""
-    # An installed TouchDesigner is found in its default folder, so a missing program is
-    # stood in for by one that fails.
-    broken = tmp_path / ("broken.cmd" if os.name == "nt" else "broken")
+def _packs_nothing(folder):
+    """A program that fails. (An installed TouchDesigner is found in its default folder, so
+    a missing program is stood in for by this one.)"""
+    broken = folder / ("broken.cmd" if os.name == "nt" else "broken")
     broken.write_text("@exit /b 3\n" if os.name == "nt" else "#!/bin/sh\nexit 3\n",
                       encoding="utf-8")
     broken.chmod(broken.stat().st_mode | stat.S_IXUSR)
-    code, out, err = _run(LFO_AND_COMPOSITE, tmp_path / "out" / "two.toe", collapse=broken)
+    return broken
+
+
+LINKED = {"standalone": False, "operators": [
+    {"name": "t1", "type": "text", "family": "DAT", "text": "x", "file": "scripts/t1.py"}]}
+
+
+@pytest.mark.requires_kb
+@pytest.mark.ahead(job=lambda *at: (
+    _run(*at, LFO_AND_COMPOSITE, "out/two.toe", collapse=_packs_nothing),
+    _run(*at, LINKED, "out/three.toe", collapse=_packs_nothing)))
+def test_a_project_that_is_not_packed_is_not_a_success(tmp_path, ahead):
+    """The project is written, but toecollapse does not pack it (or is not there). The
+    command says why, and names the step to do by hand."""
+    (code, out, err), linked = ahead
     assert code == 1, (out, err)
     assert json.loads(out)["status"] == "ERROR"
     assert "toecollapse failed with return code 3" in err
@@ -254,36 +279,38 @@ def test_a_project_that_is_not_packed_is_not_a_success(tmp_path):
 
     # A linked build has not written the files it links (ticket 208): packing it by hand
     # would give a project without them, so the command does not advise it.
-    design = {"standalone": False, "operators": [
-        {"name": "t1", "type": "text", "family": "DAT", "text": "x", "file": "scripts/t1.py"}]}
-    code, out, err = _run(design, tmp_path / "out" / "three.toe", collapse=broken)
+    code, out, err = linked
     assert (code, json.loads(out)["files_not_written"]) == (1, ["scripts/t1.py"]), (out, err)
     assert "To pack it by hand" not in err and "scripts/t1.py" in err
     assert not (tmp_path / "out" / "scripts").exists()
 
 
 @pytest.mark.requires_kb
-def test_verbose_shows_the_builders_log_beside_the_answer(tmp_path, stand_in):
-    code, out, err = _run(LFO_AND_COMPOSITE, tmp_path / "out" / "two.toe", "--verbose",
-                          collapse=stand_in)
+@pytest.mark.ahead(job=lambda *at: (_run(*at, LFO_AND_COMPOSITE, "out/two.toe", "--verbose"),
+                                    _run(*at, LFO_AND_COMPOSITE, "quiet/two.toe")))
+def test_verbose_shows_the_builders_log_beside_the_answer(ahead):
+    (code, out, err), quiet = ahead
     assert code == 0
     assert json.loads(out)["operators"] == 2          # stdout holds the answer alone
     assert "Writing 2 flat operators" in err
-    quiet = _run(LFO_AND_COMPOSITE, tmp_path / "quiet" / "two.toe", collapse=stand_in)
     assert "Writing" not in quiet[2]
 
 
-@pytest.mark.requires_kb
-def test_it_runs_without_the_server(tmp_path, stand_in):
-    """The build needs no server: not the ``mcp`` package, and not the search modules the
-    server loads."""
-    blocked = tmp_path / "blocked"
+def _without_the_server(folder, env):
+    blocked = folder / "blocked"
     blocked.mkdir()
     for name in ("mcp", "mcp_server", "chromadb", "sentence_transformers"):
         (blocked / f"{name}.py").write_text(
             f"raise SystemExit('the command line imported {name}')\n", encoding="utf-8")
-    code, out, err = _run(LFO_AND_COMPOSITE, tmp_path / "out" / "two.toe", collapse=stand_in,
-                          env={"PYTHONPATH": str(blocked)})
+    return _run(folder, {**env, "PYTHONPATH": str(blocked)}, LFO_AND_COMPOSITE, "out/two.toe")
+
+
+@pytest.mark.requires_kb
+@pytest.mark.ahead(job=_without_the_server)
+def test_it_runs_without_the_server(ahead):
+    """The build needs no server: not the ``mcp`` package, and not the search modules the
+    server loads."""
+    code, out, err = ahead
     assert code == 0, (out, err)
 
 
@@ -291,14 +318,15 @@ def test_it_runs_without_the_server(tmp_path, stand_in):
 # A parsed file goes back byte for byte, as before
 # ---------------------------------------------------------------------------
 @pytest.mark.requires_kb
-def test_a_lossless_file_is_still_rebuilt_byte_for_byte(tmp_path, stand_in):
+@pytest.mark.ahead(job=lambda *at: _run(*at, LFO_AND_COMPOSITE, "out/two.toe"))
+def test_a_lossless_file_is_still_rebuilt_byte_for_byte(tmp_path, ahead):
     from core.lossless_json import to_lossless_json_dict
     from parsers.lossless_parser import parse_toe_lossless
 
-    assert _run(LFO_AND_COMPOSITE, tmp_path / "out" / "two.toe", collapse=stand_in)[0] == 0
+    assert ahead[0] == 0
     parsed = parse_toe_lossless(tmp_path / "out" / "two.toe.dir", verbose=False)
-    code, out, err = _run(to_lossless_json_dict(parsed), tmp_path / "back" / "two.toe",
-                          "--format", "lossless")
+    code, out, err = _run(tmp_path, os.environ, to_lossless_json_dict(parsed), "back/two.toe",
+                          "--format", "lossless", collapse=None)
     assert code == 0, (out, err)
     assert _files(tmp_path / "back" / "two.toe.dir") == _files(tmp_path / "out" / "two.toe.dir")
     assert (tmp_path / "back" / "two.toe.toc").is_file()

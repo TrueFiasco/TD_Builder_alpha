@@ -15,6 +15,7 @@ import socket
 import ssl
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -118,8 +119,43 @@ def tmp_path(request, tmp_path_factory) -> Path:
     pytest reads the names of all test folders of the run for each new one, to find a
     free number: late in a run a folder took four times as long as at its start
     (ticket 178). Here the number is one more than the last one."""
-    name = re.sub(r"\W", "_", request.node.name)[:28]
+    if request.node.get_closest_marker("ahead"):
+        return request.getfixturevalue("_jobs")[request.node][0]
+    return _new_folder(request.node, tmp_path_factory)
+
+
+def _new_folder(test, tmp_path_factory) -> Path:
+    name = re.sub(r"\W", "_", test.name)[:28]
     return tmp_path_factory.mktemp(f"{name}-{next(_folder_numbers)}", numbered=False)
+
+
+@pytest.fixture(scope="module")
+def _jobs(request, tmp_path_factory):
+    """The jobs of the file's chosen tests, four at a time in the order of the tests:
+    test -> (its folder, what the job will give)."""
+    environment = dict(os.environ)          # as it is now: a running test may change it
+    jobs, pool = {}, ThreadPoolExecutor(4)
+    for test in request.session.items:
+        mark = test.get_closest_marker("ahead") if test.path == request.path else None
+        if mark:
+            folder = _new_folder(test, tmp_path_factory)
+            values = test.callspec.params if hasattr(test, "callspec") else {}
+            jobs[test] = folder, pool.submit(mark.kwargs["job"], folder, environment, **values)
+    yield jobs
+    pool.shutdown(cancel_futures=True)
+
+
+@pytest.fixture
+def ahead(request, _jobs):
+    """What the test's own job gave. A test that starts a program does little but wait for
+    it (ticket 178), so it says beforehand what to start:
+
+        @pytest.mark.ahead(job=lambda folder, environment: ...)
+
+    The job gets the test's ``tmp_path``, the environment and the values of a parametrized
+    test by name. It runs in a thread, beside the jobs of the file's other chosen tests, and
+    starts programs; whatever touches this process belongs into the test."""
+    return _jobs[request.node][1].result()
 
 
 @pytest.fixture(scope="session")

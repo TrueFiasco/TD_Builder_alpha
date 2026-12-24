@@ -2679,9 +2679,9 @@
     there is now the text of the callbacks DAT, in a `.toe` and a `.tox`, embedded and
     linked, at every depth. Beside `callbacks` or `script` with another text it is refused
     as given twice (both were written without a word: one ran, one did not). A list there
-    stays rows. `callbacks`, `callback` and `script` are read as before (`script` is still
-    written into both DATs), and Text, Table and Clip DAT and the seven Execute DATs keep
-    their text.
+    is never read as the script. `callbacks`, `callback` and `script` are read as before
+    (`script` is still written into both DATs), and Text, Table and Clip DAT and the seven
+    Execute DATs keep their text.
   - A text field on an operator that is no DAT was refused with "has no DAT for it ... Put
     it in a Text DAT", also for the 45 kinds of operator that have a helper DAT for a text.
     The refusal now names the field of each helper, as a field beside `"name"`: "a

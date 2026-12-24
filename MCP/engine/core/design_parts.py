@@ -1001,8 +1001,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
             elif is_dat(node):
                 token = written_token(node)
                 if script_in_callbacks(token, specs):
-                    goes = (f"a {token} keeps its script in \"callbacks\" as one string, "
-                            f"and rows in \"rows\" as a list of rows.")
+                    goes = f"a {token} keeps its script in \"callbacks\" as one string."
                 elif field in SCRIPT_MEANT and isinstance(value, str) \
                         and _names_callbacks(token):
                     goes = (f"a {token} has the parameter \"callbacks\" and no callbacks DAT "

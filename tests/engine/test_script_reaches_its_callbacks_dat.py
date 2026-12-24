@@ -225,6 +225,16 @@ def test_a_containers_entry_holds_such_a_dat_the_same_way(tmp_path, tox):
 
 
 # -- what does not change ---------------------------------------------------
+def _only_rows_are_refused(tmp_path, design, tox, problems, field):
+    """The one sentence of ticket 97 for rows on a DAT that is no Table DAT, from both
+    tools."""
+    assert len(problems) == 1, problems
+    for word in ("'d1'", f'"{field}" as a list', "only a Table DAT holds rows"):
+        assert word in problems[0], (word, problems[0])
+    assert "twice" not in problems[0]
+    assert problems[0] in _refusal(tmp_path, design, tox)
+
+
 @BOTH
 @pytest.mark.parametrize("field", ["callbacks", "callback"])
 def test_the_field_callbacks_is_written_as_before(tmp_path, tox, field):
@@ -259,11 +269,16 @@ def test_a_dat_that_keeps_its_text_keeps_it(tmp_path, can_pack, kind, field, lin
 @BOTH
 @pytest.mark.parametrize("field", ["content", "rows"])
 @pytest.mark.parametrize("kind", ["script", "webserver"])
-def test_a_list_stays_rows(tmp_path, kind, field, tox):
-    """Rows are the operator's own table; the callbacks DAT gets the default script."""
+def test_a_list_is_never_the_script(tmp_path, kind, field, tox):
+    """Rows are the operator's own table, and the callbacks DAT gets the default script.
+    Ticket 97 (pull request 258) refuses rows on a DAT that is no Table DAT; with it this
+    design is refused in its words. In neither is the list the text of the callbacks DAT."""
     design = _design(_op(kind, **{field: ROWS}))
     settled = _settle(design, tox)
-    assert settled.problems == []
+    assert not [t for t in settled.texts if t.dat.endswith("_callbacks")]
+    if settled.problems:
+        _only_rows_are_refused(tmp_path, design, tox, settled.problems, field)
+        return
     assert [(t.dat.rpartition("/")[2], t.kind) for t in settled.texts] == [("d1", "table")]
     b, where = _build(tmp_path, design, tox)
     assert parts.read_table_file(where / "d1.table") == ROWS
@@ -271,9 +286,14 @@ def test_a_list_stays_rows(tmp_path, kind, field, tox):
 
 
 @BOTH
-def test_rows_beside_the_script_are_both_written(tmp_path, tox):
+def test_rows_beside_the_script_are_not_a_second_script(tmp_path, tox):
+    """Both are written, or with ticket 97 (pull request 258) the rows are refused as rows
+    on a DAT that is no Table DAT: never as the script given twice."""
     design = _design(_op("script", callbacks=SCRIPT, content=ROWS))
-    assert _settle(design, tox).problems == []
+    settled = _settle(design, tox)
+    if settled.problems:
+        _only_rows_are_refused(tmp_path, design, tox, settled.problems, "content")
+        return
     b, where = _build(tmp_path, design, tox)
     assert parts.read_table_file(where / "d1.table") == ROWS
     assert _text(where / "d1_callbacks.text") == SCRIPT
@@ -434,9 +454,14 @@ def test_a_text_that_is_no_script_is_not_sent_into_the_callbacks_dat(field):
 def test_a_text_behind_an_empty_field_is_told_so(tmp_path, family, kind, first, field):
     """``"shader": "  "`` is read first and holds nothing, so the real text beside it is not
     read: the sentence said "has no DAT for it", and would now name the very field the text
-    is in."""
+    is in. Ticket 97 (pull request 258) reads past an empty field; with it the text is
+    built, and there is nothing to tell."""
     design = _design(_op(kind, family, "s1", **{first: "  ", field: SHADER}))
-    problems = _settle(design).problems
+    settled = _settle(design)
+    problems = settled.problems
+    if not problems:
+        assert [(t.field, t.value, t.kind) for t in settled.texts] == [(field, SHADER, "text")]
+        return
     assert len(problems) == 1, problems
     for word in ("'s1'", f'"{field}"', f'"{first}" is read before it', "holds no text"):
         assert word in problems[0], (word, problems[0])

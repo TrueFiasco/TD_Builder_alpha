@@ -381,6 +381,12 @@ NOT_FLAT = {
     "the root as an operator": (
         _file(("/project1", "/", "project1", "COMP", "base"), *FLAT),
         ["project1 at /project1", "leave it out"]),
+    "... that only the parents name": (
+        _file(("/project1", "", "project1", "COMP", "base"),
+              *((name, "/project1", name, *more) for _, _, name, *more in FLAT)),
+        ["project1 at /project1", "leave it out"]),
+    "what is above the root": (
+        _file(("/", "", "top", "COMP", "base"), *FLAT), ["top at /", "leave it out"]),
 }
 
 

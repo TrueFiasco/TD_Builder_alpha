@@ -900,6 +900,18 @@
     wires the build cannot follow. What comes back has no root in front of a wire's ends any more.
   - `scripts/design_corpus/there_and_back.py` converts every design of a corpus there and back,
     builds both and compares the files; a test runs it over the hand-written designs.
+- **A canonical file that says more than a builder design can is refused, not flattened** (ticket 293).
+  Canonical to builder turned these files into a design that builds something else, without a word:
+  - *Operators inside a component* (`/project1/b/n`, or a `parent` that says so) came back side by side
+    with it at the top level. The refusal names them and where each belongs, in the words the other
+    direction uses.
+  - *A `name` that is not the end of its `path`*: a build reads the name and a wire the path, so a wire
+    could leave another operator than the file says.
+  - *The root listed as an operator* (`/project1` beside `/project1/n`) built an empty component of that
+    name in the root.
+  - A file `td_convert` wrote is read as before. In the other direction one path changes: an operator
+    called like the root is written with the root in front (`/project1/project1`), since its file was
+    the same as one that lists its root.
 - **The skill's `offline.md` names the right script for an expanded folder** (ticket 187):
   `td_validate_expanded.py`, not `td_validate.py`, which takes a design and answered "Permission
   denied" for a folder. It has a row of its own for checking a design.

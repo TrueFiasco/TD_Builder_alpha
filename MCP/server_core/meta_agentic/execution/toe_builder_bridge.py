@@ -2348,7 +2348,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
         for j in joined:
-            if j["sentence"]:       # a parent wire that may have been meant for data
+            if j["sentence"]:       # it may have been meant for data, or nobody checked it
                 self._warn(_WIRES.with_place(j["sentence"], (
                     f"/{self._place_root}/{j['entry']}" if j["nested"] else j["entry"]), "to"))
         top_ops = network.get("operators", []) or []

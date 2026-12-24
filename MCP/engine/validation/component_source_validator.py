@@ -419,10 +419,11 @@ class ComponentSourceValidator:
                 f"exist then); register it with register_component to have them checked here.",
                 head)
 
-        # A parent wire beside an In or Out op that stays without a wire, at any depth: the
-        # sentence the build says too (core/wires.py ``no_data``, ticket 231).
-        for found in getattr(network_json, "idle_parent_wires", None) or []:
-            add("warning", "PARENT_WIRE_CARRIES_NO_DATA", found["sentence"], found["place"])
+        # A parent wire beside an In or Out op that stays without a wire, and a wire between
+        # two components nobody can see into, at any depth: the sentence the build says too
+        # (core/wires.py ``no_data`` and ``not_seen``, ticket 231).
+        for found in getattr(network_json, "parent_wire_warnings", None) or []:
+            add("warning", found["code"], found["sentence"], found["place"])
 
         status = "PASS" if not errors else "FAIL"
         return StageReport(stage="component_wiring", status=status, errors=errors, warnings=warnings)

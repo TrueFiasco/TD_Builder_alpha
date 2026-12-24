@@ -297,6 +297,204 @@ def test_td_validate_takes_it_in_any_parent(name):
     assert _validate({"meta": {"mode": "tox"}, "operators": ops, "connections": conns}) == []
 
 
+# A component that one of its parameters fills when TouchDesigner loads the file: nobody
+# knows its In and Out ops here.
+FILLED = {"externaltox": {"externaltox": "x.tox"}, "clone": {"clone": "k"},
+          "an object with a value": {"externaltox": {"value": "x.tox"}}}
+
+
+def _filled(name, kind, how="externaltox"):
+    return _op(name, kind, parameters=copy.deepcopy(FILLED[how]))
+
+
+def _said(design, tmp_path, mode):
+    b = _build(tmp_path, design, mode)
+    return [w for w in b.build_warnings if w.startswith("Connection")]
+
+
+UNSEEN = pytest.mark.parametrize("kinds", [
+    ("base", "base"), ("geo", "base"), ("container", "geo"), ("base", "container"),
+    ("null", "constraint")], ids="-".join)
+
+
+@BOTH
+@LEVELS
+@UNSEEN
+@pytest.mark.parametrize("how", FILLED)
+def test_a_wire_between_two_filled_components_is_built_as_given(tmp_path, kinds, how, path, mode):
+    """An Out op and an In op may wait for it: it is not refused, and the build says that
+    nobody checked it."""
+    design = _at(path, [_filled("s", kinds[0], how), _filled("t", kinds[1], how)],
+                 [_wire("s", "t")])
+    assert _rules(design) == []
+    said, = _said(design, tmp_path, mode)
+    assert _rows(tmp_path, "t") == [("0", "s")]
+    shown = f"{path}/" if path else ""
+    assert f"fills both '{shown}s' and '{shown}t'" in said and "was not checked" in said
+
+
+@pytest.mark.requires_kb
+@LEVELS
+@UNSEEN
+def test_td_validate_takes_it_and_warns_in_the_same_words(tmp_path, kinds, path):
+    design = _at(path, [_filled("s", kinds[0]), _filled("t", kinds[1])], [_wire("s", "t")])
+    assert _validate(design) == []
+    (sentence, place), = _warnings(design)
+    assert _said(design, tmp_path, "toe") == [f"{sentence[:-1]} ({place})."]
+
+
+def test_several_wires_into_a_filled_component(tmp_path):
+    """It may have several In ops: no "one parent" for it."""
+    design = _at("a", [_filled("s", "base"), _filled("s2", "geo"), _filled("t", "base")],
+                 [_wire("s", "t"), _wire("s2", "t")])
+    assert len(_said(design, tmp_path, "toe")) == 2
+    assert _rows(tmp_path, "t") == [("0", "s"), ("1", "s2")]
+
+
+@BOTH
+@LEVELS
+@pytest.mark.parametrize("ops", [
+    [_op("s", "null"), _filled("t", "geo")], [_filled("s", "geo"), _full("t", "geo")],
+    [_full("s", "geo"), _filled("t", "geo")], [_op("s", "text"), _filled("t", "container")],
+    [_filled("s", "container"), _full("t", "container")]], ids=[
+        "a Null into one", "one into a Geometry", "a Geometry into one", "a Text into one",
+        "one into a Container"])
+def test_the_parent_wire_does_not_ask_what_is_inside(tmp_path, ops, path, mode):
+    design = _at(path, ops, [_wire("s", "t")])
+    assert _said(design, tmp_path, mode) == [] and _rows(tmp_path, "t") == [("0", "s")]
+
+
+@BOTH
+@LEVELS
+@pytest.mark.parametrize("kind", ["geo", "container"])
+def test_two_filled_ones_may_have_been_meant_for_data(tmp_path, kind, path, mode):
+    """The parent wire of two objects or two panels: it carries nothing of what is inside."""
+    ops = [_filled("s", kind), _filled("t", kind), _op("m", "null", "TOP")]
+    design = _at(path, ops, [_wire("s", "t")])
+    said, = _said(design, tmp_path, mode)
+    assert _rows(tmp_path, "t") == [("0", "s")]
+    assert "no data goes through it" in said and "not known here" in said
+
+
+@pytest.mark.requires_kb
+@LEVELS
+@pytest.mark.parametrize("kind", ["geo", "container"])
+def test_td_validate_says_so_too(tmp_path, kind, path):
+    design = _at(path, [_filled("s", kind), _filled("t", kind)], [_wire("s", "t")])
+    assert _validate(design) == []
+    (sentence, place), = _warnings(design)
+    assert _said(design, tmp_path, "toe") == [f"{sentence[:-1]} ({place})."]
+
+
+@BOTH
+@pytest.mark.parametrize("ops, holds", [
+    ([_filled("s", "geo"), _full("t", "geo", "in1:in:SOP")],
+     ["In op ['in1'] of 't' gets nothing", "the Out ops of 's' are not known here"]),
+    ([_full("s", "geo", "out1:out:SOP"), _filled("t", "geo")],
+     ["Out op ['out1'] of 's' feeds nothing", "the In ops of 't' are not known here"])],
+    ids=["filled source", "filled target"])
+def test_a_filled_end_is_not_told_to_lack_the_op(tmp_path, ops, holds, mode):
+    said, = _said(_at("", ops, [_wire("s", "t")]), tmp_path, mode)
+    for part in ["is the parent wire", '"external_tox" field', *holds]:
+        assert part in said
+    assert " has no " not in said and "inside" not in said
+
+
+@BOTH
+@LEVELS
+@pytest.mark.parametrize("ops, holds", [
+    ([_op("s", "base"), _filled("t", "base")], "'{}s' contains no Out operators"),
+    ([_op("s", "geo"), _filled("t", "container")], "'{}s' contains no Out operators"),
+    ([_filled("s", "base"), _op("t", "base")], "'{}t' contains no In operators"),
+    ([_filled("s", "container"), _op("t", "geo")], "'{}t' contains no In operators"),
+    ([_filled("s", "geo"), _op("t", "constraint")], "'{}t' (COMP:constraint)"),
+    ([_op("s", "null"), _filled("t", "constraint")], "'{}t' (COMP:constraint)")], ids=[
+        "an empty Base", "an empty Geometry", "into an empty Base", "into an empty Geometry",
+        "into a Constraint", "into a filled Constraint"])
+def test_beside_a_filled_one_the_empty_one_is_told_what_it_lacks(tmp_path, ops, holds, path, mode):
+    """What the filled one holds makes no difference then, and nothing is said about it."""
+    design = _at(path, ops, [_wire("s", "t")])
+    said, = _rules(design)
+    assert holds.format(f"{path}/" if path else "") in said
+    with pytest.raises(ValueError) as stopped:
+        _build(tmp_path, design, mode)
+    assert str(stopped.value) == said and not list(tmp_path.rglob("*.n"))
+
+
+@BOTH
+@LEVELS
+def test_out1_to_in1_between_two_filled_components_stays_built(tmp_path, path, mode):
+    design = _at(path, [_filled("s", "base"), _filled("t", "base")], [_wire("s/out1", "t/in1")])
+    assert _rules(design) == []
+    _build(tmp_path, design, mode)
+    assert _rows(tmp_path, "t") == [("0", "s")]
+
+
+@pytest.mark.requires_kb
+@LEVELS
+def test_td_validate_takes_out1_to_in1_between_them(path):
+    assert _validate(_at(path, [_filled("s", "base"), _filled("t", "base")],
+                         [_wire("s/out1", "t/in1")])) == []
+
+
+G = [_op("a", "null"), _full("b", "geo")]
+# name -> (the design's own list, a wire in it whose ends sit together further down, the file)
+FROM_ABOVE = {
+    "by the parent's name": (
+        [_op("p", "base"), _op("g", "geo", parent="p", operators=G)], "p/g/{}", "p/g/b"),
+    "without it": ([_op("p", "base"), _op("g", "geo", parent="p", operators=G)], "g/{}", "p/g/b"),
+    "no operator of that name": ([_op("g", "geo", parent="p", operators=G)], "p/g/{}", "p/g/b"),
+    "one deeper": (
+        [_op("p", "base"), _op("g", "geo", parent="p", operators=[_op("h", "geo", operators=G)])],
+        "p/g/h/{}", "p/g/h/b"),
+    "beside other parents' operators": (
+        [_op("p", "base"), _op("k", "null", "TOP", parent="q"), _op("g", "geo", operators=G)],
+        "g/{}", "g/b"),
+}
+
+
+@pytest.mark.parametrize("name", FROM_ABOVE)
+def test_a_wire_of_the_parent_form_written_above_its_ends(tmp_path, name):
+    """The parent both ends stand in is that of the design's own list. A wire that goes on
+    into a component there stands in that component."""
+    ops, end, place = FROM_ABOVE[name]
+    design = {"meta": {"mode": "tox"}, "operators": copy.deepcopy(ops),
+              "connections": [_wire(end.format("a"), end.format("b"))]}
+    assert _rules(design, as_tox=True) == []
+    b = _build(tmp_path, design, "tox")
+    assert _rows_of(next(tmp_path.rglob(f"{place}.n"))) == [("0", "a")] and b.wires_written == 1
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("name", FROM_ABOVE)
+def test_td_validate_takes_it_from_above(name):
+    ops, end, _place = FROM_ABOVE[name]
+    assert _validate({"meta": {"mode": "tox"}, "operators": copy.deepcopy(ops),
+                      "connections": [_wire(end.format("a"), end.format("b"))]}) == []
+
+
+@BOTH
+@pytest.mark.parametrize("path", ["g", "x/g"], ids=["one down", "two down"])
+def test_a_wire_written_above_its_ends(tmp_path, path, mode):
+    design = _at(path, G, [])
+    design["connections"] = [_wire(f"{path}/a", f"{path}/b")]
+    assert _rules(design, as_tox=mode == "tox") == []
+    _build(tmp_path, design, mode)
+    assert _rows(tmp_path, "b") == [("0", "a")]
+
+
+@pytest.mark.parametrize("wire", [_wire("p/g/b", "p/g/m"), _wire("g/b", "g/m")])
+def test_it_counts_with_the_wires_of_the_list_it_goes_into(tmp_path, wire):
+    """Two wires into a Null TOP, one written in its own list and one above it."""
+    inner = [_op("a", "noise", "TOP"), _op("b", "noise", "TOP"), _op("m", "null", "TOP")]
+    design = {"meta": {"mode": "tox"}, "operators": [_op("p", "base"), _op(
+        "g", "base", parent="p", operators=inner, connections=[_wire("a", "m")])],
+        "connections": [wire]}
+    with pytest.raises(ValueError, match="would take input 1 of"):
+        _build(tmp_path, design, "tox")
+    assert not list(tmp_path.rglob("*.n"))
+
+
 # name -> (operators, wires, what the sentence holds)
 REFUSED = {
     "an object into a panel": (

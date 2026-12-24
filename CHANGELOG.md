@@ -2958,7 +2958,10 @@
   a second parent for anything but a Blend or Camera Blend COMP, a component into itself.
   Between two objects of which only one has the In or Out op, such a wire was refused and is
   the parent wire now, so no data goes through it: both tools warn when that op has no other
-  wire.
+  wire. Two components that their `externaltox` or `clone` parameter fills are not judged:
+  the wire is built as before, and both tools say that nobody checked it. In the `"parent"`
+  form a wire written above the component both its ends sit in counts with that component's
+  own wires: with one of those, it was a second wire into a Null TOP that nobody refused.
 - **A conversion operator reads a component above it** (ticket 216). For `../shape` into a
   SOP to CHOP the build set `op('../shape')`, and the operator stayed empty. It sets
   `op('../shape/out1')` now, as for a component on the operator's own level.

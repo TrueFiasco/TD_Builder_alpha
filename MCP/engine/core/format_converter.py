@@ -326,9 +326,11 @@ class FormatConverter:
         # ... and where the parent wires between two components stand, which take no Out op
         # (ticket 231): the component-wiring stage does not ask for one.
         network.parent_wires = {j["entry"] for j in joined}
-        # ... and those that may have been meant for data: that stage warns, as the build does.
-        network.idle_parent_wires = [
-            {"sentence": j["sentence"], "place": _wires.place_of(
+        # ... and those that may have been meant for data, or that nobody could check: that
+        # stage warns, as the build does.
+        network.parent_wire_warnings = [
+            {"code": "COMPONENT_NOT_CHECKED" if j["unseen"] else "PARENT_WIRE_CARRIES_NO_DATA",
+             "sentence": j["sentence"], "place": _wires.place_of(
                 f"/{metadata.root_comp}/{j['entry']}" if j["nested"] else j["entry"], "to")}
             for j in joined if j["sentence"]]
         # Only the top-level operators become Operators above. Every other node the builder

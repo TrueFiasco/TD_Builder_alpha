@@ -25,6 +25,13 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
+def with_kb(cases, *needing):
+    """``cases`` for ``parametrize``, those in ``needing`` with the KB marker: a build that
+    writes a parameter looks its name up in the KB."""
+    assert set(needing) <= set(cases), set(needing) - set(cases)
+    return [pytest.param(c, marks=pytest.mark.requires_kb) if c in needing else c for c in cases]
+
+
 BOTH = pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
 
 
@@ -117,6 +124,7 @@ def shown(top, dat, folder=None):
 # into one design
 # ---------------------------------------------------------------------------
 _NAMED = ("name", "parent", "from", "to", "operator")
+_NAMES_A_DAT = ("callbacks", "pixel_shader", "pixeldat")     # when it is one name, not a text
 
 
 def prefixed(value, prefix, key=None):
@@ -129,7 +137,7 @@ def prefixed(value, prefix, key=None):
     if isinstance(value, list) and key != "table_data":
         return [prefixed(v, prefix, "name" if key == "inputs" and isinstance(v, str) else None)
                 for v in value]
-    if key in _NAMED and isinstance(value, str):
+    if isinstance(value, str) and (key in _NAMED or key in _NAMES_A_DAT and value.isidentifier()):
         return "/".join(step if step in ("", "project1") else prefix + step
                         for step in value.split("/"))
     return copy.deepcopy(value)

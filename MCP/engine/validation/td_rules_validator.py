@@ -122,10 +122,11 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="NODES_OVERLAP", stage="td_rules", severity="warning",
                     message=note, location="position", suggestion=None))
-            # A "parent" that is not where the node is built (core/parent_form.py).
+            # A "parent" that is not where the node is built, or that the design does not
+            # describe (core/parent_form.py).
             for note in getattr(network_json, "parent_findings", None) or []:
                 warnings.append(ValidationError(
-                    code="PARENT_NOT_FOLLOWED", stage="td_rules", severity="warning",
+                    code="PARENT_FORM", stage="td_rules", severity="warning",
                     message=note, location="parent", suggestion=None))
 
         status = "PASS" if len(errors) == 0 else "FAIL"

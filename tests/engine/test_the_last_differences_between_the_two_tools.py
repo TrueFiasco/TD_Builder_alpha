@@ -168,9 +168,6 @@ STILL_WRITTEN = {
          "connections": [W("g_pixel", "m")]},
         ["Connection 'g_pixel' -> 'm': the source 'g_pixel' names no operator at the top "
          "level, so TouchDesigner would drop the wire. Operators there: ['g', 'm', 't']."]),
-    "from a parent that is only named": (
-        {"operators": [T("a", parent="p"), T("b", parent="p")],
-         "connections": [W("p", "b")]}, []),
 }
 
 

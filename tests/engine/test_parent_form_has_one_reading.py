@@ -22,7 +22,7 @@ import re
 import pytest
 
 from design_tools import (BOTH, build, built, files_in, inputs, joined, refusal, refused, run,
-                          said_by, tree_of, validate)
+                          said_by, tree_of, validate, with_kb)
 
 from core import design as reader  # design_tools has set the paths up
 from core import node_layout
@@ -39,7 +39,7 @@ def _in(parent, *nodes):
     return [{**node, "parent": parent} for node in nodes]
 
 
-GEO = _op("geo1", "COMP:geo", parameters={"instancing": "on"}, position=[400, 0])
+GEO = _op("geo1", "COMP:geo", position=[400, 0])
 BASE = _op("g", "COMP:base")
 A, B, C = _op("a", "TOP:noise"), _op("b", "TOP:null"), _op("c", "TOP:noise")
 IN1, SPHERE, EXTRA = _op("in1", "SOP:in"), _op("sphere1", "SOP:sphere"), _op("extra", "SOP:null")
@@ -54,6 +54,14 @@ PAIRS = {
     "a path from the root": (
         {"operators": [GEO, *_in("/project1/geo1", IN1, SPHERE)]},
         {"operators": [{**GEO, "operators": [IN1, SPHERE]}]}),
+    # the project of these tests is called "p", which td_validate is not told
+    "a path from a root of another name": (
+        {"operators": [BASE, *_in("/p/g", A), *_in("/p/viz", B)]},
+        {"operators": [{**BASE, "operators": [A]}],
+         "containers": [{**_op("viz", "COMP:base"), "operators": [B]}]}),
+    "the name of the file": (
+        {"operators": _in("/p", A)},
+        {"operators": [], "containers": [{**_op("p", "COMP:base"), "operators": [A]}]}),
     "the members first": (
         {"operators": [*_in("g", A, B), BASE], "connections": A_TO_B},
         {"operators": [{**BASE, "operators": [A, B]}], "connections": A_TO_B_IN_G}),
@@ -89,6 +97,9 @@ PAIRS = {
         {"operators": [GEO, *_in("geo1", EXTRA)], "containers": [
             {"name": "geo1", "parent": "/project1", "operators": [IN1, SPHERE]}]},
         {"operators": [{**GEO, "operators": [IN1, SPHERE, EXTRA]}]}),
+    "a component with parameters": (
+        {"operators": [{**GEO, "parameters": {"instancing": "on"}}, *_in("geo1", IN1)]},
+        {"operators": [{**GEO, "parameters": {"instancing": "on"}, "operators": [IN1]}]}),
     "the root": (
         {"operators": [*_in("/project1", A), *_in("project1", B)], "connections": A_TO_B},
         {"operators": [A, B], "connections": A_TO_B}),
@@ -130,6 +141,9 @@ PAIRS = {
         {"operators": [{**BASE, "operators": [A]}],
          "expressions": [{"operator": "g/a", "param": "period", "expression": "absTime.seconds"}]}),
 }
+EACH_PAIR = pytest.mark.parametrize("pair", with_kb(
+    PAIRS, "a component with parameters", "an expression listed apart"))
+MADE_UP = "the design describes no component"      # said of a parent nobody describes
 # what is built of each, below the top level (without the helper DATs)
 TREES = {
     "a name": {"geo1": "COMP:geo", "geo1/in1": "SOP:in", "geo1/sphere1": "SOP:sphere", "c": "TOP:noise"},
@@ -148,14 +162,14 @@ TREES = {
 # The two designs are one, file for file (without the KB)
 # ---------------------------------------------------------------------------
 @BOTH
-@pytest.mark.parametrize("pair", list(PAIRS))
+@EACH_PAIR
 def test_it_is_the_design_that_lists_the_nodes_inside(tmp_path, pair, tox):
     named, nested = PAIRS[pair]
     top, one = run(tmp_path / "named", named, tox)
     _top, other = run(tmp_path / "nested", nested, tox)
     assert files_in(one.project_dir) == files_in(other.project_dir)
     assert one.wires_written == other.wires_written
-    assert one.build_warnings == other.build_warnings
+    assert [w for w in one.build_warnings if MADE_UP not in w] == other.build_warnings
     if pair in TREES:
         assert tree_of(top) == TREES[pair]
 
@@ -180,7 +194,7 @@ def test_a_design_without_the_form_comes_back_as_it_is(pair):
 
 
 @BOTH
-@pytest.mark.parametrize("pair", list(PAIRS))
+@EACH_PAIR
 def test_the_layout_td_validate_judges_is_the_one_built(tmp_path, pair, tox):
     _top, b = run(tmp_path, PAIRS[pair][0], tox)
     assert node_layout.design_layout(copy.deepcopy(PAIRS[pair][0]), as_tox=tox) == b._placed
@@ -203,6 +217,9 @@ INTO_IT = {"operators": [BASE, *_in("g", B), A], "connections": A_TO_B}
 REFUSED = {
     "a wire out of the component": (OUT_OF_IT, ["'g'", "Out op"]),
     "a wire into the component": (INTO_IT, ["'g'", "In op"]),
+    "a wire from the component to a node inside it": (
+        {"operators": [BASE, *_in("g", B)], "connections": [{"from": "g", "to": "b"}]},
+        ["'g' -> 'g/b'", "'g' into itself"]),
     "a parent that is no component": (
         {"operators": [C, *_in("c", A)]}, ["operators[0] ('c')", "TOP:noise, not a component", "'a'"]),
     "a parent that is a file": (
@@ -247,6 +264,9 @@ REMARKED = {
     "a component that stands elsewhere": (
         {"operators": [_op("p", "COMP:base"), BASE, *_in("p/g", A)]},
         "g/a", ["('a') names the parent 'p/g'", "has that component at 'g'", "built there"]),
+    "a component nobody describes": (           # the name may be written wrong
+        {"operators": [GEO, *_in("geo", A)]},
+        "geo/a", ["'a': the design describes no component 'geo'", "a Base COMP is made for it"]),
 }
 
 
@@ -273,7 +293,10 @@ def test_the_wires_inside_are_between_the_nodes_there(tmp_path, tox):
 # Through the two tools, all of it in a few designs
 # ---------------------------------------------------------------------------
 def _all(side):
-    return joined({f"k{i}_": PAIRS[pair][side] for i, pair in enumerate(PAIRS)})
+    """Every pair in one design. Those with a ``containers`` list go first: a component made
+    up for a parent stands after the ones the design lists, and gets the place after them."""
+    pairs = sorted(enumerate(PAIRS), key=lambda one: "containers" not in PAIRS[one[1]][0])
+    return joined({f"k{i}_": PAIRS[pair][side] for i, pair in pairs})
 
 
 @pytest.mark.requires_kb
@@ -306,7 +329,7 @@ def test_both_tools_say_that_a_parent_is_not_followed(server, tmp_path):
     design = joined({f"k{i}_": REMARKED[case][0] for i, case in enumerate(REMARKED)})
     verdict = validate(server, design)
     assert verdict.get("valid") is True, said_by(verdict)
-    found = [w["message"] for w in verdict["warnings"] if w["code"] == "PARENT_NOT_FOLLOWED"]
+    found = [w["message"] for w in verdict["warnings"] if w.get("location") == "parent"]
     assert len(found) == len(REMARKED), verdict["warnings"]
     for mode in ("toe", "tox"):
         answer = build(server, tmp_path / mode, design, mode)

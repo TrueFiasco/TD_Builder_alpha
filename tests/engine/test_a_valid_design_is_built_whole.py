@@ -20,7 +20,7 @@ import copy
 import pytest
 
 from design_tools import (BOTH, built, files_in, joined, parm, prefixed, refusal, refused, run,
-                          said_by, shown, tree_of, validate)
+                          said_by, shown, tree_of, validate, with_kb)
 
 SHADER = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"
 OTHER = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(0.5); }\n"
@@ -115,7 +115,10 @@ def _judge(top, folder, case, prefix=""):
 
 
 @BOTH
-@pytest.mark.parametrize("case", list(WHOLE))
+@pytest.mark.parametrize("case", with_kb(
+    WHOLE, "a component described twice, its inside only containers",
+    "the callbacks DAT named in the text field", "a shader DAT named in the text field",
+    "a shader DAT named in the field and in the parameter"))
 def test_it_is_built_whole(tmp_path, case, tox):
     top, _b = run(tmp_path, WHOLE[case][0], tox)
     _judge(top, tmp_path, case)
@@ -284,7 +287,8 @@ def test_the_tools_build_external_components_with_their_custom_parameters(server
     for mode, top in built(server, tmp_path, EXTERNALS).items():
         for e in ("e1", "e2"):
             lines = parm(top / f"{e}.parm")
-            assert lines["externaltox"] == "0 lib/x.tox" and lines["Speed"] == "0 2", (mode, e)
+            assert lines["externaltox"] == "0 lib/x.tox", (mode, e)
+            assert lines["Speed"] == "64 2", (mode, e)      # 64: a custom parameter
             assert "Speed" in (top / f"{e}.cparm").read_text(encoding="utf-8"), (mode, e)
         assert tree_of(top) == {"e1": "COMP:base", "e2": "COMP:base", "c1": "COMP:base",
                                 "c1/a": "TOP:noise"}

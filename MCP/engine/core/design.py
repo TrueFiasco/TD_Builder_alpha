@@ -945,7 +945,7 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None,
     out.network = out.listed_as
     try:
         from . import parent_form
-        folded = parent_form.folded(out.listed_as, roots, out.copies, out.place_of)
+        folded = parent_form.folded(out.listed_as, out.copies, out.place_of)
         # (a node moved into a component can be described there once more)
         out.network = folded.network
         if out.network is not out.listed_as and not out.described_twice:

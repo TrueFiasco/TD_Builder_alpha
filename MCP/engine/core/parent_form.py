@@ -14,13 +14,16 @@ Which component a ``"parent"`` names:
   its name, ``"geo1"``, or its path, ``"/project1/viz/geo1"``
       ``project1`` and the names the design gives its root (``design.own_roots``) in front
       of a path are the top level itself; a ``"parent"`` that is only such a name leaves
-      the node at the top.
+      the node at the top. So is the first name of any path that starts at ``/``, unless
+      the design has a node of that name: ``"/my_tox/geo1"`` is ``geo1`` whatever the file
+      is called, which td_validate is not told.
   whatever the component is
       an operator, a ``containers`` entry, a node that names a parent of its own, a
       component listed inside another. It keeps its type, its parameters and the nodes it
       lists itself; the nodes that name it come after those.
   a component nobody describes
-      is a Base COMP made up for it, one for each part of a path.
+      is a Base COMP made up for it, one for each part of a path, and both tools say so:
+      it may be another component's name, written wrong.
 
 A ``"parent"`` nobody can follow is a refusal: a name two components have, a component that
 loads its inside from a file, an operator that is no component, two nodes inside each other,
@@ -46,7 +49,8 @@ class Folded:
 
     ``network``   the design with every node inside the component it names
     ``problems``  one sentence for each ``"parent"`` no build can follow
-    ``remarks``   one sentence for each ``"parent"`` that is not where the node is built
+    ``remarks``   one sentence for each ``"parent"`` that is not where the node is built,
+                  and for each component made up for one
     ``made``      {id(node object): node object}: the components made up for a name the
                   design does not describe
     """
@@ -66,17 +70,15 @@ class Spot(NamedTuple):
     below: Tuple[str, ...]   # the names from that one down to it
 
 
-def folded(network: dict, roots=None, copies: Optional[dict] = None, place=None) -> Folded:
+def folded(network: dict, copies: Optional[dict] = None, place=None) -> Folded:
     """``network`` with every node of the top level that names a ``"parent"`` inside that
-    component (``Folded``). ``roots`` are the names a path may call the top level
-    (``design.own_roots`` when left out); ``copies`` receives what each copy stands for
+    component (``Folded``). ``copies`` receives what each copy stands for
     (``design.Design.own``); ``place(node)`` is where the design lists a node, for the
     sentences.
 
     The design passed in is not written to. One without the form comes back as it is, and
     so does a folded one."""
-    return _Fold(network, _design.own_roots(network) if roots is None else tuple(roots),
-                 {} if copies is None else copies, place).fold()
+    return _Fold(network, {} if copies is None else copies, place).fold()
 
 
 def _loads(node: dict):
@@ -95,9 +97,10 @@ def _blank(value) -> bool:
 
 
 class _Fold:
-    def __init__(self, network, roots, copies, place):
+    def __init__(self, network, copies, place):
         self.out = Folded(network)
-        self.network, self.roots, self.copies = network, roots, copies
+        self.network, self.copies = network, copies
+        self.roots = _design.own_roots(network)
         self.place = place or (lambda node: "")
         self.listed = {key: network.get(key) if isinstance(network.get(key), list) else []
                        for key in LISTS}
@@ -133,8 +136,16 @@ class _Fold:
                 f"{self._label(node)}: \"parent\" is {_design.kind_of(value)}. Write the "
                 f"name or the path of the component it sits in, e.g. \"parent\": \"geo1\".")
             return ()
-        parts = [p for p in (part.strip() for part in value.split("/")) if p not in ("", ".")]
+        return self._path_of(value)
+
+    def _path_of(self, value: str) -> tuple:
+        """The names of a path, from the design's top level down."""
+        given = [p for p in (part.strip() for part in value.split("/")) if p not in ("", ".")]
+        parts = list(given)
         while parts and parts[0] in self.roots and parts[0] not in self.top_names:
+            del parts[0]
+        if parts == given and len(parts) > 1 and value.strip().startswith("/") \
+                and parts[0] not in self.top_names:
             del parts[0]
         return tuple(parts)
 
@@ -206,8 +217,7 @@ class _Fold:
             else:
                 self.held[id(node)] = spot
         for holder, *inside in cannot.values():
-            names = ", ".join(f"'{self.names[id(n)]}'" for n in inside[:5]) + (
-                f" and {len(inside) - 5} more" if len(inside) > 5 else "")
+            names = self._named(inside)
             if _loads(holder):
                 self.out.problems.append(
                     f"{self._label(holder)} loads its inside from '{_loads(holder)}', so the "
@@ -256,12 +266,27 @@ class _Fold:
         where, name = self.place(node), self.names[id(node)]
         return f"{where} ('{name}')" if where else f"'{name}'"
 
+    def _named(self, nodes) -> str:
+        """The names of some nodes, for a sentence: ``'a', 'b' and 3 more``."""
+        shown = ", ".join(f"'{self.names[id(n)]}'" for n in nodes[:5])
+        return shown + (f" and {len(nodes) - 5} more" if len(nodes) > 5 else "")
+
     def _remark_on_the_rest(self):
-        """A ``"parent"`` that says another place than the one the node is built in."""
+        """A ``"parent"`` the design does not describe, and one that says another place than
+        the one the node is built in."""
         def differs(want, path):
             shared = _shared(want, path)
             return not shared or any(p in self.spots for p in want[:-shared])
 
+        for made in self.out.made.values():
+            inside = [n for n in self.tops if id(n) in self.held
+                      and self.held[id(n)].node is made]
+            if inside:
+                self.out.remarks.append(
+                    f"{self._named(inside)}: the design describes no component "
+                    f"'{'/'.join(self._home(made))}', the \"parent\" given there, so a Base COMP "
+                    f"is made for it. Add it to \"operators\" to choose its type, or give the "
+                    f"name of the component that is meant.")
         for node in self.tops:
             if id(node) in self.held:
                 want, path = self.want[id(node)], self._home(node)[:-1]
@@ -288,11 +313,6 @@ class _Fold:
         for node in self.tops:
             if not _loads(node) and (id(node) in self.entries or _design.is_comp_type(node)):
                 walk(node, self._home(node))
-
-    def _path_of(self, value: str) -> tuple:
-        parts = [p for p in value.split("/") if p not in ("", ".")]
-        return tuple(parts[1:] if parts and parts[0] in self.roots
-                     and parts[0] not in self.top_names else parts)
 
     # ---- the folded design -----------------------------------------------------------
     def _rebuild(self):

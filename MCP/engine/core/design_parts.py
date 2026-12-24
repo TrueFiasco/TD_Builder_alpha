@@ -502,7 +502,7 @@ def _name_problems(tree, helpers) -> List[str]:
     helper DATs the build makes: [(scope, name, operator's name)]."""
     out = []
     at: Dict[tuple, list] = {}
-    for node in tree.walk():
+    for node in tree.in_design_order():
         if not _design.usable_name(node.name):    # no name: _form_problems says so
             continue
         at.setdefault((node.scope, one_file(node.name)), []).append(node)
@@ -573,7 +573,7 @@ def _unread_problems(tree) -> List[str]:
             ("children", raw.get("children")), ("containers", raw.get("containers")),
             ("network", net.get("containers"))) if isinstance(got, list) and got]
 
-    for node in tree.walk():
+    for node in tree.in_design_order():
         raw = node.raw
         inner = raw.get("network") if isinstance(raw.get("network"), dict) else {}
         for key, got in (("operators", raw.get("operators")), ("children", raw.get("children")),
@@ -687,7 +687,7 @@ def _adapted(tree, specs: dict) -> list:
     out = []
     try:
         table_data, scopes = _table_data(tree), _by_scope(tree)
-        for node in tree.walk():
+        for node in tree.in_design_order():
             params = node.params_or_none()
             if params is None:
                 continue
@@ -723,7 +723,10 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     """Read ``design`` (``design.read``, same arguments) and work out what a build of it
     writes: ``Parts``. ``specs`` is the docked-DAT table, keyed by token
     (``node_layout.load_docked_specs()`` when left out). Quiet: a design that cannot be
-    walked gives no parts and no problems, and the other checks name what is wrong."""
+    walked gives no parts and no problems, and the other checks name what is wrong.
+
+    The checks walk the design in the order it lists its nodes (``in_design_order``), so a
+    ``.toe`` and a ``.tox`` are refused in the same words in the same order."""
     specs = _layout.load_docked_specs() if specs is None else specs
     tree = _design.read(design, as_tox=as_tox, root=root, roots=roots,
                         adapt=lambda tree: _adapted(tree, specs))
@@ -759,7 +762,7 @@ def _value_problems(tree) -> List[str]:
     whose list has a fault)."""
     from . import custom_pars, item_lists, menu_values, param_names
     said = []
-    for node in tree.walk():
+    for node in tree.in_design_order():
         params = node.params_or_none() or {}
         rest = {}
         for pname, value in params.items():
@@ -836,7 +839,7 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
 
     # 1. the text an operator carries for a helper DAT the builder docks to it
     without_text = []   # (a DAT of the design that is a helper, its operator, default text)
-    for node in tree.walk():
+    for node in tree.in_design_order():
         generic = _generic(node, specs)
         params = node.params_or_none() or {}
         for spec in _helper_specs(node, specs):
@@ -933,7 +936,7 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                     f"DAT of its own.")
 
     # 2. the text and the rows a DAT carries itself
-    for node in tree.walk():
+    for node in tree.in_design_order():
         if not is_dat(node):
             continue
         if is_table(node):
@@ -970,7 +973,7 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
             parts.texts.append(Text(node, field, script, node.path, "text"))
 
     # 3. a text field with nothing to hold it
-    for node in tree.walk():
+    for node in tree.in_design_order():
         mine, instead = used.get(id(node), set()), rivals.get(id(node), {})
         for field in TEXT_FIELDS:
             value = node.raw.get(field)
@@ -999,7 +1002,7 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
 
     # 4. rows in table_data for a name no Table DAT has, the design's or a helper's
     by_name: Dict[str, list] = {}
-    for node in tree.walk():
+    for node in tree.in_design_order():
         by_name.setdefault(node.name, []).append(node)
     tables: Dict[str, list] = {}
     for (_scope, name), hosts in made.items():

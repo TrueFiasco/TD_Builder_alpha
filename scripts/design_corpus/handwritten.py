@@ -1474,6 +1474,25 @@ def _component_wire_shapes():
     out["conversion/out1 of the same parent into chopto SOP"] = {
         "operators": [*two_parents, op("conv", "SOP", "chopto", parent="wave")],
         "connections": [{"from": "wave/out1", "to": "wave/conv"}]}
+    # out of a palette component, beside a source parameter that names another operator, the
+    # component's other Out op or the wire's own (ticket 238)
+    for key, wires, family, kind, reads, named in (
+            ("splitter", ("b", "b/out_source"), "CHOP", "topto", "TOP",
+             ("n", "b", "b/out_source", "b/out_uvs")),
+            ("sliderVert", ("b", "b/valueOut"), "SOP", "chopto", "CHOP", ("n", "b/valueOut")),
+            ("sliderVert", ("b",), "TOP", "chopto", "CHOP", ("n", "b")),
+            ("sliderVert", ("b",), "CHOP", "topto", "TOP", ("n",)),
+            ("superFormula", ("b",), "SOP", "chopto", "CHOP", ("n",))):
+        for wire, given in ((w, g) for w in wires for g in (*named, None)):
+            ops = [{"name": "b", "palette": key}, op("n", reads, "noise"),
+                   op("conv", family, kind, **({"parameters": {reads.lower(): given}}
+                                               if given else {}))]
+            level = {"operators": ops, "connections": [{"from": wire, "to": "conv"}]}
+            label = (f"conversion/{key} as {wire} into {kind} {family}, "
+                     f"{reads.lower()} {given or 'left out'}")
+            out[label] = level
+            out[f"{label}, one level down"] = {
+                "operators": [dict(comp("x", ops), connections=level["connections"])]}
     # one name on two levels, or the project's own ("p" where a row names no project): each
     # wire belongs to its own level (ticket 173)
     def fed(name, source):
@@ -1589,6 +1608,28 @@ def _component_wire_shapes():
     for value in ("/project1/geo1", "project1/geo1", "/p/geo1", "geo1/"):
         out[f"parent given as/the top level's geo1 as {value}"] = {"operators": [
             {"name": "geo1", "type": "geo", "family": "COMP"}, _null("n", parent=value)]}
+    # a component's extension: Python as the text of a parameter (ticket 246)
+    call, mod = "op('./MyExt').module.MyExt(me)", "me.mod.MyExt.MyExt(me)"
+    held = [{"name": "MyExt", "type": "text", "family": "DAT",
+             "text": "class MyExt:\n    def __init__(self, ownerComp):\n        pass\n"}]
+    for label, given in (
+            ("as the guide writes it", {"ext0object": call, "ext0name": "MyExt",
+                                        "ext0promote": True}),
+            ("two of them", {"ext0object": call, "ext1object": mod}),
+            ("the older name", {"extension1": mod, "promoteextension1": True}),
+            ("by its label", {"Object": call}),
+            ("a value object", {"ext0object": {"value": call}}),
+            ("a constant", {"ext0object": {"value": call, "mode": "constant"}}),
+            ("raw", {"ext0object": {"raw": call}}),
+            ("asked for as an expression", {"ext0object": {"expr": call}})):
+        out[f"extension/{label}"] = {"operators": [
+            {"name": "c1", "type": "base", "family": "COMP", "parameters": given,
+             "operators": held}]}
+    out["extension/a containers entry, params"] = {"containers": [
+        {"name": "c1", "params": {"ext0object": call}, "operators": held}]}
+    out["extension/two levels down"] = {"operators": [comp("outer", [
+        {"name": "c1", "type": "container", "family": "COMP", "parameters": {"ext0object": call},
+         "operators": held}])]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

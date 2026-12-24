@@ -150,6 +150,22 @@
     a size, none of them one number alone.
   - Written once, in `MCP/engine/core/menu_values.py` (`with_size_menu`, `size_findings`).
     `td_convert` and the reader of a `.toe` or `.tox` file add nothing.
+- **A component's extension is written as the text it is** (ticket 246). `"ext0object":
+  "op('./MyExt').module.MyExt(me)"`, the form the guide pages give, was taken for an expression
+  because of the `op(` in it and written in expression mode. TouchDesigner runs the text of
+  this parameter itself; from such an expression the component comes up without its extension,
+  and `errors()` and `warnings()` stay empty (read on 2025.33550, with the plain text beside
+  it, which works). Neither tool said a word.
+  - `ext<n>object`, and `extension<n>` as older files name it, are now written as plain text, at
+    every depth, in a `containers` entry and in the `"parent"` form, under `parameters` and
+    `params`, given by name or by the label `Object`, in a `.toe` and a `.tox`.
+  - An expression asked for by name (`{"expr": ...}`) is written as asked. When it gives the
+    extension object itself, `td_validate` (`EXTENSION_AS_EXPRESSION`, stage `td_rules`) and
+    the build warn in one and the same sentence, which gives the text to write instead. An
+    expression that gives the text (`op('./code').text`) works, and nothing is said.
+  - Written once, in `MCP/engine/core/param_values.py` (`is_extension`, which `is_expression`
+    asks); the sentence is `extension_findings` in `menu_values.py`. `python.md` says in one
+    line how a design gives an extension.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -259,6 +275,31 @@
   plain assignment in a script ends an expression (`errors-and-symptoms.md`), and a POP is
   read by its `points()`, not by a POP to CHOP (`live.md`). Tests:
   `tests/unit/test_guidance_menu_words.py`.
+- **Every design the guidance prints builds as printed** (ticket 262; expert prompts, pattern
+  files, two skill lines and the text of `td_build_project`). A model copies these examples.
+  Some were refused by both tools: `toIndex` on a wire (it is `to_input`), wires to operators
+  the example does not list, a component without its family, `"from": "glow/out2"` on a
+  component with one output, `td_validate(network_json=...)`, `get_operator_info(operator=...)`,
+  `find_operator_combination(query=...)`. The `"parent": "geo1"` form puts an operator inside
+  in a `.tox` and beside it in a `.toe` (pull request 258 repairs that), so the pages list it
+  in the component's own `operators`, which is right in both.
+  Others built with SUCCESS and lost the setting without a word: `bgr`, `bgg`, `bgb` on a
+  Container COMP (`bgcolorr`, `bgcolorg`, `bgcolorb`), `range1` on a Math CHOP, `rangex1` on a
+  Slider COMP, `rchan` on a CHOP to TOP, `cutoff` on an Audio Filter CHOP. The Slider and the
+  Button COMP were read as `op('slider1')['v1']` in 13 places; a component cannot be indexed,
+  so it is `op('slider1').panel.u` now (`op('slider1/out1')` is no way out: a Slider COMP built
+  offline has nothing inside). The beat detection level is the Trigger CHOP's `threshup`:
+  a Beat CHOP has no `threshold`, and the Trigger CHOP's is a switch. The DAT to CHOP example
+  for a table with headers in the first row lacked `output` and `firstcolumn`, and gave the
+  channels `1`, `4`, `7` instead of `x`, `y`, `z`. The Feedback TOP takes the START of its
+  chain as a wire and the END in `top`; one pattern file and a checklist asked for the end as a
+  wire. Also corrected: wires between two components do work, docked helper DATs hold their
+  text embedded, and a compute shader on a GLSL TOP goes in `compute_shader`, whatever `mode`
+  says. State between two cooks of a Script operator is read with `me.storage['k']`: a read with
+  `me.fetch('k')` makes the operator cook again. `td_network_patterns.yaml` is an input of the KB build, so its line reaches the KB with
+  the next one. Tests: `tests/engine/test_guidance_examples.py` puts every printed design
+  through `td_validate` and both kinds of build and compares the two files, and
+  `test_guidance_menu_words.py` asks the KB for every parameter name.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB
@@ -2051,6 +2092,13 @@
   is none, so two TouchDesigners that start together use one token; on Mac and Linux it is for
   its owner only from the start (the rights were narrowed afterwards). A token shorter than 16
   characters gets one warning on the textport.
+- **Two TouchDesigners that start together on an empty token file use one token** (ticket 198,
+  the rest of it; MCP API 1.23.0, rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner
+  yet). When the file was there and empty, each wrote its own token over it without looking
+  again: two starts could end with two tokens, and a token somebody saved into the file at that
+  moment was lost. Now one at a time may fill it, and looks again right before it writes. The
+  same holds on a drive that can neither move nor link a file. On one that knows no file locks,
+  the last look alone has to do.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
   (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where
@@ -3582,6 +3630,38 @@
   - A question to a knowledge base that is still loading waits for it, up to 25 seconds,
     where it was refused at once. Other calls are answered meanwhile. After that the
     refusal is the old one, and says how long the call waited (`waited_seconds`).
+- **`expand_toe_file` says what its answer leaves out** (ticket 252). Eight faults, each of
+  which gave an answer that looked whole:
+  - A long script over several parts of `mode='full'` lost most of itself: of the pieces that
+    shared a part only the last one arrived. A part now holds one piece of a file, and
+    `_chunk` counts the pieces without a gap.
+  - The wires into a component were in no list. TouchDesigner keeps them in the component's
+    `.network` file; they are in `connections` and in the counts now, each with `in_op`, the
+    In operator it arrives at. In a design made from a file that was read, such a wire
+    goes to `box/in1`.
+  - A file with a long name was read in part. The tool, and the build that reads an external
+    `.tox`, unpack it under a short one. Wiring an external `.tox` of which still only a
+    part could be read is refused with that reason; it passed for a component that lacks
+    the In and Out operators of the missing part.
+  - The files of a table or a text keep their bytes. A byte 13 became a 10 and the
+    lengths beside it were wrong: 13 rows were written back as 10. `td_fixture_pipeline.py`
+    compared the damaged text with itself; it compares the bytes of both folders now, and
+    stops at a file read in part.
+  - Two operators whose names differ only in capitals (`Out1`, `out1`) are both there, each
+    with its own values. `incomplete` no longer names such a file as missing, as it did since
+    ticket 228.
+  - A value of two lines is one value. It was cut at the line end, and its second line became
+    a parameter that does not exist.
+  - A frame rate may have a fraction (59.94); the file was refused.
+  - An operator says how many custom parameters it has (`custom_param_count`), opened with
+    `component=` it lists their names, types and pages, and a custom parameter among `params`
+    has `"custom": true`.
+  - What the reader cannot take in, an operator of an unknown family or a line without a
+    value, is named in `incomplete` with its file. A `.toc` that belongs to another project
+    is refused, no longer taken. `incomplete` gives the reason also where a folder's path is
+    too long, not only a file's.
+  - Proof on two of TouchDesigner's own components (1,219 and 95 operators): every operator of
+    their lists is there, every file has its bytes, and 12,404 values read as before.
 - **Names TouchDesigner does not take** (ticket 209, second half). A project may have any
   name a file can have: `My Show.tox` and `Bühne.tox` keep it, and the component inside gets
   a name TouchDesigner takes, with an underscore for every other character (`My_Show`,
@@ -3881,6 +3961,21 @@
   both builds refuse it at every level, whatever the source parameter says: `Connection 'c'
   -> 's' … would take input 0 of 's' (soptoCHOP), which takes no inputs`. CHOP to SOP and
   TOP to CHOP have an input for such a wire and keep it.
+- **A conversion operator's check knows what a palette component gives out** (ticket 238). A
+  wire from one operator and a source parameter that names another are refused, for the wire
+  would do nothing. Out of a palette component into a TOP to CHOP or a CHOP to SOP that was
+  valid and built, because the check took the family of its output for unknown: `splitter`
+  (a TOP output) beside `"top": "n"`, `sliderVert` (a CHOP output) beside `"chop": "n"`.
+  - `td_validate` and both builds go by the family the component is registered with, at every
+    level: `Connection 'b' -> 'x' and the "top" parameter of 'x' (toptoCHOP) name two
+    operators, 'b/out_source' and 'n'`. The sentence names the Out op a wire takes when the
+    wire does not, for a component of the design too.
+  - Another Out op of the same component is another operator, into each of the seven:
+    `"top": "b/out_uvs"` beside a wire from `b/out_source`.
+  - A wire into the operator's own input stays valid (`superFormula`, a SOP output, into a CHOP
+    to SOP), and with no `chop` beside it `td_validate` notes that the operator has no source.
+  - An external `.tox` counts where the build can read its Out ops. `td_validate` does not open
+    the file, and a component whose Out ops are not known is not refused.
 - **A parameter given in two spellings gets one answer** (ticket 211). `td_validate` and
   both builds go by the last one, the one that is written, and name every spelling in the
   same words: `'x': the parameter sop is given more than once: "SOP": "s2", "sop": "s". Only

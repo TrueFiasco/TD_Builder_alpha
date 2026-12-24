@@ -13,15 +13,21 @@ them to distinct user-facing messages.
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
+from .unpacking import half_expanded, unpack
+
 # toeexpand hang-guard for the BUILD path. 120s matched the harvest offline phase across
 # all 277 shipped palette items with zero timeouts; the interactive expand_toe_file tool
 # keeps its own, longer budget.
 EXTERNAL_MANIFEST_TIMEOUT_S = 120
+
+
+_BLANK = re.compile(r"[ \t]")
 
 
 class ComponentManifestError(Exception):
@@ -85,6 +91,58 @@ def _parm_field_spans(line: str):
             toks.append((line[i:j], False, start, j))
             i = j
     return toks
+
+
+def quoted_lines(text: str) -> list:
+    """The lines of a .parm, .cparm or .n file, where a quoted text goes on over a line end
+    (ticket 252: a title of two lines came back as its first one, and the second as a
+    parameter that does not exist). Only a line feed ends a line. A quote that never closes,
+    or closes in the middle of a word, is a character like any other, so one damaged line
+    costs no other."""
+    lines, start = [], 0
+    while start < len(text):
+        at, end = start, _line_end(text, start)
+        while (at := _after_open_quote(text, at, end)) is not None:
+            end = _line_end(text, at)
+        lines.append(text[start:end])
+        start = end + 1
+    return lines
+
+
+def _line_end(text: str, at: int) -> int:
+    end = text.find("\n", at)
+    return len(text) if end < 0 else end
+
+
+def _after_open_quote(text: str, at: int, end: int):
+    """The place after a quoted text that begins between ``at`` and ``end``, the end of the
+    line, and closes on a later line; None when there is none. Quotes as _parm_field_spans
+    reads them."""
+    while at < end:
+        if text[at] in " \t":
+            at += 1
+        elif text[at] in "\"'":
+            close = text.find(text[at], at + 1)
+            while close > 0 and text[close - 1] == "\\":       # an embedded quote
+                close = text.find(text[at], close + 1)
+            if close < 0:
+                return None
+            if close > end:
+                return close + 1 if text[close + 1:close + 2] in ("", *" \t\r\n") else None
+            at = close + 1
+        else:
+            blank = _BLANK.search(text, at, end)
+            at = blank.start() if blank else end
+    return None
+
+
+def constant_and_text(tail: str):
+    """``(the constant, the texts saved after it)`` of what follows the mode number on a
+    .parm line. The constant is the first field; a quoted one keeps its spaces and line ends.
+    Code that only begins with a quote ('a'+str(b)) is no quoted field."""
+    word = tail.split(None, 1)[0]
+    cut = max(len(word), _parm_field_spans(tail)[0][3]) if tail[0] in "\"'" else len(word)
+    return tail[:cut], tail[cut:].strip()
 
 
 def _parm_effective_constant(raw: str, first_field_only: bool = False) -> str:
@@ -187,13 +245,13 @@ def _engine_imports():
     the canonical bootstrap."""
     try:
         from parsers.lossless_parser import parse_toe_lossless
-        from paths import resolve_td_tool, td_tool_flags, td_tool_missing_error
+        from paths import resolve_td_tool, td_tool_missing_error
     except ImportError:
         import bootstrap
         bootstrap.setup()
         from parsers.lossless_parser import parse_toe_lossless
-        from paths import resolve_td_tool, td_tool_flags, td_tool_missing_error
-    return parse_toe_lossless, resolve_td_tool, td_tool_flags, td_tool_missing_error
+        from paths import resolve_td_tool, td_tool_missing_error
+    return parse_toe_lossless, resolve_td_tool, td_tool_missing_error
 
 
 def component_manifest(network) -> dict:
@@ -340,7 +398,7 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
 
     NOTE: the offline manifest name-sorts inputs/outputs — it is a NAME authority only,
     never a connector-index authority (index order ≠ name order on real comps)."""
-    parse_toe_lossless, resolve_td_tool, td_tool_flags, td_tool_missing_error = _engine_imports()
+    parse_toe_lossless, resolve_td_tool, td_tool_missing_error = _engine_imports()
 
     src = Path(tox_path)
     cleanup_dir = None
@@ -351,31 +409,26 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
             exe = resolve_td_tool("toeexpand")
             if not exe:
                 raise ComponentManifestError("tool_missing", td_tool_missing_error("toeexpand"))
-            work = Path(tempfile.mkdtemp(prefix="td_extmanifest_"))
-            cleanup_dir = work
-            local = work / src.name
-            shutil.copy2(src, local)
-            # toeexpand returns rc 1 even on success on some builds.
+            cleanup_dir = Path(tempfile.mkdtemp(prefix="tdb_"))
             try:
-                proc = subprocess.run([str(exe), str(local)], cwd=str(work),
-                                      capture_output=True, text=True, timeout=timeout_s,
-                                      creationflags=td_tool_flags())
+                toe_dir, done = unpack(src, exe, cleanup_dir, timeout_s)
             except subprocess.TimeoutExpired:
                 raise ComponentManifestError(
                     "timeout", f"toeexpand exceeded {timeout_s}s on '{src}'")
-            toe_dir = work / f"{src.name}.dir"
-            if not toe_dir.exists():
-                alts = list(work.glob("*.dir"))
-                if not alts:
-                    detail = (proc.stderr or proc.stdout or "").strip()[:300]
-                    raise ComponentManifestError(
-                        "expand_failed",
-                        f"toeexpand produced no .dir output (rc={proc.returncode})"
-                        + (f": {detail}" if detail else ""))
-                toe_dir = alts[0]
+            if toe_dir is None:
+                detail = (done.stderr or done.stdout or b"").decode(
+                    "utf-8", errors="replace").strip()[:300]
+                raise ComponentManifestError(
+                    "expand_failed",
+                    f"toeexpand produced no .dir output (rc={done.returncode})"
+                    + (f": {detail}" if detail else ""))
+            # Its In and Out ops may be in the part that is missing (ticket 252).
+            lost = half_expanded(toe_dir, done.stderr, exe, src.name)
+            if lost:
+                raise ComponentManifestError("expand_failed", lost)
 
         try:
-            network = parse_toe_lossless(toe_dir, registry=None, verbose=False)
+            network = parse_toe_lossless(toe_dir, registry=None, verbose=False, name=src.name)
             man = component_manifest(network)
         except ComponentManifestError:
             raise

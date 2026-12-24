@@ -221,9 +221,9 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
 
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):
-            # Auto-detect expression strings containing TD Python patterns; both
-            # the raw and resolved names are checked against NEVER_EXPR_PARAMS
-            # so constant file paths (externaltox) are never promoted.
+            # Auto-detect expression strings containing TD Python patterns; both the
+            # raw and resolved names are asked for, so a constant file path (externaltox)
+            # and a component's extension (ext0object, ticket 246) are never promoted.
             if _values.is_expression(param_value, param_name, td_param_name):
                 inline_expression = param_value
                 param_value = 0  # Default value for expression parameters
@@ -353,6 +353,43 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     for entry in entries(params, token, op_type, node.name, resolve=resolve, strict=False):
         if entry.kind == STEP:
             yield Step(entry.given, entry.written, entry.value, entry.expression)
+
+
+# An expression that reaches a class through a DAT's module (op('./MyExt').module.MyExt(me),
+# me.mod.MyExt.MyExt(me)) gives the extension object itself. One that builds the text names a
+# module inside quotes only, which are taken out before the look.
+_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+_MODULE = re.compile(r"\b(?:module|mod)\b")
+
+
+def extension_findings(parts, *, resolve=None) -> List[str]:
+    """One sentence for each extension of a component that the design (``parts``,
+    ``design_parts.settle``) asks for as an expression, ``{"expr": ...}``, that gives the
+    object: td_validate and both builders say it in these words, and it is written as asked
+    (ticket 246). TouchDesigner does not build the extension from such a one, and does from an
+    expression that gives the text (both read on 2025.33550), so nothing is said of that. Nor
+    of the text given plainly, which is written as it is (``param_values.is_extension``), and
+    nothing at all without a knowledge base, where no name can be read."""
+    said = []
+    for node in parts.design.walk():
+        # only an object holds an expression by name ("expressions" is merged as one)
+        if not any(isinstance(v, dict) for v in (node.params_or_none() or {}).values()):
+            continue
+        try:
+            steps = list(menu_step(node, parts, resolve=resolve))
+        except OSError:
+            return said
+        for step in steps:
+            if not (step.expression and _values.is_extension(step.given, step.written)
+                    and _MODULE.search(_QUOTED.sub("''", str(step.expression)))):
+                continue
+            said.append(
+                f"'{node.name}': parameter '{step.given}' is an expression that gives the "
+                f"extension object. TouchDesigner wants the text and runs it itself: from this "
+                f"expression the component comes up without its extension, and errors() stays "
+                f"empty. Give it as plain text: "
+                f"\"{step.given}\": {_short(step.expression, 200)}")
+    return said
 
 
 # --- the size of a TOP (ticket 214) -----------------------------------------------------

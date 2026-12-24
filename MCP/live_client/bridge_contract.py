@@ -892,6 +892,12 @@ _ROWS = (
               "disk in every folder on TouchDesigner's main thread",
         readme="reads a relative `project.save` path in every folder the project can be in, "
                "however many"),
+    # ---- 1.23.0 --------------------------------------------------------------
+    Capability(
+        key="empty_token_file_filled_once", since="1.23.0", kind="cannot_tell", tools=ALL_TOOLS,
+        shows="nothing that says why: after two starts at once on an empty token file one of the "
+              "two older components refuses the token in the file like a wrong one",
+        readme="replaces an empty token file without looking again"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

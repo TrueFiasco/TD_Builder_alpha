@@ -1206,6 +1206,32 @@
   Extrude POP is now `taper`), and examples that set the old name are found under the
   new one. `td_validate` warns about an old name instead of refusing it; a name
   TouchDesigner never had is still an error. Needs KB 0.2.2.
+- **Three lookups answer from data the KB file already held** (ticket 224; server only, no
+  KB build, no text of the search changes). Found by counting real calls whose answer was
+  "not found" or "no example" although the file had it.
+  - *Python classes by name.* `get_operator_info` now reads the 591 class records of
+    `KB/operators.json`, which no server code used: `Matrix`, `Channel Class`, `tdu.Matrix`
+    or `class:Project` give each member with its type and one sentence. The short answer
+    holds what a class adds to the classes above it and names those; `compact=false` gives
+    every member with the class it comes from. An operator keeps its name, and so does a
+    guide page worth reading; both name the class. Where the page is marked "not useful"
+    and the class has members, the class now answers and names the page: `Channel`, `COMP`,
+    `OP`, `Pane`, `Network Editor`. So it does for a redirect page without text (`NatNet In
+    CHOP`). The file has no class record for 176 operators; asked for one of those classes,
+    the answer points to the family's class.
+  - *Block N of a repeating block.* The file describes block 0 (`const0value`). Asked for
+    `const3value`, `sampler1top` or `vec1valuex`, `get_parameter_detail` answers from that
+    entry and says so, with how to give the operator that many blocks
+    (`op('x').seq.const.numBlocks`). `numconst` and `numblocks`, which are no parameters,
+    are answered with the sequence and that call. A name whose block 0 is unknown stays
+    "not found".
+  - *Near names from the end.* A guess that is the end of a real name now finds it:
+    `value0` on a Constant CHOP suggests `const0value`.
+  - *An honest "no example of its own".* 308 operators have no example network of their
+    own, and 97 of them are used in the examples of others. `find_operator_examples` now
+    says that and names those examples; `get_operator_info` gives their number. The short
+    name of 102 operators that do have examples (`Audio File In`) was answered with "no
+    example network"; it now finds what the whole name finds.
 - The operator census is TouchDesigner 2025.33070: 650 operators.
 - **How to build is chosen by the job** (owner ruling, ticket 16). A new project
   or self-contained component is built offline; several nodes in an open project

@@ -6,6 +6,7 @@ This file serves as the entry point for modularized components in TouchDesigner.
 Actual implementations are separated into modules within the mcp package.
 """
 
+import json
 import traceback
 
 try:
@@ -54,7 +55,12 @@ def onHTTPRequest(webServerDAT, request, response):
 	response["statusCode"] = 500
 	response["statusReason"] = "Internal Server Error"
 	response["headers"] = {"Content-Type": "application/json"}
-	response["body"] = '{"error": "API controller failed to handle the request"}'
+	# TouchDesigner sends what is under "data"; it does not read "body".
+	response["data"] = json.dumps({
+		"success": False,
+		"data": None,
+		"error": "The API controller failed to handle the request; the textport says why.",
+	})
 	return response
 
 

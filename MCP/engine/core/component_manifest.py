@@ -187,13 +187,13 @@ def _engine_imports():
     the canonical bootstrap."""
     try:
         from parsers.lossless_parser import parse_toe_lossless
-        from paths import resolve_td_tool, td_tool_missing_error
+        from paths import resolve_td_tool, td_tool_flags, td_tool_missing_error
     except ImportError:
         import bootstrap
         bootstrap.setup()
         from parsers.lossless_parser import parse_toe_lossless
-        from paths import resolve_td_tool, td_tool_missing_error
-    return parse_toe_lossless, resolve_td_tool, td_tool_missing_error
+        from paths import resolve_td_tool, td_tool_flags, td_tool_missing_error
+    return parse_toe_lossless, resolve_td_tool, td_tool_flags, td_tool_missing_error
 
 
 def component_manifest(network) -> dict:
@@ -340,7 +340,7 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
 
     NOTE: the offline manifest name-sorts inputs/outputs — it is a NAME authority only,
     never a connector-index authority (index order ≠ name order on real comps)."""
-    parse_toe_lossless, resolve_td_tool, td_tool_missing_error = _engine_imports()
+    parse_toe_lossless, resolve_td_tool, td_tool_flags, td_tool_missing_error = _engine_imports()
 
     src = Path(tox_path)
     cleanup_dir = None
@@ -358,7 +358,8 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
             # toeexpand returns rc 1 even on success on some builds.
             try:
                 proc = subprocess.run([str(exe), str(local)], cwd=str(work),
-                                      capture_output=True, text=True, timeout=timeout_s)
+                                      capture_output=True, text=True, timeout=timeout_s,
+                                      creationflags=td_tool_flags())
             except subprocess.TimeoutExpired:
                 raise ComponentManifestError(
                     "timeout", f"toeexpand exceeded {timeout_s}s on '{src}'")

@@ -114,7 +114,7 @@ design_patterns:
     parameters:
       - operator: "analyzeCHOP"
         param: "function"
-        value: "rms"
+        value: "rmspower"
         notes: "Peak for transients, RMS for energy"
       - operator: "mathCHOP"
         param: "range1"

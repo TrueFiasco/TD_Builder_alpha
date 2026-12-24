@@ -507,7 +507,7 @@ def test_an_older_component_says_it_cannot_follow_in_get_td_info_only(client, mo
     monkeypatch.setattr(client, "TDClient", lambda **kw: _FakeClient(_ok(older)))
     out = asyncio.run(client.update_td_node_parameters(
         {"node_path": "/project1/n", "properties": {"amp": 0.5}}))
-    assert out[0].text == "Updated 1 parameters, read back as asked."
+    assert out[0].text == "Updated 1 parameters on /project1/n, read back as asked."
 
     info = {"server": "TouchDesigner", "version": "099.2025.33550", "mcpApiVersion": "1.12.0"}
     monkeypatch.setattr(client, "TDClient", lambda **kw: _FakeClient(_ok(info)))

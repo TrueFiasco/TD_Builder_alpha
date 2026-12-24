@@ -173,6 +173,41 @@ def test_manifest_and_marker_name_the_commit(capsys, repo, target):
     assert f"commit {head[:7]} plus uncommitted changes on " in text
 
 
+def test_a_run_asks_git_for_the_commit_once(capsys, repo, target, monkeypatch):
+    """... and for uncommitted changes only in the skills it writes (ticket 178). Each
+    question starts a program."""
+    asked = []
+
+    def git(_repo, *args):
+        asked.append(args[0] if args[0] == "rev-parse" else f"{args[0]} {args[-1]}")
+        return "1" * 40 + "\n" if args[0] == "rev-parse" else ""
+
+    monkeypatch.setattr(I, "_git", git)
+    (repo / ".git").mkdir()
+    assert run(capsys, repo, target, "install")[0] == 0
+    assert asked == ["rev-parse", "status Agents/alpha-skill", "status Agents/beta_folder"]
+    assert [s["commit"] for s in manifest(target)["skills"].values()] == ["1" * 40] * 2
+
+    asked.clear()
+    assert run(capsys, repo, target, "install")[0] == 0
+    assert asked == ["rev-parse"], "nothing was written"
+
+
+def test_a_copy_without_its_own_git_folder_has_no_commit(capsys, repo, target, monkeypatch):
+    """A copy unpacked inside another repository: git would answer with that one's commit
+    (ticket 178)."""
+    monkeypatch.setattr(I, "_git", lambda *_a: "1" * 40)
+    assert run(capsys, repo, target, "install")[0] == 0
+    assert manifest(target)["skills"]["alpha-skill"]["commit"] is None
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_a_repo_without_a_commit_yet_has_none(capsys, repo, target):
+    _git(repo, "init", "-q")
+    assert run(capsys, repo, target, "install")[0] == 0
+    assert manifest(target)["skills"]["alpha-skill"]["commit"] is None
+
+
 def test_dry_run_writes_nothing(capsys, repo, target):
     rc, out = run(capsys, repo, target, "install", "--dry-run")
     assert rc == 0

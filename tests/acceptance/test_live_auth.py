@@ -44,7 +44,8 @@ def _expected_token():
 
 
 def _get(path, params=None, headers=None):
-    with httpx.Client(base_url=TD_API_URL, timeout=10.0) as c:
+    # trust_env=False, as in the live client: straight to TouchDesigner.
+    with httpx.Client(base_url=TD_API_URL, timeout=10.0, trust_env=False) as c:
         return c.get(path, params=params, headers=headers)
 
 

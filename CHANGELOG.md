@@ -541,6 +541,27 @@
   - Recorded live answers: 14 changed (`check.before_timeout`, `every.*.no_answer_in_time`
     and `every.*.connection_lost` of the five tools, `status_line.create_td_node.read_error`,
     and the byte count in two `request_too_large`), four added.
+- **Four more live reads keep the answer limit, and small faults of the live client** (tickets
+  199 and 201, the client's parts; no component change).
+  - `get_td_node_errors`, `get_python_exceptions`, `capture_network_layout` and
+    `get_td_module_help` answered with everything TouchDesigner sent. Now the middle is cut at
+    `TD_ANSWER_MAX_BYTES` (24 KB) as in the other live answers, and the note says which
+    argument of that tool gives less. For node errors it also gives the number of errors,
+    warnings and unchecked GLSL COMPs, which could fall into the cut. The help tool's text no
+    longer says "no cap". An answer that fits is unchanged.
+  - The error check around an edit says so when the project has more operators at the top
+    level than TouchDesigner lists (200): how many were not checked, and how to read them. It
+    said nothing. A problem in one that was not listed before the edit is marked as perhaps
+    older.
+  - The class name of `get_td_class_details` is quoted in the address: a `?` or a `/` in it
+    asked for something else.
+  - `MCP/README.md` said 19 live tools; there are 24. The docs lint did not see it, since the
+    number stood at the end of a line and "tool" on the next; it now reads across the break.
+  - The live acceptance test connects directly, like the client (ticket 182), and the test
+    that looks for further places that send the token reads `tests/` too.
+  - Recorded live answers: `class.name_needs_quoting` changed (the address), `help.long_whole`
+    became `help.long_cut`, five added (`node_errors.long_cut`, `node_errors.long_cut_one_node`,
+    `exceptions.long_cut`, `layout.long_cut`, `layout.long_cut_deep`).
 - **The guard on KB notes checks menu words written bare** (ticket 131; a test and the build's
   README, no note changes). A menu word without quotes passed however it was misspelt. Now a
   bare word one letter from a menu word of five letters or more is reported, and so is any
@@ -647,6 +668,21 @@
   with no such parameter gets the answer it got before, byte for byte: of the 2,006 designs
   of the design corpus, the 72 that changed differ in `files_needed` alone, and each sets a
   file parameter. The corpus snapshot now records `files_needed`.
+- **A DAT that reads its `file` keeps it** (ticket 154; behaviour change for five DATs, a
+  fix). Ticket 72's link took the `file` of every DAT as the DAT's own text. A File In DAT,
+  Media File Info DAT, MPCDI DAT, Clip DAT or File Out DAT whose design set `file` lost the
+  parameter in a default (standalone) build, the warning said "text embedded", and the
+  answer said self-contained; a linked build wrote it as a text file and linked it; and a
+  path that was not relative failed the build. Now only the nine DATs that hold their own
+  text in `file` (Text, Table and the seven Execute DATs, each with `syncfile` and
+  `loadonstart`; `DATS_WITH_OWN_TEXT_FILE` in `MCP/engine/core/param_names.py`, held
+  against the KB by a test) have a file link, as before. Every other DAT, and a DAT the list
+  does not know, writes `file` as the design gives it (its operator field `file` too), and
+  ticket 128's `files_needed` names a file it reads, a path that is not relative flagged
+  (File Out DAT writes its file, which is not listed). Of the 2,067 designs of the design
+  corpus, 10 build differently, each one of these DATs with `file` set (5 from Track A, 5
+  from the new tests); the 57 Text, Table and Execute DATs that set `file` build as before,
+  and no `td_validate` answer changed.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
   do not change). The command had a writer of its own that checked nothing and read a design
@@ -688,6 +724,23 @@
     nothing. Now it names the step and says that the file is from before this run.
   - `{"operators": []}` is built as before: it is how a design asks for an empty project, in
     the tools and on the command line. `{}` and `{"design": {...}}` are refused (ticket 151).
+- **`td_convert` converts a design whole or refuses it** (ticket 186). The canonical form holds the
+  top-level operators (type, flags, position, the values under `params`) and their wires. Every
+  other part of a design was dropped without a word, by the tool and by the command line, which
+  ended with 0: containers and what is in them, `parameters`, expressions, shader and table text,
+  palette references, custom parameters.
+  - Such a design is refused now. The message names each part with the operators that have it and,
+    where the form has a place for the same thing, how to write it there (`parameters` under
+    `params`, an expression as `{"expr": "..."}`, a position as `{"tile": [x, y]}`). The command
+    line ends with 2 and writes no file.
+  - What is refused is everything the conversion does not carry, so a key the build learns later is
+    never dropped in silence. Notes and remarks are left out as before.
+  - The canonical file keeps `root_comp`, which it already read. Builder to builder gives the
+    design back as it is, in the tool as on the command line.
+  - `td_validate` and the build are not changed.
+- **The skill's `offline.md` names the right script for an expanded folder** (ticket 187):
+  `td_validate_expanded.py`, not `td_validate.py`, which takes a design and answered "Permission
+  denied" for a folder. It has a row of its own for checking a design.
 - **The KB's menu lists are guarded** (menu-token ticket 12). `scripts/census_guard.py`
   checked which operators the KB holds and nothing about their menus, so a KB in which a
   whole family had lost its lists passed every test. It now also pins, for each family,
@@ -1320,6 +1373,13 @@
     answer ended at `Types must match:`; now the varying and its two types follow. With an
     older component the client takes those lines from the Info DAT text of the status; a
     receipt carries no such text, so there it says that they are left out.
+- **An edit of a shader that a GLSL TOP does not run is not reported as a pass** (ticket 183; the
+  live client only, no new component). A GLSL TOP or GLSL Multi TOP compiles the stage its Mode
+  names. Asked about the file of the other stage, `get_glsl_status` said ALL SHADERS COMPILE OK,
+  and the receipt after an edit of that DAT said compile OK. Both now say that this shader was not
+  compiled, and which Mode runs it. A file that one operator runs and another does not is reported
+  for each. For a component older than 1.18.0 the client reads the stage from the Info DAT text
+  where the answer carries one; a receipt after an edit does not, and is as before.
 - **Live bridge, MCP API 1.18.0: the folder a script's relative save is read in, and the
   GLSL stage in use** (ticket 135: findings 46 and 47 of the code review of range 8, both
   of which came in with 1.16.0; rebuilt `mcp_webserver_base.tox`, swap or reload the
@@ -1577,6 +1637,11 @@
   model reads it (it documents neither way for a skill file), so a map in a comment
   reaches one reader or the other but not both. Both skill folders hold `.md` files only
   and pass unchanged.
+- **The skill installer asks git for the commit once per run** (ticket 178;
+  `scripts/install_skills.py`). It asked again for every skill, and for uncommitted changes
+  also of a skill it left alone; each question starts a program. And a copy of the
+  repository without a `.git` of its own has no commit now ("an unknown commit"): unpacked
+  inside another repository, its installed skills named that repository's commit.
 - **Live bridge, MCP API 1.16.0: cooking stays on above the component, the save guard
   reads a script in order, a result that cannot be read is an answer, and a GLSL operator
   is OK only when its shader compiled** (ticket 79;
@@ -2337,6 +2402,23 @@
   operator: the build refuses it though nothing is wrong with it. The same design under
   `containers` builds. The rest name one wire twice, give the one input two sources, or
   name a place inside the palette component that is not there.
+- **`td_validate` judges the wires of a palette component inside another component**
+  (ticket 203). It read those of the design's own list only, so
+  below the top level `n` to `pal/in9`, two wires into one In op, a wire into a component
+  with no In ops, and a wire from an Out op it does not have were valid, and the build
+  refused them. Both tools now say one sentence, with the wire's place, and the build says
+  it before it writes a file. How such wires are bound to In and Out ops is one rule
+  (`into_loaded` and `out_of_loaded` in `MCP/engine/core/wires.py`) for the build and for
+  `td_validate`.
+  *One wire written twice is one wire*, with or without the In op's name (`n` to `pal` and
+  `n` to `pal/in1`, or `n` to `pal` twice where one input is left): the build stopped on
+  it, or not, by the level it was written on, and now writes it once.
+  *A number does not hide a wrong name.* `n` to `pal/zz/in1` with `"to_input": 0` was
+  written into the first In op without a word; both tools refuse it now.
+  Measured on 1,400 random designs with 214 of the 277 palette components, at the top
+  level, one and two components down: 453 were valid and not built, none is now. 405 of
+  them are refused by both tools, 48 are built (one wire written twice). Five that were
+  built are refused: each has a number beside a wrong name.
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name
@@ -2531,12 +2613,26 @@
   0.2.2 on 925 designs, plain and verbose (the 919 of ticket 144 and six long ones): the
   1,837 answers under the budget are unchanged, and the 13 over it now take 24,339 to
   24,526 bytes, each list the start of the former one. The tool's description is
-  unchanged: the answer says so when it happens. A design that cannot be read keeps its
-  own stop at 50 sentences.
+  unchanged: the answer says so when it happens. A design that cannot be read kept a
+  stop of its own here, at 50 sentences; ticket 169 took it out (its own entry says how).
   The command line (`Tools/offline Builder tools/td_validate.py --json`) shaped a finding
   itself and gave no `location`. The tool and the command line now use one function,
   `validate_finding` in `MCP/engine/api/validate.py`. The command line lists every finding:
   it writes to a terminal or a file.
+- **`td_validate` always gives a reason for an invalid design** (ticket 206, finding 70 of the
+  review of 23 December 2026; the tool's answer only). The stop above left out an error longer
+  than the answer budget, and every error after it with it. A Table DAT with 900 rows under
+  `params` answered `valid: false`, `total_errors: 1` and an empty list, with the advice to fix
+  the listed ones; two short faults beside it were not named either.
+  - In an answer over the budget, a message longer than a sixteenth of it (1,536 bytes) is
+    shortened: its start, how many characters it had, and its end. The end stays because the
+    reason stands there: this message is the 900 rows and then "is not valid under any of
+    the given schemas".
+  - A finding that does not fit no longer stops the ones after it. An error that is not listed
+    still keeps the warnings out.
+  - When every finding is listed once the long ones are shortened, there is no `not_listed`.
+  - An answer that fits the budget is byte for byte what it was, long messages included. The
+    command line shortens nothing.
 - **`td_validate.py --json` answers with JSON when a design is refused before its checks**
   (ticket 181; the command line only). For an operator without a type, a value no build
   reads or a wrapper no build reads it printed one sentence on the error channel and

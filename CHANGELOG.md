@@ -2284,6 +2284,20 @@
     Geometry COMP (ticket 231 is on wires between components); a list for a menu, whose
     internal error pull request 258 repairs. `tests/engine/test_refusal_advice_leads_somewhere.py`
     holds each design, the sentence and the design made by following it, valid and built.
+- **A text given to an OSC Out or UDP Out DAT is refused, with what works** (ticket 296).
+  These DATs list the messages they get. A script, a note or rows in
+  `content`, `text`, `textContent`, `script`, `rows` or `table_data` was valid and built with
+  SUCCESS, and TouchDesigner 2025.33550 throws the text away when it loads the file: the DAT is
+  empty, nothing runs, and only its log has a line (read with a script and with rows as text).
+  - Both tools refuse it in one sentence before a file is written. It names the way that works:
+    the script in a Text DAT, `"parameters": {"callbacks": "<its name>"}`; any other text in a
+    Text DAT, rows in a Table DAT. The field `callbacks` keeps the sentence of ticket 270.
+  - A shader or script of another operator whose link names such a DAT is refused too: it was
+    given to that DAT and lost with it.
+  - The Art-Net DAT, a list of devices, was not read: it asks the network as soon as it exists.
+    A text on one is written as before, and both tools warn (`TEXT_MAY_BE_LOST`) that it was not
+    checked and may be lost when the file loads, with the same way that works.
+  - The rule: `keeps_no_text` in `MCP/engine/core/design_parts.py`.
 - **A type TouchDesigner retired is named by both tools, with what replaced it** (ticket 278).
   The KB marks 19 operators with `lifecycle` (renamed, replaced or deprecated) and, for 14,
   a `successor`. Only the lookup tools read it: `{"name": "f1", "type": "force", "family":
@@ -3434,6 +3448,8 @@
   right. Now each output is written as given, at every level, and into a conversion
   operator's parameter (`op('c/out1')`, also `op('../c/out1')`, which both tools refused).
   Both tools warn that the wires were not checked, in one sentence that names the parameter.
+  A wire that is refused is not among them: `td_validate` first said of one into an empty
+  component, or to a name that is not there, that "the build writes them as given" as well.
   The `file` parameter of an Engine COMP counts too. The `external_tox` field, whose file
   the build reads, is as it was.
   *Into an empty component* such a wire is refused, `c/out1` to `d` and to `d/in1`, as every

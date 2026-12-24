@@ -396,6 +396,21 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     followed the same rule in the seven texts tried. A text that finds nothing gave no error and no
     warning; the object drew in the default grey. Each row is a test of
     `MCP/engine/core/op_paths.py`. Not read on 2025.33070.
+  - What the builds of ticket 97 write (pull request 258): one `.tox` of 38 operators and the
+    file it loads, read twice, 25 of 25 readings as the design says, with no error or warning.
+    - Tables of 300 rows, of 256 rows and of 300 columns, and cells of 255, 256, 257 and 1,000
+      letters, of 128 letters with two bytes each, with a line end and with a tab: every cell.
+    - Operators that name a `"parent"` are inside it with their wires, also through its In and Out
+      ops, and the picture arrives behind it. Operators of one name in two components each have
+      their own wire.
+    - A DAT's name in a text field is the link to it: the shader of a GLSL TOP, the keys of a Ramp
+      TOP, the script of a Script DAT and of a Timer CHOP. A `containers` entry with
+      `external_tox` holds its file.
+    - One reading is of a form that is refused since: two components nobody describes, made for
+      the path of a `"parent"`.
+    - Made by script beside it: one component holds an `a` and an `A`, in either order, and `op()`
+      finds each. What TouchDesigner writes when it saves such a pair was not read.
+    - Not read: a `.toe`, and 2025.33070.
   - What the live client's texts say about TouchDesigner's Python, and how operators behave
     (ticket 223; component 1.20.0, one container, deleted afterwards). Read: `findChildren` with
     `depth` and `maxDepth`; `Par.page` of `pageindex` on seven operator types; the errors of

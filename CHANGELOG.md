@@ -3304,10 +3304,11 @@
     that has one showed the other's. Refused: two DATs that name one `file` and carry two
     texts.
   - *Two names of one place that differ only in upper and lower case* (ticket 240, review
-    finding 91) are one file on Windows. `td_validate` said valid, and the build blamed
-    itself. Both tools refuse them in one sentence that names both and the place: `Noise1`
-    beside `noise1`, two such components, and an operator named like a helper DAT the build
-    makes (`G_Pixel` beside a GLSL TOP `g`). In two components such names may stand.
+    finding 91) are one file on Windows, though TouchDesigner itself holds both. `td_validate`
+    said valid, and the build blamed itself. Both tools refuse them in one sentence that names
+    both and the place: `Noise1` beside `noise1`, two such components, and an operator named
+    like a helper DAT the build makes (`G_Pixel` beside a GLSL TOP `g`). In two components such
+    names may stand.
   - *Said twice, and the same* (32) builds: one list under `operators` and `children`, the
     rows of a table in two places, and a component listed as an operator and as a
     `containers` entry that holds only `containers`.
@@ -3374,8 +3375,8 @@
   - *Long cells and large tables.* A cell of more than 255 bytes ended the build ("byte must
     be in range(0, 256)"), and a table of more than 255 rows or columns was written with
     counts TouchDesigner reads differently. Counts and lengths have four bytes now, as in 70
-    tables TouchDesigner saved. A built table of that size has not been opened in
-    TouchDesigner yet.
+    tables TouchDesigner saved. TouchDesigner 2025.33550 read built tables of 300 rows, of 300
+    columns and with cells of up to 1,000 letters, every cell as written.
   - *Found with the design corpus.* `td_validate` called a design valid that only the build
     refused, after it had begun to write: a field of a list given by its label
     (`"Position"` on a Line POP) that cannot be read or is given twice. Both tools say it
@@ -3385,11 +3386,11 @@
     `"file"` beside its name was told to give its text in `"callbacks"`. Both tools now say
     that its text is the one in `"content"`.
 
-  Measured on all 8,496 recorded designs through both tools, beside `main` at `58ae7551`. 173
-  that were refused or stopped are built. 97 that were built with a part missing or in the
+  Measured on all 8,496 recorded designs through both tools, beside `main` at `8a016d88`. 172
+  that were refused or stopped are built. 98 that were built with a part missing or in the
   wrong place are refused: in 27 of them the component that operators name as their `"parent"`
-  loads its inside from a file, and 33 give rows to a DAT that is no Table DAT. 166 are built
-  with other files, 122 of them the `"parent"` form in a `.toe`. No stop blames the builder (65
+  loads its inside from a file, and 33 give rows to a DAT that is no Table DAT. 165 are built
+  with other files, 121 of them the `"parent"` form in a `.toe`. No stop blames the builder (65
   did), no build ends in a Python error (50 did), and no SUCCESS leaves a part out (11 did).
   The 669 operator test designs, and the 68 recorded from trials, evaluations and the builds
   of two tickets, keep every answer and every file.

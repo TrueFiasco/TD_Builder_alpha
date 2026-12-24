@@ -342,6 +342,37 @@ def _run_lock(body: str, tmp_path: Path) -> dict:
 	return _run(_LOCK_HELPERS + textwrap.dedent(body), tmp_path)
 
 
+def test_a_body_that_is_not_json_is_called_that(tmp_path):
+	"""It was taken for an empty one: "Missing required parameter: nodePath" (ticket 201, F25)."""
+	out = _run_lock(
+		"""
+		c = boot_embedded()["controller"]
+		def post(path, data, method="POST"):
+			req = {"method": method, "uri": path, "pars": {}, "data": data,
+				   "clientAddress": LOCAL, **TOKEN}
+			return json.loads(c.onHTTPRequest(None, req, {})["data"])["error"]
+		routes = [("/api/nodes", "POST"), ("/api/nodes/detail", "PATCH"),
+				  ("/api/td/server/exec", "POST"), ("/api/feedback/capture/top", "POST"),
+				  ("/api/td/server/save", "POST")]
+		print(json.dumps({
+			"cut": [post(p, '{"nodePath": "/project1/a", "secret', m) for p, m in routes],
+			"list": post("/api/nodes", b'[1, 2]'),
+			"text": post("/api/nodes", '"{}"'),
+			"none": post("/api/nodes", ""),
+			"object": post("/api/nodes", b'{"parentPath": "/project1"}'),
+		}))
+		""",
+		tmp_path,
+	)
+	for error in out["cut"]:
+		assert "The request body is not JSON" in error and "Nothing was done" in error
+		assert "Missing" not in error and "secret" not in error
+	assert "The request body must be a JSON object, not a list" in out["list"]
+	assert "The request body must be a JSON object, not a str" in out["text"]
+	assert "Missing required parameter: parentPath" in out["none"]
+	assert "Missing required parameter: nodeType" in out["object"]
+
+
 def test_without_the_lock_a_network_caller_is_treated_as_before(tmp_path):
 	"""Variable unset (the default): where the caller is makes no difference."""
 	out = _run_lock(

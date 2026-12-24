@@ -92,14 +92,9 @@ def _parts(path: Any) -> List[str]:
     return [part for part in str(path or "").split("/") if part]
 
 
-def _own_path(node: Dict[str, Any], name: str, root_comp: str) -> str:
-    """The path of one of a design's own operators: in what its ``path`` says, by its
-    ``name``. One called like the root always has the root in front: ``/project1`` beside
-    ``/project1/a`` is what a file says that lists its root (ticket 293)."""
-    above = _parts(node.get("path"))[:-1]
-    if not above and name in (_design.PROJECT_ROOT, root_comp):
-        above = [root_comp]
-    return "/".join(["", *above, name])
+def _above(node: Dict[str, Any]) -> List[str]:
+    """What the ``path`` of an operator says it is in, from the root down."""
+    return _parts(node.get("path"))[:-1]
 
 
 def _in_a_component(above: List[str], root_comp: str) -> bool:
@@ -180,7 +175,7 @@ def declared_paths(builder_json: Dict[str, Any], root_comp: str = "project1",
         if not (named or node.raw.get("name") or node.kind == "parent"):
             continue        # a node that gives no name: nothing can be wired to it by name
         if isinstance(named, str) and named.startswith("/"):
-            paths.add(_own_path(node.raw, node.name, root_comp))
+            paths.add("/".join(["", *_above(node.raw), node.name]))
         else:
             paths.add("/".join((root,) + node.scope + (node.name,)))
     return paths
@@ -624,7 +619,6 @@ class FormatConverter:
         meta = builder_json.get("meta")
         if not isinstance(meta, dict):
             meta = {}
-        root_comp = _root_comp(meta)
         builder_json = self._as_built(builder_json, meta)[0]
         unreadable: List[Dict[str, Any]] = []
         operators: List[Dict[str, Any]] = []
@@ -643,9 +637,10 @@ class FormatConverter:
                 continue
             family, type_name = self._top_level_type(node)
             name = str(_called(node) or "").strip("/").split("/")[-1] or f"op{at}"
-            operators.append({"path": _own_path(node, name, root_comp), "name": name,
+            operators.append({"path": "/".join(["", *_above(node), name]), "name": name,
                               "family": family, "type": type_name, "parameters": {},
                               "location": where, "stated": node.get("type")})
+        root_comp = _root_comp(meta)
         unreadable.extend(self._types_not_text(builder_json, top_level, root_comp, meta))
         try:
             as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
@@ -777,7 +772,7 @@ class FormatConverter:
         # The name is what the build reads. A "path" (td_convert's shape) says what the
         # operator is in, and ends with that name whatever is written there (ticket 239).
         name = [part for part in _called(node, "container").split("/") if part][-1]
-        path = _own_path(node, name, root_comp)
+        path = "/".join(["", *_above(node), name])
         parent = "/".join(path.split("/")[:-1]) or None
 
         family_str, type_str = self._top_level_type(node)
@@ -1357,6 +1352,17 @@ class FormatConverter:
             raise DesignError(["The canonical form cannot hold this design whole, so nothing "
                                f"was converted. Not carried: {lost}. "
                                "td_build_project builds the design as it is."])
+        # An operator called like the root gets the root in front: "/project1" beside
+        # "/project1/a" is what a file says that lists its root (ticket 293, ``not_said``).
+        root = f"/{network.metadata.root_comp}"
+        placed = {f"/{name}": f"{root}/{name}" for name in (
+            _design.PROJECT_ROOT, network.metadata.root_comp)}
+        for operator in network.operators:
+            if operator.path in placed:
+                operator.path, operator.parent = placed[operator.path], root
+        for wire in network.connections:
+            wire.source = placed.get(wire.source, wire.source)
+            wire.target = placed.get(wire.target, wire.target)
         return self.to_canonical(network)
 
     def not_carried(self, builder_json: Dict[str, Any]) -> str:
@@ -1401,7 +1407,7 @@ class FormatConverter:
                     name, text = next(iter(value.items()))
                     instead = '"params": ' + json.dumps({name: {"expr": text}})
                 lose(f'"{key}"', node.name, instead)
-            if _in_a_component(_parts(raw.get("path"))[:-1], root_comp):
+            if _in_a_component(_above(raw), root_comp):
                 lose(_INTO.format("path"), f"{node.name} at {raw['path']}")
             family, kind = self._top_level_type(raw)
             if not _is_component_node(raw) and node.token != _design.token(

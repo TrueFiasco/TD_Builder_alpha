@@ -456,4 +456,6 @@ def test_an_operator_called_like_the_root_is_not_written_as_the_root():
             file = FormatConverter().convert(design, "builder", "canonical")
             paths = [file["string_table"][node[0]] for node in file["compressed_nodes"]]
             assert paths == [f"/{root}/{called}", f"/{called}/a"]
+            # in the file only: td_validate reads a design by the same class, and as before
+            assert FormatConverter().from_builder(design).operators[0].path == f"/{called}"
             _there_and_back(design)

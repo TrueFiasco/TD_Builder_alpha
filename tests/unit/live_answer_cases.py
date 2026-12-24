@@ -1070,6 +1070,11 @@ case("create.older_menu_rule", "create_td_node",
                                           menuRule=MENU["menuRule"] - 1))))
 
 
+case("create.wrong_object_not_sent", "create_td_node",
+     {"parent_path": "/project1", "node_type": "levelTOP",
+      "parameters": {"opacity": {"mode": "expression", "expression": "me.time.frame"}}})
+
+
 # =============================================================================
 # update_td_node_parameters
 # =============================================================================
@@ -1242,6 +1247,19 @@ case("update.nothing_set_properties_not_an_object", "update_td_node_parameters",
      E("properties must be an object"))
 case("update.hint_parameters", "update_td_node_parameters",
      {"node_path": "/project1/noise1", "parameters": {"seed": 2}})
+
+# --- values given as an object (ticket 190) ---------------------------------------------
+case("update.wrong_objects_not_sent", "update_td_node_parameters",
+     {"node_path": "/project1/level1",
+      "properties": {"seed": 2, "opacity": {"mode": "expression", "expression": "me.time.frame"},
+                     "tx": {"mode": "bind"}, "ty": {"mode": "constant"}, "tz": {"expr": "1"}}})
+case("update.expressions_as_read_go_out_as_they_are", "update_td_node_parameters",
+     {"node_path": "/project1/level1",
+      "properties": {"tx": {"mode": "expression", "expr": "op('gone')[0]", "eval_error": "None"},
+                     "ty": {"mode": "bind", "expr": "unused", "bindExpr": "op('ctl').par.Y"},
+                     "tz": {"mode": "export", "exportOP": "/project1/lfo1",
+                            "exportSource": {"type": "Channel", "name": "chan1"}}}},
+     D(plus(UPDATED, updated=["tx", "ty", "tz"])))
 
 # --- menu values (ticket 108, MCP API 1.17.0) ------------------------------------------
 # The menus and the refusals are at the top of this file, beside MENU.
@@ -1784,8 +1802,8 @@ case("check.before_failed_http", "create_td_node", _IN_COMP, D(CREATED),
      check={"errors": [H(500, "scan broke"), _CLEAN]})
 case("check.before_failed_said_no", "create_td_node", _IN_COMP, D(CREATED),
      check={"errors": [E("could not read"), _CLEAN]})
-case("check.before_timeout", "create_td_node", _IN_COMP, D(CREATED),
-     check={"errors": [X("ReadTimeout"), _CLEAN]})
+# No reply for the create: one that went out all the same would stop the case.
+case("check.before_timeout", "create_td_node", _IN_COMP, check={"errors": [X("ReadTimeout")]})
 case("check.after_failed_connection", "create_td_node", _IN_COMP, D(CREATED),
      check={"errors": [_CLEAN, X("ConnectError", "gone")]})
 case("check.after_failed_other", "create_td_node", _IN_COMP, D(CREATED),
@@ -1796,6 +1814,9 @@ case("check.scope_gone_after_edit", "exec_node_method",
 case("check.update_in_parent", "update_td_node_parameters",
      {"node_path": "/project1/comp/math1", "properties": {"gain": 2}}, D(UPDATED),
      check={"errors": [_CLEAN, _problems(_NEW_ERROR)]})
+case("check.update_wrong_object_reads_nothing", "update_td_node_parameters",
+     {"node_path": "/project1/comp/math1", "properties": {"gain": {"mode": "expression"}}},
+     check={"errors": [_CLEAN]})
 case("check.update_rename_reads_project", "update_td_node_parameters",
      {"node_path": "/project1/comp/math1", "properties": {"name": "math2"}}, D(UPDATED),
      check={"listing": _LISTING, "errors": [_CLEAN, _CLEAN, _CLEAN, _problems(_NEW_ERROR)]})

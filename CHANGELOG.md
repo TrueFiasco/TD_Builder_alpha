@@ -512,6 +512,35 @@
   The entry of ticket 81 below and a comment in `kb_build/user_components.py` said a button
   has no default. A button that a saved expression or binding sets keeps that expression
   as its default; both texts say so now, and the reader itself is unchanged.
+- **A live edit that would delete an expression is not sent, and one without an answer is
+  said to be possible still** (tickets 190 and 194, the live client's half; no component
+  change, so it helps with the component a project already holds).
+  - A parameter value given as an object is checked before `update_td_node_parameters` or
+    `create_td_node` sends anything, the read of the error check included. An expression
+    needs `expr`, a bind `bindExpr` or `expr`, a constant `val` or `value`. Until now
+    `{"mode": "expression", "expression": "..."}` deleted the parameter's expression, made
+    it a constant and counted it as updated. A wrong object stops the whole call; the reason
+    names each one with the right form. An object without a mode is refused too (`{"raw": X}`
+    stays): a number does not take one, but a text parameter then holds the text `{'a': 1}`
+    (measured on TouchDesigner 2025.33550). The client does not know the parameter's type,
+    so it refuses either.
+    What `get_td_node_parameters` gives under `_expressions` goes out as it is, an
+    export, an `eval_error` and an unused `expr` beside `bindExpr` included; an entry with
+    a mode and no text says nothing to write and is refused.
+  - The text of `update_td_node_parameters` states the form; `create_td_node` points to it.
+  - When the read of the errors before an edit gets no answer within 5 s, the edit is not
+    sent and the answer says so, for all six tools with an error check. It was sent all the
+    same, to run when TouchDesigner answers again. After any other fault of that read the
+    edit goes ahead, as before. `TD_LIVE_ERROR_CHECK=0` sends edits without the read.
+  - After a time-out or a lost connection, create, update, delete, wire and save say that
+    the edit may still be carried out and that `get_mutation_status` tells whether it was
+    (an edit under `last_mutation`, a save under `last_snapshot`). The sentences for scripts
+    and methods are unchanged.
+  - The request size limit counts the bytes that are sent. Japanese text was counted at
+    twice its size and refused at half the limit.
+  - Recorded live answers: 14 changed (`check.before_timeout`, `every.*.no_answer_in_time`
+    and `every.*.connection_lost` of the five tools, `status_line.create_td_node.read_error`,
+    and the byte count in two `request_too_large`), four added.
 - **The guard on KB notes checks menu words written bare** (ticket 131; a test and the build's
   README, no note changes). A menu word without quotes passed however it was misspelt. Now a
   bare word one letter from a menu word of five letters or more is reported, and so is any
@@ -641,6 +670,24 @@
   `TOEBuilder` that wrote new projects is deleted (it now refuses a network that was not
   parsed from a file). The notes on "BASIC mode" in the README, the demo walkthrough, the known
   issues and the how-to skill's `offline.md` described that writer and are corrected.
+- **The offline command line says what it really did** (ticket 185, findings 67 and 68 of the
+  review of 23 December 2026; `Tools/offline Builder tools`).
+  - A parsed `.toe`/`.tox` (`"format_layer": "lossless"`) given as a design is refused by name,
+    and the sentence names the option that writes it back, `--format lossless`. It was an
+    internal error or an operator without a family: of 45 parsed files tried, 44 were refused
+    for a fault that was not theirs, and an empty project was built with two operators more. The
+    rule stands in `core/design.wrapper_problems`, so `td_validate.py`, `td_convert.py` and the
+    tools give the same sentence. The other way round, `--format lossless` on a file that was
+    never parsed is a sentence too, no Python traceback.
+  - A list, a text or a number as the design is refused in one sentence by all of them. With a
+    `.toe` asked for, a list was an internal error and a number a traceback.
+    `td_convert.py` prints no traceback after the sentence for a refused design.
+  - `td_build.py` names the step for packing by hand when this run wrote the project and could
+    not pack it, and only then. After a refused design it named the project of the run before,
+    or one the build had given up because a wire was missing; beside an older packed file it named
+    nothing. Now it names the step and says that the file is from before this run.
+  - `{"operators": []}` is built as before: it is how a design asks for an empty project, in
+    the tools and on the command line. `{}` and `{"design": {...}}` are refused (ticket 151).
 - **The KB's menu lists are guarded** (menu-token ticket 12). `scripts/census_guard.py`
   checked which operators the KB holds and nothing about their menus, so a KB in which a
   whole family had lost its lists passed every test. It now also pins, for each family,
@@ -2914,6 +2961,26 @@
     only built files that differ are those of 28 of the 33 designs written for this
     change. 41 designs are refused now for two sources: 39 made at random, 2 written for
     it.
+- **A wire is written for the operators of its own level only** (ticket 173). The builder
+  kept every wire under the name of the container right above it, so operators that share
+  their name and their container's name were one place. In a `.toe` and a `.tox`, all of
+  it answered with SUCCESS unless said otherwise:
+  - `a/t` and `x/a/t` were each written with the wires of both, and an operator with no
+    wire was written with the wires of an operator of its name at the top level (`t`
+    wired, `a/t` not).
+  - In a `.tox` named like a component inside it (`shape`), a wire from that component
+    was written as `out1` instead of `shape/out1`; in a `.toe`, one from a component
+    named `project1`.
+  - With a component `b` in `a` and another in `x/a`, a wire from `b` was refused by the
+    build ("more than one component in the design is reachable by that name") and valid
+    for `td_validate`. The `b` of the wire's own level is taken now, always; `b` where
+    that level has none is refused as before.
+  - Of two palette or `external_tox` components with one name, the first gave its In and
+    Out ops to both, or the second lost its wires. A palette or `external_tox` component
+    inside a component listed under `"operators"` was not known at all: a wire from it
+    was written without its Out op, and TouchDesigner drops such a wire.
+  - Every wire is kept by its path below the project now. A refusal by the build names a
+    component by that path (`x/a/b`, not `a/b`), as `td_validate` does.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

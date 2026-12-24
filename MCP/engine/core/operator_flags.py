@@ -21,7 +21,8 @@ knowledge base for it.
       the values that say neither on nor off; both tools refuse them (design_parts).
   ``findings(design)``
       what both tools warn about, as (code, sentence): every Geometry COMP that has nothing
-      to draw, and the flags given to a component that is loaded from a ``.tox``.
+      to draw, the flags given to a component that is loaded from a ``.tox``, and the flags
+      no build writes (``unknown``).
 
 A SOP or POP starts with its render flag off, also inside a Geometry COMP. It is not
 switched on here: which one of a chain is to be drawn is the design's to say.
@@ -187,13 +188,40 @@ def without_effect(design) -> Optional[str]:
             "takes the flags saved in that file.") if names else None
 
 
+def unknown(design) -> Optional[str]:
+    """The one sentence for the flags of a design that no build writes, with the operators
+    that give each (ticket 250), or None. ``false`` asks for what is so anyway, but for the
+    flag that lets an operator cook, which is on. A component loaded from a file has its own
+    sentence (``without_effect``)."""
+    found: Dict[str, List[str]] = {}
+    for node in design.in_design_order():
+        if node.is_palette or node.is_external or not isinstance(node.raw.get("flags"), dict):
+            continue
+        for name, value in node.raw["flags"].items():
+            if str(name).lower() not in NAMES + (SHOWN,) and value is not None and (
+                    is_on(value) or "cooking" in str(name).lower()):
+                found.setdefault(str(name), []).append(node.rel_path)
+    if not found:
+        return None
+    shown = []
+    for name, owners in found.items():
+        near = _design.near_key(name, NAMES + (SHOWN,))
+        meant = f' (did you mean "{near}"?)' if near else ""
+        shown.append(f'"{name}"{meant} on {_listed(owners)}')
+    return (f'"flags": no build writes {"; ".join(shown)}, so '
+            f'{"it has" if len(found) == 1 else "they have"} no effect. The flags a build '
+            f'writes are {", ".join(NAMES)} and {SHOWN}.')
+
+
 def findings(design) -> List[Tuple[str, str]]:
     """What both tools warn about: [(td_validate's code, the sentence)]."""
-    lost = without_effect(design)
+    lost, not_written = without_effect(design), unknown(design)
     return ([("GEOMETRY_DRAWS_NOTHING", said) for said in draws_nothing(design)]
-            + ([("FLAGS_NO_EFFECT", lost)] if lost else []))
+            + ([("FLAGS_NO_EFFECT", lost)] if lost else [])
+            + ([("FLAG_NOT_WRITTEN", not_written)] if not_written else []))
 
 
-def design_flag_findings(builder_json, as_tox: bool = False) -> List[Tuple[str, str]]:
-    """td_validate's half: ``findings`` of a builder-shape design."""
-    return findings(_design.read(builder_json, as_tox=as_tox))
+def design_flag_findings(builder_json) -> List[Tuple[str, str]]:
+    """td_validate's half: ``findings`` of a builder-shape design, or of one that was read
+    already (``design.Design``)."""
+    return findings(_design.read(builder_json))

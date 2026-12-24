@@ -1,4 +1,4 @@
-"""A ``"parent"`` the ``.tox`` build cannot follow is refused by both tools (ticket 241).
+"""A ``"parent"`` is followed to the place it names, or refused by both tools (ticket 241).
 
 HERMETIC: td_validate as the server runs it, on a registry of a few operator types, and the
 two builder classes writing into a temporary folder. No KB, no model, no TouchDesigner.
@@ -13,11 +13,11 @@ parent is, so three kinds of design were valid and SUCCESS and gave a wrong file
 * ``"parent": "x"``, with ``x`` a Noise TOP, a Wave CHOP or a Text DAT: an operator written
   inside an operator that is no component.
 
-Both tools now refuse them, in one sentence each (core/design_parts.py). ``/project1/geo1``
-and ``project1/geo1`` are still ``geo1``, and so is ``/t/geo1``: a path from ``/`` begins with
-the top level, whatever its name. A parent the design does not have is still a Base COMP
-the build makes for it. A ``.toe`` build does not read ``"parent"``: its answers
-are unchanged.
+Both tools refuse the third. The first two were refused too until ticket 97 let both builds
+read the form in one way (core/parent_form.py): the operator goes where the path says.
+``/project1/geo1`` and ``project1/geo1`` are still ``geo1``, and so is ``/t/geo1``: a path from
+``/`` begins with the top level, whatever its name. A parent the design does not have is
+still a Base COMP the build makes for it, one for each part of a path.
 """
 import asyncio
 import copy
@@ -107,6 +107,9 @@ def _comp(name, type_name="base", **more):
     return _op(name, type_name, "COMP", **more)
 
 
+KINDS = pytest.mark.parametrize("kind", ["toe", "tox"])
+
+
 def _refused_alike(validate, tmp_path, design, *words):
     """Both tools refuse ``design``, td_validate in the sentence the build stops with, and
     the sentence holds ``words``."""
@@ -141,18 +144,27 @@ def test_the_same_sentence_as_for_an_operator_that_lists_its_own(validate, tmp_p
 
 
 @pytest.mark.parametrize("parent", ["p/q", "/project1/p/q", "/t/p/q", "project1/p/q"])
-def test_a_path_to_a_component_inside_another_is_refused(validate, tmp_path, parent):
+@KINDS
+def test_a_path_to_a_component_inside_another_is_followed(validate, tmp_path, parent, kind):
     """Before: a second ``q`` at the top level with ``m`` in it; ``p/q`` without it."""
     design = {"operators": [_comp("p", operators=[_comp("q", operators=[_op("k")])]),
                             _op("m", "null", parent=parent)]}
-    _refused_alike(validate, tmp_path, design, f'"parent": "{parent}"',
-                   "\"operators\" of 'q' inside 'p'")
+    assert validate(design)["valid"] is True, validate(design)["errors"]
+    written, refused = _build(design, tmp_path, kind)
+    assert refused is None, refused
+    assert {"p", "p/q", "p/q/k", "p/q/m"} <= set(written) and "q" not in written, written
 
 
-def test_a_path_to_nothing_is_refused(validate, tmp_path):
+@KINDS
+def test_a_path_to_nothing_is_made_and_said(validate, tmp_path, kind):
     """Before: ``b`` at the top level, and no ``a``."""
     design = {"operators": [_op("n", parent="a/b")]}
-    _refused_alike(validate, tmp_path, design, '"parent": "a/b"', "'n'")
+    answer = validate(design)
+    assert answer["valid"] is True, answer["errors"]
+    assert any("no component 'a/b'" in w["message"] for w in answer["warnings"]), answer
+    written, refused = _build(design, tmp_path, kind)
+    assert refused is None, refused
+    assert {"a", "a/b", "a/b/n"} <= set(written) and "b" not in written, written
 
 
 @pytest.mark.parametrize("parent", ["geo1", "/project1/geo1", "project1/geo1", "/geo1",
@@ -166,19 +178,19 @@ def test_a_parent_of_the_top_level_by_its_path(validate, tmp_path, parent):
     assert "geo1/n" in written
 
 
+@KINDS
 @pytest.mark.parametrize("given", [True, False])
-def test_a_component_parent_is_still_followed(validate, tmp_path, given):
+def test_a_component_parent_is_still_followed(validate, tmp_path, given, kind):
     """A Base COMP of the design, or one the build makes for a name the design lacks."""
     design = {"operators": ([_comp("p")] if given else []) + [_op("n", parent="p")]}
     assert validate(design)["valid"] is True
-    written, refused = _build(design, tmp_path)
+    written, refused = _build(design, tmp_path, kind)
     assert refused is None and "p/n" in written, refused
 
 
-def test_a_toe_build_does_not_read_parent(validate, tmp_path):
-    """A ``.toe`` puts ``n`` beside ``x``, as before: no answer changes there."""
+def test_a_toe_build_reads_parent_too(validate, tmp_path):
+    """Until ticket 97 a ``.toe`` put ``n`` beside ``x`` and said nothing."""
     design = {"meta": {"mode": "toe"},
               "operators": [_op("x"), _op("n", parent="x"), _op("k", parent="a/b")]}
-    assert validate(design)["valid"] is True
-    written, refused = _build(design, tmp_path, "toe")
-    assert refused is None and {"x", "n", "k"} <= set(written), refused
+    said = _refused_alike(validate, tmp_path, design, "'x' is a TOP:noise", "'n'")
+    assert said in _build(design, tmp_path, "toe")[1]

@@ -1184,6 +1184,7 @@ def designs() -> dict:
     out.update(_component_wire_shapes())
     out.update(_raw_values())
     out.update(_object_values())
+    out.update(_one_meaning())
     out.update(_two_spellings())
     out.update(_scripts_for_a_callbacks_dat())
     return out
@@ -1206,6 +1207,112 @@ def _object_values():
                 ("in a list that is not split", ("noise", "TOP"), {"period": [1, expr]})):
             out[f"object/{label}, under {key}"] = {"operators": [
                 {"name": "n1", "type": kind[0], "family": kind[1], key: params}]}
+    return out
+
+
+def _one_meaning():
+    """Ticket 97: what a table's rows are, a design that says a thing twice, a name in a
+    text field, two names that are one file, and the "parent" form beside another one."""
+    out = {}
+
+    def op(name, kind, **kw):
+        family, _, type_ = kind.partition(":")
+        return {"name": name, "type": type_, "family": family, **kw}
+    table, ramp = op("t", "DAT:table"), op("ramp1", "TOP:ramp")
+    base, a, b = op("g", "COMP:base"), op("a", "TOP:noise"), op("b", "TOP:null")
+    text = "name\tvalue\na\t1\nb\t2"
+    shapes = {"a flat list": ["a", "b", "c"], "a flat list of one": ["a"],
+              "a flat list of numbers": [1, 2.5, 3], "a list of rows": [["a", "b"], ["1", "2"]],
+              "one row": [["a", "b", "c"]], "one column": [["a"], ["b"], ["c"]],
+              "rows of unequal length": [["a", "b", "c"], ["1"]],
+              "among rows, one that is not a list": [["a", "b"], "cd"],
+              "text": text, "text with Windows line ends": text.replace("\n", "\r\n"),
+              "text with old Mac line ends": text.replace("\n", "\r"),
+              "a cell of 300 bytes": [["k", "x" * 300]],
+              "300 rows": [[str(i), "v"] for i in range(300)],
+              "objects": [{"name": "a", "value": 1}]}
+    for label, value in shapes.items():
+        out[f"row shapes/{label}"] = {"operators": [{**table, "rows": value},
+                                                    {**ramp, "keys": value}]}
+        out[f"row shapes/{label}, linked"] = {"standalone": False, "operators": [
+            {**table, "rows": value, "file": "tables/t.tsv"}, {**ramp, "keys": value}]}
+    flat = shapes["a flat list"]
+    for field in ("data", "tableData", "content"):
+        out[f"row shapes/a flat list, in \"{field}\""] = {"operators": [{**table, field: flat}]}
+    out["row shapes/a flat list, in table_data"] = {
+        "operators": [table], "table_data": {"t": flat}}
+    out["row shapes/a flat list, in a component"] = {
+        "operators": [{**base, "operators": [{**table, "rows": flat}]}]}
+    out["row shapes/a flat list and its one row, given twice"] = {
+        "operators": [{**table, "rows": ["a", "b"]}], "table_data": {"t": [["a", "b"]]}}
+    out["row shapes/a flat list and a column, given twice"] = {
+        "operators": [{**table, "rows": ["a", "b"]}], "table_data": {"t": [["a"], ["b"]]}}
+    out["row shapes/a flat list beside the same row as text"] = {
+        "operators": [{**table, "rows": ["a", "b"], "content": "a\tb"}]}
+    out["row shapes/table_data under the name of a docked table"] = {
+        "operators": [ramp], "table_data": {"ramp1_keys": [["pos"], ["0"]]}}
+
+    def two(first, second, **more):
+        return {**more, "containers": [
+            {"name": "c1", "operators": [op("glsl1", "TOP:glsl", **first)]},
+            {"name": "c2", "operators": [op("glsl1", "TOP:glsl", **second)]}]}
+    other = FRAG.replace("1.0", "0.5")
+    for label, second in (("two shaders", {"shader": other}), ("one shader", {"shader": FRAG}),
+                          ("a shader and none", {})):
+        out[f"one file/{label} for one name"] = two({"shader": FRAG}, second)
+        out[f"one file/{label} for one name, linked"] = two({"shader": FRAG}, second,
+                                                            standalone=False)
+    for label, second in (("one text", "x"), ("two texts", "y")):
+        out[f"one file/{label} for one file of two DATs"] = {"standalone": False, "operators": [
+            op("t1", "DAT:text", content="x", file="scripts/a.txt"),
+            op("t2", "DAT:text", content=second, file="scripts/a.txt")]}
+    out["one file/two operators, other capitals"] = {
+        "operators": [op("Noise1", "TOP:noise"), op("noise1", "CHOP:noise")]}
+    out["one file/two containers, other capitals"] = {"containers": [
+        {"name": "Box", "operators": [a]}, {"name": "box", "operators": [b]}]}
+    out["one file/an operator and a helper DAT, other capitals"] = {
+        "operators": [_glsl("g"), op("G_Pixel", "TOP:noise")]}
+
+    out["a name/a DAT in a shader field"] = {"operators": [
+        op("g", "TOP:glsl", pixel_shader="frag"), op("frag", "DAT:text", content=FRAG)]}
+    out["a name/a DAT in a callbacks field"] = {"operators": [
+        op("timer1", "CHOP:timer", callbacks="cb"), op("cb", "DAT:text", content="x = 1")]}
+    out["a name/the operator itself as its link"] = {"operators": [
+        op("g", "TOP:glsl", pixel_shader=FRAG, parameters={"pixeldat": "g"})]}
+    out["a name/children given as names"] = {
+        "operators": [{**base, "children": ["a", "b"]}, a, b]}
+
+    inner = [{"name": "inner", "operators": [a]}]
+    out["said twice/one list under two keys"] = {
+        "operators": [{**base, "operators": [a, b], "children": [dict(a), dict(b)]}]}
+    out["said twice/an operator whose inside is containers"] = {
+        "operators": [{**base, "containers": inner}]}
+    out["said twice/an operator and an entry that holds containers"] = {
+        "operators": [base], "containers": [{"name": "g", "containers": inner}]}
+    out["external/a containers entry"] = {"containers": [{"name": "e", "external_tox": "x.tox"}]}
+    out["external/a containers entry with operators"] = {"containers": [
+        {"name": "e", "external_tox": "x.tox", "operators": [a]}]}
+
+    def inside(node, parent="g"):
+        return {**node, "parent": parent}
+    wire = [{"from": "a", "to": "b"}]
+    out["parent/the root"] = {"operators": [inside(a, "/project1"), inside(b, "project1")],
+                              "connections": wire}
+    out["parent/a chain"] = {"operators": [op("o", "COMP:base"), inside(base, "o"), inside(a)]}
+    out["parent/beside an entry"] = {
+        "operators": [inside(a)], "containers": [{"name": "g", "operators": [b]}]}
+    out["parent/beside a list of its own"] = {
+        "operators": [{**base, "operators": [b]}, inside(a)]}
+    out["parent/an entry that names the root"] = {"operators": [base, inside(a)], "containers": [
+        {"name": "g", "parent": "/project1", "operators": [b]}]}
+    out["parent/a wire out"] = {"operators": [base, inside(a), b], "connections": wire}
+    out["parent/a wire in"] = {"operators": [base, a, inside(b)], "connections": wire}
+    out["parent/no component"] = {"operators": [b, inside(a, "b")]}
+    out["parent/below the top level"] = {"operators": [
+        {**base, "operators": [inside(a, "h")]}, op("h", "COMP:base")]}
+    out["parent/one name in two components"] = {"operators": [
+        base, op("h", "COMP:base"), inside(a), inside(b), inside(a, "h"), inside(b, "h")],
+        "connections": wire}
     return out
 
 
@@ -1526,8 +1633,7 @@ def _component_wire_shapes():
             out[f"alias word/{word}, {family} as {label}"] = {"operators": [node]}
             out[f"alias word/{word}, {family} as {label}, one level down"] = {
                 "operators": [comp("c", [node])]}
-    # one name in two parents of the "parent" form: two operators in a .tox, one name
-    # twice at the top level in a .toe (ticket 217)
+    # one name in two parents of the "parent" form: two operators (tickets 217 and 97)
     two = [{"name": "p", "type": "base", "family": "COMP"},
            {"name": "q", "type": "base", "family": "COMP"}]
     for mode in ("tox", "toe"):

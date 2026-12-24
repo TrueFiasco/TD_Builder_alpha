@@ -22,6 +22,7 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
+from core import design as reader  # noqa: E402
 from core import input_limits, wires  # noqa: E402
 from core.format_converter import FormatConverter  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
@@ -72,10 +73,11 @@ def _made_up(node):
 
 
 def _found(design, **kw):
-    """The wires the shared rules say join two families; nothing else is wrong with it."""
+    """The wires the shared rules say join two families; nothing else is wrong with it.
+    They are asked about the design as it is built: a node with a "parent" is inside it."""
     got = []
     assert wires.design_wire_problems(
-        design, _made_up, lambda node, scope=None: input_limits.limits_for_node(node, scope),
+        reader.read(design).network, _made_up, lambda node, scope=None: input_limits.limits_for_node(node, scope),
         misfits=got, **kw) == []
     return got
 
@@ -241,12 +243,12 @@ def test_a_conversion_operator_fed_from_above_reads_its_family():
                                                    ("CHOP", "'a/m' (CHOP)"))
 
 
-def test_the_parent_form_of_a_tox():
+def test_the_parent_form():
     ops = [_op("p", "base", "COMP"), dict(N, parent="p"), dict(_op("out1", "out", "TOP"), parent="p"),
            dict(M, parent="p"), _op("k", "math", "CHOP")]
-    for wire, source in ((_wire("n", "m"), "'n' (TOP)"), (_wire("p/n", "p/m"), "'n' (TOP)"),
+    for wire, source in ((_wire("n", "m"), "'p/n' (TOP)"), (_wire("p/n", "p/m"), "'p/n' (TOP)"),
                          (_wire("p/out1", "k"), "'p' (Out op 'out1' is TOP)")):
-        found, = _found({"operators": ops, "connections": [wire]}, as_tox=True)
+        found, = _found({"operators": ops, "connections": [wire]})
         assert f"{source} feeds " in found["sentence"]
 
 
@@ -308,7 +310,7 @@ def test_one_name_in_two_parents_is_no_reason_to_refuse():
            _op("a", "noise", "CHOP", parent="q"), _op("m", "null", "CHOP", parent="q")]
     for order in (ops, ops[:2] + ops[4:] + ops[2:4]):
         assert _found({"operators": order, "connections": [
-            _wire("p/a", "p/t"), _wire("q/a", "q/m")]}, as_tox=True) == []
+            _wire("p/a", "p/t"), _wire("q/a", "q/m")]}) == []
 
 
 def test_of_one_name_in_two_parents_the_one_the_wire_means_is_judged():
@@ -318,7 +320,7 @@ def test_of_one_name_in_two_parents_the_one_the_wire_means_is_judged():
            _op("a", "noise", "CHOP", parent="q"), _op("m", "null", "TOP", parent="q")]
     for order in (ops, ops[:2] + ops[4:] + ops[2:4]):
         for ends, families in ((("p/a", "p/m"), "TOP to CHOP"), (("q/a", "q/m"), "CHOP to TOP")):
-            said, = _found({"operators": order, "connections": [_wire(*ends)]}, as_tox=True)
+            said, = _found({"operators": order, "connections": [_wire(*ends)]})
             assert families in str(said), (ends, said)
 
 

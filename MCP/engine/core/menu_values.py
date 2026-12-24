@@ -20,6 +20,9 @@ as one. So the walk is here once (ticket 104), moved as it is out of the builder
       the warning for a value given under a name that stands for several parameters and
       left out (``core/param_groups.py``, ticket 248): the build says it as it walks the
       parameters, td_validate for every node beforehand, in the same words
+  ``left_out_findings(parts)``
+      the warning for a value the build writes no line for: one on a pulse, and one whose
+      parameter has no name (ticket 281)
 
 This module judges nothing. The menu step itself and the two value maps are where they
 were, in the builder.
@@ -48,6 +51,7 @@ INDEXED = "indexed"          # ``fromrange: [0, 1]`` -> fromrange1, fromrange2
 NO_LABEL = "no_label"        # a name with a space that is no label: left out, with a warning
 TWICE = "twice"              # given again further on: left out (``given_twice`` names it)
 # A name that stands for several parameters (core/param_groups.py, ticket 248):
+LEFT_OUT = "left_out"        # a pulse, or a value without a name: no line, with a warning
 PARTS = _groups.PARTS        # ``rad: 0.5`` -> radx, rady, radz; ``expr: "..."`` -> expr0expr
 NO_PLACE = _groups.NO_PLACE  # ``t: 0.5``: left out (``stands_for_several`` names the parts)
 
@@ -90,7 +94,8 @@ class Entry(NamedTuple):
     ``kind``        which way it goes (``STEP`` ...; ``RAW``: past the menu step)
     ``given``       its name as the design gives it
     ``written``     the name it is written under (``STEP``, ``RAW``, ``TWICE``; for
-                    ``NO_LABEL`` the name that was refused; for ``PARTS`` and ``NO_PLACE``
+                    ``NO_LABEL`` the name that was refused; for ``LEFT_OUT`` the pulse, or
+                    "" for a value without a name; for ``PARTS`` and ``NO_PLACE``
                     the group's or the counter's own name, ``rad`` for ``radius``, under
                     which nothing is written), else ""
     ``value``       its value, read (``param_values.value_and_expr``). ``STEP``: what the
@@ -347,6 +352,9 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
     for param_name, param_value in params.items():
         if not strict and not isinstance(param_name, str):
             continue
+        if not str(param_name).strip():     # the line would be " 0 1" (ticket 281)
+            yield Entry(LEFT_OUT, param_name, "", param_value, None)
+            continue
         raw = _values.is_raw(param_value)
         try:
             param_value, inline_expression, promote = _values.value_and_expr(
@@ -398,7 +406,67 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             yield Entry(RAW, param_name, td_param_name, param_value, None)
             continue
 
+        if inline_expression is None and is_pulse(td_type, td_param_name):
+            yield Entry(LEFT_OUT, param_name, td_param_name, param_value, None)
+            continue
+
         yield Entry(STEP, param_name, td_param_name, param_value, inline_expression)
+
+
+def is_pulse(token: str, code) -> bool:
+    """The parameter ``code`` of the operator ``token`` is a pulse, a button with no value:
+    TouchDesigner's own files hold no line for one (none on 688 operators of its files,
+    ticket 175), so a build writes none either. An expression on one is written. False
+    where the KB cannot be read."""
+    global _pulses, _pulses_from
+    try:
+        kb = _names.load_kb()
+        if _pulses_from is not kb:
+            _pulses, _pulses_from = {}, kb
+        if token not in _pulses:
+            _pulses[token] = {name for name, record in _names.records_of(token)
+                              if record.get("type") == "pulse"}
+    except (OSError, ValueError):
+        return False
+    return code in _pulses[token]
+
+
+# {build token: the pulses the KB ``_pulses_from`` lists for it}
+_pulses: dict = {}
+_pulses_from: Optional[dict] = None
+
+
+def pulse_advice(name: str, code: str) -> str:
+    """How a pulse is given its pulse: from a script."""
+    return (f"\"{code}\" is a pulse, a button without a value: pulse it from a script, "
+            f"op('{name}').par.{code}.pulse().")
+
+
+def left_out_findings(parts, *, resolve=None) -> List[str]:
+    """One sentence for each value of the design (``parts.design``) the build writes no line
+    for because its parameter is a pulse or has no name (``LEFT_OUT``), in the words both
+    tools say (ticket 281). A pulse given as off is none, and nothing is said of it."""
+    said = []
+    for node in parts.design.in_design_order():
+        token, op_type = _parts.written_token(node), design_type(node)
+        if not token or not isinstance(op_type, str):
+            continue
+        try:
+            for entry in entries(_parts.writer_params(node, parts), token, op_type, node.name,
+                                 resolve=resolve, strict=False):
+                if entry.kind != LEFT_OUT:
+                    continue
+                if not entry.written:
+                    said.append(f"'{node.rel_path}': a parameter without a name, "
+                                f"{json.dumps(entry.given)}: {_short(entry.value)}, is left "
+                                f"out. Give it its name, or take it out.")
+                elif not (entry.value is None or entry.value == [] or
+                          str(entry.value).strip().lower() in ("", "0", "0.0", "off", "false")):
+                    said.append(f"'{node.rel_path}': \"{entry.given}\": {_short(entry.value)} "
+                                f"is left out. {pulse_advice(node.name, entry.written)}")
+        except OSError:
+            return said
+    return said
 
 
 def given_twice(design, *, resolve=None) -> List[str]:
@@ -413,12 +481,11 @@ def given_twice(design, *, resolve=None) -> List[str]:
     base no name can be read, and nothing is said."""
     said = []
     for node in design.walk():
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         op_type, own = design_type(node), _custom_pars.declared_names(node.raw)
         given = {k: v for k, v in (node.params_or_none() or {}).items()
                  if k not in own and not _item_lists.is_item(token, str(k))}
-        if (node.is_palette and not node.parent_form) or len(given) < 2 \
-                or not isinstance(op_type, str):
+        if node.is_palette or len(given) < 2 or not isinstance(op_type, str):
             continue
         by_name: dict = {}          # {name written: the names given for it, in order}
         try:
@@ -426,7 +493,8 @@ def given_twice(design, *, resolve=None) -> List[str]:
                 names = (component_names(entry.given, entry.value, token)[:len(entry.value)]
                          if entry.kind in (RESOLUTION, VECTOR, INDEXED)
                          else entry.names if entry.kind == PARTS
-                         else () if entry.kind in (NO_LABEL, NO_PLACE) else (entry.written,))
+                         else () if entry.kind in (NO_LABEL, NO_PLACE, LEFT_OUT)
+                         else (entry.written,))
                 for name in names:
                     by_name.setdefault(name, []).append(entry.given)
         except OSError:
@@ -463,7 +531,7 @@ def stands_for_several(parts, *, resolve=None) -> List[str]:
     ``adjusted`` lines, as a name written another way is."""
     said = []
     for node in parts.design.walk():
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         op_type = design_type(node)
         if not token or not isinstance(op_type, str):
             continue
@@ -491,14 +559,14 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
     is no parameter, and a value given again further on."""
     names = []
     for node in parts.design.walk():
-        if node.is_palette and not node.parent_form:
+        if node.is_palette:
             continue
         params = node.params_or_none() or {}
         asked = [k for k, v in params.items()
                  if any(_values.is_raw(x) for x in (v if isinstance(v, (list, tuple)) else [v]))]
         if not asked:
             continue
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         out = set()
         if token.startswith("DAT:") and _names.take_file_link(dict(params), node.raw.get("file"), token):
             out = {k for k in asked if str(k).lower() in _names.DAT_FILE_LINK_PARAMS}
@@ -506,7 +574,7 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
         if isinstance(op_type, str):
             out |= {e.given for e in entries(_parts.writer_params(node, parts), token, op_type,
                                              node.name, resolve=resolve, strict=False)
-                    if e.kind in (NO_LABEL, TWICE, NO_PLACE)}
+                    if e.kind in (NO_LABEL, TWICE, NO_PLACE, LEFT_OUT)}
         names += [f"{node.name}.{k}" for k in asked if k not in out]
     return names
 
@@ -537,8 +605,6 @@ class Step(NamedTuple):
 def design_type(node):
     """The type the name step is asked with for ``node``: the design's own word for it,
     or what its writer takes when the design gives none."""
-    if node.parent_form:
-        return node.raw.get("type", "base")
     if node.is_container:
         return node.raw.get("type", "container")
     return node.raw.get("type", "null")
@@ -553,7 +619,7 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     the build writes no parameter for, or whose type cannot be read, yields nothing; a
     value no build can write is passed over (the build refuses the design on it), and so is
     ``{"raw": X}``, which never gets there."""
-    token = node.token if node.parent_form else _parts.written_token(node)
+    token = _parts.written_token(node)
     op_type = design_type(node)
     if not token or not isinstance(op_type, str):
         return

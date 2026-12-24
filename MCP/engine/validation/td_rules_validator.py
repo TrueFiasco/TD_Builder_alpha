@@ -160,6 +160,23 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code=code, stage="td_rules", severity="warning",
                     message=note, location="file", suggestion=None))
+            # Keys of an operator that nothing reads, and what is given where it does
+            # nothing (core/node_keys.py, tickets 250 and 281).
+            for code, note in getattr(network_json, "node_key_findings", None) or []:
+                warnings.append(ValidationError(
+                    code=code, stage="td_rules", severity="warning",
+                    message=note, location="operators", suggestion=None))
+            # A pulse with a value, a parameter without a name (core/menu_values.py, ticket
+            # 281): the build leaves it out.
+            for note in getattr(network_json, "left_out_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="VALUE_LEFT_OUT", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
+            # An expression listed for an operator that is not there (core/design.py).
+            for note in getattr(network_json, "expression_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="EXPRESSION_NO_EFFECT", stage="td_rules", severity="warning",
+                    message=note, location="expressions", suggestion=None))
             # A parameter given in two spellings (core/menu_values.py, ticket 211): the
             # build writes the last one.
             for note in getattr(network_json, "twice_findings", None) or []:
@@ -210,6 +227,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="POSITION_NOT_READ", stage="td_rules", severity="warning",
                     message=note, location="position", suggestion=None))
+            # A "parent" that is not where the node is built, or that the design does not
+            # describe (core/parent_form.py).
+            for note in getattr(network_json, "parent_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="PARENT_FORM", stage="td_rules", severity="warning",
+                    message=note, location="parent", suggestion=None))
             # A TOP's size that TouchDesigner does not use (core/menu_values.py, ticket 214).
             for note in getattr(network_json, "size_findings", None) or []:
                 warnings.append(ValidationError(

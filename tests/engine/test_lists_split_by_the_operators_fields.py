@@ -397,6 +397,21 @@ def test_a_list_beside_one_expression_is_refused(tmp_path, fake_kb, mode, deep, 
     assert said in str(stopped.value)
 
 
+@both
+def test_one_expression_beside_a_list_for_one_field_is_that_field_s(tmp_path, fake_kb, mode):
+    """``period`` has one field: the expression is written on it, as before, with the first
+    value beside it; the rest is named."""
+    design = _design(_op("n1", "TOP", "noise", parameters={"period": [1, 2]},
+                         expressions={"period": "absTime.seconds"}))
+    network = _converted(design)
+    said = ["'n1': parameter 'period' has 1 field, period, and the list gives 2 values. Left "
+            "over: 2. Give it one value: {\"period\": 1}."]
+    assert network.left_over_findings == said
+    root, b = _build(tmp_path, design, mode)
+    assert _parm(root, "n1") == ["period 49 1 absTime.seconds"]
+    assert [w for w in b.build_warnings if "period" in w] == said
+
+
 def test_an_expression_inside_the_list_is_written(tmp_path, fake_kb):
     root, _b = _build(tmp_path, _design(_op("n1", "TOP", "noise", parameters={
         "t": [{"expr": "absTime.seconds"}, 2, 3]})), "toe")

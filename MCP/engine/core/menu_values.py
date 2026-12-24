@@ -382,7 +382,9 @@ def beside_one_expression(param_name, value, expression) -> str:
     """The end of the sentence that refuses a list given with one expression for all of it
     (``"t": {"expr": "...", "value": [1, 2, 3]}``, or the list with the expression under the
     same name in ``expressions``): the build split the list and lost the expression, silently
-    (ticket 245). Both tools refuse it, whatever the KB says."""
+    (ticket 245). Both tools refuse it where the list goes to several fields
+    (``design_parts``). For a parameter of one field the expression is that field's
+    (``_walk``), as the build wrote it before."""
     shown = json.dumps(str(expression), ensure_ascii=False)
     example = [{"expr": str(expression)}, *list(value)[1:3]] + (["..."] if len(value) > 3 else [])
     return (f"is a list, {_short(list(value), 80)}, with one expression for all of it, {shown}, "
@@ -454,9 +456,10 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
         split = split_list(param_name, param_value, td_type)
         if split is not None and split.kind == ONE:
             # a parameter of one field: the first value, as if given alone (the rest is
-            # named by left_over)
-            first = param_value[0]
-            raw = _values.is_raw(first)
+            # named by left_over). One expression for the list is the one field's, and the
+            # first value is the constant beside it.
+            first, beside = param_value[0], inline_expression
+            raw = _values.is_raw(first) and beside is None
             try:
                 param_value, inline_expression, promote = _values.value_and_expr(
                     owner, param_name, first)
@@ -464,6 +467,8 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
                 if strict:
                     raise
                 continue
+            if beside is not None:
+                inline_expression, promote = beside, False
         elif split is not None and split.kind == BLOCKS:
             yield Entry(BLOCKS, param_name, split.code, param_value, inline_expression,
                         split.names)

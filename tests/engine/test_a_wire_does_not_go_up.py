@@ -57,12 +57,12 @@ N, T = _op("n"), _op("t", "null")
 B, B2, S = _op("b", "box", "SOP"), _op("b2", "box", "SOP"), _op("s", "sopto", "CHOP")
 
 
-def _problems(design):
+def _problems(design, as_tox=False):
     """The shared rules as both tools ask them, the ends that name nothing at the end."""
     missing = []
     said = wires.design_wire_problems(
         design, None, lambda node, scope=None: input_limits.limits_for_node(node, scope),
-        missing=missing, docked={})
+        missing=missing, docked={}, as_tox=as_tox)
     return said + [m["sentence"] for m in missing]
 
 
@@ -261,3 +261,72 @@ def test_a_source_above_a_named_parent_is_read_from_inside_it():
     beside = _top([_op("p", "base", "COMP"), dict(N, parent="p"), dict(T, parent="p")],
                   [_wire("../p/n", "t")])
     assert wires.design_wire_problems(beside, as_tox=True) == []
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["the one above first", "the one beside first"])
+@pytest.mark.parametrize("source,reads", [
+    ("b", "op('b')"), ("p/b", "op('b')"), ("../p/b", "op('b')"), ("../b", None)])
+def test_a_conversion_operator_with_a_parent_reads_the_one_it_names(
+        tmp_path, monkeypatch, order, source, reads):
+    """``b`` stands in ``p``, beside the operator (tickets 174 and 217), and above it. ``../b``
+    is the one above, which no wire reaches in this form; it was read as the one beside."""
+    if not (_REPO_ROOT / "KB" / "operators.json").exists():     # the names of parameters
+        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
+    design = _top([_op("p", "base", "COMP"), dict(S, parent="p"),
+                   *[B, dict(B, parent="p")][::order]], [_wire(source, "s")])
+    said = _problems(design, as_tox=True)
+    if reads:
+        assert said == []
+        parm, = _write(tmp_path, design, "tox").rglob("s.parm")
+        assert parm.parent.name == "p" and reads in parm.read_text(encoding="utf-8")
+        return
+    assert len(said) == 1 and "enters component 'p' from outside" in said[0], said
+    with pytest.raises(ValueError) as built:
+        _write(tmp_path, design, "tox")
+    assert str(built.value) == said[0] and not list(tmp_path.rglob("*.n"))
+
+
+@pytest.mark.parametrize("family,reads", [("SOP", True), ("TOP", False)])
+def test_only_the_family_it_reads_sets_the_parameter_from_above(tmp_path, monkeypatch, family,
+                                                                reads):
+    """Ticket 174 one level up: a wire that sets nothing is a wire TouchDesigner drops."""
+    if not (_REPO_ROOT / "KB" / "operators.json").exists():
+        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
+    design = _top([_op("b", "null", family), _comp("a", [S], [_wire("../b", "s")])])
+    said = _problems(design)
+    if reads:
+        assert said == []
+        parm, = _write(tmp_path, design, "toe").rglob("s.parm")
+        assert "op('../b')" in parm.read_text(encoding="utf-8")
+    else:
+        assert len(said) == 1 and "starts above" in said[0], said
+
+
+@pytest.mark.parametrize("ends", [("b", "../t"), ("p/b", "../t")])
+def test_a_target_above_a_named_parent_is_the_one_above(ends):
+    design = _top([_op("p", "base", "COMP"), dict(N, name="b", parent="p"), T,
+                   dict(T, parent="p")], [_wire(*ends)])
+    assert len(_problems(design, as_tox=True)) == 1
+
+
+def test_a_name_that_stands_beside_only_is_not_found_above():
+    design = _top([_op("p", "base", "COMP"), dict(S, parent="p"), dict(B, parent="p")],
+                  [_wire("../b", "s")])
+    said, = _problems(design, as_tox=True)
+    assert "the source 'b' names no operator at the top level" in said and "['p']" in said
+
+
+def test_an_operator_above_with_the_target_s_name_is_not_the_target():
+    """``s`` stands above and in ``p``: ``../b`` can only be read from inside ``p``."""
+    design = _top([_op("p", "base", "COMP"), B, S, dict(S, parent="p")], [_wire("../b", "s")])
+    said, = _problems(design, as_tox=True)
+    assert "enters component 'p' from outside" in said
+
+
+def test_two_levels_above_a_named_parent_is_above_the_design(tmp_path, monkeypatch):
+    if not (_REPO_ROOT / "KB" / "operators.json").exists():
+        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
+    design = _top([_op("p", "base", "COMP"), dict(S, parent="p")], [_wire("../../b", "s")])
+    if not _problems(design, as_tox=True):
+        parm, = _write(tmp_path, design, "tox").rglob("s.parm")
+        assert "op('../../b')" in parm.read_text(encoding="utf-8")

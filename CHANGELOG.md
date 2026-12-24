@@ -63,8 +63,9 @@
     In and Out operators, the points and layers of a list operator, the DAT a link names, the
     checks of wires and layouts, and the schema stage of `td_validate`.
   - A value for a component's own menu may be a word that menu lacks: it is written into
-    the file as given. What TouchDesigner shows for it after loading is not measured; set
-    by script, such a menu falls to its first entry (ticket 159).
+    the file as given. After loading, TouchDesigner 2025.33550 shows the menu's first entry
+    and a warning on the component (read on 24 December 2026), and set by script such a menu
+    falls to its first entry too (ticket 159).
   - `td_convert` keeps the form. A component of a list may use it.
 - **`td_validate` reads a parameter value the way the build does** (ticket 166). At the top
   level of a design it refused every value written as an object under `params`,
@@ -1478,6 +1479,40 @@
   compiled, and which Mode runs it. A file that one operator runs and another does not is reported
   for each. For a component older than 1.18.0 the client reads the stage from the Info DAT text
   where the answer carries one; a receipt after an edit does not, and is as before.
+- **Live bridge, MCP API 1.21.0: the save guard reads nested blocks in order** (ticket 184:
+  findings 65 and 66 of the code review of range 13; rebuilt `mcp_webserver_base.tox`, swap or
+  reload the component as the README says). `execute_python_script` refuses a script whose
+  `project.save` can land on a file that is there. What the guard reads differently now:
+  - **A function, a branch or a loop is walked block by block**, as the top level is. Before, the
+    deeper saves in one were judged last: `def snap():` with a save to another folder under an `if`,
+    and then a relative `project.save('b.toe')` on the function's own level, went through with a
+    `b.toe` in that other folder. Two saves of one block onto the same new file are now refused as
+    well; before, no two saves inside one branch, loop or function were compared.
+  - **Each arm starts where the project was before the statement**: the arms of an `if`, a
+    conditional expression or a `match`, and the handlers of a `try`. Before, an `else` arm was read
+    as if the other arm had run, and a safe save there was refused.
+  - **A function's relative save** is read in every folder a save of the script moves the project to:
+    it runs when it is called, not where it is written.
+  - **A `with` body** counts as run to its end only under a manager that is known to let errors
+    through: one made by `open`, `zipfile.ZipFile`, a lock, semaphore or condition of `threading`, a
+    temporary file or folder of `tempfile`, or `nullcontext`, `closing`, `redirect_stdout` or
+    `redirect_stderr` of `contextlib`. Under any other, `contextlib.suppress` for one, the body may
+    have stopped early: a save in it may not have run, and a change of the Increment Filename
+    preference in it is not known to be made. (1.15.0 refused the review's script; 1.16.0 to 1.20.0
+    let it through.)
+    **`with lock:` still counts when the script makes the lock itself** (`lock = threading.Lock()`);
+    a `lock` that comes from somewhere else does not, so a relative save after it is also read in the
+    folder the project was in before.
+  - **Run against a model of what a script's saves land on.** The review's 99,220 cases: no case
+    1.19.0 refused goes through, and none that can raise the dialog; 376 more are refused without
+    need (a function's relative save, and a later save to another folder). 36,000 cases of random
+    nested scripts: no case 1.19.0 refused goes through that can raise the dialog. Of those that can,
+    1.19.0 let 2,128 through and 1.21.0 lets 49, all of them a function that is called after a save
+    that stands below it. 588 more are refused without need, 201 fewer. A loop runs at most once in
+    these numbers.
+  - A component older than 1.21.0 judges as before, and the client cannot tell from a reply: swap the
+    component. What the guard still does not see is listed in the README, and a test holds the list
+    to the code.
 - **Live bridge, MCP API 1.18.0: the folder a script's relative save is read in, and the
   GLSL stage in use** (ticket 135: findings 46 and 47 of the code review of range 8, both
   of which came in with 1.16.0; rebuilt `mcp_webserver_base.tox`, swap or reload the
@@ -2582,8 +2617,8 @@
   in `connections` and in `inputs`, at every depth: use an In op, or a Select operator that
   names the source. A target above (`"to": "../t"`) is refused the same way; `td_validate`
   had passed it. `../a/n` inside `a` is `n` and is written so. The first wire of a
-  conversion operator (SOP to CHOP) may still come from above: it only sets the parameter
-  that names the source.
+  conversion operator (SOP to CHOP) may still come from above, from the family it reads: it
+  only sets the parameter that names the source.
 - **The root in front of a name makes no second wire** (ticket 205). `project1/c/out1` in
   the list and `c/out1` in an operator's `inputs` were two sources to `td_validate`, which
   refused the palette component they go into; the build wrote one wire. `project1/pal/out9`
@@ -3041,6 +3076,16 @@
   the previous `.toe` / `.tox` and its `.toc` are as they were. The old `.toc` is now
   removed with the old folder at the start of a build, rather than written over at the
   end.
+- **A build opens its new files side by side** (ticket 178; no built file changes). On
+  Windows the first program to open a new file waits until the virus scanner has looked at
+  it. The build's own check read the files back one after another, then TouchDesigner's
+  toecollapse did the same, and each waited 20 ms and more for every file on a computer in
+  full use. Now the build opens all of them once, eight at a time, before anybody reads them.
+  - 31 operators (74 files): the check takes 0.2 s instead of 1.4 s, the packing 0.9 s
+    instead of 2.1 s. 80 operators (171 files): the packing 0.8 s instead of 4.4 s, the
+    opening included.
+  - Where the first three files open at once, as on Linux or in a folder no scanner looks
+    at, the rest is left alone: the threads would cost more than they win.
 - **A build asks the disk half as often** (ticket 178; no built file changes). Before each
   file it wrote, a build asked for the file's folder, which a component makes with itself:
   52 of the 111 disk calls of a seven-operator project. The folder is now made only when a
@@ -3277,6 +3322,35 @@
     was written without its Out op, and TouchDesigner drops such a wire.
   - Every wire is kept by its path below the project now. A refusal by the build names a
     component by that path (`x/a/b`, not `a/b`), as `td_validate` does.
+- **A conversion operator's source: an empty parameter, and a wire that is no source**
+  (ticket 174).
+  - `"sop": ""` beside a wire counted as set, and the wire did nothing. An empty value
+    (also blanks and `{"value": ""}`) counts as left out, as it does for a helper
+    DAT's link, and the wire sets the parameter. A design that wants it empty writes
+    `{"raw": ""}`.
+  - Only a wire from the family the parameter reads sets it. A CHOP to SOP has an input of
+    its own, for the SOP it changes, and a TOP to CHOP one for a CHOP: the build wrote what
+    was wired in there as `chop` or `top` as well. A CHOP wired into a SOP to CHOP, or a TOP
+    into a CHOP to TOP, was written as the source too.
+  - `td_validate` notes a conversion operator that nothing gives a source, as a warning
+    (`INPUTS_NOT_ALL_WIRED`).
+  - A palette or `external_tox` component wired into a CHOP to SOP that sets its `chop` is no
+    longer refused for two sources. The rules do not know what its Out op gives, and took
+    it for a CHOP.
+- **A parameter given in two spellings gets one answer** (ticket 211). `td_validate` and
+  both builds go by the last one, the one that is written, and name every spelling in the
+  same words: `'x': the parameter sop is given more than once: "SOP": "s2", "sop": "s". Only
+  the last, "sop", counts.`
+  - The wire of a conversion operator was compared with the first of the two. A design was
+    refused for a source the build would not write, and one whose wire would do nothing
+    was built.
+  - A value and an expression from two spellings are no longer written into one line:
+    `{"Period": 3, "period": {"expr": "absTime.seconds"}}` gave `period 49 3
+    absTime.seconds` without a word (a rule of ticket 156). The value beside an expression
+    is now only the one its own spelling gives, else 0.
+  - `td_validate` said nothing of a parameter given twice. It is a warning now
+    (`PARAMETER_GIVEN_TWICE`), also for a list and one of its components (`t` and `tx`)
+    and for a parameter the build writes another way (a DAT's `file`, a helper's link).
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.
@@ -3436,6 +3510,28 @@
   list of supported types. Custom parameters now work on any COMP and in a `.tox`
   parent container; on other operators they are a warning.
   `eval/build_gate/confirm_custom_pars.py` checks a built file in TouchDesigner.
+- **A linked build no longer takes another project's shader file, and a failed build
+  changes none** (ticket 208). Both concern `"standalone": false` only; a default build
+  links no file. Two projects in one folder, each with a GLSL TOP `glsl1`, both wrote
+  `shaders/glsl1_pixel.glsl`: the second build replaced the first one's shader with no
+  warning and no copy. Now a name the builder makes itself never lands on a file that
+  another project in the folder links with other text: the second project gets
+  `shaders/<project>/glsl1_pixel.glsl` (`shaders/My_Show/` for `My Show.toe`), a rebuild
+  finds it there again, and `warnings` says so once. The same text in both stays one file, so an edit of that file on disk
+  shows in both until one of the two is built with other text. `<name>.toe` and
+  `<name>.tox` are one project, and a project counts while its file (or a numbered save
+  such as `show.3.toe`) is in the folder. A path the design names itself
+  (`"file": "shaders/x.glsl"`) is still written as asked, but another project's text is
+  first kept under `Backup/` and the warning names that project. **The linked files, and
+  the record of them, are written together once the `.toe` or `.tox` is packed**: a build
+  that ends in an ERROR leaves every one as it was, and if one of them cannot be written
+  the others and the previous `.toe`/`.tox` are put back. So a linked build with no
+  working `toecollapse`, or one whose packed file came out incomplete (ticket 209),
+  writes no linked file any more: its answer lists them under `files_not_written`, and
+  the command line no longer advises packing such a project by hand. A first build that
+  fails while it is packed leaves no broken `.toe` or `.tox` behind. A default build no longer says of another project's linked files that they "are
+  not read". `.td_builder_written.json` has a new field, `links` (what each built file
+  links now); a record without it is still read.
 - **A rebuild no longer silently replaces work, and bad GLSL `uniforms` are refused.**
   When a rebuild replaces a file the builder did not last write there (a hand-edited
   shader or a DAT's `file`, a `.toe`/`.tox` opened and saved in TouchDesigner), the

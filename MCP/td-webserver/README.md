@@ -208,6 +208,13 @@ clipboard into the answer, and a password field is shown like any other paramete
 "Values that are not shown"). Nothing in the client says so: swap the component, and
 until then end a script with a text, a number or a list of names.
 
+A component older than 1.21.0 judges the deeper `project.save` calls of a function, a
+branch or a loop after all the others in it, and counts every `with` body as run to its
+end, also one under `contextlib.suppress` (see "`project.save()` in a script"). So it
+lets some scripts through whose save can land on a file that is there, and refuses a
+safe save in the `else` arm of an `if`. Nothing in the client says so: swap the
+component.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -222,8 +229,8 @@ For a component whose `External .tox` parameter (Common page) names the
 or drag the new `.tox` in instead. `Enable External .tox` can stay off, as the build
 writes it: that switch is for loading the file when the project opens, and
 Re-Init Network loads it either way. The test project was brought to MCP API 1.13.1,
-1.14.0, 1.15.0 and 1.19.0 this way on 2025.33550 (the last on 2026-12-23), with the
-switch off in the files saved before the last three.
+1.14.0, 1.15.0, 1.19.0 and 1.20.0 this way on 2025.33550 (the last on 2026-12-24), with
+the switch off in the files saved before the last four.
 
 1. Read the version that runs now: `get_td_info` ("MCP API"). Switch **Reload Custom
    Parameters** off on the component (Common page) if it is on, so that Port, Active and
@@ -260,8 +267,8 @@ switch off in the files saved before the last three.
    component's own `import_modules` and `mcp_webserver_script` DATs hold
    `import_modules.py` and `webserver_callbacks.py`; every other entry is a text
    DAT in the component's `embedded` base, named by its path with `/` and `.`
-   written as `_`. The `manifest` DAT there is not in the file. At 1.19.0 all 34
-   entries matched their 34 DATs.
+   written as `_`. The `manifest` DAT there is not in the file. At 1.20.0 all 35
+   entries matched their 35 DATs.
 4. Compare the component's own parameters with what they were before (see below).
 5. The reload is in memory only. To keep it in the project file, save the project
    (`save_td_project(mode="increment")`).
@@ -285,10 +292,11 @@ that, and in a project the new `.tox` was dragged into, nothing has to be done. 
 that only the new file has arrives either way.
 
 Measured on 2025.33550: the bridge component's reload to 1.19.0 with the option on switched
-Follow Agent off (2026-12-23). Everything else about the option was read on two small
-components with a toggle and a number of their own (2026-12-24). The table's last row is
-read from the code, not measured. Write the component's parameters down before a reload,
-and compare them after it.
+Follow Agent off (2026-12-23); its reload to 1.20.0, with the option switched off right
+before, left Port, Active and Follow Agent as they were set (2026-12-24). Everything else
+about the option was read on two small components with a toggle and a number of their own
+(2026-12-24). The table's last row is read from the code, not measured. Write the
+component's parameters down before a reload, and compare them after it.
 
 ## Request size limit
 
@@ -708,7 +716,7 @@ each save against the disk as it was then):
 - **The preference the script sets.** A plain
   `ui.preferences['general.inc'] = 0` (a number written out) at the top level of
   the script, or of a `try` or `with` body there, is the value for the saves after
-  it. So a script that switches the preference off, saves `show.3.toe` and puts
+  it (after a body that may have stopped early, see below, no value is known). So a script that switches the preference off, saves `show.3.toe` and puts
   the value back is allowed beside an existing `show.4.toe`: that save writes
   exactly the name asked. A script that sets it to 1 and then saves is judged with
   1, whatever the preference was before; the refusal then says "the script sets it
@@ -730,11 +738,9 @@ each save against the disk as it was then):
   folder of its file, so a relative path after a save to another folder is read
   from that folder, when that save has run by then (measured on 2025.33550 with
   two saves in one script, in a separate TouchDesigner). After a save that may not
-  have run (in a `try` body that has a handler, in a handler or an `else`, in a
-  branch, a loop or a function) the project is in one of two folders, the one
-  it was in or the one of that save. Since MCP API 1.18.0 the path is read in
-  each, and a file that is there in either refuses the save. The refusal then
-  names the file: `project.save('b.toe') can land on <file>, which already
+  have run the project is in one of two folders, the one it was in or the one of
+  that save. Since MCP API 1.18.0 the path is read in each, and a file that is there
+  in either refuses the save. The refusal then names the file: `project.save('b.toe') can land on <file>, which already
   exists: an earlier project.save in this script moves the project to another
   folder only if it runs, and a relative path is read in the folder the project
   is in by then.` A `finally` is read after however much of its `try` body ran.
@@ -742,19 +748,38 @@ each save against the disk as it was then):
   and 1.17.0 kept one folder, that of the last save they had read: a save in a
   `try` body or a handler moved it for good, and one in a branch, a loop or a
   function did not count.)
-- **"Writes" and "may write".** A save at the top level of the script (or of a
-  `try` or `with` body there) has run by the time the next one does: the refusal
-  says `an earlier project.save in this script writes` the file. A save in a
-  branch, a loop, a function or a handler, a save in a `try` body seen from its
-  handlers and from after it, and a save under a preference that is not known may
-  not have run, or may have written another name: the refusal says `another
-  project.save in this script may write` it. Two saves inside one branch, loop or
-  function are not compared with each other: they may be the two arms of an `if`.
+- **Which saves have run.** Since MCP API 1.21.0 the same rule holds at every depth:
+  the statements of one block run one after the other, so a save has run by the time
+  the next one in its block does. A block that may not run, or not to its end, leaves
+  open whether its saves have run for what comes after it: a branch, a loop, a class
+  body, a `try` body with a handler, a handler, an `else`, and a `with` body, except
+  under a context manager that is known to let errors through. The arms of an `if` or
+  a `match`, and the handlers of a `try`, each start where the project was before the
+  statement (for a handler: where the `try` body can have left it), and are not
+  compared with each other. (Before 1.21.0 the deeper saves of a function, a branch or
+  a loop were judged last, no two saves in one of them were compared, and an `else`
+  arm was read as if the other arm had run.)
+- **`with`.** The body has run to its end when the manager is made by `open`,
+  `zipfile.ZipFile`, a lock, semaphore or condition of `threading`, a temporary file or
+  folder of `tempfile`, or `nullcontext`, `closing`, `redirect_stdout` or
+  `redirect_stderr` of `contextlib`: in the `with` itself, or in the one assignment of
+  its name in the script (`lock = threading.Lock()`, then `with lock:`). Any other
+  manager may swallow the error that stopped the body, as `contextlib.suppress` does;
+  so may a `lock` the script did not make itself.
+- **A function** runs when it is called, not where it is written: a relative path in
+  it is read in every folder a save of the script moves the project to.
+- **"Writes" and "may write".** For a save that has run, the refusal says `an earlier
+  project.save in this script writes` the file. A save that may not have run, or ran
+  under a preference that is not known, may have written nothing or another name: the
+  refusal says `another project.save in this script may write` it.
 - **`project.save(None)`** and `path=None` are refused as a save with no path.
   That TouchDesigner takes `None` as no path is **not measured**: if it does, the
   measurement is the save this guard exists to stop.
 
-Still not seen: a save in a loop that runs twice, and the two forms named above.
+Still not seen: a save in a loop that runs twice; a function that is called again; a
+function that is called after a save that stands below it in the script, when that call
+moves the project's folder, or lands on the `<base>.toe` that save rewrote; a path that
+is computed; and a save called through another name.
 
 ## Collecting a script that outlived the wait
 

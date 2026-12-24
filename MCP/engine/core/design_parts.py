@@ -820,9 +820,9 @@ def read_table_file(path) -> List[List[str]]:
     return out
 
 
-def _holds(text: Text, folder: Path, output_dir, linked) -> bool:
+def _holds(text: Text, folder: Path, linked) -> bool:
     """The DAT ``text.dat`` holds ``text.value``: in its own file in the working folder,
-    or, in a linked build, in the file the builder linked it to."""
+    or, in a linked build, in the file the builder links it to."""
     # (paths by text, as the builder makes them: a name is not checked or cleaned here)
     as_text, as_table = folder / (text.dat + ".text"), folder / (text.dat + ".table")
     name = text.dat.rpartition("/")[2]
@@ -835,23 +835,16 @@ def _holds(text: Text, folder: Path, output_dir, linked) -> bool:
             return False
     except (OSError, ValueError, struct.error, IndexError):
         return False
-    for rel in linked or ():
-        path = Path(output_dir) / rel if output_dir else Path(rel)
-        if path.stem == name and path.is_file():
-            try:
-                if same_text(path.read_bytes().decode("utf-8", "replace"), text.value):
-                    return True
-            except OSError:
-                pass
-    return False
+    return any(Path(rel).stem == name and same_text(data.decode("utf-8", "replace"), text.value)
+               for rel, data in (linked or {}).items())
 
 
-def missing(parts: Parts, folder, output_dir=None, linked=None) -> List[str]:
+def missing(parts: Parts, folder, linked=None) -> List[str]:
     """The parts of the design that are not in the files of ``folder``, the working
     folder of a build, one phrase each: an operator with no ``.n`` file or with another
     token on its first line, a text that is not in its DAT. ``linked`` are the files a
-    linked build (``"standalone": false``) wrote under ``output_dir`` in place of
-    embedding them."""
+    linked build (``"standalone": false``) writes beside the built one in place of
+    embedding them, ``{relative path: bytes}``: they go to disk after this check."""
     folder = Path(folder)
     out: List[str] = []
     for node in parts.design.walk():
@@ -868,7 +861,7 @@ def missing(parts: Parts, folder, output_dir=None, linked=None) -> List[str]:
             out.append(f"the operator '{node.rel_path}' as a {want} (the file has "
                        f"{first.strip() or 'no type'})")
     for text in parts.texts:
-        if _holds(text, folder, output_dir, linked):
+        if _holds(text, folder, linked):
             continue
         name = text.dat.rpartition("/")[2]
         carrier = text.node.name if text.node is not None else None
@@ -909,7 +902,8 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     SOP to CHOP, ``outputattrs`` "P" on a GLSL POP, and ``own``.
 
     ``own``     what the build adds at write time and no reading of the design alone
-                gives: a conversion operator's source, taken from its first wire.
+                gives: a conversion operator's source, taken from its first wire. It
+                takes the place of the empty value the design may give (ticket 174).
     ``linked``  the link parameters the build pointed at a helper DAT. Left out, they are
                 worked out as the build does it: each link parameter of the operator's
                 helpers that the design leaves empty, also when the design's own DAT has
@@ -959,6 +953,8 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
         if not errors:
             params = rest
     if own:
+        names = {k.lower() for k in own}
+        params = {k: v for k, v in params.items() if str(k).lower() not in names}
         params.update(own)
     host = glsl_uniforms.uniform_host(token)
     codes = param_names.codes_given(params, token)      # the parameter each name is written as

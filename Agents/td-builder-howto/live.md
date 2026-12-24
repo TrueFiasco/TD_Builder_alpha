@@ -48,10 +48,9 @@ stops waiting after 120 s while the script may still be running. Split long work
 calls; for big data print counts, shapes or a sample, never the whole thing (an answer over
 24 KB is cut in the middle).
 
-**End a script with a text, a number or a list of names** (the same for `result = ...`), never
-with an extension object, a DAT's module or another Python object, alone or in a list:
-turning one into the answer can hang TD for good, and unsaved work is lost. For an extension
-use `str(...)` or `dir(...)`.
+**End a script with the value you want to read** (the same for `result = ...`), not with a
+large object, which is cut. With a component older than MCP API 1.20.0 (`get_td_info`), an
+extension object, a DAT's module or another Python object there can hang TD for good.
 
 **Work that only reads or writes files runs in a shell script, not in TD**: decoding,
 comparing or encoding video, images or large arrays. Comparing two videos in TD once
@@ -98,7 +97,7 @@ A menu takes a word from `par.<name>.menuNames`. When a script sets any other wo
 
 ## Setting an expression or a bind
 
-`update_td_node_parameters` and `create_td_node` take an expression as `{"mode": "expression", "expr": "..."}` and a bind as `{"mode": "bind", "bindExpr": "..."}`. With the text under a key such as `expression` or `value`, the expression or bind that was there is deleted and the answer still reports success.
+`update_td_node_parameters` and `create_td_node` take an expression as `{"mode": "expression", "expr": "..."}` and a bind as `{"mode": "bind", "bindExpr": "..."}`. A text under another key (`expression`, `value`) is refused, and nothing is written.
 
 ## Debugging style: data first, eyes second
 

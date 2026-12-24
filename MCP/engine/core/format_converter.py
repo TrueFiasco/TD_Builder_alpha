@@ -920,6 +920,10 @@ class FormatConverter:
             s = [p for p in w["from"].split("/") if p]
             if len(s) > 1 and s[0] == root_comp and root_comp not in by_name:
                 s = s[1:]
+            for end, parts in (("from", s), ("to", d)):     # '../project1/n' is 'n'
+                if parts[:1] == [".."]:
+                    parts[:] = _wires.own_level(parts, None)
+                    w[end] = "/".join(parts)
             if homes and s and d:       # "p/a" to "p/b", both placed in p
                 s, d = _wires.in_one_parent(s, d, homes)[:2]
                 w["from"], w["to"] = "/".join(s), "/".join(d)

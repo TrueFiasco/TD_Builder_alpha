@@ -10,7 +10,7 @@ sys.path.insert(0, str(PathLib(__file__).parent.parent))
 from typing import List, Dict, Any, Set
 from core.format_converter import declared_paths
 from core.models import ValidationError, StageReport, TDNetwork
-from core.wires import connection_place
+from core.wires import connection_place, in_the_root
 
 
 class ReferenceValidator:
@@ -96,7 +96,10 @@ class ReferenceValidator:
             parent = operator.get("parent")
 
             if parent:
-                if parent not in operator_paths:
+                # The root is there under either of its names, as td_convert reads a path
+                # (core/wires.py; ticket 298).
+                above = [part for part in str(parent).split("/") if part]
+                if parent not in operator_paths and not in_the_root(above, root_comp[1:]):
                     errors.append(ValidationError(
                         code="MISSING_PARENT",
                         stage="reference",

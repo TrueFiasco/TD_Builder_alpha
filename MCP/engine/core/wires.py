@@ -104,6 +104,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import design as _design
 from . import param_values as _values
+from .input_limits import NO_LIMIT as _NO_LIMIT
 
 SOURCE_KEYS = ("from", "source")
 TARGET_KEYS = ("to", "target")
@@ -267,6 +268,15 @@ def own_level(parts: List[str], scope: Optional[str]) -> List[str]:
     at, up = ["project1"] + (scope.split("/") if scope else []), ups(parts)
     whole = at[:-up] + parts[up:] if 0 < up <= len(at) else []
     return whole[len(at):] if len(whole) > len(at) and whole[:len(at)] == at else parts
+
+
+def below_root(parts: List[str], names, scope: Optional[str] = None) -> List[str]:
+    """One end of a wire listed in ``scope`` (as for ``own_level``), without the root in
+    front: ``project1/a`` at the top level is ``a``, ``box/a`` inside ``box`` is ``a``. Not
+    where a node of that list, ``names``, is called like the root: then the path goes into
+    it. The one rule for the build, td_validate and td_convert (tickets 205 and 239)."""
+    root = "project1" if scope is None else scope.rsplit("/", 1)[-1]
+    return parts[1:] if len(parts) > 1 and parts[0] == root and root not in names else parts
 
 
 def inputs_at(design) -> Callable[[dict, int], Optional[str]]:
@@ -862,8 +872,7 @@ def _may_be_one(named: str, home: List[str], wired: List[str], top_names) -> boo
     and where the path leaves the design: what is above it is not known here."""
     parts, at = [p for p in named.split("/") if p and p != "."], list(home)
     if named.startswith("/"):
-        if len(parts) > 1 and parts[0] == "project1" and "project1" not in top_names:
-            del parts[0]
+        parts = below_root(parts, top_names)
         if not parts or parts[0] not in top_names:
             # No path of this design. A .tox is loaded anywhere, so its end decides.
             return any(short and long[-len(short):] == short for long, short in
@@ -1008,7 +1017,8 @@ def design_wire_problems(design: dict,
     wire from one of its outputs: {"component": its path below the top level, "nested",
     "sentence": ``not_checked``}. Both tools warn (ticket 236).
     ``reached``, when given, receives the ``id`` of each ordinary operator's object with a wire
-    on its first input; a wire that only sets a source parameter (CHOP to TOP) is on none."""
+    on its first input, as TouchDesigner places it; a wire that only sets a source parameter
+    (CHOP to TOP) is on none."""
     problems: List[str] = []
     not_seen: Dict[Tuple[str, str], List[str]] = {}   # (component, what fills it) -> its wires
     if not isinstance(design, dict):
@@ -1367,17 +1377,14 @@ def design_wire_problems(design: dict,
         groups: Dict[str, List[dict]] = {}
         carry: Dict[str, List[dict]] = {}
         claims: Dict[tuple, List[dict]] = {}
-        root = "project1" if top else scope_name
         for w in wires:
             s = [p for p in w["from"].split("/") if p]
             d = [p for p in w["to"].split("/") if p]
             if not s or not d:
                 uncounted.update(d)
                 continue
-            s, d = own_level(s, scope_label), own_level(d, scope_label)
-            for parts in (s, d):
-                if len(parts) > 1 and parts[0] == root and root not in nodes:
-                    del parts[0]
+            s, d = (below_root(own_level(parts, scope_label), nodes, scope_label)
+                    for parts in (s, d))
             if top and parents:
                 s, d, at, to = in_one_parent(s, d, homes)
                 if crosses_a_parent(w, s, d, at, to):
@@ -1520,7 +1527,10 @@ def design_wire_problems(design: dict,
                 problems.append(problem)
                 continue
             lim = limits_of(node, scope_name)
-            if reached is not None and (lim is None or lim[2]) and placed[0][0] == 0:
+            # An operator without a limit has no gap: TouchDesigner puts the wire written on a
+            # Composite TOP's second input alone on its first (read on 2025.33550).
+            if reached is not None and (lim is None or lim[2]) and (
+                    placed[0][0] == 0 or (lim is not None and lim[2] >= _NO_LIMIT)):
                 reached.add(id(node))
             # A wire that repeats a reference the operator's parameters already make
             # (a Render TOP's "geometry", a CHOP to POP's "chop") changes nothing when

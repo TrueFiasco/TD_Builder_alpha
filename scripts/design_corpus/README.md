@@ -74,6 +74,19 @@ lines, the wire count, where every node was placed, what the answer says the bui
 it (`files_needed`), the sentence a refused build stops with, and whether the build changed the design
 it was given.
 
+## There and back through `td_convert`
+
+`td_convert` converts a design whole or refuses it, so what comes back from the canonical form has to
+build the same files (ticket 239). This converts every design of a corpus that converts, builds both and
+names each one whose files differ, or that builds only before or only after; the exit code is then 1:
+
+```
+py -3.11 scripts/design_corpus/there_and_back.py <scratch>/corpus.jsonl --out <scratch>/found.json
+```
+
+A test runs it over the hand-written designs. Run it over a whole corpus after a change to
+`core/format_converter.py` or to how a build reads a name.
+
 ## The Track A gate, before and after
 
 `eval/build_gate/track_a_offline.py` writes its working files under the main checkout. To run it twice
@@ -96,4 +109,5 @@ ground truth folder of the main checkout, or every record reads `no_tox_capture`
 | `handwritten.py` | designs for shapes no test builds; add one when a change meets such a shape |
 | `snapshot.py` | runs a corpus through `td_validate` and both builders |
 | `compare.py` | names what differs between two snapshots |
+| `there_and_back.py` | converts a corpus to the canonical form and back and compares the built files |
 | `track_a.py` | Track A's designs, and Track A with its working files outside the tree |

@@ -1293,7 +1293,7 @@
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
 - **Live bridge, MCP API 1.20.0** (tickets 189 to 193 and 197, the component's side; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says). An older
-  component does none of this, and the client says so only where a part below names it.
+  component does none of this, and nothing in the client says so.
   - **Reading a script's result always ends** (ticket 189). A script whose last line was an
     extension with two helper objects that each hold a reference to it hung TouchDesigner for
     good, and with one such helper the answer was "Internal server error" though the script
@@ -1316,7 +1316,9 @@
     refused before the parameter is touched, and the reason shows the right form. The same goes
     for a bind and a constant, a mode without its text and a text without its mode. When
     TouchDesigner itself refuses a write, the parameter gets back the mode and the text it had.
-    What `get_td_node_parameters` gives under `_expressions` can be sent back as it is.
+    What `get_td_node_parameters` gives under `_expressions` can be sent back as it is. The
+    live client's half of this ticket, an entry of its own, stops the wrong form before it is
+    sent, with an older component too.
   - **A path in an edit names one node** (ticket 191). `create_td_node`,
     `update_td_node_parameters`, `delete_td_node`, `wire_td_node` and `exec_node_method` took a
     pattern and changed the first node that matched. `delete_td_node("/project1/noise*")`

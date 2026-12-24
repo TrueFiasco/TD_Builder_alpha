@@ -198,15 +198,15 @@ twice (see "How much of a result is read"): a script whose last line is an exten
 with two helper objects that hold a reference to it hangs TouchDesigner. It also reads
 a generator without an end for ever, and evaluates every parameter of every operator in
 a list that a script or a method returns. An edit deletes a parameter's expression when
-the new text comes under another key than `expr` (see "Expressions, binds and
-constants"), and takes a path as a pattern: it changes the first node that matches (see
-"The node an edit names"). The viewer of a capture whose second request never came stays
-in the project and is saved with it. A failed script's error has neither the kind of the
-error nor its line (see "A script that fails"). `get_td_class_details("ui")` puts the
-text of the clipboard into the answer, and a password field is shown like any other
-parameter (see "Values that are not shown"). Nothing in the client says so: swap the
-component, and until then end a script with a text, a number or a list of names, and
-write an expression as `{"mode": "expression", "expr": "..."}`.
+the new text comes under another key than `expr`; the live client refuses such an edit
+itself, an older client sends it (see "Expressions, binds and constants"). An edit also
+takes a path as a pattern: it changes the first node that matches (see "The node an edit
+names"). The viewer of a capture whose second request never came stays in the project
+and is saved with it. A failed script's error has neither the kind of the error nor its
+line (see "A script that fails"). `get_td_class_details("ui")` puts the text of the
+clipboard into the answer, and a password field is shown like any other parameter (see
+"Values that are not shown"). Nothing in the client says so: swap the component, and
+until then end a script with a text, a number or a list of names.
 
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
@@ -339,6 +339,8 @@ for an empty one. TouchDesigner deletes the expression when it is given an empty
 (measured on 2025.33550: the text is gone and the mode is constant), and the answer still
 said that the value had been read back as asked. An empty text under its own key
 (`"expr": ""`) is written as before, and the answer says what the parameter holds then.
+The live client refuses the same objects before it sends anything, whatever the version
+of the component, and then the whole call is not run.
 
 When TouchDesigner refuses a write, the parameter gets back the mode and the text it had;
 an older component left it in the new mode. What `_expressions` gives (see "Reading

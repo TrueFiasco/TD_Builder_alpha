@@ -84,7 +84,7 @@ TOP_MUST_NOT_MISS = {
     "write the output through TDOutputSwizzle": r"TDOutputSwizzle",
     "no input: uTDOutputInfo, not uTD2DInfos": r"uTDOutputInfo",
     "a TOP declares its uniforms and sets them on a page": r"does \*\*not\*\* auto-declare uniforms",
-    "an unassigned uniform reads 0 and only warnings() says so": r"reads silently as",
+    "an unassigned uniform reads 0 or a stray value and only warnings() says so": r"reads silently as `0` or a stray value",
     "the compile result is in the Info DAT": r"(?i)info DAT",
     "the resolution is res.zw": r"res\.zw",
     "the shader is in a Text DAT named by pixeldat": r"pixeldat",

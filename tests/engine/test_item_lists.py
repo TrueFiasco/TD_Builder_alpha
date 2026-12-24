@@ -5,6 +5,7 @@ wrote it, so every point of every such operator was lost and the build said SUCC
 (found in TouchDesigner 2025.33070 on 16 December 2026). The expected lines below are what
 TouchDesigner itself saved.
 """
+import re
 import sys
 from pathlib import Path
 
@@ -192,14 +193,17 @@ def test_the_fields_follow_the_settings_as_in_touchdesigner():
                  divmethod="defpersegment")[::2] == [
         '772804866 pt:pt0divs Divisions 1 3 1 1 1 1 10 2 1 "" "" Points 1',
         '772804865 pt:pt0weight Weight 1 3 0.0001 0.0001 1 1 10 2 1 "" "" Points 3']
-    assert lines("POP:line", multiplelinestrips=True, attr0name="color") == [
-        '235933955 pt:pt0linebreak "Line Break" 2 0 "" "" Points 1', f"235942657 {pos} 2",
-        '235938817 pt:pt0color Color 2 1 "" "" 2 1 "" "" 2 1 "" "" 2 1 "" "" Points 3']
+    assert lines("POP:line", multiplelinestrips=True) == [
+        '235933955 pt:pt0linebreak "Line Break" 2 0 "" "" Points 1', f"235942657 {pos} 2"]
+    assert lines("POP:primitive", attr0name="color") == [
+        f"235942657 {pos} 1",
+        '235938817 pt:pt0color Color 2 1 "" "" 2 1 "" "" 2 1 "" "" 2 1 "" "" Points 2']
     assert lines("POP:point", createp="off", attr0customname="LSInfo", attr0type="uint",
                  attr0numcomps=2) == ['235934210 pt:pt0lsinfo Lsinfo 2 0 "" "" 2 0 "" "" Points 1']
 
 
 def test_a_line_with_everything_on_is_what_touchdesigner_saved():
+    """Saved by 2025.33070, but for the colour's default: that is 2025.33550's (ticket 163)."""
     fields, _ = item_lists.point_fields("POP:line", dict(
         multiplelinestrips=True, interpmethodpersegment=True, enableweights=True,
         enabletangent=True, enablepointrepeat=True, interpmethod="cubicbeziertang",
@@ -217,7 +221,7 @@ pages 1 Points
 none None sym Symmetric aligned Aligned 6
 235942657 pt:pt0tanin "Tangent In" 2 -0.5 "" "" 2 0 "" "" 2 0 "" "" Points 7
 235942657 pt:pt0tanout "Tangent Out" 2 0.5 "" "" 2 0 "" "" 2 0 "" "" Points 8
-235938817 pt:pt0color Color 2 1 "" "" 2 1 "" "" 2 1 "" "" 2 1 "" "" Points 9
+235938817 pt:pt0color Color 2 0 "" "" 2 0 "" "" 2 0 "" "" 2 1 "" "" Points 9
 772804866 pt:pt0pointrepeat "Point Repeat" 1 3 1 1 1 1 10 2 1 "" "" Points 10
 ?
 """.replace("\\\n", "")
@@ -257,10 +261,76 @@ def test_a_point_left_out_takes_the_value_of_its_custom_attribute(pop, left_out,
     assert f"pt:pt0foo Foo {definition} " in cparm
 
 
-def test_a_built_in_attribute_keeps_its_own_default():
-    _c, _r, values, _e, _w = item_lists.take(
-        "POP:line", {"attr0name": "color", "attr0value0": 0.2, "pt1color": [0, 0, 0, 1]}, "l1")
-    assert dict(values)["pt0colorr"] == 1
+_SET = {"attr0value0": 0.2, "attr0value1": 0.3, "attr0value2": 0.4, "attr0value3": 0.5}
+_NAMES = {"color": "rgba", "tex": "123", "n": "123", "pointscale": [""], "linewidth": [""]}
+
+
+def _left_out(pop, name, **settings):
+    """What a point holds that a design names by its position alone, and the definition."""
+    cparm, _r, values, errors, warnings = item_lists.take(
+        pop, {"attr0name": name, "addpts": 1, "pt2posx": 5, **settings}, "l1")
+    assert errors == warnings == []
+    points = [[dict(values)[f"pt{i}{name}{s}"] for s in _NAMES[name]] for i in range(3)]
+    assert points[0] == points[1] == points[2]
+    definition = next(ln for ln in cparm.splitlines() if f" pt:pt0{name} " in ln)
+    return points[0], [float(x) for x in re.findall(r'2 (\S+) "" ""', definition)]
+
+
+@pytest.mark.parametrize("name, untouched, when_set", [
+    ("color", [0, 0, 0, 1], [0.1, 0.15, 0.2, 0.5]),     # the colour is multiplied by its alpha
+    ("tex", [0, 0, 0], [0.2, 0.3, 0.4]), ("n", [0, 0, 0], [0.2, 0.3, 0.4]),
+    ("pointscale", [0], [0.2]), ("linewidth", [0], [0.2])])
+def test_a_line_point_takes_the_value_of_a_built_in_attribute_too(name, untouched, when_set):
+    """Read from operators made in TouchDesigner 2025.33550, as value and as the default of the
+    definition (ticket 163). Before that build a Line POP ignored attrNvalue for these names."""
+    assert _left_out("POP:line", name) == (untouched, untouched)
+    assert _left_out("POP:line", name, **_SET) == (when_set, when_set)
+
+
+@pytest.mark.parametrize("pop", ["POP:point", "POP:primitive"])
+@pytest.mark.parametrize("name, fixed", [
+    ("color", [1, 1, 1, 1]), ("tex", [0, 0, 0]), ("n", [0, 0, 1]), ("pointscale", [1]),
+    ("linewidth", [1])])
+def test_the_other_two_pops_keep_the_defaults_of_a_built_in_attribute(pop, name, fixed):
+    assert _left_out(pop, name) == (fixed, fixed)     # 2025.33550, ticket 163
+
+
+@pytest.mark.parametrize("premultcolor, attribute, point", [
+    (False, [0.8, 0.4, 0.2, 0.25], [0.2, 0.1, 0.05, 0.25]),
+    (False, [1, 0.6, 0.4, 0.5], [0.5, 0.3, 0.2, 0.5]),
+    (True, [0.2, 0.3, 0.4, 0.5], [0.1, 0.15, 0.2, 0.5])])
+def test_the_colour_of_a_new_point_is_multiplied_by_its_alpha(premultcolor, attribute, point):
+    """All three read in 2025.33550: premultcolor decides what the geometry gets, not this."""
+    values = {f"attr0value{i}": v for i, v in enumerate(attribute)}
+    assert _left_out("POP:line", "color", premultcolor=premultcolor, **values) == (point, point)
+
+
+def test_the_rest_of_a_half_given_colour_is_the_attributes():
+    _c, _r, values, _e, _w = item_lists.take("POP:line", {"attr0name": "color", "pt0colorr": 1}, "l1")
+    assert [dict(values)[f"pt0color{c}"] for c in "rgba"] == [1, 0, 0, 1]
+
+
+@pytest.mark.parametrize("pop, fourth", [("POP:line", 1), ("POP:primitive", 1), ("POP:point", 0)])
+def test_the_fourth_component_of_an_attribute_starts_at_one(pop, fourth):
+    """attrNvalue3 starts at 1 where the operator has it; a Point POP has no attrNvalue."""
+    _c, _r, values, _e, _w = item_lists.take(pop, {
+        "attr0customname": "foo", "attr0numcomps": "4", "attr0value0": 0.4, "pt0posx": 1,
+        "addpts": 1}, "l1")
+    first = 0 if pop == "POP:point" else 0.4
+    assert [dict(values)[f"pt0foo{c}"] for c in "1234"] == [first, 0, 0, fourth]
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("builder", [ToeBuilderBridge, ToxBuilder])
+def test_a_colour_set_on_the_attribute_reaches_the_points_of_the_file(tmp_path, builder):
+    """A red line whose points are named by their position alone was built white."""
+    b = builder(tmp_path, verbose=False)
+    design = {"operators": [_line(attr0name="color", attr0value0=1, pt0pos=[0, 0, 0],
+                                  pt1pos=[1, 0, 0])]}
+    (b.build_tox if builder is ToxBuilder else b.build_from_design)(design, "p")
+    parm = next(tmp_path.rglob("l1.parm"))
+    v = _values(parm.parent)
+    assert [v[f"pt{i}color{c}"].split()[1] for i in (0, 1) for c in "rgba"] == ["1", "0", "0", "1"] * 2
 
 
 @pytest.mark.parametrize("name, settings", [

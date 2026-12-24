@@ -3152,6 +3152,23 @@
   RGB as RGBA, XY and XYZ as XYZW, UV as UVW). The skill gained rows on fresh POP
   reads, checking a uniform, the reference search, Script operator state,
   binding to a menu and callback errors.
+- **A Line POP's points take the colour set on its attribute** (ticket 163). A design with
+  `attr0name: "color"`, a colour in `attr0value0` to `attr0value3` and points named by their
+  position was built with white points: the builder wrote 1, 1, 1, 1 for each point without a
+  colour of its own. TouchDesigner 2025.33550 gives a new point the attribute's value, for
+  `color`, `tex`, `n`, `pointscale` and `linewidth` as for a custom attribute (Derivative lists
+  it as a fix of that build), and the built file now does the same, in the value and in the
+  field's definition.
+  - *Without a value on the attribute* such a point is now black, 0, 0, 0, 1, as in
+    2025.33550, no longer white; `n` is 0, 0, 0, and `pointscale` and `linewidth` are 0. Give
+    the attribute or the points a value to see them. The file says so itself, so it looks the
+    same in an older TouchDesigner, where a line made by hand would be white.
+  - *A colour is multiplied by its alpha*, as TouchDesigner does, with `premultcolor` on or
+    off: the switch decides what the geometry gets, not the point's value.
+  - *The fourth component of a custom attribute* starts at 1, as `attr0value3` does; it was
+    written as 0 (Line and Primitive POP).
+  - *Unchanged:* the points of a Point and a Primitive POP keep their fixed values for the
+    five names, and a value the design gives a point is written as given.
 - **The points of a Line, Point or Primitive POP and the layers of a Layer Mix TOP
   arrive.** TouchDesigner keeps these lists like custom parameters: a `.cparm` file
   beside the operator defines the fields. The builder never wrote it, so

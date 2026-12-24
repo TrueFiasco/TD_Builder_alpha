@@ -179,6 +179,11 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     number parameter refuses an object and a missing value, a text parameter takes either and then
     holds the text of the object, or none; `password` can be set on a custom text parameter and
     reads back `True`; TouchDesigner's own objects have no `__dict__`.
+  - The component's half of ticket 198 (the token file) and the rest of tickets 199 and 201 have
+    not run live yet: the numbers of a long CHOP, the limits of a capture, the count of edits not
+    in a checkpoint, the refused methods on the bridge's own nodes, the note about another open
+    project. The tests use stand-ins for TouchDesigner's objects. What TouchDesigner does with a
+    save into a folder that cannot be written is not measured.
   - Ticket 183 (a shader the operator does not run) has not run live. Its stand-ins follow the
     replies measured for ticket 135.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,

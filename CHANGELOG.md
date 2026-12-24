@@ -210,6 +210,18 @@
   such a `.tox` stops on the same dialog. That dialog is why the number must never be
   newer than the TouchDesigner that opens the file. A comment at the number lists what
   to measure before it is ever raised.
+- **The experts' texts give a menu's value as the menu's word** (ticket 223, first part;
+  expertise data, a prompt and two skill lines; no KB build input). The DAT to CHOP pattern
+  asked for whole numbers ("INTEGER REQUIRED", `output: 2`), against the first rule every
+  session gets, and neither `td_validate` nor a build objects to one yet. Now it says
+  `chanpercol`, `names`, `ignored`. Held against the KB's menu lists, more was wrong: the
+  Math CHOP's `chanop=7` was called "normalize" (there is no such entry, number 7 is
+  `max`) and its `match` had the two numbers swapped; the Composite TOP listed its words by
+  number; `perlin` and `simplex` (Noise TOP), `rms` (Analyze CHOP), `ignore` and `mono` are
+  no words of their menus. A Math CHOP has no clamp: that is the Limit CHOP. In the skill, a
+  plain assignment in a script ends an expression (`errors-and-symptoms.md`), and a POP is
+  read by its `points()`, not by a POP to CHOP (`live.md`). Tests:
+  `tests/unit/test_guidance_menu_words.py`.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB
@@ -1787,6 +1799,22 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **`td_validate` names a palette name nobody registered at every depth, as the build does**
+  (ticket 217). `{"name": "pal", "palette": "nosuchthing"}` was refused by both tools at the
+  top level, and inside a component (in `operators` or `containers`, at any depth) only by
+  the build: `td_validate` said the design was valid. It now refuses it there in the build's
+  sentence, with the nearest names, one error for each such component, and with the path the
+  build gives it (`/project1/c/pal`) as the `location`. The warning that parameter values on a
+  palette reference are not applied is given at the same depths. (Wires into and out of a
+  palette component were judged at every depth already.)
+- **One name in two parents of the `"parent"` form is two operators for `td_validate` too**
+  (ticket 217, pull request 287). A `.tox` build writes `a` in `p` and `a` in `q` as `p/a` and
+  `q/a`. `td_validate` refused the design as "Duplicate operator path: '/a' appears 2 times",
+  and checked the custom parameters of one `a` against the other's list ("Parameter 'Speed'
+  does not exist for COMP:base"). It now counts each operator where the build writes it. One
+  name twice in one parent, and any of these designs read as a `.toe`, are still refused by
+  both tools in one sentence. Proof: 8,784 designs, 6 moved from refused to valid, all of
+  this shape.
 - **The live tools never send the bridge token through a proxy** (ticket 182). With a proxy
   set in the environment (`HTTP_PROXY`, `ALL_PROXY`) or switched on in the Windows settings,
   each live call went to that proxy first, in plain text, with the token and the script in
@@ -2702,6 +2730,14 @@
   one sentence, before a file is written. No wire can enter `p` in this form; the sentence
   says to list the operators inside `p` instead. A `.toe` build does not read `"parent"`,
   so there `p/a` names nothing and is refused.
+- **A wire with an end above its own level is refused** (ticket 204). Inside a component,
+  `{"from": "../n", "to": "t"}` was valid and built, and TouchDesigner drops such a wire:
+  `t` opened with no input. `td_validate` and `td_build_project` refuse it in one sentence,
+  in `connections` and in `inputs`, at every depth: use an In op, or a Select operator that
+  names the source. A target above (`"to": "../t"`) is refused the same way; `td_validate`
+  had passed it. `../a/n` inside `a` is `n` and is written so. The first wire of a
+  conversion operator (SOP to CHOP) may still come from above, from the family it reads: it
+  only sets the parameter that names the source.
 - **The root in front of a name makes no second wire** (ticket 205). `project1/c/out1` in
   the list and `c/out1` in an operator's `inputs` were two sources to `td_validate`, which
   refused the palette component they go into; the build wrote one wire. `project1/pal/out9`

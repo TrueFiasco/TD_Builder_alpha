@@ -49,9 +49,12 @@ _CARRIED = {
     "operator": ("name", "path", "type", "family", "flags", "position", "viewport", "tile",
                  "params", "inputs"),
 }
-# What neither direction of a conversion carries, in one set of words (tickets 239 and 293).
+# What a conversion does not carry, in one set of words (tickets 239, 293 and 266).
 _INTO = 'a "{}" into another component'
 _AT_THE_TOP = ', which the build puts at the top level, by "name"'
+_NOT_LISTED = ", which the file does not list as a component"
+_IN_ITS_COMPONENT = ('. Write a builder design with each of these in the "operators" of its '
+                     'component')
 _TWO_NAMES = 'a "name" that is not the end of its "path"'
 _THE_ROOT = "the root as an operator of its own"
 
@@ -1375,14 +1378,17 @@ class FormatConverter:
                 continue
             for key, value in left_over(raw, "operator"):
                 instead = ""
+                if key == "parent":
+                    if _design.blank(tree.own(raw).get(key)):
+                        continue            # its "path", or its name: the form carries it
+                    if node.scope and node.kind == "operator":
+                        instead = f'"path": "/{root_comp}/{node.rel_path}"'
                 if key == "parameters":
                     instead = 'the values under "params"'
                 elif key == "expressions" and isinstance(value, dict):
                     name, text = next(iter(value.items()))
                     instead = '"params": ' + json.dumps({name: {"expr": text}})
                 lose(f'"{key}"', node.name, instead)
-            if not _wires.in_the_root(_above(raw), root_comp):
-                lose(_INTO.format("path"), f"{node.name} at {raw['path']}")
             family, kind = self._top_level_type(raw)
             if not _is_component_node(raw) and node.token != _design.token(
                     dict(raw, family=family, type=kind), node.container_path, node.is_container):
@@ -1397,7 +1403,6 @@ class FormatConverter:
                 lose('"position"', node.name,
                      '"position": ' + json.dumps({"tile": got}) if got else "")
         advice['"containers"'] = " with what is inside them"
-        advice[_INTO.format("path")] = _AT_THE_TOP
         return _phrases(lost, advice)
 
     def canonical_to_builder(self, canonical_json: Dict[str, Any]) -> Dict[str, Any]:
@@ -1422,20 +1427,27 @@ class FormatConverter:
         roots = {(root,) for root in (_design.PROJECT_ROOT, root_comp)} & {
             tuple(above) for op in network.operators
             for above in (_parts(op.path)[:-1], _parts(op.parent))}
+        def below(names):
+            return _wires.below_root(names, (), own=root_comp)
+
+        # what is inside a component the file lists is built there, by its path (ticket 266)
+        components = {tuple(below(_parts(op.path))) for op in network.operators
+                      if op.family == OperatorFamily.COMP}
         for op in network.operators:
             path, parent = _parts(op.path), _parts(op.parent)
-            if not _wires.in_the_root(path[:-1], root_comp):
+            inside = not _wires.in_the_root(path[:-1], root_comp)
+            if inside and tuple(below(path)[:-1]) not in components:
                 lost.setdefault(_INTO.format("path"), []).append(f"{op.name} at {op.path}")
-            elif not _wires.in_the_root(parent, root_comp):
+            elif parent != path[:-1] and not _wires.in_the_root(parent, root_comp) or (
+                    inside and parent and parent != path[:-1]):
                 lost.setdefault(_INTO.format("parent"), []).append(f"{op.name} in {op.parent}")
             elif op.path and not path or tuple(path) in roots:
                 lost.setdefault(_THE_ROOT, []).append(f"{op.name} at {op.path}")
             elif path and path[-1] != op.name:
                 lost.setdefault(_TWO_NAMES, []).append(f"{op.name} at {op.path}")
-        instead = _AT_THE_TOP + ('. Write a builder design with each of these in the '
-                                 '"operators" of its component')
         return _phrases(lost, {
-            _INTO.format("path"): instead, _INTO.format("parent"): instead,
+            _INTO.format("path"): _NOT_LISTED + _IN_ITS_COMPONENT,
+            _INTO.format("parent"): _AT_THE_TOP + _IN_ITS_COMPONENT,
             _TWO_NAMES: ', where a build reads the "name" and a wire the "path": '
                         'write the same name in both',
             _THE_ROOT: ', which every build writes itself: leave it out'})

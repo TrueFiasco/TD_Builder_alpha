@@ -34,6 +34,14 @@ Which component a ``"parent"`` names:
 A ``containers`` entry that gives a ``"parent"`` and nothing else of itself, not even a name,
 is no component of its own: what it lists is the inside of that parent.
 
+Two more forms say the same (ticket 266), and ``with_parents`` reads them as a ``"parent"``
+before anything else looks at the design: ``"path": "/project1/fx/noise1"``, which td_convert
+writes on every operator, and a name that is a path, ``"name": "fx/noise1"``. Two things are
+stricter there, since a path says the whole place: a component the design does not describe is
+a refusal and none is made up, and so is one that stands somewhere else than the path says. A
+path of one level is the top level, as before. A ``containers`` entry that gives a ``"path"``
+and no name is the component of that path (ticket 256).
+
 A ``"parent"`` nobody can follow is a refusal: a name two components have, a component that
 loads its inside from a file, an operator that is no component, two nodes inside each other,
 a value that is not text.
@@ -56,9 +64,11 @@ component the other end stands in, as in that component's own list (ticket 204).
 """
 from __future__ import annotations
 
+import json
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from . import design as _design
+from . import op_names as _op_names
 from . import wires as _wires
 
 LISTS = ("operators", "containers")
@@ -103,16 +113,103 @@ def folded(network: dict, copies: Optional[dict] = None, place=None) -> Folded:
     return _Fold(network, {} if copies is None else copies, place).fold()
 
 
+def with_parents(network: dict, copies: dict, problems: list, remarks: list) -> dict:
+    """``network`` with the place that a node of the top level gives by its ``"path"``, or by a
+    name that is a path, written as its ``"parent"`` (ticket 266). ``copies`` receives what
+    each copy stands for, ``problems`` a sentence for each node that gives two places, and
+    ``remarks`` one for each path that ends in another name than the node's. A design with no
+    such node comes back as it is."""
+    places, meta, as_given = _design.places(network), network.get("meta"), _Fold(
+        network, copies, None)
+    own = meta.get("root_comp") if isinstance(meta, dict) else None
+    listed = [(key, n) for key in LISTS for n in (
+        network.get(key) if isinstance(network.get(key), list) else []) if isinstance(n, dict)]
+    names = {n["name"] for _key, n in listed if isinstance(n.get("name"), str)}
+    new: Dict[int, dict] = {}
+    other_end = []                  # (a node, its path, which ends in another name)
+
+    def give(node, name, given):
+        """Write the one place that ``given``, [(key, the names above the node)], gives."""
+        above, said = max((way for _key, way in given), key=len, default=()), node.get("parent")
+        if above and isinstance(said, str) and not _design.blank(said):
+            given = given + [("parent", as_given._path_of(said))]
+            above = max((way for _key, way in given), key=len)
+        # one that says less, "parent": "fx" beside "viz/fx/noise1", says the same
+        apart = next((key for key, way in given if _shared(way, above) != len(way)
+                      or key == "parent" and not way), None)
+        if apart is not None:
+            first = next(key for key, way in given if way == above)
+            problems.append(
+                f"{places.get(id(node))} ('{name}') gives two places: \"{first}\" "
+                f"'{node[first]}' and \"{apart}\" '{node[apart]}'. Give the one that is meant, "
+                f"e.g. \"name\": \"{name}\" with \"parent\": \"{'/'.join(above)}\""
+                + (" and no \"path\"." if "path" in node else "."))
+            above = ()                          # (its name alone: one sentence is enough)
+        one = {**node, "name": name, **({"parent": "/".join(above)} if above else {})}
+        if one != node:
+            new[id(node)] = one
+            copies[id(one)] = (one, node)
+
+    for key, node in listed:
+        name, path = node.get("name"), node.get("path")
+        given = []
+        if isinstance(name, str) and "/" in name and _is_a_path(name):
+            way = _wires.below_root(_parts(name), names)
+            name, given = way[-1], [("name", tuple(way[:-1]))]
+        way = as_given._way(path)
+        if way and way in ((_design.PROJECT_ROOT,), (own,)) and way[0] != name:
+            way = ()                        # the root itself
+            if key == "containers" and "name" not in node:
+                problems.append(
+                    f"{places.get(id(node))} gives the path of the root, '{path}', and no "
+                    f"\"name\". What stands at the top level is listed in the \"operators\" of "
+                    f"the design itself: list it there, or give the entry a \"name\" if a "
+                    f"component is meant.")
+                continue
+        if way and key == "containers" and "name" not in node:
+            name = way[-1]
+        if not way or not isinstance(name, str) or way[-1] == name:
+            if way and isinstance(name, str):
+                given.append(("path", way[:-1]))
+            if name is not node.get("name") or any(above for _key, above in given):
+                give(node, name, given)
+        else:
+            other_end.append((node, name, given, way))
+    if other_end:
+        fold = _Fold(_design.replaced(network, new, copies) if new else network, copies, None)
+        fold._read_parents()
+        for node, name, given, way in other_end:
+            # the path of the component it is in, or the operator's own under another name
+            inside = any(s.path == way and s.top is not node and (
+                fold._can_hold(s.node) or _loads(s.node)) for s in fold.spots.get(way[-1], ()))
+            above = way if inside else way[:-1]
+            remarks.append(
+                f"{places.get(id(node))} ('{name}') gives the path '{node['path']}', which ends "
+                f"in another name: " + (
+                    f"it is built in '{'/'.join(way)}'." if inside else
+                    f"it is built as '{'/'.join((*above, name))}'"
+                    + ("" if above else ", at the top level") + ". Give the same name in both, "
+                    "or the path of a component of the design that it is to stand in."))
+            give(node, name, given + [("path", above)])
+    return _design.replaced(network, new, copies) if new else network
+
+
+def _is_a_path(name: str) -> bool:
+    """A name with a slash is the path of an operator when TouchDesigner takes each part."""
+    parts = _parts(name)
+    return bool(parts) and all(_op_names.is_legal(part) for part in parts)
+
+
 def out_of_themselves(network: dict, copies: dict, remarks: list) -> dict:
     """``network`` with the place of each node of the top level whose ``"parent"`` is the node
     itself (``_Fold._own_place``) written as its ``"parent"``, before the two descriptions of
     a component are joined by their places (``design.joined``). ``remarks`` receives a
     sentence for each. A design with no such node comes back as it is."""
-    fold = _Fold(network, {}, None)
+    fold = _Fold(network, copies, None)
     fold._read_parents()
     new: Dict[int, dict] = {}
     for node in fold.tops:
-        place = fold._own_place(node)
+        place = fold._own_place(node) if fold._told(node)[0] == "parent" else None
         if place is None:
             continue
         name, path = fold.names[id(node)], "/".join(place)
@@ -126,13 +223,16 @@ def out_of_themselves(network: dict, copies: dict, remarks: list) -> dict:
     return _design.replaced(network, new, copies) if new else network
 
 
-def named_places(network: dict) -> Dict[int, tuple]:
+def named_places(network: dict, copies: Optional[dict] = None) -> Dict[int, tuple]:
     """{id(node): the path of the component it is in, by its ``"parent"``, () for the top
-    level} for every node of the top level that names one."""
-    fold = _Fold(network, {}, None)
+    level} for every node of the top level that names one, and for each that has the name of
+    one placed by its path (``with_parents``): a path leaves nothing open about which of the
+    two is meant."""
+    fold = _Fold(network, copies or {}, None)
     fold._read_parents()
-    return {id(n): fold.want[id(n)] for n in fold.tops
-            if isinstance(n.get("parent"), str) and not _blank(n["parent"])}
+    by_path = {fold.names[id(n)] for n in fold.tops if fold._told(n)[0] != "parent"}
+    return {id(n): fold.want[id(n)] for n in fold.tops if fold.names[id(n)] in by_path
+            or isinstance(n.get("parent"), str) and not _design.blank(n["parent"])}
 
 
 def not_read(network: dict, error: Exception) -> List[str]:
@@ -141,7 +241,7 @@ def not_read(network: dict, error: Exception) -> List[str]:
     for a design without the form."""
     names = [f"'{n.get('name')}'" for key in LISTS for n in (
         network.get(key) if isinstance(network.get(key), list) else [])
-        if isinstance(n, dict) and not _blank(n.get("parent"))]
+        if isinstance(n, dict) and not _design.blank(n.get("parent"))]
     return [f"The \"parent\" of {', '.join(names[:5])}"
             + (f" and {len(names) - 5} more" if len(names) > 5 else "")
             + f" could not be read ({type(error).__name__}: {error}). List these operators in "
@@ -177,15 +277,11 @@ def _parts(value: str) -> List[str]:
     return [p for p in (part.strip() for part in value.split("/")) if p not in ("", ".")]
 
 
-def _blank(value) -> bool:
-    return value is None or (isinstance(value, str) and not value.strip())
-
-
 def _only_an_inside(entry: dict) -> bool:
     """A ``containers`` entry says nothing of itself but its ``"parent"``: no name, no type,
     no parameter. (One that gives any of them is a component, called ``container``.)"""
     lists = _design.children(entry)
-    says = [key for key, value in entry.items() if value and not _blank(value)
+    says = [key for key, value in entry.items() if value and not _design.blank(value)
             and key not in _design.INSIDE_KEYS + _design.REMARK_KEYS]
     return says == ["parent"] and any(lists) and all(isinstance(group, list) for group in lists)
 
@@ -212,6 +308,7 @@ class _Fold:
         self.insides: Dict[int, dict] = {}       # entries that only list what is in a parent
         self.spots: Dict[str, List[Spot]] = {}   # name -> the components that have it
         self.held: Dict[int, Spot] = {}          # id(node) -> the component it goes in
+        self.lost: List[tuple] = []     # (a node, components of that name in other places)
 
     # ---- the steps -------------------------------------------------------------------
     def fold(self) -> Folded:
@@ -220,10 +317,31 @@ class _Fold:
         if members:
             self._place_members(members)
             self._stop_circles(members)
+            self._stand_where_the_path_says(members)
+            for node, elsewhere in self.lost:       # (now that every other has its place)
+                self._not_there(node, elsewhere)
         self._remark_on_the_rest()
         if self.held:
             self._rebuild()
         return self.out
+
+    def _way(self, path) -> tuple:
+        """The names of the ``"path"`` a node gives, from the design's top level down."""
+        meta = self.network.get("meta")
+        return tuple(_wires.below_root(_parts(path), (), own=meta.get("root_comp") if isinstance(
+            meta, dict) else None)) if isinstance(path, str) else ()
+
+    def _told(self, node) -> Tuple[str, object]:
+        """(the key a top-level node says its place by, what it says there): ``"parent"``, or
+        the ``"path"`` or ``"name"`` that ``with_parents`` read as one."""
+        own = node
+        while id(own) in self.copies:
+            own = self.copies[id(own)][1]
+        if node.get("parent") == own.get("parent") or _design.blank(node.get("parent")):
+            return "parent", node.get("parent")
+        ends = [(key, own.get(key)) for key in ("path", "name") if isinstance(own.get(key), str)
+                and "/" in own[key].strip("/")]
+        return ends[0] if ends else ("parent", node["parent"])
 
     def _read_parents(self):
         """The place each ``"parent"`` gives, and every component one can mean."""
@@ -334,8 +452,15 @@ class _Fold:
     def _place_members(self, members):
         cannot: Dict[int, tuple] = {}      # a node that takes nothing in -> those that name it
         # a path before a name: a component made up for "a/b" is the one "b" means
-        for node in sorted(members, key=lambda n: -len(self.want[id(n)])):
-            found = self._component(self.want[id(node)], node)
+        told = {id(n): self._told(n)[0] != "parent" for n in members}
+        for node in sorted(members, key=lambda n: (told[id(n)], -len(self.want[id(n)]))):
+            if told[id(node)]:                  # a path: nothing is made up for it
+                found = self._find(self.want[id(node)], node)
+                if len(found) != 1:
+                    self.lost.append((node, found))
+                    continue
+            else:
+                found = self._component(self.want[id(node)], node)
             spot = found[0]
             if len(found) > 1:
                 paths = ", ".join(f"'{'/'.join(s.path)}'" for s in found)
@@ -350,6 +475,47 @@ class _Fold:
                 cannot.setdefault(id(spot.node), (spot, []))[1].append(node)
         self.out.problems.extend(self._no_place(*one) for one in cannot.values())
 
+    def _stand_where_the_path_says(self, members):
+        """A node placed by its path in a component that stands somewhere else."""
+        for node in members:
+            spot = self.held.get(id(node))
+            if spot and self._told(node)[0] != "parent" and self._above(node) != self.want[id(node)]:
+                del self.held[id(node)]
+                self.lost.append((node, [spot]))
+
+    def _not_there(self, node, found: List[Spot]):
+        """The refusal of a node whose path goes through a component the design does not have
+        there. ``found``: components of that name in other places."""
+        (key, value), want = self._told(node), self.want[id(node)]
+        homes = {self._home(s.top) + s.below for spots in self.spots.values() for s in spots}
+        name, by_path = self.names[id(node)], key == "path"
+        gone = next((want[:n] for n in range(1, len(want) + 1) if want[:n] not in homes), want)
+        said = (f"{self._label(node)} gives the {key} '{value}', and the design has no "
+                f"component '{'/'.join(gone)}'")
+        there = [self._home(s.top) + s.below for s in found]
+        if by_path and _parts(value)[0] == want[0] and value.strip().startswith("/") \
+                and gone == want[:1] and (len(want) == 1 or want[1:] in homes):
+            there, why = [want[1:]], f"if '{want[0]}' is the root of a file"
+        elif there:
+            said += f" (it has {', '.join(repr('/'.join(path)) for path in there)})"
+            why = "if that one is meant" if len(there) == 1 else "for the first of them"
+        ways = [f"write \"{key}\": \"" + "/".join(
+            ([f"/{_design.PROJECT_ROOT}"] if by_path else []) + [*there[0], name])
+            + f"\" {why}"] if there else []
+        if all(_op_names.is_legal(part) for part in want):
+            add = ", ".join(json.dumps({
+                "name": path[-1], "type": "base", "family": "COMP",
+                **({"parent": "/".join(path[:-1])} if path[:-1] else {})})
+                for path in (want[:n] for n in range(len(gone), len(want) + 1))
+                if path not in homes)
+            ways.append(f"add {add} to \"operators\"")
+        ways.append(f"list '{name}' in the \"operators\" of the component it belongs in")
+        if not by_path:
+            ways.append(f"name it '{_op_names.legal_name(value.strip('/'))}' if no path is meant, "
+                        f"also in the wires and expressions that name it")
+        ways = "; or ".join(ways)
+        self.out.problems.append(f"{said}. {ways[0].upper()}{ways[1:]}.")
+
     def _no_place(self, spot: Spot, inside: list) -> str:
         """The refusal of the ``"parent"`` of the nodes ``inside``: ``spot``, or a component
         further down its path."""
@@ -357,6 +523,17 @@ class _Fold:
         name = "/".join(spot.path) if spot.below else self.names[id(holder)]
         it = "it" if any(_shared(spot.path, self.want[id(n)]) for n in inside) \
             else "a component inside it"
+        by_path = any(self._told(n)[0] != "parent" for n in inside)
+        if by_path:                             # (its "parent" is with_parents' word for it)
+            they = f"{names}, whose place is inside it. "
+            if _loads(holder):
+                return (f"'{name}' loads its inside from '{_loads(holder)}', so what the design "
+                        f"puts inside it would not be built: {they}Give {'it' if one else 'them'} "
+                        f"another place.")
+            return (f"'{name}' is a {_design.token(holder)}, not a component, so what the design "
+                    f"puts inside it would not be built: {they}Make '{name}' a component (e.g. "
+                    f"\"type\": \"base\", \"family\": \"COMP\") or give "
+                    f"{'it' if one else 'them'} another place.")
         if _loads(holder):
             place = self.place(holder)
             return (f"{f'{place} ({name!r})' if place else repr(name)} loads its inside from "
@@ -379,7 +556,7 @@ class _Fold:
         text has a sentence of its own, which is no reason for a second one here."""
         kind = node.get("type")
         return (id(node) in self.entries or _design.is_comp_type(node)
-                or (_blank(kind) and _blank(node.get("family")))
+                or (_design.blank(kind) and _design.blank(node.get("family")))
                 or not (kind is None or isinstance(kind, str)))
 
     def _stop_circles(self, members):
@@ -390,9 +567,12 @@ class _Fold:
                 at = self.held[id(at)].top
                 if at is node:
                     names = " and ".join(f"'{self.names[id(n)]}'" for n in ring)
+                    by_path = any(self._told(n)[0] != "parent" for n in ring)
                     self.out.problems.append(
-                        f"{names} are inside each other by their \"parent\": no build can "
-                        f"place them. Take one \"parent\" out.")
+                        f"{names} are inside each other by their "
+                        + ("paths: no build can place them. Give one of them another place."
+                           if by_path else
+                           "\"parent\": no build can place them. Take one \"parent\" out."))
                     for n in ring:
                         self.held.pop(id(n), None)
                     break
@@ -474,6 +654,12 @@ class _Fold:
                         f"'{name}' is listed inside '{'/'.join(path)}' and names the parent "
                         f"{value!r}: it is built where it is listed, and \"parent\" has no "
                         f"effect. List it in the component it belongs in.")
+                way = self._way(child.get("path"))[:-1]
+                if way and differs(way, path):
+                    self.out.remarks.append(
+                        f"'{name}' is listed inside '{'/'.join(path)}' and gives the path "
+                        f"'{child['path']}': it is built where it is listed, and \"path\" has no "
+                        f"effect. List it in the component it belongs in.")
                 if not _loads(child):
                     walk(child, path + (name,))
         for node in self.tops:
@@ -544,7 +730,7 @@ class _Fold:
         if wires and isinstance(own, list):     # after its own, in the list that is read
             (one if one.get("connections") or not own else one["network"])["connections"] = \
                 [*own, *wires]
-        if added and id(given) not in self.entries and _blank(one.get("type")):
+        if added and id(given) not in self.entries and _design.blank(one.get("type")):
             one["type"], one["family"] = "base", "COMP"
         return one
 

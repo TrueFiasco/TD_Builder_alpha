@@ -109,17 +109,20 @@ def test_the_file_td_convert_writes_of_it_is_valid_too(server):
 
 
 @pytest.mark.requires_kb
-@pytest.mark.parametrize("path, parent, meta", [
-    ("/project1/b/n", "/project1/b", {"root_comp": "show"}),
-    ("/show/b/n", "/show/b", {"root_comp": "show"}),
-    ("/other/n", "/other", {"root_comp": "show"}),
-    ("/show/n", "/show", {}),
+@pytest.mark.parametrize("path, component, meta", [
+    ("/project1/b/n", "b", {"root_comp": "show"}),
+    ("/show/b/n", "b", {"root_comp": "show"}),
+    ("/other/n", "other", {"root_comp": "show"}),
+    ("/show/n", "show", {}),
 ])
-def test_a_path_into_a_component_that_is_not_there_stays_an_error(server, path, parent, meta):
+def test_a_path_into_a_component_that_is_not_there_stays_an_error(server, path, component, meta):
+    """Both tools say it since ticket 266; it was td_validate's "Parent ... does not exist"."""
     design = {"meta": meta, "operators": [_op("n", path=path)]}
     said = _validate(server, design)
-    assert [e["message"] for e in said["errors"]] == [f"Parent '{parent}' does not exist"]
-    with pytest.raises(DesignError, match="into another component"):
+    assert len(said["errors"]) == 1
+    words = f"gives the path '{path}', and the design has no component '{component}'"
+    assert words in said["errors"][0]["message"], said["errors"]
+    with pytest.raises(DesignError, match=words):
         FormatConverter().convert(design, "builder", "canonical")
 
 

@@ -119,6 +119,11 @@ def network_of(design: dict) -> dict:
     return design
 
 
+def blank(value) -> bool:
+    """``value`` is ``null`` or a text with nothing in it."""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def truthy(value) -> bool:
     """A design toggle as true or false: ``true``, 1, "on", "true", "1" and "yes" are on."""
     if isinstance(value, str):
@@ -391,7 +396,7 @@ def child_lists(node: dict, top: bool):
     return ops_at, nested_at
 
 
-def _places(network: dict) -> Dict[int, str]:
+def places(network: dict) -> Dict[int, str]:
     """{id(node object): its place} for every node ``network`` lists, as it is written:
     ``operators[0].operators[2]``, ``containers[1].network.operators[0]``."""
     out: Dict[int, str] = {}
@@ -1076,7 +1081,7 @@ class Design:
         its operator. A component made up for a ``"parent"`` nobody describes has no
         place: "" """
         if self._place is None:
-            self._place = _places(self.given_design)
+            self._place = places(self.given_design)
         return self._place.get(id(self.own(node.raw if isinstance(node, Node) else node)), "")
 
     def scopes(self) -> Dict[tuple, List[Node]]:
@@ -1107,13 +1112,15 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None,
     network = network_of(design)
     if not isinstance(network, dict):
         return Design({}, root, as_tox)
-    out = Design(network, root, as_tox)
+    out, unplaced = Design(network, root, as_tox), []
     roots = tuple(dict.fromkeys((*(roots or (root.split("/")[0],)), *own_roots(network))))
     try:
         from . import parent_form
+        network = parent_form.with_parents(network, out.copies, unplaced, out.remarks)
         network = parent_form.out_of_themselves(network, out.copies, out.remarks)
         out.listed_as, out.described_twice = joined(
-            network, out.copies, named=parent_form.named_places(network), remarks=out.remarks)
+            network, out.copies, named=parent_form.named_places(network, out.copies),
+            remarks=out.remarks)
     except Exception:  # noqa: BLE001 -- lists that cannot be walked; the build names them
         pass
     out.network = out.listed_as
@@ -1124,9 +1131,10 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None,
         if out.network is not out.listed_as and not out.described_twice:
             out.network, out.described_twice = joined(out.network, out.copies, out.place_of)
         out.remarks = out.remarks + folded.remarks
-        out.misplaced, out.made = folded.problems, folded.made
+        out.misplaced, out.made = unplaced + folded.problems, folded.made
     except Exception as e:  # noqa: BLE001 -- a list that cannot be walked, or a fault there
-        out.network, out.misplaced = out.listed_as, parent_form.not_read(out.listed_as, e)
+        out.network = out.listed_as
+        out.misplaced = unplaced + parent_form.not_read(out.listed_as, e)
     _fill(out, roots)
     change = adapt(out) if adapt else None
     if change:

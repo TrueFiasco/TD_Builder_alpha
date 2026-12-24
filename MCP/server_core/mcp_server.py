@@ -2174,6 +2174,20 @@ def _start_build_job(network_design, design, table_data, project_name, output_di
     return job_id
 
 
+# One component with something in it, as td_build_project and td_validate show it: the form
+# models guessed at (tickets 256 and 266). Each is a whole design, so a test can build it.
+_CONTAINERS_ENTRY = (
+    "'containers' is a list; an entry with the name of an operator is what is inside that "
+    "one: {\"operators\": [{\"name\": \"geo1\", \"type\": \"geometry\", \"family\": \"COMP\"}], "
+    "\"containers\": [{\"name\": \"geo1\", \"operators\": [{\"name\": \"sphere1\", \"type\": "
+    "\"sphere\", \"family\": \"SOP\", \"flags\": {\"render\": true, \"display\": true}}]}]}")
+_NESTED_COMPONENT = (
+    "{\"operators\": [{\"name\": \"fx\", \"type\": \"base\", \"family\": \"COMP\", \"operators\": "
+    "[{\"name\": \"noise1\", \"type\": \"noise\", \"family\": \"TOP\"}, {\"name\": \"null1\", "
+    "\"type\": \"null\", \"family\": \"TOP\"}], \"connections\": [{\"from\": \"noise1\", \"to\": "
+    "\"null1\"}]}]}")
+
+
 # MCP risk annotations (W4b, audit cluster C3). These are the machine-readable tiers
 # the client's approval layer gates on — the prerequisite for D3 live-authorization
 # tiering. Owner-decided: ship only the three named hints (openWorldHint omitted).
@@ -2610,11 +2624,11 @@ async def list_tools() -> list[Tool]:
                 "properties": {
                     "design": {
                         "type": "object",
-                        "description": "Network design with 'operators', 'connections', and optional 'containers'. Operators have: name, type, family (optional), position (optional), parameters (optional), uniforms (for GLSL). Example: {\"operators\": [{\"name\": \"noise1\", \"type\": \"noise\", \"family\": \"CHOP\"}, {\"name\": \"null1\", \"type\": \"nullCHOP\"}], \"connections\": [{\"from\": \"noise1\", \"to\": \"null1\"}]}"
+                        "description": "Network design with 'operators', 'connections', and optional 'containers'. Operators have: name, type, family (optional), position (optional), parameters (optional), uniforms (for GLSL). Example: {\"operators\": [{\"name\": \"noise1\", \"type\": \"noise\", \"family\": \"CHOP\"}, {\"name\": \"null1\", \"type\": \"nullCHOP\"}], \"connections\": [{\"from\": \"noise1\", \"to\": \"null1\"}]}. " + _CONTAINERS_ENTRY
                     },
                     "network_design": {
                         "type": "object",
-                        "description": "Advanced network design with containers and hierarchical paths. Takes precedence over 'design' if both provided. Operators and containers may carry a 'palette' field naming a registered pre-built component, or 'external_tox' with a .tox path (see caveat 3: bare wires auto-resolve only single-connector comps — name inner ops explicitly otherwise); 'embed_tox' is removed."
+                        "description": "Network design with components and what is inside them. An operator that is a component lists its inside itself: " + _NESTED_COMPONENT + ". An operator beside it with \"path\": \"/project1/fx/noise1\", \"parent\": \"fx\" or the name \"fx/noise1\" is built inside it too. Takes precedence over 'design' if both provided. Operators and containers may carry a 'palette' field naming a registered pre-built component, or 'external_tox' with a .tox path (see caveat 3: bare wires auto-resolve only single-connector comps — name inner ops explicitly otherwise); 'embed_tox' is removed."
                     },
                     "table_data": {
                         "type": "object",
@@ -2676,7 +2690,8 @@ async def list_tools() -> list[Tool]:
                 "properties": {
                     "network": {
                         "type": "object",
-                        "description": "TD network JSON (builder or canonical format)"
+                        "description": "TD network JSON (builder or canonical format). "
+                                       + _CONTAINERS_ENTRY
                     },
                     "format_layer": {
                         "type": "string",
@@ -2706,7 +2721,8 @@ async def list_tools() -> list[Tool]:
                 "Supports: builder (AI-friendly) <-> canonical (compact). "
                 "Conversion passes through the internal in-memory Extended representation "
                 "(TDNetwork) as hub; 'extended' is not an importable/exportable JSON layer. "
-                "Canonical holds top-level operators, their `params` and wires: a design with "
+                "Canonical holds one list of operators (each says by its `path` which component "
+                "it is in), their `params` and wires: a design with "
                 "more (containers, shader text) is refused and the parts are named."
             ),
             inputSchema={

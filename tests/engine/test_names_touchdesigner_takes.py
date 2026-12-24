@@ -76,8 +76,10 @@ REFUSED = {
     "a palette component in a container": (
         {"containers": [_in("viz", {"name": "glow.1", "palette": "bloom"})]},
         "glow.1", "containers[0].operators[0]", "glow_1"),
+    # (at the top level a name such as "viz/noise1" is a path: ticket 266)
     "a path in place of a name": (
-        {"operators": [_op("viz/noise1")]}, "viz/noise1", "operators[0]", "viz_noise1"),
+        {"operators": [_comp("a", _op("viz/noise1"))]}, "viz/noise1",
+        "operators[0].operators[0]", "viz_noise1"),
 }
 
 

@@ -468,14 +468,15 @@ def test_a_list_of_the_design_that_is_none(tmp_path, key):
     for i, value in enumerate(({"from": "a", "to": "b"}, "a -> b", 5)):
         design = {"operators": [_op("a", "TOP:noise"), _op("b", "TOP:null")], key: value}
         for tox in (False, True):
-            assert refusal(tmp_path / f"{i}{tox}", design, tox) == f'"{key}" must be a list.'
+            assert refusal(tmp_path / f"{i}{tox}", design, tox).startswith(
+                f'"{key}" must be a list, e.g. "{key}": [{{')
 
 
 @pytest.mark.requires_kb
 def test_both_tools_refuse_wires_that_are_no_list(server, tmp_path):
     assert refused(server, tmp_path, {
         "operators": [_op("a", "TOP:noise"), _op("b", "TOP:null")],
-        "connections": {"from": "a", "to": "b"}}) == '"connections" must be a list.'
+        "connections": {"from": "a", "to": "b"}}).startswith('"connections" must be a list, e.g. ')
 
 
 @BOTH

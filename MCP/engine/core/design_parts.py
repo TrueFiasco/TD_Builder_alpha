@@ -629,6 +629,25 @@ def _form_problems(tree) -> List[str]:
     return out
 
 
+def _path_in_place_of_a_name(tree, node, taken) -> Optional[str]:
+    """The sentence for a node inside a component whose name is the path of its place, or of
+    one in a component beside it: an underscore for the slash would put it beside that
+    component (ticket 266). At the top level such a name is read (core/parent_form.py)."""
+    parts = [part for part in node.name.split("/") if part]
+    if len(parts) < 2 or not all(_op_names.is_legal(part) for part in parts):
+        return None
+    above, name, scope = tuple(parts[:-1]), parts[-1], (_design.PROJECT_ROOT,) + node.scope
+    where = tree.place_of(node)
+    if above == scope[-len(above):] and name.lower() not in taken:
+        return _op_names.problem(node.name, where, name)
+    if any(n.scope + (n.name,) == node.scope + above and (n.is_container or n.family == "COMP")
+           for n in tree.walk()):
+        return (f"Operator name '{node.name}' cannot contain '/' ({where}). It is the path of an "
+                f"operator inside '{'/'.join(above)}': list it as '{name}' in the \"operators\" "
+                f"of '{'/'.join(above)}'.")
+    return None
+
+
 def _names_not_taken(tree) -> List[str]:
     """One sentence for each node with a name TouchDesigner does not take
     (``core/op_names.py``), with a name no node beside it has."""
@@ -638,6 +657,10 @@ def _names_not_taken(tree) -> List[str]:
         if not _design.usable_name(node.raw.get("name", node.name)) \
                 or _op_names.is_legal(node.name):       # 5 or ["x"] is no name: ``no_name``
             continue                     # no name: _form_problems says so
+        inside = _path_in_place_of_a_name(tree, node, taken[node.scope])
+        if inside:
+            out.append(inside)
+            continue
         better = _op_names.free_name(node.name, taken[node.scope])
         taken[node.scope].add(better.lower())
         out.append(_op_names.problem(node.name, tree.place_of(node), better))
@@ -690,6 +713,15 @@ def _same_name_problems(tree, helpers) -> List[str]:
     return out
 
 
+_ONE_OPERATOR = '"operators": [{"name": "noise1", "type": "TOP:noise"}]'
+# How a design gives each of its lists, for the sentence of one that is no list.
+_LIST_FORMS = {
+    "operators": _ONE_OPERATOR,
+    "containers": f'"containers": [{{"name": "geo1", "type": "COMP:geo", {_ONE_OPERATOR}}}]',
+    "connections": '"connections": [{"from": "noise1", "to": "null1"}]',
+}
+
+
 def _not_as_read(design: dict) -> List[str]:
     """What the design holds in the place of a list, or of an operator in it, at any depth:
     no build reads it, and most of it ended one in a Python error."""
@@ -713,7 +745,7 @@ def _not_as_read(design: dict) -> List[str]:
                     continue            # ("children" is read on a node only)
                 if not isinstance(got, list):
                     if top:
-                        out.append(f'"{key}" must be a list.')
+                        out.append(f'"{key}" must be a list, e.g. {_LIST_FORMS[key]}.')
                     else:
                         no_list(node, via + key, got)
                     continue
@@ -1428,6 +1460,12 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                         f"from \"table_data\", and they differ. Give the rows once.")
             continue
         a_dat = next((n for n in found if is_dat(n)), None)
+        last = name.rpartition("/")[2] if not found and isinstance(name, str) else name
+        if last != name and any(is_table(n) for n in by_name.get(last, ())):   # its path
+            parts.problems.append(
+                f"\"table_data\" gives rows for '{name}': rows are listed under the name of the "
+                f"Table DAT alone, not its path. Write \"table_data\": {{\"{last}\": ...}}.")
+            continue
         parts.problems.append(
             f"\"table_data\" gives rows for '{name}', "
             + (f"which is a {written_token(a_dat)} and holds a text, not rows. Give it in "

@@ -9,7 +9,7 @@ same answer on both roads, and that is what is tested here: the command line as 
 starts it (the launcher, in a process of its own) beside the tool as a client calls it.
 
 ``toecollapse`` is TouchDesigner's own program. These tests point the documented setting
-``TD_TOECOLLAPSE`` at a stand-in that writes a file, so they run without TouchDesigner.
+``TD_TOECOLLAPSE`` at a stand-in (``stand_in_tools.py``), so they run without TouchDesigner.
 """
 import asyncio
 import copy
@@ -33,6 +33,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 import handwritten  # noqa: E402  (scripts/design_corpus: the designs written by hand)
+import stand_in_tools  # noqa: E402
 
 LAUNCHER = _REPO_ROOT / "Tools" / "offline Builder tools" / "td_build.py"
 
@@ -45,23 +46,11 @@ LFO_AND_COMPOSITE = {"operators": [
 
 @pytest.fixture
 def stand_in(tmp_path):
-    """The path of a program that takes toecollapse's place: it writes the packed file the
-    ``.toc`` it is given stands for."""
+    """The path of a program that takes toecollapse's place, with one beside it that takes
+    toeexpand's: the build reads every packed file back (ticket 209)."""
     folder = tmp_path / "stand in"
     folder.mkdir()
-    script = folder / "collapse.py"
-    script.write_text("import sys\nfrom pathlib import Path\n"
-                      "Path(sys.argv[1]).with_suffix('').write_bytes(b'packed ' * 40)\n",
-                      encoding="utf-8")
-    if os.name == "nt":
-        program = folder / "toecollapse.cmd"
-        program.write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
-    else:
-        program = folder / "toecollapse"
-        program.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n',
-                           encoding="utf-8")
-        program.chmod(program.stat().st_mode | stat.S_IXUSR)
-    return program
+    return stand_in_tools.write_programs(folder)
 
 
 def _run(design, output, *options, collapse=None, env=None):
@@ -71,7 +60,7 @@ def _run(design, output, *options, collapse=None, env=None):
     source.write_text(design if isinstance(design, str) else json.dumps(design),
                       encoding="utf-8")
     settings = {k: v for k, v in os.environ.items()
-                if k not in ("TD_BUILDER_ROOT", "TD_BIN_DIR", "TD_TOECOLLAPSE")}
+                if k not in ("TD_BUILDER_ROOT", "TD_BIN_DIR", "TD_TOECOLLAPSE", "TD_TOEEXPAND")}
     if collapse:
         settings["TD_TOECOLLAPSE"] = str(collapse)
     done = subprocess.run([sys.executable, str(LAUNCHER), str(source), "--output", str(output),

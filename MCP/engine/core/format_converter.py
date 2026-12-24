@@ -868,9 +868,9 @@ class FormatConverter:
         return _input_limits.limits_for_node(node, scope_name)
 
     def _wire_component_inputs(self, node: Dict[str, Any], registry_cache: Dict[str, Any]):
-        """(In op names in connector order, index authority, tox) of a registered palette
-        node, for the shared wire rules; None when unknown here (an external .tox is read
-        only by the build)."""
+        """(In op names in connector order, index authority, tox, Out op names) of a
+        registered palette node, for the shared wire rules; None when unknown here (an
+        external .tox is read only by the build)."""
         if not node.get("palette"):
             return None
         if "registry" not in registry_cache:
@@ -883,7 +883,8 @@ class FormatConverter:
             return None
         io = _registry_connectors(spec)
         tox = str(spec.get("tox_path") or f"{node.get('palette')}.tox").replace("\\", "/")
-        return [d["name"] for d in io["inputs"]], io["index_authority"], tox
+        return ([d["name"] for d in io["inputs"]], io["index_authority"], tox,
+                [d["name"] for d in io["outputs"]])
 
     def _place_top_level_wires(self, top_level, nodes, operators, root_comp: str,
                                registry_cache: Dict[str, Any], written_at,
@@ -930,7 +931,7 @@ class FormatConverter:
                 io = self._wire_component_inputs(by_name[d[0]][0], registry_cache)
                 if io is not None:
                     name, problem = _wires.component_input(
-                        d[0], io[2], io[0], io[1], n, d[1] if len(d) == 2 else None, "")
+                        d[0], io[2], io[0], io[1], n, "/".join(d[1:]) or None, "")
                     if name and not problem:
                         w["to"], w["slot"] = f"{d[0]}/{name}", 0
         for target, ws in groups.items():

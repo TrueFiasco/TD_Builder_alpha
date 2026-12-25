@@ -224,6 +224,18 @@ def test_any_other_file_still_builds(tmp_path, packs, kind, route):
 
 
 @KINDS
+def test_a_name_with_a_blank_and_letters_outside_ascii(tmp_path, packs, kind):
+    """The built file has a mark before such a name (ticket 260): it is no part of the name."""
+    for file in _for(kind, ["Größe 2.<k>", "GRÖßE 2.<k>.toc", "größe 2.components.md"]):
+        answer = _build(tmp_path, "Größe 2", kind, _linked(_dat(file)))
+        assert _why_not(answer, file) is None
+    assert _tree(tmp_path) == {}
+    _built(tmp_path, "Größe 2", kind, _linked(_dat("Größe 2.txt")))
+    assert (tmp_path / "Größe 2.txt").read_text(encoding="utf-8") == TEXT
+    assert (tmp_path / f"Größe 2.{kind}").read_bytes().startswith(b"STAND-IN")
+
+
+@KINDS
 def test_a_text_in_the_built_file_needs_no_file(tmp_path, packs, kind):
     """The default: no file is linked and none is written, whatever its name."""
     files = _for(kind, ["glow.<k>", "glow.<k>.toc", "glow.components.md", RECORD])

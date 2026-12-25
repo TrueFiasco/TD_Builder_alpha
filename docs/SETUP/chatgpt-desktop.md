@@ -24,7 +24,8 @@ WebServer DAT listens on port 9981 on every network interface by default; the li
 at `TD_API_URL` (default `http://127.0.0.1:9981`). The token the component writes to
 `~/.td_builder/api_token` is read by the live server itself. To let only this machine reach the
 port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and restart it (see
-[`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock").
+[`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock"). It needs TouchDesigner
+2025.33070 or newer: with the lock on, the live tools get no answer on 2025.32820.
 
 **Two projects at once** need a port and a live server entry each: see
 [claude-desktop.md](claude-desktop.md), section 4. The second entry has the same shape here.

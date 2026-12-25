@@ -2593,8 +2593,10 @@ async def list_tools() -> list[Tool]:
                 "answer's `files_needed` lists them. GLSL ops take the shader in "
                 "`shader`/`pixel_shader`, `compute_shader`, a GLSL MAT `vertex_shader` (unknown names "
                 "get the stub shader). Custom parameters of a COMP go in `customPars`. A Text, Table or Execute DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true` "
-                "(linked only with `\"standalone\": false`, else its text is embedded); "
-                "absolute, drive or `..` paths are refused. Any other DAT's `file` (File In, "
+                "(linked only with `\"standalone\": false`, else its text is embedded). The path "
+                "is relative to the output folder; with no text in the design the file has to be "
+                "there before the build. A Table DAT's `.csv` is cut at commas, any other file "
+                "at tabs. Absolute, drive or `..` paths are refused. Any other DAT's `file` (File In, "
                 "Media File Info) is its parameter, written as given.\n"
                 "Non-negotiables (KB-first params, string menu tokens, place/save, relative "
                 "paths): see docs/NON_NEGOTIABLES.md or the td-builder-howto skill."
@@ -2612,7 +2614,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "table_data": {
                         "type": "object",
-                        "description": "Dict mapping Table DAT names to 2D arrays of cell values (null: an empty cell)"
+                        "description": "{Table DAT name: rows}. Rows are a list of rows, each a list of cells. A flat list of cells is ONE row; null is an empty cell."
                     },
                     "project_name": {
                         "type": "string",
@@ -2620,7 +2622,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "output_dir": {
                         "type": "string",
-                        "description": "Optional output directory. Defaults to mcp_server/output."
+                        "description": "Optional output directory. A relative one begins in the folder the server was started in, `~` is the user's folder; the answer's `output_file` is the whole path. Defaults to MCP/server_core/output."
                     },
                     "mode": {
                         "type": "string",

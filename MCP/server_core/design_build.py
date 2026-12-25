@@ -15,6 +15,8 @@ The order every caller keeps: ``type_refusal`` first, on the design as given, th
     tox    ToxBuilder.build_tox (directly for a ``network_design``, through
            ``td_build_project`` for a simple ``design``)
 """
+import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -61,6 +63,20 @@ def what_failed(tool: str, exc: BaseException) -> str:
             f"shape of the arguments, or report it. The server log has the details.")
 
 
+def output_folder(output_dir=None) -> str:
+    """The folder a build writes into, by its whole path, so that ``output_file`` is one
+    too (ticket 269): the caller's, a relative one below the folder this program was
+    started in; ``output`` beside this file when none is given. A ``~`` in front is the
+    user's folder. A folder was made that is called so, and a relative path came back
+    without a word on where it begins."""
+    if not output_dir:
+        output_dir = Path(__file__).parent / "output"
+    folder = str(output_dir)
+    if re.match(r"~(?:[\\/]|$)", folder):
+        folder = os.path.expanduser(folder)
+    return folder if os.path.isabs(folder) else os.path.abspath(folder)
+
+
 async def td_build_project(design: Dict, project_name: str = None, output_dir: str = None) -> Dict:
     """
     Build a TouchDesigner .tox file from a network design specification.
@@ -81,7 +97,7 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
             a component is never itself a data source. A wired comp whose .tox
             is missing/unreadable at build time fails the build with the reason.
         project_name: Optional project name (auto-generated if not provided)
-        output_dir: Optional output directory (defaults to mcp_server/output)
+        output_dir: Optional output directory (``output_folder``)
 
     Returns:
         Dict with status, file path, and build details
@@ -106,10 +122,7 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
         if not project_name:
             project_name = f"td_project_{int(time.time()) % 10000}"
 
-        # Set output directory
-        if not output_dir:
-            output_dir = str(Path(__file__).parent / "output")
-
+        output_dir = output_folder(output_dir)
         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
         print(f"Building project: {project_name}", file=sys.stderr)
@@ -338,9 +351,11 @@ def with_table_data(design_like, table_data):
     beside ``network_design`` the argument never reached the builder and the Table DAT
     was built empty; beside ``design`` it replaced the design's own entries. Now both are
     kept, on either route. The design passed in is not written to. Ticket 153: rows that
-    are no ``{table name: rows}``, in either place, are refused and not left out. Ticket
-    215: ``null`` for a table in one place gives no rows, so the rows of the other stand."""
-    from core.design_parts import cell_text, no_rows, table_data_problem
+    are no ``{table name: rows}``, in either place, are refused and not left out. Which
+    rows a value stands for is ``core/design_parts.table_rows``, the one the builder asks
+    (ticket 97). Ticket 215: ``null`` for a table in one place gives no rows, so the rows
+    of the other stand."""
+    from core.design_parts import no_rows, same_rows, table_data_problem
     if not table_data or not isinstance(design_like, dict):
         return design_like, None
     wrong = table_data_problem(table_data) or table_data_problem(design_like.get("table_data"))
@@ -348,13 +363,10 @@ def with_table_data(design_like, table_data):
         return None, {"status": "ERROR", "message": wrong}
     own = design_like.get("table_data")
     if isinstance(own, dict) and own and isinstance(table_data, dict):
-        def rows(value):
-            return [[cell_text(c) for c in (r if isinstance(r, list) else [r])]
-                    for r in (value if isinstance(value, list) else [value])]
         table_data = {n: own[n] if n in own and no_rows(value) else value
                       for n, value in table_data.items()}
         clash = sorted(n for n in table_data if n in own and not no_rows(own[n])
-                       and rows(own[n]) != rows(table_data[n]))
+                       and not same_rows(own[n], table_data[n]))
         if clash:
             return None, {
                 "status": "ERROR",
@@ -478,8 +490,7 @@ async def _built(network_design, design, project_name, output_dir, mode) -> dict
     """The answer of the builder for a design that ``run_build`` has made ready."""
     if network_design and EXPERT_WORKFLOW_ENABLED:
         try:
-            if not output_dir:
-                output_dir = str(Path(__file__).parent / "output")
+            output_dir = output_folder(output_dir)
             Path(output_dir).mkdir(parents=True, exist_ok=True)
             if not project_name:
                 project_name = f"td_project_{int(time.time()) % 10000}"

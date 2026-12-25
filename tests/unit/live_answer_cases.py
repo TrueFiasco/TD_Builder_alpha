@@ -1488,6 +1488,14 @@ case("script.closing_older", "execute_python_script", _CLOSE, D({"mcpApiVersion"
 case("script.closing_older_said_so", "execute_python_script",
      {**_CLOSE, "unsaved_work_is_lost": True}, D(plus(SCRIPT, result=None)))
 case("script.closing_not_asked", "execute_python_script", _CLOSE, X("ReadTimeout"))
+# A load with the statement: a component that takes it for one does not get it (ticket 326).
+_LOAD = {"script": "project.load('C:/shows/other.toe')", "unsaved_work_is_lost": True}
+case("script.loading", "execute_python_script", _LOAD,
+     D({"mcpApiVersion": "1.27.0", "looksBeforeClosing": True, "loadWaitsForASave": True}),
+     D(plus(SCRIPT, result=None, loading=True)))
+case("script.loading_older", "execute_python_script", _LOAD, _LOOKS,
+     D(plus(SCRIPT, result=None)),            # not used: the script is not sent
+     lacks="load_waits_for_a_save", twin="script.loading")
 case("script.cut", "execute_python_script", _RUN, D(plus(SCRIPT, stdout=LONG)),
      answer_max_bytes=SMALL)
 case("script.long_whole", "execute_python_script", _RUN, D(plus(SCRIPT, stdout=LONG)))

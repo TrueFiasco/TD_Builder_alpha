@@ -61,6 +61,8 @@ def _load_beside(name: str):
 
 
 td_stall_probe = _load_beside("td_stall_probe")
+# Who is on the port: asked before a call goes out with the token.
+port_check = _load_beside("port_check")
 # What an older webserver component lacks (one row each, with its sentence) and what
 # each live tool is: see that module's docstring.
 bridge_contract = _load_beside("bridge_contract")
@@ -196,6 +198,8 @@ class TDClient:
         headers = {}
         token = _resolve_token()
         if token:
+            await port_check.check(self.base_url, self._read_timeout, verify=_tls_context(),
+                                   explain=_status_message)
             headers["Authorization"] = f"Bearer {token}"
         # trust_env=False: never through a proxy of the environment or the Windows
         # settings, which would receive the token and every script in plain text.
@@ -212,15 +216,23 @@ class TDClient:
         if self._client:
             await self._client.aclose()
 
+    async def _send(self, request: httpx.Request) -> httpx.Response:
+        try:
+            return _answered(await self._client.send(request))
+        except httpx.TransportError as exc:
+            if isinstance(exc, httpx.ConnectTimeout) or not isinstance(exc, httpx.TimeoutException):
+                port_check.forget(self.base_url)
+            raise
+
     async def get(self, endpoint: str, params: dict = None) -> httpx.Response:
-        return _answered(await self._client.get(endpoint, params=params))
+        return await self._send(self._client.build_request("GET", endpoint, params=params))
 
     async def _send_body(self, method: str, endpoint: str, body) -> httpx.Response:
         # httpx makes the bytes (how it writes text differs between its versions), then
         # they are counted, then those same bytes are sent.
         request = self._client.build_request(method, endpoint, json=body)
         _check_request_size(request.content)
-        return _answered(await self._client.send(request))
+        return await self._send(request)
 
     async def post(self, endpoint: str, json: dict = None) -> httpx.Response:
         return await self._send_body("POST", endpoint, json)
@@ -229,7 +241,7 @@ class TDClient:
         return await self._send_body("PATCH", endpoint, json)
 
     async def delete(self, endpoint: str, params: dict = None) -> httpx.Response:
-        return _answered(await self._client.delete(endpoint, params=params))
+        return await self._send(self._client.build_request("DELETE", endpoint, params=params))
 
 
 # The HTTP status of the last answer TouchDesigner gave in this call (None: no answer).
@@ -396,8 +408,8 @@ def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: b
     the stall check's answer (td_stall_probe.Diagnosis) when one was run; without
     it the text is the one from before the check existed.
     """
-    if isinstance(exc, RequestTooLarge):
-        return f"Error (RequestTooLarge): {exc}"
+    if isinstance(exc, (RequestTooLarge, port_check.NotSent)):
+        return f"Error ({type(exc).__name__}): {exc}"
     name = type(exc).__name__
     verdict = getattr(diagnosis, "verdict", None)
     said = getattr(diagnosis, "sentence", "") or ""
@@ -444,14 +456,20 @@ async def _failure_message(exc: BaseException, read_timeout: float = 20.0,
     (the server keeps serving) and name the reason. A failing check gives the old
     text."""
     diagnosis = None
+    waited = getattr(exc, "waited", None)       # set: the question before the call failed
+    if waited is not None:
+        read_timeout, script, edit = waited, False, None
     stage = _stall_stage(exc)
     if stage is not None:
         try:
             diagnosis = await asyncio.to_thread(td_stall_probe.diagnose, TD_API_URL, stage=stage)
         except Exception:
             diagnosis = None
-    return _exception_message(exc, read_timeout=read_timeout, script=script, diagnosis=diagnosis,
+    said = _exception_message(exc, read_timeout=read_timeout, script=script, diagnosis=diagnosis,
                               script_id=script_id, edit=edit)
+    if waited is not None and stage in ("timeout", "lost"):
+        said += " The call was not sent."
+    return said
 
 
 def _status_message(response: httpx.Response) -> str:
@@ -2160,6 +2178,11 @@ def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
     if bridge_contract.has("timeline", info):
         text += _timeline_rows(info["timeline"])
     text += _follow_row(info)
+    # Ticket 318: which project it is, before an edit goes into the wrong one.
+    shared = port_check.shared(TD_API_URL, file)
+    not_done = port_check.not_done(TD_API_URL)
+    if not_done and not shared:
+        text += f"| Port check | not done: {not_done} |\n"
     # Session restore point (pre-mutation safety copy). Surface it so the
     # AI can tell the user where rollback lives AND — critically — notice
     # when the best-effort copy did NOT happen (skipped/unavailable), i.e.
@@ -2179,8 +2202,6 @@ def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
                 "point (ask the artist to save once (Ctrl+S), then call "
                 "save_td_project to create a checkpoint).\n"
             )
-    # Ticket 318: which project it is, before an edit goes into the wrong one.
-    shared = td_stall_probe.shared_port(TD_API_URL, file)
     if shared:
         text += f"\n{shared}\n"
     return [TextContent(type="text", text=text)]
@@ -3036,6 +3057,10 @@ def _answer_execute_python_script(data: dict, arguments: dict, sent: dict):
         text += f"\n**Stdout**:\n```\n{result['stdout']}\n```\n"
     if result.get("stderr"):
         text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
+    if result.get("loading") is True:
+        text += ("\nTouchDesigner loads the project after this answer: it closes and starts again as "
+                 "a new process, which can take minutes. Call `get_td_info` then; \"Project file\" "
+                 "says what is open.\n")
     text += _edit_notes(result)
     return [TextContent(type="text", text=_cut_answer(text))]
 
@@ -3391,8 +3416,8 @@ def _method_scope(args: dict):
     return _parent_scope(args.get("node_path")), False
 
 
-def _may_close_the_project(script) -> bool:
-    """Whether a script reads ``.quit`` or ``.load`` of ``project``, or of something else while
+def _may_close_the_project(script, methods=("quit", "load")) -> bool:
+    """Whether a script reads one of ``methods`` of ``project``, or of something else while
     it hands ``project`` around under another name. Only decides whether the component is asked
     something; what is held back is the component's own rule (``utils/unsaved_work.py``)."""
     try:
@@ -3407,7 +3432,7 @@ def _may_close_the_project(script) -> bool:
                 and any(a.name == "project" and a.asname for a in node.names))
     asked_of = [node.value for node in nodes if isinstance(node, ast.Attribute)]
     closes = [node.value for node in nodes
-              if isinstance(node, ast.Attribute) and node.attr in ("quit", "load")]
+              if isinstance(node, ast.Attribute) and node.attr in methods]
     handed_on = any(is_project(node) and node not in asked_of for node in nodes)
     return any(map(is_project, closes)) or bool(closes) and handed_on
 
@@ -3415,16 +3440,20 @@ def _may_close_the_project(script) -> bool:
 async def _script_ask_first(arguments: dict) -> Optional[str]:
     """Ticket 195: a script that closes or replaces the project goes to an older component only
     with the statement that unsaved work may be lost. It would close at once, and whoever
-    tried it to see the list of unsaved work has lost that work."""
-    if (arguments.get("unsaved_work_is_lost") is True
-            or not _may_close_the_project(arguments.get("script"))):
+    tried it to see the list of unsaved work has lost that work. Ticket 326: with the
+    statement a load does not go to a component that takes it for one."""
+    stated = arguments.get("unsaved_work_is_lost") is True
+    if not _may_close_the_project(arguments.get("script"), ("load",) if stated else ("quit", "load")):
         return None
     try:
         async with TDClient(read_timeout=_ASK_FIRST_SECONDS) as client:
             response = await client.get("/api/td/server/td")
         if response.status_code == 200:
-            return bridge_contract.note_for(
-                "closing_over_unsaved_work", response.json().get("data") or {})
+            info = response.json().get("data") or {}
+            looks = bridge_contract.has("closing_over_unsaved_work", info)
+            if not stated:
+                return None if looks else bridge_contract.sentence("closing_over_unsaved_work")
+            return bridge_contract.note_for("load_waits_for_a_save", info) if looks else None
         why = _status_message(response)
     except Exception as e:  # noqa: BLE001 - whatever it is, the script is not sent
         why = await _failure_message(e, read_timeout=_ASK_FIRST_SECONDS)
@@ -3962,7 +3991,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             }, wire=None),
             Arg("unsaved_work_is_lost", {
                 "type": "boolean",
-                "description": "Only for repeating a held-back script. With component 1.26.0 or newer, one with project.quit() or project.load(path) does not run over unsaved work, and the answer lists that work; right after save_td_project(mode=\"increment\") it runs at once. To an older component such a script is not sent without this, since it would close at once and list nothing. true says you know unsaved work will be lost, for this call only."
+                "description": "Only for repeating a held-back script with project.quit(). With component 1.26.0 or newer, one with project.quit() or project.load(path) does not run over unsaved work, and the answer lists that work; right after save_td_project(mode=\"increment\") it runs at once. To an older component such a script is not sent without this, since it would close at once and list nothing. true says you know unsaved work will be lost, for this call only. It does not cover project.load: save first."
             }, send="truthy"),
         ),
         error_check=_script_scope,

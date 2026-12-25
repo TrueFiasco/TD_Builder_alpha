@@ -412,11 +412,9 @@ def findings(parts, folder, *, said_already=(), resolve=None) -> List[str]:
 
 def _of_one(node, parts, text: str, said_already, resolve) -> List[_Fault]:
     """What is wrong in the ``.parm`` file ``text`` of one node."""
-    as_parent = getattr(node, "parent_form", False)     # there is none once ticket 97 is in
-    token = node.token if as_parent else _parts.written_token(node)
-    # A palette component, and one loaded from a file, brings parameters of its own. One that
-    # holds operators of the design is written as an ordinary component, whatever it names.
-    loaded = node.is_palette and not as_parent or node.is_external and not node.is_container
+    token = _parts.written_token(node)
+    # A palette component, and one loaded from a file, brings parameters of its own.
+    loaded = node.is_palette or node.is_external
     op = None if loaded else operator(token)
     own = _custom_pars.declared_names(node.raw)
     asked = node.params_or_none() or {}

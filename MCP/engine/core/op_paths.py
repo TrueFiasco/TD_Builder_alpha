@@ -213,7 +213,7 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
     index = kb_index() if index is None else index
     nodes = list(tree.walk())
     if docked is None:
-        docked = _layout.docked_paths(tree.network, as_tox=tree.as_tox)
+        docked = _layout.docked_paths(tree)
     there = {n.scope + (n.name,) for n in nodes} | {tuple(p.split("/")) for p in docked}
     # what the design does not write the inside of: TouchDesigner's or a file's
     unknown = {n.scope + (n.name,) for n in nodes

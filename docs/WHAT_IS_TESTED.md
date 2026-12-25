@@ -256,6 +256,13 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     such a one opens the dialog is not tried. Not run: GLSL MATs that the next script deletes, and
     a GLSL TOP made and given its text in one script. Read too: an expression that raises is not
     named by the check after the edit while nothing cooks its operator.
+  - MCP API 1.27.0 (tickets 218 and 321: the address the bridge listens on) was rebuilt offline and
+    has not run in TouchDesigner. Not read: that the expression on the Web Server DAT's Local
+    Address counts before its server starts, that an address typed into the component's Local
+    Address moves the server at once, and what the mode of a parameter with an expression is called
+    there. That a load over unsaved work is held back (ticket 326) is tried with a stand-in
+    only. The client's look at who is on the port ran against the test's own port in Windows 11,
+    under one account; a program under another account was a stand-in.
   - MCP API 1.26.0 (tickets 195, 196 and 200: closing a project over unsaved work, read-only mode,
     answers without the token) was rebuilt offline and has not run in TouchDesigner. Read there on
     2026-12-24, in 2025.33550: `project.modified` has 92 names in an untouched project, a numbered
@@ -263,9 +270,13 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     opens no window and its answer still arrives; so does the answer to `project.quit(force=True)`
     with unsaved edits. Not read: whether a changed parameter adds a name to the list, what a save
     does to the Undo menu, whether the plain `quit()` asks when something is unsaved,
-    `project.load`, and which changes by hand leave neither an Undo step nor a name in the list (a
-    control on a panel, a callback, a text typed into a DAT). That `project.save` gives False when
-    it wrote no file is what TouchDesigner's help says; tried with a stand-in only.
+    and which changes by hand leave neither an Undo step nor a name in the list (a control on a
+    panel, a callback, a text typed into a DAT). Read with 1.26.0 in a second TouchDesigner the same
+    day: `project.load(...)` right after a save opens no window, ends the process and starts a new
+    one; over two unsaved edits with `unsaved_work_is_lost=true` the window "Confirm.." opened 0.15 s
+    after the call, and the answer had said success (repaired in 1.27.0, ticket 326).
+    That `project.save` gives False when it wrote no file is what TouchDesigner's help says; tried
+    with a stand-in only.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved
@@ -448,6 +459,22 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     followed the same rule in the seven texts tried. A text that finds nothing gave no error and no
     warning; the object drew in the default grey. Each row is a test of
     `MCP/engine/core/op_paths.py`. Not read on 2025.33070.
+  - What the builds of ticket 97 write (pull request 258): one `.tox` of 38 operators and the
+    file it loads, read twice, 25 of 25 readings as the design says, with no error or warning.
+    - Tables of 300 rows, of 256 rows and of 300 columns, and cells of 255, 256, 257 and 1,000
+      letters, of 128 letters with two bytes each, with a line end and with a tab: every cell.
+    - Operators that name a `"parent"` are inside it with their wires, also through its In and Out
+      ops, and the picture arrives behind it. Operators of one name in two components each have
+      their own wire.
+    - A DAT's name in a text field is the link to it: the shader of a GLSL TOP, the keys of a Ramp
+      TOP, the script of a Script DAT and of a Timer CHOP. A `containers` entry with
+      `external_tox` holds its file.
+    - One reading is of a form that is refused since: two components nobody describes, made for
+      the path of a `"parent"`.
+    - Made by script beside it: one component holds an `a` and an `A`, in either order, and `op()`
+      finds each. What TouchDesigner writes when it saves such a pair was not read.
+    - Not read: a `.toe`, 2025.33070, and rows on a DAT that is no Table DAT. A Text DAT, read
+      before, shows the table file as nothing; the others are refused by inference.
   - What the live client's texts say about TouchDesigner's Python, and how operators behave
     (ticket 223; component 1.20.0, one container, deleted afterwards). Read: `findChildren` with
     `depth` and `maxDepth`; `Par.page` of `pageindex` on seven operator types; the errors of

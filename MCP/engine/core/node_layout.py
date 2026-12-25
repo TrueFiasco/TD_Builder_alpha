@@ -20,9 +20,10 @@ takes three things from the builder's own rules and nothing from a second copy:
     ``TOP:glsl`` there, and gets the three helper DATs of a GLSL TOP;
   * the helper DATs of a token: ``load_docked_specs`` is the builder's loader too
     (KB/docked_dats.json, else the built-in table), looked up by the exact token;
-  * the level a node is on: the ``.tox`` builder puts an operator that names a
-    ``"parent"`` inside that parent and writes operators before containers
-    (``design_layout(..., as_tox=True)``); the ``.toe`` builder does not read ``"parent"``.
+  * the level a node is on, and the order of a level: ``core/design.read``, which puts an
+    operator that names a ``"parent"`` inside that component, as if the design listed it
+    there. The ``.tox`` builder writes operators before containers
+    (``design_layout(..., as_tox=True)``), the ``.toe`` builder after them.
 
 Measured on TouchDesigner 2025.33070 (ticket 18): a node tile is 130 wide and 90 high; the
 docked helper DATs sit 120 below their operator, 160 apart, so two GLSL TOPs 150 apart get
@@ -61,6 +62,8 @@ DOCK_DROP = 120
 DOCK_STEP = 160
 # The slot of the Info DAT the builder adds to a GLSL op that has no docked_dats entry.
 INFO_FALLBACK_SLOT = 1
+# The operators with "glsl" in their type that TouchDesigner makes without an Info DAT.
+NO_INFO_DAT = frozenset(("POP:glslselect",))
 # The tiles of the nodes every build writes above the design: /project1 and /perform of a
 # .toe, and the root component of a .tox.
 PROJECT_TILE = (0, 0, 500, 400)
@@ -72,8 +75,10 @@ PROJECT_ROOT = "project1"
 # The helper DATs each operator creates and docks when it is made in TouchDesigner, for the
 # case KB/docked_dats.json cannot be read (``load_docked_specs``): the GLSL TOP only.
 #   suffix/dat  : the docked op, named <host><suffix> to match TD
+#   family      : its family where it is no DAT (``helper_token``)
 #   host_param  : host parameter that points at the child (host.pixeldat = child)
 #   child_param : child parameter that points back at the host (info.op = host)
+#   params      : the values TouchDesigner makes a child with that holds no text
 #   file_*/extension/stub : file-backing for content DATs; file_dir None = fileless
 BUILT_IN_DOCKED_DATS = {
     "TOP:glsl": [
@@ -175,13 +180,11 @@ def position_problem(name, pos, placed=None) -> str:
             f"Write \"position\": {example}.")
 
 
-def position_findings(design: dict, *, as_tox: bool = False,
-                      root: str = PROJECT_ROOT) -> List[str]:
-    """td_validate's sentence for each node of a builder design whose position cannot be
-    read, in the build's words (``position_problem``): advice, never an error."""
+def position_findings(tree) -> List[str]:
+    """td_validate's sentence for each node of a builder design (``design.read``) whose
+    position cannot be read, in the build's words (``position_problem``): advice, never an
+    error."""
     try:
-        _design = _sibling("design")
-        tree = _design.read(_design.network_of(design), as_tox=as_tox, root=root)
         return [position_problem(node.name, node.raw.get("position"))
                 for node in tree.walk()
                 if isinstance(node.raw, dict) and not read_position(node.raw, (0, 0))[1]]
@@ -197,6 +200,72 @@ def position_findings(design: dict, *, as_tox: bool = False,
 Tile = Tuple[float, float, float, float, Optional[str]]
 
 
+def helper_token(spec: dict) -> str:
+    """What the helper of the docked_dats entry ``spec`` is written as, the first line of
+    its ``.n`` file: ``DAT:text``, ``DAT:table``, ``DAT:info``, ``DAT:dmxmap``. A helper is
+    a DAT whatever family its operator has (ticket 280: the map of a DMX Out POP was
+    written as ``POP:dmxmap``, a type that does not exist), but for the one whose entry
+    names a ``family``: the status of an Engine COMP is an Info CHOP."""
+    return f"{spec.get('family') or 'DAT'}:{spec.get('dat')}"
+
+
+def info_fallback(op_type: str) -> bool:
+    """An operator the docked_dats table does not list gets one docked Info DAT when its
+    type holds "glsl": where a shader's errors are read, for a build that cannot read the
+    table. Not a GLSL Select POP, which has no shader of its own: TouchDesigner makes it
+    without a helper (ticket 280)."""
+    return "glsl" in str(op_type or "").lower() and op_type not in NO_INFO_DAT
+
+
+def own_kind_only(spec: dict) -> bool:
+    """The helper of the docked_dats entry ``spec`` holds no text of the design and is no
+    Info DAT (the map of a DMX Out POP, the status of an Engine COMP): only an operator of
+    its own kind is that helper. For every other one the design's DAT of the helper's
+    name is the helper, whatever kind of DAT it is (tickets 160 and 167)."""
+    return helper_token(spec) not in ("DAT:text", "DAT:table", "DAT:info")
+
+
+def link_value(given):
+    """What a design gives a link parameter, for a reader that asks which DAT it names: the
+    name, whichever of the three ways the design writes one value (plain, ``{"raw": X}``,
+    or ``{"value": X}`` with ``"mode": "constant"`` or without, as td_convert has it).
+
+    An expression comes back as the object it was given as, and so does an empty
+    ``{"value": ""}``: td_convert writes a link a person emptied that way, and the build
+    leaves it empty."""
+    values = _sibling("param_values")
+    if isinstance(given, dict) and not values.is_raw(given):
+        try:
+            text, expr, _promoted = values.value_and_expr("", "", given)
+        except ValueError:      # a form no build writes: the design is refused for it
+            return given
+        return text if not expr and isinstance(text, str) and text.strip() else given
+    return values.plain(given)
+
+
+def no_link(name: str, spec: dict, given, beside=None, anywhere=None) -> bool:
+    """The value ``given`` of the link parameter of the helper ``spec`` is no link: it is
+    the usual name of that helper of the operator ``name`` (``"timer1_callbacks"`` on
+    ``timer1``), and the design has no node of that name.
+
+    The build then docks the helper as it does when the parameter is left out (ticket 280:
+    the line was written and the DAT was not made). The three ways to write one value do
+    one thing here. ``{"raw": X}`` asks that X is written as it is, and it is: the line is
+    the design's own. It does not ask that the operator is left without its helper.
+
+    ``beside`` are the names of the design's nodes on the operator's level, ``anywhere``
+    the names of all its nodes. A node of that name on the operator's level is the DAT
+    the link means. One on another level is what the design means as well, though
+    TouchDesigner does not find it from there: the link stays as it is, no helper is
+    docked beside the design's own, and the check of names (core/op_paths.py) says which
+    path finds it. Whoever asks whether a design brings its own DAT for a helper asks
+    here."""
+    usual = f"{name}{spec.get('suffix', '')}"
+    if not name or link_value(given) != usual:
+        return False
+    return not (beside and usual in beside) and not (anywhere and usual in anywhere)
+
+
 def _specs_for(op_type: str, docked_specs: dict):
     """The docked_dats entry of the token ``FAMILY:type``, by the exact token: the builder
     looks up the token it writes (``builder_type``), so a second, looser match here would
@@ -204,16 +273,6 @@ def _specs_for(op_type: str, docked_specs: dict):
     if not op_type or not docked_specs:
         return None
     return docked_specs.get(op_type) or None
-
-
-def _listed(design: dict, root: str) -> dict:
-    """{id(node): {parameter: expression}} of the expressions ``design`` lists apart from
-    their operators (core/design.py); the top level may be called project1 or ``root``."""
-    try:
-        return _sibling("design").listed_expressions(
-            design, (PROJECT_ROOT, str(root).split("/")[0]))[0]
-    except Exception:  # noqa: BLE001 -- lists that cannot be walked set nothing
-        return {}
 
 
 # --------------------------------------------------------------------------------------
@@ -275,7 +334,8 @@ def split_family(node: dict) -> Tuple[str, str]:
 
 
 def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
-                    listed: Optional[dict] = None, beside=None) -> List[Tuple[int, str]]:
+                    listed: Optional[dict] = None, beside=None, *,
+                    room: bool = False, anywhere=None) -> List[Tuple[int, str]]:
     """(slot, name) of each helper DAT the builder docks to ``op``, which is called
     ``name``. A helper is called ``<name><suffix>``.
 
@@ -285,14 +345,22 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     then the text belongs in the DAT the link names, and the builder docks the helper
     under that name and puts the text in it (ticket 78).
 
-    ``beside`` are the names of the design's nodes on the operator's level. The text an
-    operator carries for a helper goes in the design's own DAT of the helper's name when
-    there is one (core/design_parts.py: the DAT takes it), so none is docked then.
-    ``listed`` is the node's share of the expressions listed apart from their
-    operators."""
+    A link that is the helper's own name (``"callbacks": "timer1_callbacks"`` on
+    ``timer1``) points at no DAT of the design when the design has no node of that name:
+    it is no link, and the builder docks the helper as it does when the parameter is left
+    out (``no_link``).
+
+    ``beside`` are the names of the design's nodes on the operator's level, ``anywhere``
+    the names of all its nodes; left out, the design is taken to have no node of a
+    helper's name. The text an operator carries
+    for a helper goes in the design's own DAT of the helper's name when there is one
+    (core/design_parts.py: the DAT takes it), so none is docked then. ``room`` asks for
+    the room the helpers need (``docked_slots``): that one still counts there, as it did
+    before the layout knew the names beside. ``listed`` is the node's share of the
+    expressions listed apart from their operators."""
     specs = _specs_for(op_type, docked_specs)
     if not specs:
-        return [(INFO_FALLBACK_SLOT, f"{name}_info")] if "glsl" in op_type.lower() else []
+        return [(INFO_FALLBACK_SLOT, f"{name}_info")] if info_fallback(op_type) else []
     parts, design = _sibling("design_parts"), _sibling("design")
     names, values = _sibling("param_names"), _sibling("param_values")
     try:
@@ -306,22 +374,31 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     for slot, spec in enumerate(specs):
         link_par = spec.get("host_param")
         given = design.value_of(params, link_par, codes) if link_par else None
-        link = values.plain(given)
+        if no_link(name, spec, given, beside, anywhere):
+            given = None                # the helper's own name, and no node of it
+        link = link_value(given)
+        usual = f"{name}{spec.get('suffix', '')}"
         carries = spec.get("dat") in ("text", "table") and parts.is_text(
             parts.docked_text(op, spec.get("role", ""), not has_pixel, in_callbacks)[1])
-        child = link if link else f"{name}{spec.get('suffix', '')}"
+        child = link if link else usual
         if (link or values.is_raw(given)) and not (carries and parts.plain_name(link)):
             continue                    # the link is the design's own business
-        if carries and beside is not None and child in beside:
+        if carries and beside is not None and child in beside and not room:
             continue                    # the design's DAT of that name takes the text
         out.append((slot, child))
     return out
 
 
 def docked_slots(op: dict, op_type: str, docked_specs: dict,
-                 listed: Optional[dict] = None) -> List[int]:
-    """The slots the builder docks helper DATs in for ``op`` (``docked_children``)."""
-    return [slot for slot, _name in docked_children(op, "", op_type, docked_specs, listed)]
+                 listed: Optional[dict] = None, name: Optional[str] = None,
+                 beside=None, anywhere=None) -> List[int]:
+    """The slots the builder docks helper DATs in for ``op`` (``docked_children``): the
+    room the layout leaves under it. ``name`` is the operator's name where it is not its
+    ``"name"``, ``beside`` the names of the nodes on its level, ``anywhere`` those of all
+    nodes of the design."""
+    name = str(op.get("name") or "") if name is None else name
+    return [slot for slot, _name in docked_children(op, name, op_type, docked_specs, listed,
+                                                    beside, room=True, anywhere=anywhere)]
 
 
 def _tox_placeholder(node: dict) -> bool:
@@ -331,9 +408,12 @@ def _tox_placeholder(node: dict) -> bool:
 
 
 def _footprint(node: dict, as_container: bool, docked_specs: dict, type_of, path: str,
-               listed: Optional[dict] = None):
+               listed: Optional[dict] = None, name: Optional[str] = None, beside=None,
+               anywhere=None):
     """(tile width, tile height, the last docked slot or -1) of a node in the container
-    at ``path``. ``listed`` is the whole map of listed expressions."""
+    at ``path``. ``listed`` is the whole map of listed expressions; ``name`` is the node's
+    name, ``beside`` are the names on its level and ``anywhere`` those of the whole design
+    (``docked_slots``)."""
     if node.get("palette"):
         return TILE_W, TILE_H, -1
     if as_container:
@@ -341,7 +421,7 @@ def _footprint(node: dict, as_container: bool, docked_specs: dict, type_of, path
     if _tox_placeholder(node):
         return TILE_W, TILE_H, -1
     slots = docked_slots(node, type_of(node, path) or "", docked_specs,
-                         (listed or {}).get(id(node)))
+                         (listed or {}).get(id(node)), name, beside, anywhere)
     return TILE_W, TILE_H, (max(slots) if slots else -1)
 
 
@@ -394,8 +474,9 @@ def _ordered_nodes(ops, nested):
             comp = _design.is_comp_with_children(op)
             out.append((str(op.get("name", "container" if comp else f"op{idx}")), op, comp))
     for c in nested:
-        if isinstance(c, dict):
-            out.append((str(c.get("name", "container")), c, not c.get("palette")))
+        if isinstance(c, dict):         # (one that loads its inside from a file is no container)
+            loads = c.get("palette") or c.get("external_tox") or c.get("externaltox")
+            out.append((str(c.get("name", "container")), c, not loads))
     return out
 
 
@@ -410,8 +491,9 @@ def auto_positions(design: dict, docked_specs: Optional[dict] = None,
     ``type_of(node, container path)`` gives a node's token (``builder_type`` when left
     out); ``docked_specs`` is the docked_dats KB (``load_docked_specs()`` when left out);
     ``root`` is the path the top level is written in; ``listed`` is the map of the
-    expressions the design lists apart from their operators (read here when left out; a
-    caller that regrouped the design passes the map of the design as it was given)."""
+    expressions the design lists apart from their operators. Left out, the design is read
+    here (core/design.py ``read``); a caller that has read it passes the network it is
+    built from and that map."""
     _design = _sibling("design")
     type_of = type_of or builder_type
     docked_specs = load_docked_specs() if docked_specs is None else docked_specs
@@ -419,7 +501,8 @@ def auto_positions(design: dict, docked_specs: Optional[dict] = None,
         return {}
     design = _design.network_of(design)
     if listed is None:
-        listed = _listed(design, root)
+        tree = _design.read(design, root=root)
+        design, listed = tree.network, tree.listed
     scopes: Dict[tuple, list] = {}          # scope -> [(name, node, is_container)]
     edges: Dict[tuple, list] = {}           # scope -> [(from name, to name)]
     raw: List[Tuple[tuple, tuple]] = []
@@ -457,23 +540,26 @@ def auto_positions(design: dict, docked_specs: Optional[dict] = None,
             edges.setdefault(a[:k], []).append((a[k], b[k]))
 
     out: Dict[str, Dict[str, list]] = {}
+    anywhere = {name for nodes in scopes.values() for name, _node, _is_container in nodes}
     for scope, nodes in scopes.items():
         placed = _place_scope(nodes, edges.get(scope, []), docked_specs, type_of,
-                              _path(root, scope), listed)
+                              _path(root, scope), listed, anywhere)
         if placed:
             out["/".join(scope)] = placed
     return out
 
 
 def _place_scope(nodes, edges, docked_specs, type_of, path,
-                 listed: Optional[dict] = None) -> Dict[str, list]:
+                 listed: Optional[dict] = None, anywhere=None) -> Dict[str, list]:
     """Places for the nodes of one scope (written in the container at ``path``) that have
-    no position."""
+    no position. ``anywhere`` are the names of the nodes of all scopes."""
     fixed, autos, size = [], [], {}
+    beside = {name for name, _node, _is_container in nodes}
     for name, node, is_container in nodes:
         if name in size:
             continue                              # a second node of the same name
-        size[name] = _footprint(node, is_container, docked_specs, type_of, path, listed)
+        size[name] = _footprint(node, is_container, docked_specs, type_of, path, listed,
+                                name, beside, anywhere)
         pos = given_position(node)
         if pos is None:
             autos.append(name)
@@ -609,56 +695,6 @@ def _tidy(v):
     return int(v) if isinstance(v, float) and v.is_integer() else v
 
 
-def uses_parent_form(design) -> bool:
-    """A top-level operator of ``design`` names a ``"parent"``: the form only the ``.tox``
-    builder reads (core/design.py)."""
-    return _sibling("design").uses_parent_form(design)
-
-
-def parent_groups(network: dict):
-    """The top-level operators of a design as the ``.tox`` builder groups them
-    (core/design.py)."""
-    return _sibling("design").parent_groups(network)
-
-
-def with_parent_groups(network: dict) -> dict:
-    """The .tox builder's ``"parent": "geo1"`` form as containers: each named parent holds
-    the operators that name it (and the wires between them), so ``auto_positions`` lays
-    them out inside it. A network without the form comes back as it is."""
-    ops = network.get("operators") or []
-    groups: Dict[str, list] = {}
-    root = []
-    for op in ops if isinstance(ops, list) else []:
-        parent = op.get("parent") if isinstance(op, dict) else None
-        if parent:
-            groups.setdefault(str(parent).lstrip("/").split("/")[-1], []).append(op)
-        else:
-            root.append(op)
-    if not groups:
-        return network
-    conns = [c for c in network.get("connections") or [] if isinstance(c, dict)]
-
-    def inside(members):
-        names = {str(m.get("name")) for m in members}
-        return [c for c in conns if str(_first(c, _SOURCE_KEYS)) in names
-                and str(_first(c, _TARGET_KEYS)) in names]
-
-    out_ops, seen = [], set()
-    for op in root:
-        name = str(op.get("name")) if isinstance(op, dict) else None
-        if name in groups:
-            seen.add(name)
-            op = dict(op, family="COMP", type=op.get("type") or "base",
-                      operators=groups[name], connections=inside(groups[name]))
-            op.pop("network", None)
-            op.pop("children", None)
-        out_ops.append(op)
-    extra = [{"name": p, "operators": m, "connections": inside(m)}
-             for p, m in groups.items() if p not in seen]
-    return dict(network, operators=out_ops,
-                containers=list(network.get("containers") or []) + extra)
-
-
 def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = None,
                   docked_specs: Optional[dict] = None, *, as_tox: bool = False,
                   root: str = PROJECT_ROOT) -> Dict[str, Dict[str, Tile]]:
@@ -669,13 +705,13 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
     ``type_of(node, container path)`` gives a node's token and is ``builder_type`` when
     left out: the token the builder writes, which is what decides the docked helpers.
     ``docked_specs`` is the docked_dats KB, keyed by token (``load_docked_specs()`` when
-    left out). ``as_tox`` reads the design as the ``.tox`` builder does: an operator that
-    names a ``"parent"`` sits inside that parent, and the operators are written before
-    the containers. ``root`` is the path the top level is written in (the family of a type
-    that names none can come from the name of the container it is in).
+    left out). ``as_tox`` gives the order of the ``.tox`` builder: the operators before the
+    containers. ``root`` is the path the top level is written in (the family of a type that
+    names none can come from the name of the container it is in).
 
     The nodes, their order and their levels are the ones core/design.py reads
-    (``read(design).walk()``): what the builder writes, in the order it writes."""
+    (``read(design).walk()``): what the builder writes, in the order it writes. A design
+    that was read already (``design.Design``) is taken as it is."""
     _design = _sibling("design")
     type_of = type_of or builder_type
     docked_specs = load_docked_specs() if docked_specs is None else docked_specs
@@ -684,23 +720,18 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
     def put(scope, name, pos, size, dock=None):
         placed.setdefault(scope, {})[str(name)] = (pos[0], pos[1], size[0], size[1], dock)
 
-    if not isinstance(design, dict):
+    if not isinstance(design, (dict, _design.Design)):
         return placed
-    design = _design.network_of(design)
     tree = _design.read(design, as_tox=as_tox, root=root)
-    auto = auto_positions(with_parent_groups(design) if as_tox else design,
-                          docked_specs, type_of, root, tree.listed)
+    root = tree.root
+    auto = auto_positions(tree.network, docked_specs, type_of, root, tree.listed)
     beside = {"/".join(scope): {n.name for n in nodes}
               for scope, nodes in tree.scopes().items()}
+    anywhere = set().union(*beside.values())
     for node in tree.walk():
         op, name, scope = node.raw, node.name, "/".join(node.scope)
         planned = auto.get(scope, {}).get(name)
-        if node.kind == "parent":               # a container made up for a "parent"
-            put(scope, name, list(planned or CONTAINER_HOME), (COMP_TILE_W, COMP_TILE_H))
-        elif node.parent_form:                  # the operator some "parent" names
-            put(scope, name, read_position(op, planned or CONTAINER_HOME)[0],
-                (COMP_TILE_W, COMP_TILE_H))
-        elif node.is_container:                 # written by the container writer
+        if node.is_container:                   # written by the container writer
             put(scope, name, read_position(op, planned or CONTAINER_HOME)[0],
                 (TILE_W, TILE_H) if op.get("palette") else (COMP_TILE_W, COMP_TILE_H))
         else:
@@ -711,7 +742,8 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
                     # the helper DATs the builder docks, written before the operator
                     here = placed.setdefault(scope, {})
                     for slot, child in docked_children(op, name, op_type, docked_specs,
-                                                       node.listed, beside.get(scope)):
+                                                       node.listed, beside.get(scope),
+                                                       anywhere=anywhere):
                         if child not in here:   # else the design wrote that DAT itself
                             put(scope, child, docked_position(pos, slot),
                                 (TILE_W, TILE_H), name)
@@ -818,7 +850,8 @@ def overlap_advisories(placed: Dict[str, Dict[str, Tile]]) -> List[str]:
 def docked_paths(design: dict, *, as_tox: bool = False) -> Dict[str, str]:
     """{path: its operator's name} of the helper DATs the builder docks for ``design``,
     the path below the top level (``g_pixel``, ``c/g_pixel``): what ``design_layout``
-    places with a host. Empty for a design it cannot read, which the other checks name."""
+    places with a host (it takes the same). Empty for a design it cannot read, which the
+    other checks name."""
     try:
         return {f"{scope}/{name}" if scope else name: tile[4]
                 for scope, tiles in design_layout(design, as_tox=as_tox).items()

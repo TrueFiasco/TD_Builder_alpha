@@ -1058,6 +1058,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend(_value_problems(tree, parts.left_over))
         helpers = _settle_texts(parts, specs)
         parts.problems.extend(_same_name_problems(tree, helpers))
+        dat_files.cut_as_their_files(parts)
         linked = not _design.truthy(tree.network.get("standalone", True))
         if linked or place:
             _settle_files(parts, specs, place, parts.problems if linked else [])
@@ -1635,13 +1636,14 @@ def _settle_files(parts: Parts, specs: dict, place, problems: List[str]) -> None
 
     An embedded build has none of these files. It asks for the names, to say which of an
     earlier linked build it leaves unread; the ``problems`` are not its own."""
+    from . import dat_files                      # it reads this module
     tree = parts.design
     texts = {t.dat: t for t in parts.texts}
     holds: Dict[str, tuple] = {}      # file_key(the file) -> (what is in it, whose)
 
-    def content(text):
+    def content(text, csv=False):
         rows = text.kind == "table"
-        if rows and isinstance(text.value, list) and any(
+        if rows and not csv and isinstance(text.value, list) and any(
                 c in cell for row in table_rows(text.value) for cell in row for c in "\t\n\r"):
             name = text.dat.rpartition("/")[2]
             problems.append(
@@ -1656,7 +1658,7 @@ def _settle_files(parts: Parts, specs: dict, place, problems: List[str]) -> None
         text = texts.get(node.path)
         if not named or text is None:
             continue
-        mine = content(text)
+        mine = content(text, dat_files.is_csv(named))
         before = holds.setdefault(file_key(named), (mine, node.name))
         if before[0] != mine:
             problems.append(
@@ -1785,8 +1787,12 @@ def _holds(text: Text, folder: Path, linked: dict) -> bool:
         if beside is not None:
             beside = beside.decode("utf-8")
             # a table given as text is linked as it stands, the blank lines before it too
-            found.append(beside if not table else _cells_of(beside)
-                         if isinstance(text.value, str) else _trimmed(_file_rows(beside)))
+            from . import dat_files                      # it reads this module
+            if table and dat_files.is_csv(named):       # cut at commas (ticket 265)
+                found.append(_trimmed(dat_files.rows_in(named, beside)))
+            else:
+                found.append(beside if not table else _cells_of(beside)
+                             if isinstance(text.value, str) else _trimmed(_file_rows(beside)))
     except (OSError, ValueError, struct.error, IndexError):
         return False
     if table:

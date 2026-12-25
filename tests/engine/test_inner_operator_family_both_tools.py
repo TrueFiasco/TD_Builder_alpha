@@ -359,6 +359,22 @@ def test_both_tools_list_every_guessed_operator_with_the_family_taken(server, tm
         assert answer["status"] == "SUCCESS" and "families_guessed" not in answer, (mode, answer)
 
 
+def test_the_command_line_lists_them_as_the_tool_does(server, tmp_path, monkeypatch, capsys):
+    """``td_validate.py --json`` (MCP/engine/cli) gives the same list as the tool."""
+    import importlib
+    cli = importlib.import_module("cli.td_validate")
+    monkeypatch.setattr(cli, "build_validation_stack",
+                        lambda: (None, server._converter, server._validator))
+    path = tmp_path / "design.json"
+    path.write_text(json.dumps(_in_a_row()), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["td_validate.py", str(path), "--json"])
+    capsys.readouterr()
+    assert cli.main() == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["families_guessed"] == _validate(server, _in_a_row())["families_guessed"]
+    assert answer["families_guessed"]["count"] == 3
+
+
 def test_an_entry_without_a_type_is_a_container_comp(server, tmp_path):
     design = {"containers": [{"name": "box", "operators": [
         {"name": "n1", "type": "noise", "family": "TOP"}]}]}

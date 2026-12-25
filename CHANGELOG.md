@@ -2556,7 +2556,7 @@
   - Both answers list every guessed operator with the family taken, in `families_guessed`:
     `count`, the first twenty by their path below the root (`"fx/null1": "TOP:null"`), and
     `not_listed` when there are more, each with its warning; the build's `warnings` hold
-    the whole list.
+    the whole list. The command-line `td_validate.py --json` gives the same list.
   - A `containers` entry that lists operators inside it is the component of its word when
     the KB has one (`"type": "null"` there is the Null COMP holding them, where it was a
     Null CHOP with them below it); one whose word no component has (`"noise"`) is refused

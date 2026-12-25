@@ -169,3 +169,28 @@ def test_uniforms_on_a_glsl_mat_are_a_warning_in_both(tmp_path):
     assert [w for w in warnings if "operator 'px'" in w and "no effect" in w], warnings
     b = _build(tmp_path, design)
     assert [w for w in b.build_warnings if "operator 'px'" in w and "no effect" in w]
+
+
+@pytest.fixture
+def without_kb(monkeypatch):
+    from core import param_names
+
+    def gone(*_args, **_more):
+        raise FileNotFoundError("KB/operators.json")
+    for name in ("load_kb", "_by_token"):
+        monkeypatch.setattr(param_names, name, gone)
+    monkeypatch.setattr(param_names, "_param_cache", {})
+
+
+def test_uniforms_are_one_set_without_a_kb_too(without_kb):
+    """No name can be looked up, so each is what the design calls it (ticket 272)."""
+    from core.glsl_uniforms import design_uniform_findings, settle
+    given = {"vec0name": "uGain", "vec0valuex": 2, "uTime": {"expr": "absTime.seconds"}}
+    listed, _problems = check_uniforms({"uTime": 0}, "g1")
+    got = settle(listed, given, "TOP:glsl", "glsl", "g1")
+    assert got.params == {"vec0name": "uGain", "vec0valuex": 2,
+                          "vec1valuex": {"expr": "absTime.seconds", "value": 0}}
+    assert ("vec1name", "uTime", None) in got.lines and not got.lost + got.problems
+    node = {"name": "g1", "type": "glsl", "family": "TOP", "uniforms": {"uTime": 0}}
+    assert design_uniform_findings({"operators": [dict(node, parameters=given)]}) == []
+    assert design_uniform_findings({"operators": [dict(node, type="noise")]})[0][0] == "warning"

@@ -52,7 +52,9 @@ says so. A name inside the design may hold letters A to Z, digits and underscore
 A build keeps what it did not make. A built file you saved from TouchDesigner, a linked file you edited,
 an unpacked folder (`show.toe.dir`, where `toeexpand` writes too) and a list of components
 (`show.components.md`) are moved or copied to `Backup/` before the build puts its own there, and `warnings`
-names each copy. A design that is refused changes nothing. A `.tox` is not built over a component file
+names each copy. A design that is refused changes nothing. A DAT cannot link a file that a build writes
+for itself (`show.toe`, `show.toe.dir/...`, `show.components.md`, the folder's record
+`.td_builder_written.json`), and a `.tox` is not built over a component file
 that its own design loads. While a build is at work its files are in `show.toe.new`; such a folder left
 by a program that was stopped can be deleted. `--format lossless` (below) does none of this yet: it
 replaces the unpacked folder and the `.toc` of that name.

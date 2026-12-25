@@ -679,7 +679,7 @@ class ToeBuilderBridge:
         # Where each node with no position goes ({scope: {name: [x, y]}}) and the path the
         # top level is written in; set by _plan_layout.
         self._auto, self._auto_root = {}, None
-        # "comp1: operand 'multiply' written as 'mult'" -- parameters stored under another
+        # "lfo1: wavetype 'sine' written as 'sin'" -- parameters stored under another
         # name or value than the design gave; a dict as an ordered set. See adjusted().
         self._adjusted = {}
         # Components the design defines itself (containers with children). Primed by

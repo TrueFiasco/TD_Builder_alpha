@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Changed
+- **`multiply` and `difference` stay what they are** (ticket 320; a fix in built files). The
+  builder's table of menu words turned `"operand": "multiply"` into `mult` and `difference`
+  into `diff`, on the eight TOPs with that parameter (Circle, Composite, Constant, Edge, Layer
+  Mix, Ramp, Rectangle and Text TOP). Neither is a word of the menu, and the answer listed the
+  change as an adjustment. Now both are written as given; `mult`, `diff`, `max` and `min`
+  become the menu's `multiply`, `difference`, `maximum` and `minimum`. A test asks the whole
+  table about every word the knowledge base lists: no other right word was changed.
 - **A written list for cutting a release** (ticket 322). `docs/RELEASING.md` takes `main`
   from ready to a public, proven beta in 18 steps, each with what must be true before it, what
   to run and how to see that it worked: every place a version number lives, the knowledge base

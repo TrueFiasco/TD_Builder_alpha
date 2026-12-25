@@ -19,7 +19,7 @@ self-hosted** (pre-CLA public-PR RCE risk).
 | `engine-kb` | PR + push | windows | same light list | cached release fetch | `pytest tests/engine tests/unit -q --every-file-runs` | 0 failures + collection floor + no test file that ran nothing (see [Floors](#floors-silent-shrink-guards)) |
 | `kb-full` | nightly + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard (`tests/engine/test_chroma_guard.py`), then acceptance+measure, then `tests/retrieval_user`, then retrieval eval vs committed baseline, then the agent-eval scorer tests (`pytest eval/agent_eval/tests`), then agent-eval Lane R `--compare` | 0 failures + pass floors **6** (chroma guard) / **22** (acceptance) / **12** (retrieval_user); a clean tree after the eval (`git status --porcelain`); `scripts/ci_compare_eval.py` exit code; scorer tests exit code; Lane R exit code (see [Lane R](#agent-eval-lane-r-kb-full)) |
 | `fresh-install` | **weekly** (Mon 04:41 UTC) + dispatch (optional `ref`, e.g. a release tag) | windows | the README quick start in a venv, **no pip cache** | **no cache**: real `fetch_vector_db.py` download over public HTTPS + first-run HF download | clean-machine guard, `check_deps.py`, acceptance+measure | fetch must print `SHA256 verified` without the `gh` fallback; acceptance pass floor **22** — see [Fresh install](#fresh-install-weekly) |
-| `retrieval-pr` | PR, **path-filtered** + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard, then `tests/retrieval_user` | 0 failures + pass floors **6** (chroma guard) / **12** (retrieval_user) — see [retrieval-pr](#retrieval-pr-path-filtered) |
+| `retrieval-pr` | PR, **path-filtered** + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard, the whole-index test (`tests/unit/test_kb_index_saved_whole.py`), then `tests/retrieval_user` | 0 failures + pass floors **6** (chroma guard) / **12** (retrieval_user) — see [retrieval-pr](#retrieval-pr-path-filtered) |
 
 **A pull request that changes what is tested updates
 [`WHAT_IS_TESTED.md`](WHAT_IS_TESTED.md) in the same pull request**: a CI lane, runner operating
@@ -168,6 +168,7 @@ retrieval eval (~80 min) and acceptance stay nightly-only.
   `MCP/server.py`, `paths.py`, `kb_build/**`, `KB/**` (tracked registry
   files), `scripts/fetch_vector_db.py`, `scripts/vector_db_release.json`,
   `tests/retrieval_user/**`, `tests/engine/test_chroma_guard.py`,
+  `tests/unit/test_kb_index_saved_whole.py`,
   `tests/fixtures/user_components/**`, the `probe` fixture's files
   (`tests/conftest.py`, `tests/measure/_server.py`, `tests/measure/probe.py`),
   `pyproject.toml`, and the workflow file itself. If a regression on this

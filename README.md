@@ -90,8 +90,9 @@ Step 5 for your client: [Claude Code](docs/SETUP/claude-code.md) ·
 > project. Its port, 9981, is open to the network by default; every request except the health check
 > needs the token the component writes to `~/.td_builder/api_token`, which the live server reads by
 > itself. To let only this machine in, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own
-> environment and restart TouchDesigner (2025.33070 or newer): see
-> [MCP/COMM_LAYER.md](MCP/COMM_LAYER.md), "Local-only lock".
+> environment and restart TouchDesigner: see [MCP/COMM_LAYER.md](MCP/COMM_LAYER.md), "Local-only lock".
+> It needs TouchDesigner 2025.33070 or newer: with the lock on, the live tools get no answer on
+> 2025.32820.
 
 ## Modes
 
@@ -129,6 +130,12 @@ project — is listed in [docs/WHAT_IS_TESTED.md](docs/WHAT_IS_TESTED.md).
 
 No check should fail. Those that need a TouchDesigner that is not there are skipped, or pass on its
 "not running" answer.
+
+## For developers
+
+- What runs in CI, and what a pull request has to pass: [docs/CI.md](docs/CI.md).
+- Cutting a release, step by step, from a ready `main` to a public tag:
+  [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Updating the TouchDesigner component
 

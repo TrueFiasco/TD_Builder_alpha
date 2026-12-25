@@ -3440,7 +3440,7 @@
   "content": [
    {
     "type": "text",
-    "text": "## TouchDesigner Info\n\n| Property | Value |\n|----------|-------|\n| Server | TouchDesigner |\n| Version | 2025.33550 |\n| OS | Windows 11 |\n| MCP API | 1.15.0 |\n| Project file | D:/work/a.toe |\n| Save number | none in the file name |\n| Last saved | by TouchDesigner ?.33550 |\n| Unsaved changes | no |\n| Follow agent | off (the editor is never touched; to switch on: the Follow Agent toggle on the webserver component's parameters; no restart needed) |\n| Restore point | unavailable (copy failed) |\n\n⚠️ Session restore point **unavailable** — the pre-mutation safety copy was not created; edits proceed without a rollback point (ask the artist to save once (Ctrl+S), then call save_td_project to create a checkpoint).\n"
+    "text": "## TouchDesigner Info\n\n| Property | Value |\n|----------|-------|\n| Server | TouchDesigner |\n| Version | 2025.33550 |\n| OS | Windows 11 |\n| MCP API | 1.15.0 |\n| Project file | D:/work/a.toe |\n| Save number | none in the file name |\n| Last saved | by TouchDesigner ?.33550 |\n| Unsaved changes | no (a change the project makes by itself does not show here) |\n| Follow agent | off (the editor is never touched; to switch on: the Follow Agent toggle on the webserver component's parameters; no restart needed) |\n| Restore point | unavailable (copy failed) |\n\n⚠️ Session restore point **unavailable** — the pre-mutation safety copy was not created; edits proceed without a rollback point (ask the artist to save once (Ctrl+S), then call save_td_project to create a checkpoint).\n"
    }
   ]
  },
@@ -6804,7 +6804,7 @@
   "content": [
    {
     "type": "text",
-    "text": "The script was NOT sent: it closes or replaces the project, and this webserver component is older than this client (MCP API before 1.26.0). It would do so at once, over unsaved work too, and not say what is lost. Save first with save_td_project(mode=\"increment\"), or ask the user whether anything is unsaved; then repeat the call with unsaved_work_is_lost=true. The current mcp_webserver_base.tox looks for unsaved work itself."
+    "text": "The script was NOT sent: it closes or replaces the project, and this webserver component is older than this client (MCP API before 1.26.0). It would do so at once, over unsaved work too, and not say what is lost; at a project.load(...) TouchDesigner can ask in a window, and no call is answered until someone clicks it. Save first with save_td_project(mode=\"increment\"), or ask the user whether anything is unsaved; then repeat the call with unsaved_work_is_lost=true. The current mcp_webserver_base.tox looks for unsaved work itself."
    }
   ],
   "replies_not_used": 1
@@ -8551,7 +8551,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -8829,7 +8829,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -9107,7 +9107,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -9391,7 +9391,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -9675,7 +9675,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -9959,7 +9959,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -10237,7 +10237,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -10521,7 +10521,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -10799,7 +10799,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -11077,7 +11077,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -11361,7 +11361,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -11643,7 +11643,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -11925,7 +11925,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -12192,7 +12192,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -12459,7 +12459,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -12726,7 +12726,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -12993,7 +12993,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -13260,7 +13260,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -13527,7 +13527,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -13805,7 +13805,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -14089,7 +14089,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -14367,7 +14367,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -14645,7 +14645,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -14918,7 +14918,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login. Body: Unauthorized"
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button). Body: Unauthorized"
    }
   ]
  },
@@ -15094,7 +15094,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login."
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button)."
    }
   ]
  },
@@ -15334,7 +15334,7 @@
   "content": [
    {
     "type": "text",
-    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. Either the token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds) or cooking is switched off in TouchDesigner, which presents as a failed login."
+    "text": "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while cooking was switched off (the power button)."
    }
   ]
  },

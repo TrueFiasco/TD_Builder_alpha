@@ -3,13 +3,31 @@
 ## Unreleased
 
 ### Changed
+- **`multiply` and `difference` stay what they are** (ticket 320; a fix in built files). The
+  builder's table of menu words turned `"operand": "multiply"` into `mult` and `difference`
+  into `diff`, on the eight TOPs with that parameter (Circle, Composite, Constant, Edge, Layer
+  Mix, Ramp, Rectangle and Text TOP). Neither is a word of the menu, and the answer listed the
+  change as an adjustment. Now both are written as given; `mult`, `diff`, `max` and `min`
+  become the menu's `multiply`, `difference`, `maximum` and `minimum`. A test asks the whole
+  table about every word the knowledge base lists: no other right word was changed.
+- **A written list for cutting a release** (ticket 322). `docs/RELEASING.md` takes `main`
+  from ready to a public, proven beta in 18 steps, each with what must be true before it, what
+  to run and how to see that it worked: every place a version number lives, the knowledge base
+  built, checked (also for values of the computer it was built on) and published before the
+  tag, the agent capture with its spend cap and what green means, the live lists and an
+  install from nothing in place of the manual live suites for 0.3.0, the tag, the release page
+  and how to go back. It names what is the owner's alone and what is never done: no
+  force-push, no moved or reused tag, no deleted release. `eval/agent_eval/README.md` points
+  to it, and its release rule says what holds for 0.3.0.
 - **The server says which knowledge base is really there, and what to do when it does not
   match** (ticket 313). `KB/manifest.json` comes with the code, the large files with the
   download: after a `git pull` alone the manifest names the new release, and the server
   called the old files a match. It now asks the download's receipt. A mismatch carries one
   sentence that says what to renew (`compat.what_to_do` in `get_server_info`, and the
   warning at the start). A number with a suffix (`0.3.0-beta.1`) counts as the number before
-  it; it read as "unknown". A test holds the numbers this repository ships together: server,
+  it; it read as "unknown". One with a part of thousands of digits is "unknown" and no longer
+  stops the start. The advised command renews a KB built on this computer too, in one step.
+  A test holds the numbers this repository ships together: server,
   package, `KB/manifest.json` and `scripts/vector_db_release.json`.
 - **`hybrid_search` answers in a short form by default** (ticket 324). Measured over 171
   questions with five results, the answer was 29.8 KB in the middle, and 106 of them were
@@ -1800,6 +1818,18 @@
     filled. An Annotate and a Bone COMP are built empty too, which neither tool says yet.
   - *The `control_panel` pattern* of the guidance showed such a slider and button. It shows the
     palette's widgets now, and a test asks the rule about every pattern.
+- **An FBX, glTF In or USD COMP that names a model file is said to be empty** (ticket 317). A
+  build writes the name of the file and nothing inside the component, and both tools said
+  nothing. Read in TouchDesigner 2025.33550: a built file with one of each, the models beside
+  it, stays empty (0 operators at once and 20 s later, no error, no warning), the glTF In COMP
+  also with Auto Import on. A pulse on Import fills each one (14 to 51 operators), and saved
+  and opened again it stays filled.
+  - *Both tools warn*, in the same words, from the rule of ticket 249 (`core/built_empty.py`,
+    `COMPONENT_BUILT_EMPTY`): one sentence per type, at every depth, with what was read to work:
+    open the project with the file in its place, pulse Import (`imp`) once, and save. Import
+    writes a folder `TDImportCache` beside the project.
+  - *Nothing is said* of one with no file, one that lists operators inside, or one that a
+    `.tox` fills. The file is still listed among the files the project needs.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a
@@ -1836,6 +1866,20 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **Both tools say when a value belongs to one computer** (ticket 325). TouchDesigner fills some
+  menus from the computer it runs on: `localaddress` of an OSC In CHOP, `font` of a Text TOP,
+  `device` of an Audio Device In CHOP. The knowledge base holds no list for them, so a value was
+  written as given and nobody said it had not been checked. `td_validate`
+  (`MACHINE_FILLED_MENU`) and `td_build_project` now give one warning for the whole design. It
+  names the parameters, the script line that reads the list with TouchDesigner open, and the
+  other way out: leave the parameter out, and TouchDesigner starts it itself. Nothing is
+  refused, and no value is repeated in the message.
+  - The rule is in `MCP/engine/core/machine_filled.py`. It takes the knowledge base's mark and,
+    because most of these parameters carry none, the known names where the parameter is a text or
+    a menu. `get_parameter_detail` and the short form of `query_graph` ask the same rule, so
+    `localaddress` of an OSC In CHOP is now marked there too.
+  - Not named: an empty value, the parameter's own default, `localhost`, a loopback or an "every
+    interface" address, an expression, and `{"raw": ...}`, which has a warning of its own.
 - **A KB build makes the files for a search without torch** (ticket 324). Both search models
   as ONNX (`models/<model>/model.onnx`), and `param_lane/`: every parameter of the registry,
   one entry for each distinct code, label and description, with its vector. Loading torch
@@ -1843,6 +1887,11 @@
   the files: they are in the KB so that the code that does needs no second download. The
   step checks itself against torch before it writes (`kb_build/build_search_files.py`). A KB
   to be published is built with `--version X.Y.Z`: its manifest then names version and release.
+- **One command says whether a built KB holds anything of the computer it was built on**
+  (`kb_build/scan_this_computer.py`). It reads this computer's addresses, fonts, devices,
+  ports, names and token when it runs, looks for them in every file of the KB folder or the release
+  zip, and prints counts, never a value. `kb-v0.2.2` held such values: menus TouchDesigner
+  fills from the computer. They are wrong on every other one, and mislead a model there.
 - **A client that cannot load skills gets the how-to skill's files from the offline server**
   (ticket 307). `get_expert_prompt` takes `skill_file`: `skill_file="list"` names the files of
   `Agents/td-builder-howto/`, and `skill_file="<name>"` returns one of them, `SKILL.md` or a
@@ -2556,6 +2605,10 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A search finds the same at every start** (ticket 06). The build left the last part of the
+  vector index unsaved (782 of 7,949 chunks in the last build), and Chroma built that part anew
+  at each start, a little differently: about 4 % of the questions got other candidates. The
+  build now saves the whole index and stops when it is not saved. It takes a rebuilt KB.
 - **The widgets of a printed control panel no longer lie on one another, and the widget
   catalogue names channels that exist** (ticket 316; guidance only, no build changes).
   - A build can neither place nor size a palette widget, and all of them stand at the same
@@ -3020,6 +3073,18 @@
   is held back, and the answer says how to save and load. The answer of a load that runs says that
   TouchDesigner closes and starts again after it, also when the script failed after the load. The
   client does not send a load with the argument to 1.26.0.
+- **`get_td_info` says what its "no" to unsaved changes leaves out** (tickets 321 and 326; client and
+  pages, any component): "no (a change the project makes by itself does not show here)". Read in
+  2025.33550 with component 1.27.0: a text and an operator the project had made by itself after a save
+  showed nowhere, not in TouchDesigner either; the load that followed ran at once, without a window, and
+  they were gone. The component's README said that a window can open then. So save right before a load.
+  - The two sentences for a 401 no longer give cooking switched off as its usual reason: 2025.33070 and
+    2025.33550 give no answer then, and the time-out names the power button. The 401 was seen in
+    2025.32820.
+  - A component before 1.26.0 is not sent a script with `project.load(...)`; the sentence now also says
+    that TouchDesigner can ask in a window.
+  - `README.md`, `MCP/README.md` and `docs/DEMO_WALKTHROUGH.md` say that the local-only lock needs
+    TouchDesigner 2025.33070 or newer.
 - **A script of more than 1,000 lines is not read for what it changes** (the rest of ticket 195; MCP
   API 1.27.0). Reading takes TouchDesigner's main thread 0.1 to 0.3 ms a line. Such a script counts
   as one that changes something, so one that also closes the project is held back once, as over
@@ -4133,6 +4198,42 @@
   text), which both tools refused. So is what a COMP gets from its `externaltox` or `clone`
   parameter, which nobody can see in the design (`td_validate` refused that at the top
   level).
+- **Which component is loaded from a file, and what the design gives it for nothing, is one
+  rule for both tools** (tickets 264 and 267; `MCP/engine/core/loaded_component.py`).
+  TouchDesigner reads an `external_tox` when the project is opened, and says nothing of what
+  it then drops. Both tools called these designs fine:
+  - *Values.* `"parameters": {"Amount": 0.5}` on such a component has no effect: the values
+    saved in the `.tox` replace it. Both tools now say so, at every depth, as they do for a
+    palette component, also for a value declared in `customPars`, and name the way to keep it,
+    as it was read in TouchDesigner 2025.33550: `reloadbuiltin` off for a built-in one,
+    `reloadcustom` off together with `customPars` for a custom one. Nothing is said of a
+    switch of the link itself, nor of what the design keeps that way. Its own names are written as they are
+    given: `Scale` became `scale`, a list named `Size` became `sizex` and `sizey`, and under
+    `params` td_validate refused them ("does not exist for COMP:base").
+  - *The part that is loaded.* With `subcompname` the In and Out ops are those of the
+    component it names, where the build took the root's: right wires were refused, wrong ones
+    written. A name the file does not hold is a warning, and an error with a wire. Given as an
+    expression it is written as one.
+  - *A wrapper file without `subcompname`* is refused with any wire. A wire out of a named Out
+    op was written into nothing.
+  - *A file that is missing or cannot be read* is a warning with the reason, the wires that
+    were written without a check, and the folder a relative path begins in: the `.toe`'s, or
+    for a `.tox` the one of the project that loads it. Still refused: a wire that cannot be
+    written without the file.
+  - `"enableexternaltox": false` counts (the build's own line `on` followed it), and both tools
+    say that the component then stays empty.
+  - `palette` and `external_tox` on one operator are refused by both tools: only the first was
+    loaded. A wire from an Out op that a loaded component does not have into a component of the
+    design is refused, as it was into an operator.
+  - td_validate names the wires it could not check inside a component too, and the advice for a
+    refused wire names an In op of the wire's own family, no longer the first by letter.
+- **A registered component whose file has changed since, or is gone, is said by both tools**
+  (ticket 267; a warning). A build wires a registered component by the In and Out ops of its
+  registration and never looked at the file. `register_component` now keeps the file's size,
+  time and checksum in the entry; an older entry has none and is compared with nothing. A
+  damaged entry under the name of a component TouchDesigner ships, or a registry file nobody
+  can read, is a warning as well: the shipped component was loaded in its place without a word.
+  A byte order mark at the start of that file is no damage any more.
 - **`c/out1` stays `c/out1` when a parameter fills the component `c`** (ticket 236).
   `noise1/out1` is `noise1`, and the build shortened the name the same way for a COMP whose
   `externaltox` or `clone` parameter gives it its content. `c/out1` and `c/out2` were both

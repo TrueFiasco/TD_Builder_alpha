@@ -955,7 +955,9 @@ _ROWS = (
         present=_has_key("looksBeforeClosing"),
         sentence=("The script was NOT sent: it closes or replaces the project, and this "
                   "webserver component is older than this client (MCP API before 1.26.0). It would "
-                  "do so at once, over unsaved work too, and not say what is lost. Save first "
+                  "do so at once, over unsaved work too, and not say what is lost; at a "
+                  "project.load(...) TouchDesigner can ask in a window, and no call is answered "
+                  "until someone clicks it. Save first "
                   "with save_td_project(mode=\"increment\"), or ask the user whether anything is "
                   "unsaved; then repeat the call with unsaved_work_is_lost=true. The current "
                   "mcp_webserver_base.tox looks for unsaved work itself."),

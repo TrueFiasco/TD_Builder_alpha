@@ -205,7 +205,7 @@ def test_the_resolver_keeps_its_public_names():
 def test_the_value_maps_stay_where_they_were():
     """Ticket 104 moves the steps before the menu step. The menu step itself
     (``resolve_menu_value`` and the two value maps) is not touched until ticket 107."""
-    assert resolver.MENU_VALUE_MAP["operand"]["multiply"] == "mult"
+    assert resolver.MENU_VALUE_MAP["operand"]["mult"] == "multiply"
     assert resolver.resolve_menu_value("wavetype", "Sine") == "sin"
     assert tb.MENU_VALUE_MAP["perlin"] == "perlin2d"
     assert tb.resolve_menu_value is resolver.resolve_menu_value
@@ -362,8 +362,8 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
      ["frequency 0 2", "wavetype 0 sin"], [],
      ["n1: freq written as frequency",
       "n1: type written as wavetype with value 'Sine' written as 'sin'"]),
-    ({"Operation": "multiply"}, "TOP:comp", "composite", ["operand 0 mult"], [],
-     ["n1: Operation written as operand with value 'multiply' written as 'mult'"]),
+    ({"Operation": "mult"}, "TOP:comp", "composite", ["operand 0 multiply"], [],
+     ["n1: Operation written as operand with value 'mult' written as 'multiply'"]),
     ({"Monochrome": True}, "TOP:noise", "noise", ["mono 0 on"], [],
      ["n1: Monochrome written as mono"]),
     ({"Monochrome": True, "mono": False}, "TOP:noise", "noise",

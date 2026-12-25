@@ -29,7 +29,6 @@ import difflib
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from . import custom_pars as _custom_pars
-from . import operator_flags as _flags
 from . import param_names as _names
 from . import param_values as _values
 
@@ -85,6 +84,17 @@ def gives(params: dict, code: str) -> bool:
     return code in _codes(params).values()
 
 
+def reads_as_off(constant: str) -> bool:
+    """Whether a toggle is off once a file with this constant in its line is loaded, as read
+    in TouchDesigner 2025.33550 (ticket 247): off, false, an empty text and a number below 1.
+    Any other word, "no" too, leaves it as it is on a new operator."""
+    word = constant.strip('"').lower()
+    try:
+        return float(word) < 1
+    except ValueError:
+        return word in ("off", "false", "")
+
+
 def _switched_off(params: dict, codes: dict, code: str) -> bool:
     given = [params[name] for name, c in codes.items() if c == code]
     if not given:
@@ -93,7 +103,9 @@ def _switched_off(params: dict, codes: dict, code: str) -> bool:
         value, expression, _promote = _values.value_and_expr("", code, given[-1])
     except ValueError:              # refused elsewhere
         return False
-    return not expression and not _flags.is_on(value)
+    if expression:
+        return False
+    return not value if isinstance(value, bool) else reads_as_off(str(value))
 
 
 def link_off(params: Optional[dict]) -> bool:

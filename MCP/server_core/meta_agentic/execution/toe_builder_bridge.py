@@ -563,17 +563,6 @@ def _twice_warning(name: str, code: str, dropped: list, kept) -> str:
             f"only the last, {shown[-1]}, was written.")
 
 
-def _reads_as_off(constant: str) -> bool:
-    """Whether a toggle is off once a file with this constant in its line is loaded, as read
-    in TouchDesigner 2025.33550 (ticket 247): off, false, an empty text and a number below 1.
-    Any other word, "no" too, leaves it as it is on a new operator."""
-    word = constant.strip('"').lower()
-    try:
-        return float(word) < 1
-    except ValueError:
-        return word in ("off", "false", "")
-
-
 def _component_files(td_type: str, lines: list) -> list:
     """The component files a node with these .parm lines loads when the built file is opened
     (ticket 271): constants, for what an expression gives is not known here. None under
@@ -586,7 +575,7 @@ def _component_files(td_type: str, lines: list) -> list:
             said[code] = value if mode == "0" else None
     codes = ["file"] if td_type == "COMP:engine" else []
     switch = said.get("enableexternaltox")
-    if switch is None or not _reads_as_off(switch):
+    if switch is None or not _LOADED.reads_as_off(switch):
         codes.append("externaltox")
     found = [_FILES.named("File", said.get(code)) for code in codes]
     return [path for path, _absolute in filter(None, found)]

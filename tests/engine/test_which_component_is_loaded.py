@@ -524,6 +524,17 @@ def test_the_design_says_whether_the_file_is_loaded(tmp_path, tox, mode, place, 
     assert "does not load" in said and said in _checked(design)[1]
 
 
+@pytest.mark.parametrize("value,off", [("no", False), ("maybe", False), ({"raw": "no"}, False),
+                                       (0.5, True), ("false", True), ("", True)], ids=str)
+def test_a_switch_is_off_where_touchdesigner_reads_it_as_off(tmp_path, tox, value, off):
+    """Read in 2025.33550 (ticket 247): a word that is none of its two changes no switch, and
+    a number below 1 is off. The sentence says what the written line does."""
+    design = _design(_fx(tox(PLAIN), parameters={"enableexternaltox": value}))
+    _folder, built = _build(tmp_path / "out", design)
+    for said in (built, _checked(design)[1]):
+        assert bool([w for w in said if "does not load" in w]) is off, said
+
+
 def test_it_is_loaded_when_the_design_says_nothing(tmp_path, tox):
     folder, built = _build(tmp_path / "out", _design(_fx(tox(PLAIN))))
     assert [x for x in _lines(folder) if x.startswith("enable")] == ["enableexternaltox 0 on"]

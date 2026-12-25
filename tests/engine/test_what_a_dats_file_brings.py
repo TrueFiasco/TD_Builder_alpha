@@ -702,3 +702,34 @@ def test_a_linked_file_whose_encoding_the_design_names_is_not_said(tmp_path):
                      standalone=False)
     b = _build(tmp_path, design, files={"t.csv": "n,ü\n".encode("cp1252")})
     assert not [w for w in b.build_warnings if "UTF-8" in w]
+
+
+BIG = [[str(n), "ü" * (300 if n == 7 else 2)] for n in range(700)]
+
+
+@KINDS
+@pytest.mark.parametrize("standalone", [True, False])
+@pytest.mark.parametrize("rows", [BIG, [["a\tb", "c\nd"], ['"', ","]]], ids=["big", "odd"])
+def test_a_csv_holds_every_cell_ticket_97_writes(tmp_path, rows, standalone, kind):
+    """A .csv keeps a tab and a line end in a cell, which a linked .tsv is refused for, and a
+    table of more than 255 rows, from the design and from the file."""
+    b = _build(tmp_path, _design(_dat(file="t.csv", rows=rows), standalone=standalone), kind)
+    assert _rows(tmp_path, kind) == rows
+    text = dat_files.linked_text("t.csv", rows)
+    if standalone:
+        (tmp_path / "from").mkdir()
+        _build(tmp_path / "from", _design(_dat(file="t.csv")), kind, {"t.csv": text.encode()})
+        assert _rows(tmp_path / "from", kind) == rows
+    else:
+        assert (tmp_path / "t.csv").read_bytes() == text.encode()
+        assert not [w for w in b.build_warnings if w.startswith("'t'")]
+
+
+def test_two_dats_share_a_csv_if_their_cells_are_the_same(tmp_path):
+    def design(text):
+        return _design(_dat("a", file="s.csv", text=text),
+                       _dat("b", file="s.csv", rows=[["a", "b"], ["1", "2"]]), standalone=False)
+    _build(tmp_path, design('"a",b\n1,2\n'))
+    assert dat_files.rows_in("s.csv", (tmp_path / "s.csv").read_text()) == [["a", "b"], ["1", "2"]]
+    with pytest.raises(ValueError, match="both name the file 's.csv'"):
+        _build(tmp_path, design("a,b\n1,3\n"))

@@ -145,9 +145,7 @@ def findings(design) -> List[str]:
     at every depth. A warning, never an error: an empty button is a place to click on."""
     found: Dict[str, Tuple[List[str], List[bool]]] = {}
     for node in design.in_design_order():
-        # its children may also be written elsewhere: the "parent" form of a .tox
-        kind = left_empty(node.raw, node.listed) \
-            if node.family == "COMP" and not node.children() else ""
+        kind = left_empty(node.raw, node.listed) if node.family == "COMP" else ""
         if kind:
             paths, cloned = found.setdefault(kind, ([], []))
             paths.append(node.rel_path)

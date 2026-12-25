@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import td
 from utils.logging import log_message
 from utils.td_errors import (
+    COOKING_OFF_NOTE,
     ENGINE_BLIND_NOTE,
     KINDS,
     collect,
@@ -260,6 +261,9 @@ class ErrorMonitorService:
             if collected["glsl_unread"]:
                 notes["glsl_not_checked"] = collected["glsl_unread"]
                 notes["glsl_note"] = glsl_unread_note(collected["glsl_unread"])
+            if collected["cooking_off"]:
+                notes["cooking_off"] = collected["cooking_off"]
+                notes["cooking_off_note"] = COOKING_OFF_NOTE
             notes["script_errors"] = collected["read"]["script"]
 
             # An Error DAT row that says what a failed callback says is dropped,

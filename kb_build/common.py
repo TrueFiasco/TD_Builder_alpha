@@ -1136,6 +1136,13 @@ def _encode(model, texts, normalize: bool = False, batch_size: int = 256, thread
                         batch_size=batch_size, normalize_embeddings=normalize)
 
 
+# How many chunks Chroma's index looks at for one question (100 unless told). At 100 it left out
+# near chunks: on 111 of the 261 eval questions one or more of the 40 nearest, on 3 the nearest
+# itself. At 1000 that is 2 and 0, for about 1 ms more a question (25 December 2026, 7,950 chunks).
+# It is kept in the collection, so the server needs no setting of its own.
+INDEX_SEARCH_EF = 1000
+
+
 def write_collection(vdb: Path, collection: str, ids: list, embeddings, documents: list,
                      metadatas: list, batch: int = 512) -> int:
     """A new collection in the folder ``vdb``, its vector index saved up to the last chunk.
@@ -1149,7 +1156,8 @@ def write_collection(vdb: Path, collection: str, ids: list, embeddings, document
     n = len(ids)
     each = max(3, min(batch, n))          # Chroma takes no less than 3
     coll = chromadb.PersistentClient(path=str(vdb)).create_collection(   # default L2 space
-        collection, metadata={"hnsw:sync_threshold": each, "hnsw:batch_size": min(100, each)})
+        collection, metadata={"hnsw:sync_threshold": each, "hnsw:batch_size": min(100, each),
+                              "hnsw:search_ef": INDEX_SEARCH_EF})
     cuts = sorted({0, *range(n % batch, n + 1, batch)})
     for i, j in zip(cuts, cuts[1:]):
         coll.upsert(ids=ids[i:j], embeddings=[e.tolist() for e in embeddings[i:j]],
@@ -1163,6 +1171,10 @@ def write_collection(vdb: Path, collection: str, ids: list, embeddings, document
         if saved.get("VECTOR") is None or saved["VECTOR"] != saved.get("METADATA"):
             raise RuntimeError(f"Chroma saved the vector index only up to {saved.get('VECTOR')} of "
                                f"{saved.get('METADATA')} in {vdb}: a search would not find the same at each start")
+    kept = ((coll.configuration_json or {}).get("hnsw") or {}).get("ef_search")
+    if kept != INDEX_SEARCH_EF:           # a Chroma that no longer reads the name above
+        raise RuntimeError(f"Chroma did not keep the index's search setting in {vdb}: ef_search is {kept}, "
+                           f"not {INDEX_SEARCH_EF}; a search would leave out near chunks")
     return coll.count()
 
 

@@ -2700,6 +2700,12 @@
   vector index unsaved (782 of 7,949 chunks in the last build), and Chroma built that part anew
   at each start, a little differently: about 4 % of the questions got other candidates. The
   build now saves the whole index and stops when it is not saved. It takes a rebuilt KB.
+- **A search no longer leaves out chunks that lie nearest to the question** (ticket 06). Chroma's
+  index looks at 100 chunks for each question unless told otherwise. On 111 of the 261 eval
+  questions it left out one or more of the 40 nearest, and on 3 the nearest of all. The build now
+  stores 1,000 in the KB: 2 questions still miss one, none the nearest. A question takes about
+  1 ms more, the server's start is the same. It takes a rebuilt KB. The index of a user's own
+  components keeps Chroma's 100 for now.
 - **The widgets of a printed control panel no longer lie on one another, and the widget
   catalogue names channels that exist** (ticket 316; guidance only, no build changes).
   - A build can neither place nor size a palette widget, and all of them stand at the same

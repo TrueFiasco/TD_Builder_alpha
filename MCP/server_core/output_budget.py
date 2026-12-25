@@ -10,10 +10,12 @@ the PR CI lane. When output is over budget they replace the flood with an explic
 non-silent signal — the same "never a silent truncation, always report the omitted
 count" rule as ``_collapse_seq_params`` in mcp_server.py.
 
-Caps are env-tunable and default *far* above any normal artifact, so typical calls
-are returned byte-identical and the eval / acceptance suites see zero behavioral
-change. The truncation signal always lives in a **non-error** field so the agent-eval
-scorer's ``_envelope_ok`` keeps treating a truncated-but-valid result as success.
+The cap is env-tunable. Since ticket 324 it is the 24 KB at which a client cuts an
+answer: the default answer of ``hybrid_search`` is the short form (``search_answer``),
+which stays under it, and the long form (``compact=false``) loses the records of its
+last hits first. The truncation signal always lives in a **non-error** field so the
+agent-eval scorer's ``_envelope_ok`` keeps treating a truncated-but-valid result as
+success.
 """
 import json
 import os
@@ -30,10 +32,16 @@ def _cap(env_name: str, default: int) -> int:
     return default
 
 
-# Generous default: a normal query serialises well under it; only heavy multi-result
-# enrichment trips the budget. 64 KB: a client may refuse a longer answer outright (Claude Code did at 88,000
-# characters), and a shed answer is worth more than a refused one.
-HYBRID_SEARCH_MAX_BYTES = _cap("TD_HYBRID_SEARCH_MAX_BYTES", 64 * 1024)
+# 24 KB, the size at which a client cuts an answer in the middle (the other KB lookups
+# page at the same size). It was 64 KB, which never protected an answer: measured over
+# 171 questions the default answer was 29.8 KB in the middle and 106 were over 24 KB.
+# The short form is 7 KB in the middle and none of those is over 24 KB, so the budget
+# now meets the long form only. An answer that the server sheds says what it left out;
+# one that the client cuts does not.
+HYBRID_SEARCH_MAX_BYTES = _cap("TD_HYBRID_SEARCH_MAX_BYTES", 24 * 1024)
+
+# Room kept for the `_truncation` note, which is added after the shedding.
+NOTE_ROOM = 700
 
 # Stage-3 shed: chars of a hit's `content` snippet kept (enough for the
 # operator-identifying lead sentence; the omitted length is always reported).
@@ -43,6 +51,12 @@ SHED_CONTENT_KEEP = 280
 def sized(obj) -> int:
     """Serialized UTF-8 byte length under the same encoder the handlers use."""
     return len(json.dumps(obj, default=str, ensure_ascii=False).encode("utf-8"))
+
+
+def emitted(obj) -> int:
+    """Bytes of ``obj`` as the ``hybrid_search`` handler sends it (``json.dumps``
+    defaults: a letter outside ASCII is six bytes there, so ``sized`` counts too few)."""
+    return len(json.dumps(obj, default=str).encode("utf-8"))
 
 
 def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
@@ -58,7 +72,9 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
       re-measured between each so later stages fire only when still needed:
 
         1. strip the heavy hydrated ``parameters`` dicts (exactly the compact
-           shape), leaving a ``{parameters_omitted, parameter_count}`` marker;
+           shape), leaving a ``{parameters_omitted, parameter_count}`` marker: the
+           last ranked hit first, and only as many as it takes, so the first hits of
+           a long answer keep their records;
         2. slim ``relationships`` values to name level — ``sample_examples``
            payloads become an ``examples_omitted`` count, hydrated
            ``common_parameters`` become ``common_parameter_names``;
@@ -72,8 +88,9 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
     """
     if not isinstance(results, dict):
         return results, False
-    if sized(results) <= max_bytes:
+    if emitted(results) <= max_bytes:
         return results, False
+    room = max(max_bytes - NOTE_ROOM, 0)           # the note below must fit too
 
     raw_hits = results.get("semantic_results")
     hits = [h for h in raw_hits if isinstance(h, dict)] if isinstance(raw_hits, list) else []
@@ -83,9 +100,11 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
     # fidelity fields are deliberately NOT touched: a shed envelope must still
     # answer "which params exist" / "how were these scored" without a follow-up.
     stripped = 0
-    for h in hits:
+    for h in reversed(hits):
         if "parameters" not in h:
             continue
+        if emitted(results) <= room:
+            break
         pc = h.get("parameter_count")
         if pc is None and isinstance(h.get("parameters"), (list, dict)):
             pc = len(h["parameters"])
@@ -96,12 +115,12 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
             h["parameter_count"] = pc
         stripped += 1
     if stripped:
-        stages.append(f"parameters omitted from {stripped} hit(s)")
+        stages.append(f"parameters omitted from {stripped} hit(s), the last ranked first")
 
     # Stage 2 — relationships enrichment down to name level. Fires when stage 1
     # was not enough, or could not fire at all (an oversized compact-mode
     # envelope has no per-hit `parameters` to shed).
-    if sized(results) > max_bytes:
+    if emitted(results) > room:
         rels = results.get("relationships")
         slimmed = 0
         if isinstance(rels, dict):
@@ -126,7 +145,7 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
     # Stage 3 — trim hit content to a stub. Last resort: content is the grounding
     # snippet the caller reads, so it goes only when the envelope is still over.
     user_trimmed = False
-    if sized(results) > max_bytes:
+    if emitted(results) > room:
         trimmed = 0
         for h in hits:
             c = h.get("content")

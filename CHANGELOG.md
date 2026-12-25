@@ -11,6 +11,25 @@
   warning at the start). A number with a suffix (`0.3.0-beta.1`) counts as the number before
   it; it read as "unknown". A test holds the numbers this repository ships together: server,
   package, `KB/manifest.json` and `scripts/vector_db_release.json`.
+- **`hybrid_search` answers in a short form by default** (ticket 324). Measured over 171
+  questions with five results, the answer was 29.8 KB in the middle, and 106 of them were
+  over the 24 KB at which a client cuts. Half of the bytes were the first twelve parameter
+  records of each hit's operator, a quarter the sample examples.
+  - *The short form.* Each hit keeps its text, its score and its operator's true parameter
+    count. The parameter names of an operator stand on its first hit; a later hit of the
+    same operator says where they are (`parameter_names_in_result`). A relationship's
+    sample examples become their count (`examples_omitted`). `_short_form` names the calls
+    that give the rest: `get_parameter_detail`, `get_operator_info`,
+    `find_operator_examples`.
+  - *The long form is there on request:* `compact=false`, as before. An agent or script
+    that read the twelve records from the default answer must now pass it.
+  - *The server's limit for this tool is 24 KB, the client's* (was 64 KB, which never
+    protected an answer; `TD_HYBRID_SEARCH_MAX_BYTES` sets another). A long answer over it
+    loses the parameter records of its last hits first, and only as many as it takes, so
+    the first hits keep theirs. The size is measured as the answer is sent.
+  - *`operators.json` is parsed once at the start.* The search's router took the 38 MB
+    apart a second time; it now gets name, class and family of each operator from the
+    graph that has read the file.
 - **Search: a parameter page that repeats on several operators is shown once** (ticket 324).
   - *Copies once.* 1,077 of 2,827 parameter pages are a copy of another operator's page
     but for the operator's name (the "Common" page, for example), and one page could fill

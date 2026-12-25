@@ -34,7 +34,8 @@ class UnifiedSearchAdapter:
                  graph_path: Optional[str] = None,
                  use_legacy: bool = False,
                  user_search: bool = False,
-                 operators: Optional[List[dict]] = None):
+                 operators: Optional[List[dict]] = None,
+                 operators_from=None):
         """
         Initialize search adapter.
 
@@ -50,6 +51,11 @@ class UnifiedSearchAdapter:
             operators: The "operators" list of operators.json if the caller has
                 already parsed it; the retrieval stack then does not read the
                 file again.
+            operators_from: An object that may have parsed that file (the
+                server's knowledge graph). It is asked with
+                ``operator_identities_in(kb_root)``; an object without that
+                method, or one that read another file, answers nothing and the
+                retrieval stack reads the file itself.
         """
         print("[INIT] Initializing Unified Search Adapter...")
 
@@ -59,6 +65,7 @@ class UnifiedSearchAdapter:
         self.use_legacy = use_legacy
         self.user_search = bool(user_search)
         self.operators = operators
+        self.operators_from = operators_from
 
         print(f"  Embedding provider: {SearchConfig.EMBEDDING_PROVIDER}")
         print(f"  Embedding model: {SearchConfig.EMBEDDING_MODEL}")
@@ -157,7 +164,7 @@ class UnifiedSearchAdapter:
                 vector_search=self.vector_search,
                 knowledge_graph=self.knowledge_graph,
                 user_store=user_store,
-                operators=self.operators,
+                operators=self._parsed_operators(kb_root),
             )
             print("  Retrieval stack ready (Phase 2 hybrid)")
         except Exception as e:
@@ -207,6 +214,18 @@ class UnifiedSearchAdapter:
     # ==================================================================
     # PUBLIC API - Maintains backward compatibility with HybridGraphRAG
     # ==================================================================
+
+    def _parsed_operators(self, kb_root) -> Optional[List[dict]]:
+        """The operators of ``<kb_root>/operators.json`` if someone has parsed them."""
+        if self.operators is not None:
+            return self.operators
+        ask = getattr(self.operators_from, "operator_identities_in", None)
+        if ask is None:
+            return None
+        try:
+            return ask(kb_root) or None       # an empty list would count as given
+        except Exception:
+            return None
 
     def search(self, query: str, n_results: int = 5,
                include_relationships: bool = True,

@@ -67,6 +67,7 @@ except ImportError:
 # Output budgets for the two flood-prone tools (W4b). server_core is on sys.path
 # (inserted above); output_budget is a pure json/os module — safe to import here.
 from output_budget import budget_hybrid_results  # noqa: E402
+import search_answer  # noqa: E402  (ticket 324: hybrid_search's short form; pure)
 from output_budget import _cap as _budget_cap, sized as _sized  # noqa: E402
 from stdio_input import take_stdin  # noqa: E402
 import guide_pages  # noqa: E402  (ticket 56: the KB's wiki pages, by name; pure)
@@ -1416,6 +1417,8 @@ def _load_kb():
                 # until the first register_component commit creates the store).
                 # Every eval/gate adapter passes user_search=False explicitly.
                 user_search=True,
+                # operators.json is parsed once: the graph above has read it
+                operators_from=knowledge_graph,
             )
         except Exception as e:
             _KB_STATUS = "partial"
@@ -2264,7 +2267,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             annotations=READ_ONLY,
             name="hybrid_search",
-            description="Search TouchDesigner documentation using semantic search + knowledge graph. Returns relevant operators, parameters, concepts with relationships.",
+            description=search_answer.TOOL_DESCRIPTION,
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -2279,8 +2282,8 @@ async def list_tools() -> list[Tool]:
                     },
                     "compact": {
                         "type": "boolean",
-                        "description": "If true, omit per-hit parameter dicts (keep the true counts) to save context. Default: false, which caps each hit's parameters to a small number.",
-                        "default": False
+                        "description": search_answer.COMPACT_ARGUMENT,
+                        "default": True
                     }
                 },
                 "required": ["query"]
@@ -3620,7 +3623,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
         if name == "hybrid_search":
             query = arguments["query"]
             n_results = arguments.get("n_results", 5)
-            compact = arguments.get("compact", False)
+            compact = arguments.get("compact", True)   # the short form (search_answer)
 
             if not hybrid_search:
                 return [TextContent(type="text", text="ERROR: Hybrid search not initialized")]
@@ -3649,6 +3652,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         except Exception:
                             pass
 
+                if compact:
+                    search_answer.short_form(results)
                 _shorten_sample_examples(results.get('relationships'))
 
                 # A hit on a guide page (ticket 56): the page's stub and the call that

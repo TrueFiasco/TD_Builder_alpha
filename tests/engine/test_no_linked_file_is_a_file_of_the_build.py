@@ -377,7 +377,7 @@ def _no_folders(at):
     yield at / "notes.txt", "notes.txt': it is a file."
     yield at / "notes.txt" / "shows", "notes.txt' is a file."
     yield at / ("a" * 300), ""
-    yield f"{at}/a\0b", "null character"
+    yield f"{at}/a\0b", "a\\0b': it holds a character that no path can have."
     if ON_WINDOWS:
         yield at / "a<b", ""
         yield next(f"{letter}:/shows" for letter in "QRSTUVWXYZBA"      # no such drive

@@ -152,8 +152,10 @@ def make_output_folder(output_dir) -> Path:
     except (OSError, ValueError) as e:      # ValueError: a zero character
         file = next((at for at in (folder, *folder.parents) if _is_file(at)), None)
         why = ("it is a file" if file == folder else f"'{file}' is a file" if file else
-               getattr(e, "strerror", None) or e)
-        raise ValueError(f"The build cannot use the output_dir '{folder}': {why}. Give the path "
+               "it holds a character that no path can have" if isinstance(e, ValueError) else
+               e.strerror or e)
+        shown = str(folder).replace("\0", "\\0")
+        raise ValueError(f"The build cannot use the output_dir '{shown}': {why}. Give the path "
                          f"of a folder.") from e
 
 

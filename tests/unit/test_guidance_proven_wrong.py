@@ -28,6 +28,9 @@ What each name is, and the proof:
   on the component and works only inside it.
 - The Lister has no CHOP output: its outputs are the DATs `out_table` and
   `out_selected`; the selection is its `Selectedrows` parameter.
+- A palette widget's channel is not called `v1` or `u`. It is `Value` on most, and what its
+  parameter `Valname0` says; a drop-down menu gives no channel at `valueOut`, a table (all
+  fourteen widgets of the catalogue read on 25 December 2026, ticket 316).
 - `TDTexCoord()` gives no texture coordinates on POP geometry, with no error.
 - In a parameter, `../name` climbs out of the operator's network; a sibling is
   its bare name.
@@ -255,6 +258,66 @@ def test_lister_outputs_are_its_dats():
     doc = yaml.safe_load(_read(EXPERTISE / "ui_design_patterns.yaml"))
     lister = next(v["lister"] for v in doc.values() if isinstance(v, dict) and "lister" in v)
     assert lister_faults(lister) == []
+
+
+# --- The channels and sizes of the palette's widgets ----------------------------
+
+# (channels, width and height) as read at the outputs of the widgets, 2025.33550
+WIDGETS_READ = {
+    "sliderVert": (["Value"], [450, 150]), "sliderHorz": (["Value"], [450, 20]),
+    "slider2D": (["X", "Y"], [450, 180]), "buttonToggle": (["Value"], [450, 26]),
+    "buttonMomentary": (["Value"], [450, 26]), "buttonRadio": (["Value"], [450, 26]),
+    "buttonCheckbox": (["Value"], [450, 26]), "knobFixed": (["Value"], [450, 110]),
+    "knobEndless": (["Value"], [450, 110]), "float1": (["Value"], [450, 26]),
+    "float2": (["Value0", "Value1"], [450, 26]),
+    "float3": (["Value0", "Value1", "Value2"], [450, 26]),
+    "float4": (["Value0", "Value1", "Value2", "Value3"], [450, 26]),
+    "dropDownMenu": (["menuIndex"], [450, 26]),
+}
+
+
+def widget_faults(catalog: dict) -> list[str]:
+    """Each widget of the catalogue whose channels or size are not the ones read. The Lister
+    has no channels and a check of its own."""
+    bad = []
+    for name in sorted((set(catalog) | set(WIDGETS_READ)) - {"lister"}):
+        entry, read = catalog.get(name), WIDGETS_READ.get(name)
+        if entry is None or read is None:
+            bad.append(f"{name}: " + ("not in the catalogue" if read else "nobody has read it"))
+            continue
+        given = [o["channel"] for o in entry["outputs"] if "channel" in o]
+        if (given, entry["default_size"]) != read:
+            bad.append(f"{name}: {given} {entry['default_size']}, read: {read[0]} {read[1]}")
+    menu = catalog.get("dropDownMenu") or {}
+    if "out_menu0Index" not in [o.get("op") for o in menu.get("outputs", []) if "channel" in o]:
+        bad.append("dropDownMenu: its channel is at out_menu0Index; its valueOut is a table")
+    return bad
+
+
+def _catalog() -> dict:
+    return yaml.safe_load(_read(EXPERTISE / "ui_design_patterns.yaml"))["widget_catalog"]
+
+
+def test_widget_check_catches_the_old_entries():
+    old = dict(_catalog(), sliderVert={"outputs": [{"channel": "v1"}], "default_size": [60, 200]},
+               dropDownMenu={"outputs": [{"channel": "menuIndex"}], "default_size": [450, 26]},
+               newWidget={"outputs": [{"channel": "Value"}], "default_size": [450, 26]})
+    old.pop("float4")
+    said = "\n".join(widget_faults(old))
+    assert all(x in said for x in ("sliderVert: ['v1']", "dropDownMenu: its channel is at",
+                                   "newWidget: nobody has read it", "float4: not in"))
+
+
+def test_the_catalogue_names_the_channels_the_widgets_have():
+    assert widget_faults(_catalog()) == []
+
+
+def test_no_example_renames_a_channel_by_a_name_no_widget_has():
+    """`renamefrom: "v1 v1 v1"` renamed nothing. Every widget's channel is called the same, so
+    the example takes them all (`*`), with one Rename CHOP for each widget."""
+    doc = yaml.safe_load(_read(EXPERTISE / "ui_design_patterns.yaml"))
+    assert doc["wiring_patterns"]["named_outputs"]["example"]["rename_params"] == {
+        "renamefrom": "*", "renameto": "brightness"}
 
 
 # --- TDTexCoord on POP geometry -------------------------------------------------

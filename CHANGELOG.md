@@ -2665,10 +2665,9 @@
     is refused as before. One expression given for the list is that field's, with the first
     value beside it, as the build wrote it before. A null or an object among the values left
     over is never written: the warning names it as the design gives it (`Left over: null.`).
-  - A list with fewer values than the fields the KB lists, for a name the old table does
-    not have (`"fontcolor": [1]`), and an empty list: one warning, which names the fields
-    left as they are, or says that nothing is written. A colour of three values leaves
-    nothing out: the alpha is a parameter of its own.
+  - An empty list for a group of fields the KB lists, for a name the old table does not
+    have (`"lag": []`): one warning, that nothing is written for it. A shorter list says
+    nothing, as before: the values given are written (a vec3 in a GLSL TOP's `vec0value`).
   - A list with more values than the operator has fields: the fields there are, and a
     warning in both tools that names the operator's place, its fields, the rest, and what
     to write instead (`'c/n1': parameter 'period' has 1 field, period, and the list gives 2
@@ -2701,7 +2700,8 @@
     the place of its field. On a parameter of one field, and on an operator with one angle,
     the expression is written with the value, and no sentence says it is lost. A loaded
     component's file replaces the value, so nothing is refused there. For a list of blocks
-    the advice puts the expression on a field of the first block, beside its value. An
+    the advice puts the expression on a field of the first block, beside its value. The
+    advice gives the whole list, so that followed word by word it builds. An
     expression in the list itself comes before one given for the whole list, as before. A
     list with no place is left out whole, with its own warning. A list of expressions
     beside the list (`"expressions": {"t": ["absTime.seconds", "0", "0"]}`) is an expression

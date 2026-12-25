@@ -773,80 +773,92 @@ def test_blocks_are_valid_under_either_key(server, packed, tmp_path, key, kind, 
     assert [ln for ln in written if ln.startswith(("vec0", "fills0", "const0"))] == lines
 
 
-# A list beside one expression for all of it, and the list its advice gives:
-# (type, family, parameters, the line the advice writes)
+# A list beside one expression for all of it, and the list its advice gives, followed word
+# by word: also longer than the sentence shows a list (type, family, parameters, lines written)
 BESIDE_FOLLOWED = [
-    ("noise", "TOP", {"t": [1, 2, 3]}, f"tx 49 0 {_SECONDS}"),
-    ("constant", "CHOP", {"const": [{"value": 2}]}, f"const0value 49 2 {_SECONDS}"),
-    ("constant", "CHOP", {"const": [{"name": "a", "value": 2}, {"name": "b", "value": 3}]},
-     f"const0value 49 2 {_SECONDS}"),
-    ("glsl", "TOP", {"vec": [{"name": "a", "valuex": 1}]}, f"vec0valuex 49 1 {_SECONDS}"),
+    ("noise", "TOP", {"t": [1, 2, 3]}, [f"tx 49 0 {_SECONDS}", "ty 0 2", "tz 0 3"]),
+    ("constant", "TOP", {"color": [1, 0, 0, 1]},
+     [f"colorr 49 0 {_SECONDS}", "colorg 0 0", "colorb 0 0", "alpha 0 1"]),
+    ("glsl", "TOP", {"vec0value": [1, 2, 3, 4]},
+     [f"vec0valuex 49 0 {_SECONDS}", "vec0valuey 0 2", "vec0valuez 0 3", "vec0valuew 0 4"]),
+    ("constant", "CHOP", {"const": [{"value": 2}]}, [f"const0value 49 2 {_SECONDS}"]),
+    ("constant", "CHOP", {"const": [{"name": "a", "value": 1}, {"name": "b", "value": 2},
+                                    {"name": "c", "value": 3}]},
+     ["const0name 0 a", f"const0value 49 1 {_SECONDS}", "const1name 0 b", "const1value 0 2",
+      "const2name 0 c", "const2value 0 3"]),
+    ("glsl", "TOP", {"vec": [{"name": "a", "valuex": 1}]},
+     ["vec0name 0 a", f"vec0valuex 49 1 {_SECONDS}"]),
 ]
 
 
 @both
-@pytest.mark.parametrize("kind, family, given, line", BESIDE_FOLLOWED,
+@pytest.mark.parametrize("kind, family, given, lines", BESIDE_FOLLOWED,
                          ids=[json.dumps(c[2])[:40] for c in BESIDE_FOLLOWED])
 def test_the_advice_for_a_list_beside_one_expression_builds(tmp_path, fake_kb, mode, kind,
-                                                            family, given, line):
+                                                            family, given, lines):
     """Followed word by word, the list the refusal gives is valid, builds with no word about
-    the list, and writes the expression."""
+    the list, and writes the expression and every value: the advice is never shortened."""
     name = next(iter(given))
     design = _design(_op("n1", family, kind, parameters=given, expressions={name: _SECONDS}))
     with pytest.raises(DesignError) as refused:
         _converted(design)
     said, = [s for s in refused.value.problems if "one expression for all of it" in s]
     advice = json.loads(said.split(", as in ", 1)[1].rsplit(", or leave out", 1)[0])
+    assert "..." not in advice
     followed = _design(_op("n1", family, kind, parameters={name: advice}))
     parts = design_parts.settle(copy.deepcopy(followed))
     assert parts.problems == [] and _about_lists(parts.left_over) == [] \
         and not [s for s in parts.left_over if "blocks" in s], parts.left_over
     root, b = _build(tmp_path, followed, mode)
-    assert line in _parm(root, "n1")
+    prefix = tuple({ln.split(" ", 1)[0][:4] for ln in lines})
+    assert [ln for ln in _parm(root, "n1") if ln.startswith(prefix)] == lines
     assert not [w for w in _about_lists(b.build_warnings) + [w for w in b.build_warnings
                                                             if "blocks" in w] if "n1'" in w]
 
 
-# A list shorter than the fields the KB lists, outside the old table, and an empty one:
-# one warning each, and the build goes ahead (the ruling: what only the KB says does not fit
-# warns). (type, family, parameters, the sentence after the place, the lines written)
-SHORT = [
-    ("text", "COMP", {"fontcolor": [1]},
-     "parameter 'fontcolor' has 3 fields, fontcolorr, fontcolorg, fontcolorb, and the list "
-     "gives 1 value: fontcolorg and fontcolorb are left as they are.", ["fontcolorr 0 1"]),
-    ("lag", "CHOP", {"lag": []},
-     "parameter 'lag' is an empty list: nothing is written for it.", []),
-    ("sphere", "SOP", {"rad": [1, 2]},
-     "parameter 'rad' has 3 fields, radx, rady, radz, and the list gives 2 values: radz is "
-     "left as it is.", ["radx 0 1", "rady 0 2"]),
+# An empty list for a group the KB lists, outside the old table: one warning, and nothing is
+# written (the ruling: what only the KB says does not fit warns). A shorter list says nothing,
+# as on main: which groups may not be shorter is ticket 334's.
+@both
+@deep
+def test_an_empty_list_is_named(tmp_path, fake_kb, mode, deep):
+    design = _design(_op("n1", "CHOP", "lag", parameters={"lag": []}), deep=deep)
+    place = "c/n1" if deep else "n1"
+    said = f"'{place}': parameter 'lag' is an empty list: nothing is written for it."
+    parts = design_parts.settle(copy.deepcopy(design))
+    assert parts.problems == []
+    assert [s for s in parts.left_over if f"'{place}'" in s] == [said]
+    root, b = _build(tmp_path, design, mode)
+    assert said in b.build_warnings
+    assert [ln for ln in _parm(root, place) if ln.startswith("lag")] == []
+
+
+# (type, family, parameters, the lines written)
+SHORTER = [
+    ("text", "COMP", {"fontcolor": [1]}, ["fontcolorr 0 1"]),
+    ("sphere", "SOP", {"rad": [1, 2]}, ["radx 0 1", "rady 0 2"]),
+    ("glsl", "TOP", {"vec0value": [1, 2, 3]}, ["vec0valuex 0 1", "vec0valuey 0 2",
+                                               "vec0valuez 0 3"]),
+    ("glsl", "TOP", {"vec": [{"name": "a", "value": [1, 2, 3]}]},
+     ["vec0name 0 a", "vec0valuex 0 1", "vec0valuey 0 2", "vec0valuez 0 3"]),
+    ("text", "COMP", {"fontcolor": [1, 0, 0]}, ["fontcolorr 0 1", "fontcolorg 0 0",
+                                                "fontcolorb 0 0"]),
+    ("constant", "TOP", {"color": [1, 0, 0]}, ["colorr 0 1", "colorg 0 0", "colorb 0 0"]),
+    ("geo", "COMP", {"t": [1, 2]}, ["tx 0 1", "ty 0 2"]),
 ]
 
 
 @both
-@deep
-@pytest.mark.parametrize("kind, family, given, said, lines", SHORT,
-                         ids=[json.dumps(c[2]) for c in SHORT])
-def test_a_list_shorter_than_the_fields_is_named(tmp_path, fake_kb, mode, deep, kind, family,
-                                                 given, said, lines):
-    design = _design(_op("n1", family, kind, parameters=given), deep=deep)
-    place = "c/n1" if deep else "n1"
+@pytest.mark.parametrize("kind, family, given, lines", SHORTER,
+                         ids=[json.dumps(c[2])[:40] for c in SHORTER])
+def test_a_shorter_list_writes_its_values_and_says_nothing(tmp_path, fake_kb, mode, kind,
+                                                           family, given, lines):
+    """As on main: the values given are written, the other fields keep theirs, and neither
+    tool says a word of the list (a vec3 in a group of four fields is the normal form)."""
+    design = _design(_op("n1", family, kind, parameters=given))
     parts = design_parts.settle(copy.deepcopy(design))
-    assert parts.problems == []
-    assert [s for s in parts.left_over if f"'{place}'" in s] == [f"'{place}': {said}"]
+    assert parts.problems == [] and _about_lists(parts.left_over) == [], parts.left_over
     root, b = _build(tmp_path, design, mode)
-    assert f"'{place}': {said}" in b.build_warnings
-    name = next(iter(given))
-    assert [ln for ln in _parm(root, place) if ln.split(" ", 1)[0].startswith(name)] == lines
-
-
-@both
-@pytest.mark.parametrize("given", [{"fontcolor": [1, 0, 0]}, {"fontcolor": [1, 0, 0, 0.5]},
-                                   {"color": [1, 0, 0]}, {"t": [1, 2]}], ids=json.dumps)
-def test_a_colour_without_its_alpha_and_the_old_table_say_nothing(tmp_path, fake_kb, mode,
-                                                                   given):
-    """The alpha is a parameter of its own: a colour of three values leaves nothing out. The
-    old table's names keep its rule (two values and more, ticket 213)."""
-    kind, family = {"fontcolor": ("text", "COMP"), "color": ("constant", "TOP"),
-                    "t": ("geo", "COMP")}[next(iter(given))]
-    parts = design_parts.settle(_design(_op("n1", family, kind, parameters=given)))
-    assert parts.problems == [] and _about_lists(parts.left_over) == []
+    assert not [w for w in _about_lists(b.build_warnings) if "n1'" in w]
+    prefix = tuple({ln.split(" ", 1)[0][:4] for ln in lines})
+    assert [ln for ln in _parm(root, "n1") if ln.startswith(prefix)] == lines

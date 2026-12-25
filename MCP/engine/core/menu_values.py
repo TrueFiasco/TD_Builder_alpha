@@ -266,28 +266,18 @@ def left_over(param_name, value, token: str) -> Optional[tuple]:
 
 
 def _too_short(param_name, value, split) -> Optional[str]:
-    """The end of a warning for a list with fewer values than the fields the KB lists for
-    the parameter (``"fontcolor": [1]``: fontcolorg and fontcolorb are left as they are), or
-    an empty one (nothing is written), or None. Only for a group the old table does not have:
-    its names (``VECTOR_PARAMS``, ``INDEXED_PARAMS``) keep their rule (``list_needs``, ticket 213). A colour's
-    alpha is a parameter of its own, so a colour of three values leaves nothing out. A
-    warning, as the KB alone says it (the ruling of 24 December)."""
+    """The end of a warning for an empty list given for a group of fields the KB lists, or
+    None: nothing is written for it. Only for a name the old table does not have: its names
+    (``VECTOR_PARAMS``, ``INDEXED_PARAMS``) keep their rule (``list_needs``, ticket 213). A
+    list with fewer values than the fields says nothing, as before: the values given are
+    written, and the rest keep theirs (a vec3 in a GLSL TOP's ``vec0value`` of four fields is
+    the normal form). Which groups may not be shorter is ticket 334's. A warning, as the KB
+    alone says it (the ruling of 24 December)."""
     lower = str(param_name).lower()
     if split.kind != VECTOR or not split.code or lower in VECTOR_PARAMS \
-            or lower in INDEXED_PARAMS or is_resolution(param_name):
+            or lower in INDEXED_PARAMS or is_resolution(param_name) or value:
         return None
-    if not value:
-        return "is an empty list: nothing is written for it."
-    fields = list(split.names)
-    if len(fields) > len(value) and fields[-1].lower().endswith(("alpha", "colora")):
-        fields = fields[:-1]
-    left = fields[len(value):]
-    if not left:
-        return None
-    gives = f"{len(value)} value{'s' if len(value) > 1 else ''}"
-    return (f"has {len(fields)} fields, {', '.join(fields)}, and the list gives {gives}: "
-            f"{_values._and(left)} {'are' if len(left) > 1 else 'is'} left as "
-            f"{'they are' if len(left) > 1 else 'it is'}.")
+    return "is an empty list: nothing is written for it."
 
 
 # The KB's types of a parameter that takes names: of operators (a Render TOP's "geometry", a
@@ -512,7 +502,7 @@ def beside_one_expression(param_name, value, expression, token: str = "") -> str
                 f"of it, {shown}, and no build writes both. Put the expression in a block, on "
                 f"the field it is for, as in {json.dumps(blocks, ensure_ascii=False)}, or leave "
                 f"out one of the two.")
-    example = [{"expr": str(expression)}, *list(value)[1:3]] + (["..."] if len(value) > 3 else [])
+    example = [{"expr": str(expression)}, *list(value)[1:]]      # whole: followed, it builds
     return (f"is a list, {_short(list(value), 80)}, with one expression for all of it, {shown}, "
             f"and no build writes both. Put the expression in the list in the place of the "
             f"field it is for, as in {json.dumps(example, ensure_ascii=False)}, or leave out "
@@ -536,7 +526,7 @@ def _block_with_expression(param_name, value, expression: str, token: str) -> Op
     if group is not None and group.kind == _groups.GROUP and group.names:
         key = group.names[0][len(found.code) + 1:]
     first[key] = ({"expr": expression, "value": beside} if number else {"expr": expression})
-    return [first, *list(value)[1:2]] + (["..."] if len(value) > 2 else [])
+    return [first, *list(value)[1:]]          # the whole list: followed, it builds
 
 
 # The last letter of a parameter that is one field of several (tx, colorr, fromrange1).

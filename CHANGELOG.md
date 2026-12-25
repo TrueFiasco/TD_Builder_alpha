@@ -1790,6 +1790,18 @@
     filled. An Annotate and a Bone COMP are built empty too, which neither tool says yet.
   - *The `control_panel` pattern* of the guidance showed such a slider and button. It shows the
     palette's widgets now, and a test asks the rule about every pattern.
+- **An FBX, glTF In or USD COMP that names a model file is said to be empty** (ticket 317). A
+  build writes the name of the file and nothing inside the component, and both tools said
+  nothing. Read in TouchDesigner 2025.33550: a built file with one of each, the models beside
+  it, stays empty (0 operators at once and 20 s later, no error, no warning), the glTF In COMP
+  also with Auto Import on. A pulse on Import fills each one (14 to 51 operators), and saved
+  and opened again it stays filled.
+  - *Both tools warn*, in the same words, from the rule of ticket 249 (`core/built_empty.py`,
+    `COMPONENT_BUILT_EMPTY`): one sentence per type, at every depth, with what was read to work:
+    open the project with the file in its place, pulse Import (`imp`) once, and save. Import
+    writes a folder `TDImportCache` beside the project.
+  - *Nothing is said* of one with no file, one that lists operators inside, or one that a
+    `.tox` fills. The file is still listed among the files the project needs.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a

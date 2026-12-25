@@ -73,10 +73,9 @@ def test_every_advisory_clause_uses_keys_the_matcher_knows():
             assert clause and set(clause) <= known, r["id"]
 
 
-def test_advisory_ids_meet_other_question_files_only_where_known():
-    """The ids are kept from the design proposal, whose `pu-01` to `pu-24` meet the six ids of
-    the parameter questions without an operator name. Those two files are run apart. Any other
-    meeting is a mistake, and so is any with the two files the gate decides on."""
+def test_advisory_ids_meet_no_other_question_file():
+    """Every advisory id starts with `adv-`, so none meets an id of another question file
+    (the proposal's own `pu-01` to `pu-06` would have met `param_unnamed_queries.jsonl`)."""
     ids = {r["id"] for r in _rows(ADVISORY)}
     met = {}
     for path in EVAL.glob("*.jsonl"):
@@ -84,13 +83,14 @@ def test_advisory_ids_meet_other_question_files_only_where_known():
             both = ids & {r["id"] for r in _rows(path.name)}
             if both:
                 met[path.name] = both
-    assert met == {"param_unnamed_queries.jsonl": {f"pu-0{i}" for i in range(1, 7)}}
+    assert all(i.startswith("adv-") for i in ids)
+    assert met == {}
 
 
 def test_the_scorer_ignores_keys_it_does_not_know():
     import run_eval
 
-    row = next(r for r in _rows(ADVISORY) if r["id"] == "pu-01")
+    row = next(r for r in _rows(ADVISORY) if r["id"] == "adv-pu-01")
     assert row["targets"]
     pyclass, code = row["targets"][0]
     hit = {"content": "", "score": 0.9,

@@ -64,8 +64,8 @@ It is not a floor. `scripts/ci_compare_eval.py` prints every category whose name
 `advisory_` as `ADV` and never fails on it, and `run_eval.py` refuses to write these numbers into
 `baseline.json`. No CI step runs the file. It becomes a floor only after two knowledge-base builds
 have been measured with it (owner's decision, 25 Dec 2026). `targets` (operator class and parameter
-code) is for a later version of the search; the scorer does not read it. The ids `pu-01` to `pu-06`
-also stand in `param_unnamed_queries.jsonl` for other questions, so do not join the two files by id.
+code) is for a later version of the search; the scorer does not read it. Every id starts with `adv-`,
+so none meets an id of another question file.
 
 ### Reproducibility (`--repeats`)
 

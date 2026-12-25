@@ -1742,6 +1742,11 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **One command says whether a built KB holds anything of the computer it was built on**
+  (`kb_build/scan_this_computer.py`). It reads this computer's addresses, fonts, devices,
+  ports and names when it runs, looks for them in every file of the KB folder or the release
+  zip, and prints counts, never a value. `kb-v0.2.2` held such values: menus TouchDesigner
+  fills from the computer. They are wrong on every other one, and mislead a model there.
 - **What only TouchDesigner can make is not said to be missing** (ticket 290). The warning for
   an operator name that finds nothing (ticket 219) spoke of two right designs: a name inside a
   component that its `externaltox` parameter fills while the design lists something in it, and

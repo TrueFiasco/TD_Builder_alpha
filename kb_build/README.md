@@ -36,6 +36,7 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 | `gen_starting_values.py` | — | makes `corrections_data/starting-values-<build>.json` from the measurement of new operators (`--check`) |
 | `gen_file_parameters.py` | — | makes the engine's list of parameters that take a file or a folder, `MCP/engine/core/file_parameters.json`, from the measurement (`--check`) |
 | `machine_menus.py` | — | drops the values of menus TouchDesigner fills from the machine (addresses, fonts, devices, screens) and marks them `machine_menu`; used by both of the above |
+| `scan_this_computer.py` | — | the gate check before a publish: does the built KB, or the release zip, hold anything of this computer? Counts only, never a value |
 | `td_stubs.py` / `opsnippets.py` | — | read Python facts and OPSnippets examples from the installed TouchDesigner |
 | `wiki_html.py` | — | one parse for every wiki page the build reads: paragraphs, list items, table rows and code blocks as plain text; the table of contents, edit links, glossary tooltips, the box that links a category's pages, the build picker and the wiki's own error messages are not text |
 | `wiki_pages.py` | — | page records (`concepts`): their own names and their whole text, read again from the corpus HTML each build |
@@ -59,6 +60,21 @@ registry it started from, unchanged, beside its output as `operators.base.json.x
 second, so nobody has to keep it safe by hand. All ways give the same KB. A registry that a
 build wrote (its `metadata` has a `td_build`) is refused by the build and by the regrounding,
 before either writes anything.
+
+**Nothing of this computer in a publish.** `machine_menus.py` keeps the menus TouchDesigner fills
+from the computer out of the registry; `scan_this_computer.py` reads what came out:
+
+```sh
+py -3.11 kb_build/scan_this_computer.py <built KB or release zip> --measured <measurement file>
+```
+
+It runs on the Windows computer the KB was built on and reads that computer's values then; none is
+in the repository. `--measured` (may be given again) adds the values the computer had when
+TouchDesigner was measured. Exit code 0: clean. 1: found, by kind and file. 2: it could not look,
+which is no pass. `--list <new file outside the checkout>` writes the values found, for your own
+eyes. A font or a device whose name stands in TouchDesigner's own installed help ("Symbol") is no
+finding and is counted apart: most of the KB's text comes from there. An address, a folder or a name
+of the user always is one.
 
 **What a publish must keep:** `operators.base.json.xz` goes into the release zip and into
 `contents` of `scripts/vector_db_release.json`; `fetch_vector_db.py` then refuses a zip without

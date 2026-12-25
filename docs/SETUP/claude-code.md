@@ -52,7 +52,8 @@ Claude Code then keeps the token in plain text in its configuration file (`.clau
 **Who can reach TouchDesigner.** By default the component's port, 9981, is open on every network
 interface, guarded by the token. To let only the machine TouchDesigner runs on reach it, set
 `TD_BUILDER_LIVE_LOCAL_ONLY=1` in the environment **TouchDesigner** starts with (not in the
-`claude mcp add` line) and restart TouchDesigner; it needs the component from MCP API 1.8.0 on. A
+`claude mcp add` line) and restart TouchDesigner; it needs the component from MCP API 1.8.0 on, and
+TouchDesigner 2025.33070 or newer: with the lock on, the live tools get no answer on 2025.32820. A
 client on another machine is then refused, so the remote setup above works only with the lock off.
 How to set it and what it does: [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock".
 

@@ -2835,6 +2835,36 @@
   `~/.td_builder/api_token`, and after a failed start only a program on the same computer gets the
   reason. The token is checked before the size of a request and before its body is read, and a
   refused request is one line on the textport. With the token nothing changes.
+- **With the local-only lock on, the bridge answers only while it listens on this computer's own
+  address** (ticket 321; MCP API 1.27.0, rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner
+  yet). The Web Server DAT has that address when its server starts. On any other one, and while the
+  server moves to it, every request gets 403 with what to do. **A TouchDesigner build whose Web Server DAT has no Local Address
+  parameter answers nobody with the lock on:** 2025.33070 has the parameter, the 2025.32820
+  parameter capture does not. After a failed start the reason names folders only while the server
+  listens on this computer's own address; otherwise it gives the repair without them.
+- **The component has a Local Address of its own** (tickets 218 and 321; MCP API 1.27.0). Empty, as
+  it comes, is every network interface, as before. A reload leaves it as it was set, like Port,
+  Active and Follow Agent. If you had set an address on the Web Server DAT inside an older
+  component, type it into the new parameter when you swap or reload the component.
+- **Before a call goes out with the token, the live client looks who is on the port** (ticket 321;
+  the client alone, any component version). On Windows, with TouchDesigner on the same computer,
+  every program that listens on the port has to run under the client's account; if one does not,
+  the call is not sent and the answer names the program. `TD_BUILDER_LIVE_ANY_ACCOUNT=1` in the
+  client's environment leaves that out, for a TouchDesigner under another account or started as
+  administrator, or a port that Windows forwards. On every system the first call, and the first one after a failed connection,
+  asks the open route without the token, and the webserver component has to answer it. Where Windows
+  does not say who listens, and where the address is not known as this computer's, the call goes out
+  and `get_td_info` says that this was not checked.
+- **A script that loads another project over unsaved work waits for a save** (ticket 326; MCP API
+  1.27.0). With `unsaved_work_is_lost=true` it ran, the answer said success, and then TouchDesigner
+  asked in a window that blocks every later call. Now the argument covers `project.quit` only: a load
+  is held back, and the answer says how to save and load. The answer of a load that runs says that
+  TouchDesigner closes and starts again after it, also when the script failed after the load. The
+  client does not send a load with the argument to 1.26.0.
+- **A script of more than 1,000 lines is not read for what it changes** (the rest of ticket 195; MCP
+  API 1.27.0). Reading takes TouchDesigner's main thread 0.1 to 0.3 ms a line. Such a script counts
+  as one that changes something, so one that also closes the project is held back once, as over
+  unsaved work.
 - **Requests and files the component cannot use are named** (ticket 201, findings 13, 22, 23 and
   25; MCP API 1.22.0). A `.DS_Store` or `Thumbs.db` in the `modules` folder stopped the component with a decoding
   error; only `.py` and `.yaml` files are read now, and one that is not UTF-8 is named. `args`
@@ -4581,16 +4611,15 @@
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the
-  next build with the same name removes them first. OneDrive marks the folders it syncs
+  next build with the same name removes them. OneDrive marks the folders it syncs
   read-only, and Windows refused to remove them: the second build stopped with a bare
   `[WinError 5] Access is denied` on `clock.toe.dir\perform`. The read-only mark is now
   cleared on what is removed, and a file another program holds is tried again for up
-  to 3 s. Still refused after that, the build stops before it writes anything with a
+  to 3 s. Still refused after that, the build stops before it replaces anything with a
   message that names the folder and the file inside it, says a sync tool such as
   OneDrive may be holding it, and suggests an output folder outside the synced one;
-  the previous `.toe` / `.tox` and its `.toc` are as they were. The old `.toc` is now
-  removed with the old folder at the start of a build, rather than written over at the
-  end.
+  the previous `.toe` / `.tox` and its `.toc` are as they were. (Both are removed at the
+  end of a build, when the new ones are ready: ticket 271.)
 - **TouchDesigner's tools open no terminal window** (ticket 178). `toecollapse` and
   `toeexpand` are console programs. When the server runs without a console, for example under
   `pythonw.exe`, Windows opened a terminal for each of them: 5 to 12 s on a computer in full
@@ -5087,6 +5116,44 @@
   fails while it is packed leaves no broken `.toe` or `.tox` behind. A default build no longer says of another project's linked files that they "are
   not read". `.td_builder_written.json` has a new field, `links` (what each built file
   links now); a record without it is still read.
+- **A design build keeps every file it did not make, and its name is the name of a file**
+  (ticket 271; behaviour change). The copies a rebuild keeps of a person's work, described
+  in the next entry, were missing in these cases:
+  - **A folder in `project_name`.** `shows/clock` replaced a person's `shows/clock.toe`
+    without a copy and without a word, because the check looked at `clock.toe` in the
+    folder above; `../clock` was written outside the output folder. A name with `/`, `\`,
+    a drive or `..` is refused now, by the tool and by both builders, before anything is
+    written, and the message says to give the folder as `output_dir`. A name with a
+    character Windows takes in no file name (`what?`) is refused with one that works.
+  - **The unpacked project.** A build began by emptying `<name>.toe.dir` or
+    `<name>.tox.dir`, where `toeexpand` writes too, whoever's files were in it, and also
+    when the design was then refused. Now it writes into a folder of its own and puts that
+    in place when the design has passed every check, so a refused design changes nothing.
+    The folder the builder left there itself goes; any other is moved to
+    `Backup/<name>.before-rebuild-<N>.toe.dir` with its `.toc`, and `warnings` says so.
+    `<name>.components.md` is kept in the same way. The builder knows its own folder by one
+    checksum over its files in `.td_builder_written.json`; the folder of an older version
+    has none there and is kept once.
+  - **A component that loads the file it is built into.** A `.tox` build named `glow` whose
+    design loads `glow.tox` replaced that component with a file that loads itself. It is
+    refused, however the path is written (`./Glow.tox`), for `external_tox`, the parameter
+    `externaltox`, a registered component of the project folder and an Engine COMP's `file`;
+    not where `enableexternaltox` is switched off, for then the component loads nothing.
+  - **No `project_name`.** The file was named after the last four digits of the second, so
+    of two builds in one second the second replaced the first. The name made up is now one
+    that no file in the folder has.
+  - **Two builds of one name at one moment** in one server wrote into one folder: one of
+    them ended with "part(s) of the design are not in what was written", or both with
+    SUCCESS and only one design there. Now the second waits for the first, and its
+    `warnings` say that it replaced the first one's file.
+
+  Besides: `fx.tox` as `project_name` gives `fx.tox` and not `fx.tox.tox`, as on the command
+  line, and `adjusted` says so. A name inside the design names no file: a build without a
+  `project_name` says which one it did not use, and the pages of the three experts that
+  printed it there put `project_name` into the call. `"standalone": null` is like leaving it
+  out (it was read as a no, so the texts went into files beside the project); a value that
+  is neither yes nor no is refused by `td_validate` and by both builds in one sentence.
+  `td_build.py --format lossless` is as it was (ticket 274).
 - **A rebuild no longer silently replaces work, and bad GLSL `uniforms` are refused.**
   When a rebuild replaces a file the builder did not last write there (a hand-edited
   shader or a DAT's `file`, a `.toe`/`.tox` opened and saved in TouchDesigner), the

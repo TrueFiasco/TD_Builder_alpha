@@ -985,6 +985,25 @@ _ROWS = (
         key="no_names_without_the_token", since="1.26.0", kind="cannot_tell", tools=ALL_TOOLS,
         shows="nothing: the client sends the token",
         readme="A caller without the token gets the names of"),
+    # ---- 1.27.0 --------------------------------------------------------------
+    Capability(
+        key="load_waits_for_a_save", since="1.27.0", kind="refuses",
+        tools=("execute_python_script",),
+        shows='get_td_info, asked before such a script is sent, has no "loadWaitsForASave"',
+        present=_has_key("loadWaitsForASave"),
+        sentence=("The script was NOT sent: it loads a project with unsaved_work_is_lost=true, and "
+                  "this webserver component is older than this client (MCP API before 1.27.0). It "
+                  "would run it over unsaved work too, and then TouchDesigner asks in a window of "
+                  "its own: no call is answered until someone clicks it. Save first with "
+                  "save_td_project(mode=\"increment\"), then repeat the call without "
+                  "unsaved_work_is_lost."),
+        readme="lets `project.load(...)` through over unsaved work",
+        has_example={"mcpApiVersion": "1.27.0", "loadWaitsForASave": True},
+        lacks_example={"mcpApiVersion": "1.26.0", "looksBeforeClosing": True}),
+    Capability(
+        key="local_address_parameter", since="1.27.0", kind="cannot_tell", tools=ALL_TOOLS,
+        shows="nothing: no answer says which address the server listens on",
+        readme="has no **Local Address** parameter of its own"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

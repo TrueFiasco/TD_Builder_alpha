@@ -34,7 +34,7 @@ What ``settle`` refuses:
       with an empty type. (An operator of the top level has its sentence from
       td_validate's own check of a type, which td_build_project asks too.)
   ``"flags"`` that is no object, or a flag whose value says neither on nor off;
-  ``"table_data"`` that is no object of rows.
+  ``"standalone"`` that says neither yes nor no; ``"table_data"`` that is no object of rows.
   an operator with no name
       The build wrote it as ``op0``, a name no wire of the design can know. A
       ``containers`` entry that leaves the name out is named ``container``.
@@ -1049,6 +1049,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     try:
         parts.problems.extend(_not_as_read(tree.given_design))
         parts.problems.extend(_form_problems(tree))
+        parts.problems.extend(_design.standalone_problems(tree.network))
         parts.problems.extend(_names_not_taken(tree))
         from . import dat_files                      # it reads this module
         parts.problems.extend(dat_files.unusable(tree))
@@ -1059,7 +1060,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         helpers = _settle_texts(parts, specs)
         parts.problems.extend(_same_name_problems(tree, helpers))
         dat_files.cut_as_their_files(parts)
-        linked = not _design.truthy(tree.network.get("standalone", True))
+        linked = not _design.standalone(tree.network)
         if linked or place:
             _settle_files(parts, specs, place, parts.problems if linked else [])
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it

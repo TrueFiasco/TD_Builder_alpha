@@ -6,6 +6,7 @@ and converts between API models and internal data structures.
 """
 
 import json
+import time
 import traceback
 from typing import Any, Optional, Protocol
 
@@ -30,6 +31,9 @@ from utils.types import LogLevel, Result
 PUBLIC_ROUTES = {("GET", "/api/td/server/td")}
 # What a caller without the token is told when that route fails.
 _SEE_THE_TEXTPORT = "TouchDesigner could not answer; see the textport."
+# How long the lock answers nobody after it moved the server, when nothing says that the
+# server has started again.
+_MOVE_SECONDS = 1.0
 
 
 # Keys of a failed result passed through to the client beside the error text:
@@ -279,6 +283,8 @@ class APIControllerOpenAPI(IController):
 		# address been checked against it yet? Set by onServerStart, or by the
 		# first request when the callbacks DAT is too old to call onServerStart.
 		self._bind_checked = False
+		# When the lock moved the server (time.monotonic()); None: not, or it started again.
+		self._moved_at: Optional[float] = None
 
 		self.router = OpenAPIRouter()
 		self.register_handlers()
@@ -339,13 +345,15 @@ class APIControllerOpenAPI(IController):
 		response["headers"]["Content-Type"] = "application/json"
 
 		# Local-only lock (opt-in: TD_BUILDER_LIVE_LOCAL_ONLY, utils/net_policy.py).
-		# With the variable unset nothing here refuses anything. With it set, a
-		# caller that is not on this machine is refused BEFORE the token check and
-		# before the health route: 403, whatever token it sends.
+		# With the variable unset nothing here refuses anything. With it set, the
+		# server answers only while it listens on this computer's own address, and
+		# only a caller on this machine. This stands BEFORE the token check and
+		# before the health route: 403, whatever token is sent.
 		if not self._bind_checked:
 			self._follow_lock(webServerDAT, announce=True)
 		if net_policy.local_only_enabled():
-			denial = self._local_only_denial(request)
+			denial, hint = net_policy.bind_denial(webServerDAT, moving=self._is_moving()) or (
+				self._local_only_denial(request), net_policy.DENIAL_HINT)
 			if denial is not None:
 				client = request.get("clientAddress", "?") if isinstance(request, dict) else "?"
 				log_message(
@@ -359,7 +367,7 @@ class APIControllerOpenAPI(IController):
 						"success": False,
 						"data": None,
 						"error": denial,
-						"hint": net_policy.DENIAL_HINT,
+						"hint": hint,
 						"errorCategory": str(ErrorCategory.PERMISSION),
 					}
 				)
@@ -539,12 +547,18 @@ class APIControllerOpenAPI(IController):
 		callbacks DAT printing it."""
 		self._bind_checked = True
 		status = net_policy.apply_bind(webServerDAT)
+		self._moved_at = time.monotonic() if status["lock"] and status["changed"] else None
 		said = net_policy.describe(status)
 		if announce and (
 			status.get("changed") or (status.get("lock") and status.get("listen") != "loopback")
 		):
 			log_message(f"Web Server DAT: {said}", LogLevel.WARNING)
 		return said
+
+	def _is_moving(self) -> bool:
+		"""Whether the lock moved the server and it has not started again. An old callbacks
+		DAT does not say when it has: then for ``_MOVE_SECONDS``."""
+		return self._moved_at is not None and time.monotonic() - self._moved_at < _MOVE_SECONDS
 
 	@staticmethod
 	def _local_only_denial(request: Any) -> Optional[str]:

@@ -9,12 +9,14 @@ loads. Nothing here needs a running server; what the two callers hold (the valid
 stack) is passed in.
 
 The order every caller keeps: ``type_refusal`` first, on the design as given, then
-``run_build``. ``run_build`` picks the builder by mode:
+``run_build``. ``run_build`` settles the name and the folder (``_under_its_name``) and picks
+the builder by mode:
 
     toe    ToeBuilderBridge.build_from_design
     tox    ToxBuilder.build_tox (directly for a ``network_design``, through
-           ``td_build_project`` for a simple ``design``)
+           ``_simple_tox`` for a simple ``design``)
 """
+import itertools
 import os
 import re
 import sys
@@ -31,6 +33,7 @@ import feedback_classify  # noqa: E402
 # and run_build (both modes) depend on exactly these two imports, so the flag
 # gating them must not be coupled to any other module's importability.
 try:
+    from meta_agentic.execution import working_folder
     from meta_agentic.execution.tox_builder import ToxBuilder
     from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
     EXPERT_WORKFLOW_ENABLED = True
@@ -96,7 +99,8 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
             op — otherwise name the inner op explicitly (`"comp/<outOp>"`);
             a component is never itself a data source. A wired comp whose .tox
             is missing/unreadable at build time fails the build with the reason.
-        project_name: Optional project name (auto-generated if not provided)
+        project_name: Optional project name, the name of the file alone (a folder goes into
+            output_dir; made up if not provided)
         output_dir: Optional output directory (``output_folder``)
 
     Returns:
@@ -111,20 +115,16 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
             "connections": [{"from": "noise1", "to": "level1"}]
         }
     """
-    if not EXPERT_WORKFLOW_ENABLED:
-        return {
-            "status": "ERROR",
-            "message": "META_AGENTIC_TOOL not available - ToxBuilder cannot be used"
-        }
+    from core import design as design_reader
+    return await _under_its_name(lambda name, folder: _simple_tox(design, name, folder),
+                                 design_reader.file_names_held(design),
+                                 project_name, output_dir, "tox")
 
+
+async def _simple_tox(design: Dict, project_name: str, output_dir: str) -> Dict:
+    """``td_build_project``, with the name and the folder settled (``_under_its_name``)."""
+    builder = None
     try:
-        # Generate project name if not provided
-        if not project_name:
-            project_name = f"td_project_{int(time.time()) % 10000}"
-
-        output_dir = output_folder(output_dir)
-        Path(output_dir).mkdir(parents=True, exist_ok=True)
-
         print(f"Building project: {project_name}", file=sys.stderr)
 
         # Ensure design has required structure
@@ -182,11 +182,13 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
                 "status": "ERROR",
                 "message": _NO_TOX,
                 **_not_written(builder.files_not_written()),
+                **_said_of_the_project(builder),
             }
 
     except Exception as e:
         return {"status": "ERROR", "message": what_failed("td_build_project", e),
-                **_not_written(getattr(e, "files_not_written", None))}
+                **_not_written(getattr(e, "files_not_written", None)),
+                **_said_of_the_project(builder)}
 
 
 def _not_written(held) -> Dict:
@@ -195,6 +197,93 @@ def _not_written(held) -> Dict:
     built file or not at all (ticket 208). An error while the file was packed carries them
     (``ToeBuilderBridge._pack``); a design that is refused before that has none to name."""
     return {"files_not_written": held} if held else {}
+
+
+def _said_of_the_project(builder) -> Dict:
+    """For the answer of a build that put its unpacked project in place and made no file of
+    it: the builder's warnings, as beside a finished file. One of them names what was kept of
+    the folder that was there (ticket 271)."""
+    said = list(builder.build_warnings) if getattr(builder, "project_written", False) else []
+    return {"warnings": said} if said else {}
+
+
+# ---------------------------------------------------------------------------
+# The name and the folder of a build (ticket 271)
+# ---------------------------------------------------------------------------
+def refused_name(project_name) -> Optional[Dict]:
+    """The ERROR envelope for a ``project_name`` that is more than the name of a file, or
+    None (``core/project_name.py``). It is given before anything is made or looked at in the
+    output folder."""
+    from core import project_name as names
+    refused = names.problem(project_name)
+    return {"status": "ERROR", "message": refused} if refused else None
+
+
+async def _under_its_name(build, names_held, project_name, output_dir, kind,
+                          is_file_name=False) -> Dict:
+    """The answer of ``build(name, folder)``, under the name and in the folder that the call
+    gives. The one place for both, on every road:
+
+    - a name that is more than a name is refused (``refused_name``);
+    - the ending of a built file is taken off, once, and ``adjusted`` says so. With
+      ``is_file_name`` the name is that of the file (the command line's ``--output``), and
+      there is nothing to say of the ending it is built with;
+    - a call without a name gets one that no file in the folder has, and a warning names
+      what the design holds for a name (``names_held``, ``core/design.file_names_held``)."""
+    if not EXPERT_WORKFLOW_ENABLED:
+        return {
+            "status": "ERROR",
+            "message": "META_AGENTIC_TOOL not available - ToxBuilder cannot be used"
+        }
+    refused = refused_name(project_name)
+    if refused:
+        return refused
+    from core import project_name as names
+    name, ending, claim = names.given(project_name), None, None
+    if name:
+        name, ending = names.without_ending(name)
+    try:
+        folder = Path(output_folder(output_dir))
+        folder.mkdir(parents=True, exist_ok=True)
+        if not name:
+            name, claim = _name_no_file_has(folder)
+    except OSError as e:
+        return {"status": "ERROR", "message": what_failed("td_build_project", e)}
+    try:
+        answer = await build(name, str(folder))
+    finally:
+        if claim:
+            working_folder.discard(claim)
+    if ending and answer.get("status") == "SUCCESS" \
+            and not (is_file_name and ending.lower() == f".{kind}"):
+        answer["adjusted"] = [f"project '{project_name}': the ending '{ending}' was taken off, "
+                              f"since the build adds its own: the file is {name}.{kind}",
+                              *answer.get("adjusted", [])]
+    if claim and names_held and (answer.get("status") == "SUCCESS" or not_packed(answer)):
+        one = len(names_held) == 1
+        said = " and ".join(f"{key} ('{held[:60]}')" for key, held in names_held)
+        answer["warnings"] = [f"No project_name was given, so the file is named {name}.{kind}. "
+                              f"The design's {said} {'does' if one else 'do'} not name it: pass "
+                              f"{'it' if one else 'one of them'} as project_name.",
+                              *answer.get("warnings", [])]
+    return answer
+
+
+def _name_no_file_has(folder: Path):
+    """(a made-up name that nothing in ``folder`` has, an empty folder there that keeps it for
+    this build). The time alone gave it, as the last four digits of the second: another build
+    in that second, or 10,000 seconds later, replaced the first one's file without a word."""
+    for number in itertools.count(int(time.time()) % 10000):
+        name = f"td_project_{number}"
+        claim = folder / f"{name}.new"
+        try:
+            claim.mkdir()       # one build alone gets it, also of another process
+        except FileExistsError:
+            continue
+        if not any(entry.lower().startswith(f"{name}.") and entry != claim.name
+                   for entry in os.listdir(folder)):
+            return name, claim
+        working_folder.discard(claim)
 
 
 def reject_design_level_palette(design_like) -> Optional[Dict]:
@@ -439,13 +528,15 @@ def lists_beside_an_empty_design(arguments) -> Optional[dict]:
 
 
 async def run_build(network_design, design, table_data, project_name, output_dir, mode,
-                    not_read=()) -> dict:
+                    not_read=(), is_file_name=False) -> dict:
     """Build a .tox/.toe and return the result envelope dict (callers run B08 pre-validation
     first). network_design -> ToeBuilderBridge advanced path; otherwise the simple
     td_build_project() path. Same envelopes the tool returned before the refactor.
-    ``not_read``: warnings about the call itself (``lists_beside_the_design``)."""
+    ``not_read``: warnings about the call itself (``lists_beside_the_design``).
+    ``is_file_name``: ``project_name`` is the whole name of the file (``_under_its_name``)."""
     from core import design as design_reader
     not_read = [*not_read, *design_reader.unread_notes(network_design or design)]
+    names_held = design_reader.file_names_held(network_design or design)
     # BUG-1: a flat simple `design` requesting mode="toe" must reach ToeBuilderBridge, which
     # honors mode. The simple td_build_project() fallback below is tox-only and silently drops
     # `mode` -> a .toe request produced a .tox. Promote it to the advanced path (build_from_design
@@ -476,7 +567,9 @@ async def run_build(network_design, design, table_data, project_name, output_dir
     perr = reject_design_level_palette(network_design or design)
     if perr:
         return perr
-    answer = await _built(network_design, design, project_name, output_dir, mode)
+    answer = await _under_its_name(
+        lambda name, folder: _built(network_design, design, name, folder, mode),
+        names_held, project_name, output_dir, mode, is_file_name)
     # Ticket 164: what of the call and of the design nothing read, also where the build
     # failed: a wire to an operator under a misspelt key fails for that key. The builder
     # names the keys of the design it is given; the rest it never sees.
@@ -488,12 +581,9 @@ async def run_build(network_design, design, table_data, project_name, output_dir
 
 async def _built(network_design, design, project_name, output_dir, mode) -> dict:
     """The answer of the builder for a design that ``run_build`` has made ready."""
-    if network_design and EXPERT_WORKFLOW_ENABLED:
+    if network_design:
+        bridge = None
         try:
-            output_dir = output_folder(output_dir)
-            Path(output_dir).mkdir(parents=True, exist_ok=True)
-            if not project_name:
-                project_name = f"td_project_{int(time.time()) % 10000}"
             if mode == "tox":
                 bridge = ToxBuilder(output_dir, verbose=True)
                 result_path = bridge.build_tox(network_design, project_name)
@@ -564,6 +654,7 @@ async def _built(network_design, design, project_name, output_dir, mode) -> dict
                 "message": _NO_FILE,
                 "attempted_path": str(result_path) if result_path else None,
                 **_not_written(bridge.files_not_written()),
+                **_said_of_the_project(bridge),
             }
         except Exception as e:
             return {
@@ -571,12 +662,13 @@ async def _built(network_design, design, project_name, output_dir, mode) -> dict
                 "builder": "ToeBuilderBridge",
                 "message": what_failed("td_build_project", e),
                 **_not_written(getattr(e, "files_not_written", None)),
+                **_said_of_the_project(bridge),
             }
 
     # Simple design path (the rows of `table_data` are in `design` already)
-    result = await td_build_project(design, project_name, output_dir)
+    result = await _simple_tox(design, project_name, output_dir)
     # BUG-1 (fail loud): mode="toe" only reaches here in the degenerate case where promotion
-    # above was skipped (falsy `design`). td_build_project is tox-only, so a SUCCESS here for a
+    # above was skipped (falsy `design`). _simple_tox is tox-only, so a SUCCESS here for a
     # .toe request would be a silent .tox — convert it to an explicit error instead.
     if mode == "toe" and result.get("status") == "SUCCESS" \
             and not str(result.get("output_file", "")).endswith(".toe"):

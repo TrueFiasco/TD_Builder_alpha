@@ -278,7 +278,7 @@ def table_fault(dat: str, file: str, text: Optional[str], linked: bool,
 def table_faults(parts) -> List[str]:
     """``table_fault`` for each Table DAT that has a ``file`` and gets its text or its rows from
     the design."""
-    linked = not _flags.is_on(parts.design.network.get("standalone", True))
+    linked = not _design.standalone(parts.design.network)
     said = [table_fault(node.rel_path, file, given if isinstance(given, str) else None, linked,
                         of_the_design=True)
             for node, token, file, given in files_named(parts) if token == "DAT:table" and given]
@@ -324,7 +324,7 @@ def left_to_a_file(parts) -> List[Tuple[Any, str]]:
     (``"standalone": false``) a file that another DAT of the design gives its text is filled."""
     named = list(files_named(parts))
     found = [(node, file) for node, _, file, given in named if given is None]
-    if _flags.is_on(parts.design.network.get("standalone", True)):
+    if _design.standalone(parts.design.network):
         return found
     filled = {_parts.file_key(file) for _, _, file, given in named if given}
     return [(node, file) for node, file in found if _parts.file_key(file) not in filled]

@@ -30,6 +30,7 @@ import json
 import re
 import sys
 from collections import Counter
+from importlib import metadata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -41,9 +42,14 @@ RERANKER = f"models/{CE_DIRNAME}/model.onnx"
 ENTRIES = "param_lane/entries.json"
 VECTORS = "param_lane/vectors.npy"
 FILES = (EMBEDDER, RERANKER, ENTRIES, VECTORS)
+# The embedding model stands in the KB for this alone, so these two come and go with it.
+BESIDE = tuple(EMBEDDER.replace("model.onnx", name) for name in ("tokenizer.json", "config.json"))
+MADE_WITH = ("torch", "transformers", "sentence-transformers", "tokenizers", "onnxruntime")
 
 INPUTS = ("input_ids", "attention_mask", "token_type_ids")
-# Most a number may differ between ONNX and torch: rounding is about a tenth of this.
+# Most a number may differ between ONNX and torch: ten times what rounding gave in the first
+# trials (2.3e-7 and 5e-6), which moves with the processor and the library versions. A real
+# fault is far larger: a model exported in the wrong mode was off by 9e-4 and more.
 EMBEDDING_LIMIT, SCORE_LIMIT = 2e-6, 5e-5
 
 
@@ -190,6 +196,12 @@ def check_same(what: str, onnx_rows, torch_rows, limit: float) -> float:
 
 
 # --- the build step ------------------------------------------------------------------
+def clear(kb: Path) -> None:
+    """Remove what an earlier build made: it belongs to that build's registry."""
+    for name in (*FILES, *BESIDE):
+        (Path(kb) / name).unlink(missing_ok=True)
+
+
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -213,8 +225,8 @@ def build(kb: Path, threads: int = 2) -> dict:
     out: dict[str, bytes] = {
         EMBEDDER: export(bert, scores=False),
         RERANKER: export(reranker.model, scores=True),
-        EMBEDDER.replace("model.onnx", "tokenizer.json"): words.encode("utf-8"),
-        EMBEDDER.replace("model.onnx", "config.json"): bert.config.to_json_string().encode("utf-8"),
+        BESIDE[0]: words.encode("utf-8"),
+        BESIDE[1]: bert.config.to_json_string().encode("utf-8"),
     }
     embed = Onnx(out[EMBEDDER], words, embedder.max_seq_length, threads)
     # The re-score model's tokenizer is in the KB already: read as the server will read it.
@@ -251,6 +263,8 @@ def build(kb: Path, threads: int = 2) -> dict:
         "embedding_model_revision": getattr(bert.config, "_commit_hash", None),
         "param_lane": {"entries": len(entries), "parameters": rows, "vectors": list(vectors.shape),
                        "operators_sha256": _sha256(registry)},
+        "made_with": {name: metadata.version(name) for name in MADE_WITH},
+        "most_different_from_torch": differ,
     }
 
 

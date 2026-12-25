@@ -426,6 +426,10 @@ def main():
     # runtime get_parameter_detail resolves tuplet codes (lag1=0.2) and the staged
     # registry matches the chunks. Classes are preserved; the concept (page)
     # records were read again above (wiki_pages.refresh).
+    # An earlier build's search files belong to the registry this one replaces, and a build
+    # with --no-models or --no-vectordb makes none.
+    import build_search_files
+    build_search_files.clear(out_dir)
     stage_registry(idn, out_dir, td_build, page_stats)
     print(f"[operators] registry source={idn.source_path.name}  "
           f"operators={len(idn.operators)}  tuplet components injected={idn.tuplets_injected}  "
@@ -467,7 +471,6 @@ def main():
             # The build goes on without them: they can be made afterwards, the rest takes
             # twenty minutes. But it does not end as if nothing were missing.
             try:
-                import build_search_files
                 search_files = build_search_files.build(out_dir)
             except Exception as e:
                 incomplete = (f"the four search files are missing ({type(e).__name__}: {e}). Make them with "

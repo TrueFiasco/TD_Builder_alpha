@@ -79,6 +79,23 @@ def test_a_model_that_answers_otherwise_stops_the_step():
             S.check_same("m", [1.0, 2.0], other, 1e-6)
 
 
+def test_the_files_of_an_earlier_build_are_removed_and_no_others(tmp_path):
+    weights = tmp_path / "models" / S.CE_DIRNAME / "model.safetensors"
+    for path in [weights, *(tmp_path / n for n in (*S.FILES, *S.BESIDE))]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+    S.clear(tmp_path)
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == [weights]
+    S.clear(tmp_path)                   # none there: nothing to do
+
+
+def test_the_downloaded_files_are_not_offered_to_git():
+    import subprocess
+    names = [f"KB/{n}" for n in (*S.FILES, *S.BESIDE)]
+    done = subprocess.run(["git", "check-ignore", "--no-index", *names], cwd=REPO, capture_output=True, text=True)
+    assert sorted(done.stdout.split()) == sorted(names), done.stderr
+
+
 def test_a_kb_to_be_published_names_its_version_and_release():
     import build_kb
     shipped = json.loads((REPO / "KB" / "manifest.json").read_text(encoding="utf-8"))

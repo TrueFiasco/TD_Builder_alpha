@@ -68,8 +68,12 @@ before either writes anything.
 **The four search files** (ticket 324, `build_search_files.py`): `models/all-MiniLM-L6-v2/model.onnx`,
 `models/ms-marco-MiniLM-L-6-v2/model.onnx`, `param_lane/entries.json` and `param_lane/vectors.npy`. The step
 writes nothing before its checks pass: ONNX gives what torch gives, every parameter stands in exactly one
-entry, and every vector has length 1. `manifest.json` gets their hashes under `search_files`, with the entry
-count and the embedding model. When the step fails, the rest of the KB is staged and the build ends with
+entry, and every vector has length 1. "What torch gives" allows ten times the rounding of the first trials
+(2.3e-7 for the embedding, 5e-6 for the score), since rounding moves with the processor and the library
+versions; a model exported in the wrong mode was off by 9e-4 and more. `manifest.json` gets their hashes
+under `search_files`, with the entry count, the embedding model, the largest differences and the versions of
+torch, ONNX Runtime and the tokenizer libraries: no version is pinned, so compare them when a later build
+differs. Each build first removes the files of an earlier one, which belong to that one's registry. When the step fails, the rest of the KB is staged and the build ends with
 exit code 1 and the command that makes them. A publish adds `param_lane/` to `contents` of
 `scripts/vector_db_release.json`; `models/` is there already.
 

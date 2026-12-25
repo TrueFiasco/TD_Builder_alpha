@@ -324,11 +324,12 @@ REFUSED = {
         {"containers": [{"name": "k1", "type": "noise", "family": "TOP",
                          "operators": [_op("k2", "TOP:null")]}]},
         ["'k1' is a TOP:noise, not a component", "'k2'"]),
-    # (the design names no family: the sentence says which one was read, and what to give)
+    # (the design names no family: the sentence says which one was read, and what to give.
+    # A word a component has too, "null", is that component here: ticket 257, R162)
     "operators inside an entry whose type is also an operator's": (
-        {"containers": [{"name": "k0", "type": "null", "operators": [_op("k01", "TOP:null")]}]},
-        ["'k0'", "\"type\": \"null\"", "no \"family\"", "read as CHOP:null", "'k01'",
-         "Give it \"family\": \"COMP\""]),
+        {"containers": [{"name": "k0", "type": "noise", "operators": [_op("k01", "TOP:null")]}]},
+        ["'k0'", "\"type\": \"noise\"", "no \"family\"", "read as TOP:noise", "'k01'",
+         "Make 'k0' a component"]),
     "wires in an operator that is no component": (
         {"operators": [_op("k3", "TOP:noise"),
                        _op("k4", "TOP:null", connections=[{"from": "k3", "to": "k4"}])]},

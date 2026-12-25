@@ -585,7 +585,7 @@ TRIAL_ENV_KEPT = frozenset((
 # and the server finds it there without any of these names.
 TRIAL_ENV_KEPT_LIVE = frozenset((
     "TD_API_URL", "TD_API_TOKEN", "TD_API_TOKEN_FILE", "TD_LIVE_ERROR_CHECK",
-    "TD_BUILDER_LIVE_MAX_REQUEST_BYTES",
+    "TD_BUILDER_LIVE_ANY_ACCOUNT", "TD_BUILDER_LIVE_MAX_REQUEST_BYTES",
 ))
 # What every trial gets whatever the shell holds.
 TRIAL_ENV_SET = {

@@ -458,9 +458,9 @@ DESIGNS = {
         {"name": "s", "type": "sphere", "family": "SOP", "parent": "geo1"},
         {"name": "n", "type": "noise", "family": "SOP", "parent": "made_up"},
         _top("a")]},
-    "the parent form, built as a .toe": {"meta": {"mode": "toe"}, "operators": [
-        {"name": "geo1", "type": "geo", "family": "COMP"},
-        {"name": "s", "type": "sphere", "family": "SOP", "parent": "geo1"}, _top("a")]},
+    "one name in two parents": {"operators": [
+        {"name": "g", "type": "base", "family": "COMP"}, _top("s", parent="g"),
+        {"name": "h", "type": "base", "family": "COMP"}, _top("s", parent="h"), _top("s")]},
 }
 
 
@@ -470,40 +470,37 @@ def test_the_operators_td_validate_checked_are_the_operators_the_builder_wrote(t
     """For each design fixture of the engine tests and each way a design can hold a node:
     the operators the semantic stage checks (the converted top-level ones and
     ``nested_operators``) are the nodes of the built file, helpers the builder docks left
-    out. td_validate reads the ``"parent"`` form as the .tox builder does unless the design
-    says it is a .toe, so that is the build compared with."""
+    out, in a .toe and in a .tox."""
     import json
     from api.validate import build_validation_stack
     from meta_agentic.execution.tox_builder import ToxBuilder
     design = DESIGNS[case]
     if isinstance(design, Path):
         design = json.loads(design.read_text(encoding="utf-8"))
-    as_tox = reader.uses_parent_form(design) and (design.get("meta") or {}).get("mode") != "toe"
-
     _registry, converter, pipeline = build_validation_stack()
     network = converter.from_builder(copy.deepcopy(design))
-    # below the root: a converted top-level operator's path is "/name", a nested
-    # operator's "/project1/outer/name"
+    # below the root: a converted top-level operator's path is "/name", that of one inside
+    # a component "/project1/outer/name"
     root = "/project1/"
+
+    def below(path):
+        return path[len(root):] if path.startswith(root) else path.lstrip("/")
     assert all(n["path"].startswith(root) for n in network.nested_operators)
-    checked = [op.path.lstrip("/") for op in network.operators] + \
-        [n["path"][len(root):] for n in network.nested_operators]
+    checked = [below(op.path) for op in network.operators] + \
+        [below(n["path"]) for n in network.nested_operators]
     assert len(checked) == len(set(checked))
 
-    if as_tox:
-        b = ToxBuilder(str(tmp_path), verbose=False)
-        b._collapse_tox = lambda name: None
-        b.build_tox(copy.deepcopy(design), "p")
-    else:
-        b = _builder(tmp_path)
-        b.build_from_design(copy.deepcopy(design), "p")
-    written = ["/".join(p for p in (scope, name) if p)
-               for scope, tiles in b._placed.items() for name, tile in tiles.items()
-               if not tile[4]]                       # tile[4]: the operator it is docked to
-    if as_tox:
-        # A converted operator keeps the path "/name" also when the .tox builder writes it
-        # inside the parent it names: the same operators, compared by name.
-        checked, written = ([p.rpartition("/")[2] for p in paths] for paths in (checked, written))
-    assert sorted(checked) == sorted(written)
+    for folder in ("toe", "tox"):
+        if folder == "tox":
+            b = ToxBuilder(str(tmp_path / folder), verbose=False)
+            b._collapse_tox = lambda name: None
+            b.build_tox(copy.deepcopy(design), "p")
+        else:
+            b = _builder(tmp_path / folder)
+            b.build_from_design(copy.deepcopy(design), "p")
+        written = ["/".join(p for p in (scope, name) if p)
+                   for scope, tiles in b._placed.items() for name, tile in tiles.items()
+                   if not tile[4]]                   # tile[4]: the operator it is docked to
+        assert sorted(checked) == sorted(written), folder
     report = pipeline.validate(network, "t")
     assert report.valid, [str(e) for stage in report.stages for e in stage.errors]

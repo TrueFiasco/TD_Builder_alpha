@@ -13,16 +13,27 @@ and the answer said "text embedded" and "self-contained" of it.
 ``relative_file(...)``     the one rule for a path: below the output folder, and a file's
 ``unusable(tree)``         its refusals in a design, for ``design_parts.settle``, which both
                            tools ask
+``text_in(data)``          the text of a file's bytes
+``files_named(parts)``     every DAT that has its text in a file, and what the design gives it
+``rows_in(file, text)``    the rows a Table DAT gets from the text of its file, and
+``rows_beside(...)``       from a text the design gives beside ``file``
+``linked_text(...)``       what a linked build writes into the file of a Table DAT
+``table_fault(...)``       the sentence for a file TouchDesigner reads less of than there is;
+``table_faults(parts)``    those that show in the design
+``cut_as_their_files(parts)``  the rows in place of the text, for the build's own check
+``by_expression(parts)``   the DATs that come out empty, their ``file`` being an expression
+``not_utf8(error)``        what is wrong with a file ``text_in`` does not take
+``linked_file_text(...)``  what a linked DAT gets from its file, and ``not_utf8_message(...)`` if
+                           that is not all of it
 ``not_read(parts)``        ``file`` beside the name of an operator where nothing reads it,
                            each with the way that works
-``findings(parts)``        td_validate's warnings: the first and the third
+``findings(parts)``        td_validate's warnings
 """
 from __future__ import annotations
 
 import json
-import posixpath
 import re
-from typing import Any, List, Optional, Tuple
+from typing import Any, Iterator, List, Optional, Tuple
 
 from . import design as _design
 from . import design_parts as _parts
@@ -38,19 +49,250 @@ _ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+://")
 # What Windows takes in no file name. A project is opened there and on macOS, so the rule is
 # the same wherever it is built.
 _NOT_TAKEN = re.compile(r'[<>:"|?*\x00-\x1f]')
+# The sign some programs put before a text they save as UTF-8. It is no part of the text.
+_MARK = "\ufeff"
+# The first number of a table TouchDesigner saved as .dat.
+_OWN_DAT = "\0\0\0\1"
+# One cell of a .csv file, in quotes or without, and the comma or the line end after it; the
+# rest of a file whose last quote is never closed; and a cell with a quote mark out of place.
+_CSV_CELL = re.compile(r'(?:"([^"]*(?:""[^"]*)*)"|([^",\r\n]*))(,|\r\n?|\n|\Z)')
+_CSV_OPEN = re.compile(r'"([^"]*(?:""[^"]*)*)\Z')
+_CSV_ODD = re.compile(r'((?:"[^"]*(?:""[^"]*)*")?[^,\r\n]*)(,|\r\n?|\n|\Z)')
 
 
-def text_given(raw: dict, given, table_data, name):
-    """The text or the rows the design gives the DAT ``raw`` to hold, or None: the text of the
-    operator that links it (``given``, ``Parts.given``), its own text, its own rows or those of
-    ``table_data``."""
-    if isinstance(given, (str, list)) and given:
-        return given
-    text = _parts.dat_script(raw)[1]
-    if isinstance(text, str):
-        return text
-    rows = _parts.dat_rows(raw, table_data, name)[1]
-    return rows if isinstance(rows, list) else None
+def text_given(node, given, table_data):
+    """The text or the rows the design gives the DAT ``node`` to hold, or None: the text of
+    the operator that links it (``given``, ``Parts.given``), else its own, as the builder
+    reads it (``design_parts``)."""
+    if given is None and _parts.holds_rows(node.raw, _parts.written_token(node), table_data,
+                                           node.name):
+        given = next((v for _, v in _parts.table_places(node.raw, table_data, node.name)), None)
+    elif given is None:
+        given = _parts.dat_script(node.raw)[1]
+    return given or None
+
+
+def text_in(data: bytes) -> str:
+    """The text of a file, its line ends as they are and without the byte order mark at its
+    start, which TouchDesigner takes off too. Raises UnicodeDecodeError for a file that is not
+    UTF-8; one with a zero byte is another encoding, or no text at all."""
+    text = data.decode("utf-8")
+    if "\0" in text:
+        at = data.index(0)
+        raise UnicodeDecodeError("utf-8", data, at, at + 1, "a zero byte")
+    return text.removeprefix(_MARK)
+
+
+def is_csv(file) -> bool:
+    return str(file).lower().endswith(".csv")
+
+
+def is_own_dat(file, text: Optional[str]) -> bool:
+    """A table in the form TouchDesigner writes itself, the only one it reads from a .dat."""
+    return str(file).lower().endswith(".dat") and (text or "").startswith(_OWN_DAT)
+
+
+def linked_file_text(data: bytes) -> Tuple[str, Optional[UnicodeDecodeError]]:
+    """What a DAT told to read UTF-8 gets from a file it links, and what is wrong with it, if
+    TouchDesigner does not read it whole. It takes UTF-16 with its byte order mark all the same
+    (2025.33550; read for the little-endian one, which Windows writes)."""
+    try:
+        return text_in(data), None
+    except UnicodeDecodeError as error:
+        if data.startswith(b"\xff\xfe") and not data.startswith(b"\xff\xfe\0\0"):
+            return data[2:].decode("utf-16-le", "replace"), None
+        return data.decode("utf-8", "replace"), error
+
+
+def not_utf8_message(dat: str, token: str, file: str, error: UnicodeDecodeError) -> str:
+    """A linked build's sentence for such a file. What TouchDesigner makes of it was read for a
+    Text and a Table DAT and a file in cp1252; one with zero bytes is another case."""
+    said = (f"'{dat}': the file '{file}' {not_utf8(error)}, and TouchDesigner is told to read it "
+            f"as UTF-8")
+    empty = {"DAT:text": "the DAT", "DAT:table": "each cell with such a letter"}.get(token)
+    if empty and b"\0" not in error.object:
+        return (f"{said}: it leaves {empty} empty, without a word. Save it as UTF-8, or set the "
+                f"parameter \"defaultreadencoding\" to \"autodetect\".")
+    return (f"{said}. Save it as UTF-8, or name its encoding in the parameter "
+            f"\"defaultreadencoding\".")
+
+
+def not_utf8(error: UnicodeDecodeError) -> str:
+    return (f"is not UTF-8 (byte 0x{error.object[error.start]:02x} at position "
+            f"{error.start})")
+
+
+def _csv_rows(text: str) -> Iterator[Tuple[List[str], str, Optional[int]]]:
+    """Each row of the text of a .csv file: (its cells, the text of those without quotes, where
+    its first cell with a quote mark out of place begins). As TouchDesigner reads it (2025.33550,
+    ticket 265): cut at commas, a cell in quotes holds commas, line ends and doubled quotes, an
+    empty line is no row, and a quote never closed takes the rest of the file into its cell.
+
+    A quote out of place has csv no rule for, and TouchDesigner drops the whole file: such a cell
+    is given here as it stands, its quotes with it."""
+    at, end = 0, ""
+    while at < len(text):
+        cells, bare, odd = [], [], None
+        while True:
+            cell = _CSV_CELL.match(text, at)
+            if cell:
+                quoted, plain, end = cell.groups()
+                cells.append(plain if quoted is None else quoted.replace('""', '"'))
+                bare.append(plain or "")
+            else:
+                odd = at if odd is None else odd
+                cell = _CSV_OPEN.match(text, at)
+                if cell:
+                    end = ""
+                    cells.append(cell[1].replace('""', '"'))
+                else:
+                    cell = _CSV_ODD.match(text, at)
+                    end = cell[2]
+                    cells.append(cell[1])
+                bare.append(cells[-1])
+            line, at = at, cell.end()
+            if end != ",":
+                break
+        if len(cells) > 1 or cells[0] or text.startswith('"', line):
+            yield cells, ",".join(bare), odd
+
+
+def _heads_with_tabs(text: str) -> bool:
+    """No comma parts the first row of a .csv, and there is a tab in it outside quotes."""
+    cells, bare, _ = next(_csv_rows(text), ([], "", None))
+    return len(cells) == 1 and "\t" in bare
+
+
+def rows_in(file, text: str) -> List[List[str]]:
+    """The rows a Table DAT gets from ``text``, the text of ``file``. TouchDesigner goes by the
+    ending: a .csv is cut at its commas (``_csv_rows``), any other file at its tabs, and there
+    quotes stay in the cells.
+
+    Where TouchDesigner reads less than there is (``table_fault``), the cells are kept: one with
+    a quote out of place as it stands, a .csv that has tabs in place of commas is cut at them,
+    and a carriage return alone ends a line everywhere, not only in a .csv."""
+    if not is_csv(file) or _heads_with_tabs(text):
+        return _parts.tsv_rows(text.replace("\r\n", "\n").replace("\r", "\n"))
+    return [cells for cells, _, _ in _csv_rows(text)]
+
+
+def _is_cut_at_tabs(text: str) -> bool:
+    """Whether the tabs part the cells of a text the design gives a Table DAT beside a .csv. It
+    may be the text of a table, which has tabs between its cells, or the text of that file: the
+    first if no comma parts its first row, or if every line has as many tabs and not as many
+    commas."""
+    if "\t" not in text:
+        return False
+    if _heads_with_tabs(text):
+        return True
+    lines = [line for line in re.split(r"[\r\n]+", text) if line]
+    return ("\t" in _bare_first_row(text) and len({line.count("\t") for line in lines}) == 1
+            and len({len(cells) for cells, _, _ in _csv_rows(text)}) > 1)
+
+
+def _bare_first_row(text: str) -> str:
+    return next(_csv_rows(text), ([], "", None))[1]
+
+
+def rows_beside(file, text: str) -> List[List[str]]:
+    """The rows of a text the design gives a Table DAT beside ``file``."""
+    return rows_in("" if is_csv(file) and _is_cut_at_tabs(text) else file, text)
+
+
+def linked_text(file, given) -> str:
+    """What a linked build writes into ``file``, the file of a Table DAT, for the text or the
+    rows ``given``: such that TouchDesigner reads the same cells from it. The text of a .csv
+    stands there as the design gives it, unless TouchDesigner would not read it."""
+    if isinstance(given, str):
+        if is_csv(file) and not (_is_cut_at_tabs(given) or _stray_quote(given)):
+            return given
+        given = rows_beside(file, given) if is_csv(file) else given
+    if not is_csv(file):
+        return _parts.table_file_text(given)
+    rows = _parts.table_rows(given)
+    wide = max(map(len, rows), default=0)       # an empty line would be no row
+    return "".join((",".join(_in_csv(cell) for cell in row + [""] * (wide - len(row))) or '""')
+                   + "\n" for row in rows)
+
+
+def _in_csv(cell: str) -> str:
+    return '"' + cell.replace('"', '""') + '"' if re.search(r'[",\r\n]', cell) else cell
+
+
+def _stray_quote(text: str) -> Optional[int]:
+    """The line of a .csv file with the first quote mark that stands where csv has none: inside
+    a cell without quotes, beside the quotes of one, or never closed."""
+    at = next((odd for _, _, odd in _csv_rows(text) if odd is not None), None) \
+        if '"' in text else None
+    return None if at is None else 1 + len(re.findall(r"\r\n?|\n", text[:at]))
+
+
+def holds_nothing(token: str, text: str) -> bool:
+    """A DAT of ``token`` that takes ``text`` from its file is empty."""
+    return not (text.strip("\r\n") if token == "DAT:table" else text)
+
+
+def table_fault(dat: str, file: str, text: Optional[str], linked: bool,
+                of_the_design: bool = False) -> Optional[str]:
+    """The sentence for a Table DAT of whose file TouchDesigner reads less than there is, or
+    None (each read on 2025.33550, ticket 265). ``text``: what the file holds, or with
+    ``of_the_design`` the text the design gives (None for rows), which ``linked_text`` writes
+    such that the quotes and the tabs are right."""
+    if linked and file.lower().endswith(".dat") and not is_own_dat(file, text):
+        return (f"'{dat}': TouchDesigner reads a table from a .dat file only in the form it writes "
+                f"itself, and nothing from the text in '{file}'. Name the file .tsv or .csv.")
+    if text is None:
+        return None
+    if not is_csv(file):
+        alone = None if of_the_design else re.search(r"\r(?!\n|\Z)", text)
+        if not alone or file.lower().endswith(".dat"):
+            return None
+        line = 1 + len(re.findall(r"\r\n?|\n", text[:alone.start()]))
+        return (f"'{dat}': line {line} of the file '{file}' ends with a carriage return alone. "
+                f"TouchDesigner drops it and runs the two cells beside it together"
+                + ("" if linked else ", where this build ended the line")
+                + ". Save the file with the line ends of Windows or Unix.")
+    cells, first, _ = next(_csv_rows(text), ([], "", None))
+    if of_the_design and "\t" in first:
+        cut, other = ("tabs", "commas") if _is_cut_at_tabs(text) else ("commas", "tabs")
+        return None if len(cells) == 1 else (
+            f"'{dat}': the first line of its text has tabs and commas. The text is cut at its "
+            f"{cut}. If the {other} part the cells, give them as \"rows\".")
+    if len(cells) == 1 and ("\t" in first or ";" in first):
+        what = "tabs" if "\t" in first else "semicolons"
+        return (f"'{dat}': no comma in the first line of "
+                + ("its text" if of_the_design else f"the file '{file}'")
+                + f", but {what}. TouchDesigner cuts a .csv at its commas only, not at its {what}"
+                + (" as this build did" if what == "tabs" and not linked else "")
+                + ". Put commas between its cells"
+                + (", or name it .tsv." if what == "tabs" else "."))
+    line = _stray_quote(text) if linked and not of_the_design else None
+    if line is None:
+        return None
+    return (f"'{dat}': the file '{file}' has a quote mark in line {line} where a .csv has none. "
+            f"TouchDesigner reads the whole table as empty then, or all that follows as one cell, "
+            f"and says so only in its log. Put that cell in quotes and double each quote mark "
+            f"inside it.")
+
+
+def table_faults(parts) -> List[str]:
+    """``table_fault`` for each Table DAT that has a ``file`` and gets its text or its rows from
+    the design."""
+    linked = not _design.standalone(parts.design.network)
+    said = [table_fault(node.rel_path, file, given if isinstance(given, str) else None, linked,
+                        of_the_design=True)
+            for node, token, file, given in files_named(parts) if token == "DAT:table" and given]
+    return [sentence for sentence in said if sentence]
+
+
+def cut_as_their_files(parts) -> None:
+    """The texts of ``parts`` that a build cuts at commas, as their rows: what the design gives
+    a Table DAT as a text beside a .csv. The build's own check compares them with the table."""
+    files = {node.path: file for node, token, file, _ in files_named(parts)
+             if token == "DAT:table"}
+    for text in parts.texts:
+        if isinstance(text.value, str) and is_csv(files.get(text.dat)):
+            text.value = rows_beside(files[text.dat], text.value)
 
 
 def _dats(tree):
@@ -62,31 +304,65 @@ def _dats(tree):
                 yield node, token
 
 
+def _given(parts, node):
+    return text_given(node, parts.given.get(id(node.raw)),
+                      parts.design.network.get("table_data"))
+
+
+def files_named(parts) -> Iterator[Tuple[Any, str, str, Any]]:
+    """(node, its token, the file as the design names it, the text or the rows the design gives
+    it or None) of every DAT that keeps its text in a file."""
+    for node, token in _dats(parts.design):
+        file = _names.text_file(node.params_or_none() or {}, node.raw.get("file"), token)
+        if file:
+            yield node, token, file, _given(parts, node)
+
+
 def left_to_a_file(parts) -> List[Tuple[Any, str]]:
     """[(node, the file as the design names it)]: the DATs that keep their text in a file
     and get none from the design (``design_parts.settle``). In a linked build
     (``"standalone": false``) a file that another DAT of the design gives its text is filled."""
-    found, filled = [], set()
-    network = parts.design.network
-    for node, token in _dats(parts.design):
-        file = _names.text_file(node.params_or_none() or {}, node.raw.get("file"), token)
-        if not file:
-            continue
-        text = text_given(node.raw, parts.given.get(id(node.raw)), network.get("table_data"),
-                          node.name)
-        if text is None:
-            found.append((node, file))
-        elif text:
-            filled.add(_one_spelling(file))
-    if _flags.is_on(network.get("standalone", True)):
+    named = list(files_named(parts))
+    found = [(node, file) for node, _, file, given in named if given is None]
+    if _design.standalone(parts.design.network):
         return found
-    return [(node, file) for node, file in found if _one_spelling(file) not in filled]
+    filled = {_parts.file_key(file) for _, _, file, given in named if given}
+    return [(node, file) for node, file in found if _parts.file_key(file) not in filled]
 
 
-def _one_spelling(file: str) -> str:
-    """The same text for the spellings of one file, as the build tells files apart
-    (``output_guard._key``)."""
-    return posixpath.normpath(file.replace("\\", "/")).casefold()
+def _is_loaded(params: dict) -> bool:
+    """Whether a switch is on with which TouchDesigner loads a DAT's file by itself. Either one is
+    enough, also where ``file`` is an expression (read on 2025.33550)."""
+    given = {str(key).lower(): value for key, value in params.items()}
+    for code in ("loadonstart", "syncfile"):
+        value = given.get(code)
+        if isinstance(value, dict):
+            value = value.get("value", value.get("raw"))
+        if value is not None and _flags.is_on(value):
+            return True
+    return False
+
+
+def by_expression(parts) -> List[str]:
+    """One sentence for each DAT whose ``file`` is an expression and which gets no text and no
+    rows from the design: it was empty without a word. (That the file has to travel with the
+    project is said in ``files_needed``, ticket 269.)"""
+    said = []
+    for node, token in _dats(parts.design):
+        if not _names.file_expression(node.params_or_none() or {}, node.raw.get("file"), token) \
+                or _given(parts, node) is not None:
+            continue
+        word = _held(token)
+        said.append(f"'{node.rel_path}': its \"file\" is an expression, and a build reads no file "
+                    f"through one. The design gives it no {word}, so '{node.rel_path}' comes out "
+                    f"of the build empty."
+                    + (" \"sync\" is not read either." if _flags.is_on(node.raw.get("sync"))
+                       else "")
+                    + (" TouchDesigner fills it when it loads the built file, if the file is there."
+                       if _is_loaded(node.params_or_none() or {}) else
+                       f" Put the {word} in the design, give the path as plain text, or switch on "
+                       f"\"loadonstart\" in its parameters: TouchDesigner loads the file then."))
+    return said
 
 
 def refused(name: str, file, why: str) -> str:
@@ -184,7 +460,7 @@ def _dat_at(parts, node, text: Optional[str]) -> Tuple[Optional[Any], bool, bool
     keeps = not dat.is_container and _parts.written_token(dat) in _names.DATS_WITH_OWN_TEXT_FILE
     given = None if id(dat.raw) in parts.defaulted else parts.given.get(id(dat.raw))
     return dat, keeps, keeps and text_given(
-        dat.raw, given, parts.design.network.get("table_data"), dat.name) is not None
+        dat, given, parts.design.network.get("table_data")) is not None
 
 
 def _instead(held: str, thing: str, fields, dats) -> str:
@@ -233,8 +509,8 @@ def _way(parts, node, token: str, file) -> str:
             _files.style(token, "externaltox"):
         return (" To load the component from that file give it as \"external_tox\""
                 + (" and take out what the design lists inside it." if node.children() else "."))
-    specs = [spec for spec in _layout.load_docked_specs().get(token) or []
-             if spec.get("dat") in ("text", "table")]
+    docked = _layout.load_docked_specs()
+    specs = [spec for spec in docked.get(token) or [] if spec.get("dat") in ("text", "table")]
     if not specs:
         return ""
     held = "rows" if all(spec["dat"] == "table" for spec in specs) else "text"
@@ -244,7 +520,8 @@ def _way(parts, node, token: str, file) -> str:
     codes = _names.codes_given(params, token)
     ways = []
     for spec in pixel + [spec for spec in specs if spec not in pixel]:
-        field, text = _parts.docked_text(node.raw, spec["role"], allow_generic=not pixel)
+        field, text = _parts.docked_text(node.raw, spec["role"], not pixel,
+                                         _parts.script_in_callbacks(token, docked))
         ways.append(f"its {held} {'are the ones' if held == 'rows' else 'is the one'} in "
                     f"\"{field}\"." if _parts.is_text(text) else _for_helper(
                         parts, node, spec, _design.value_of(
@@ -278,10 +555,13 @@ def not_read(parts) -> List[str]:
                         f"effect here. Give it under \"parameters\".")
             continue
         under = [v for k, v in (node.params_or_none() or {}).items() if str(k).lower() == "file"]
-        if not under or under[-1] == own:
+        if not under:
             continue
-        used = _names.text_file({"file": under[-1]}, own, token) or under[-1]
-        lost = under[-1] if used == own else own
+        own, other = (_names.constant_file(v) or v for v in (own, under[-1]))
+        if other == own:
+            continue
+        used = _names.text_file({"file": other}, own, token) or other
+        lost = other if used == own else own
         said.append(f"'{node.rel_path}' gives \"file\" twice, beside \"name\" and under "
                     f"\"parameters\": {_shown(used)} is used, {_shown(lost)} is not read. Give "
                     f"it once.")
@@ -294,4 +574,6 @@ def findings(parts) -> List[Tuple[str, str]]:
         return []
     return ([("TEXT_LEFT_TO_A_FILE", _left_message(node, file))
              for node, file in left_to_a_file(parts)]
-            + [("FILE_NOT_READ", said) for said in not_read(parts)])
+            + [("FILE_NOT_READ", said) for said in not_read(parts)]
+            + [("FILE_BY_EXPRESSION", said) for said in by_expression(parts)]
+            + [("TABLE_FILE", said) for said in table_faults(parts)])

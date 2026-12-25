@@ -31,6 +31,7 @@ from utils.logging import log_message
 from utils.result import error_result, success_result
 from utils.serialization import ValueReader, cut_middle, exception_words, read_value
 from utils.td_errors import (
+	COOKING_OFF_NOTE,
 	ENGINE_BLIND_NOTE,
 	KINDS as FINDING_KINDS,
 	collect as collect_findings,
@@ -42,8 +43,11 @@ from utils.td_errors import (
 )
 from utils import follow as follow_editor
 from utils import menu_rule
+from utils import script_reads
+from utils import script_watch
 from utils import temp_viewers
 from utils import undo as undo_steps
+from utils import unsaved_work
 from utils.td_wires import wires_into
 from utils.types import LogLevel, Result
 from utils.version import get_mcp_api_version
@@ -65,6 +69,17 @@ def _run_glsl_receipt(node, properties):
 		return glsl_status_service.receipt_for_mutation(node, properties)
 	except Exception:  # noqa: BLE001
 		return None
+
+
+def _shader_states(changed, dats) -> dict:
+	"""The compile states of the GLSL operators a script gave another shader (ticket 227);
+	``{}`` when they cannot be read. Lazy import as in ``_run_glsl_receipt``."""
+	try:
+		from mcp.services.glsl_status import glsl_status_service
+		return glsl_status_service.states_after_script(changed, dats)
+	except Exception as e:  # noqa: BLE001 - a word less, never a script without an answer
+		log_message(f"Shader states after a script skipped: {e}", LogLevel.WARNING)
+		return {}
 
 
 def _glsl_sidecar_summary(node):
@@ -344,22 +359,15 @@ def _plain(value):
 	return str(value)
 
 
-def _modified_flag(proj) -> Optional[bool]:
-	"""``project.modified`` as True/False: a bool in older builds, a LIST of the
-	changed operators' paths in 2025.33070 (non-empty = unsaved work). None when
-	TouchDesigner offers no such attribute or it cannot be read."""
+def _modified(proj):
+	"""``project.modified`` as it is: a list of paths on 2025.33070 and 2025.33550, a bool in
+	older builds; None when TouchDesigner offers no such attribute or it cannot be read. What
+	it means is ``utils/unsaved_work.py``'s business."""
 	try:
 		value = getattr(proj, "modified")
 	except Exception:  # noqa: BLE001 - missing attribute
 		return None
-	if value is None or callable(value):
-		return None
-	if isinstance(value, bool):
-		return value
-	try:
-		return len(value) > 0
-	except TypeError:
-		return bool(value)
+	return None if callable(value) else value
 
 
 def _wired_inputs(node) -> list:
@@ -859,6 +867,13 @@ def _saved_file() -> Optional[tuple]:
 		return None
 
 
+def _saved_anew(returned, before: Optional[tuple]) -> bool:
+	"""Whether a ``project.save`` saved the project: it says so (it gives False when it wrote
+	no file), and the project's file is not the one from ``before`` it."""
+	now = _saved_file()
+	return bool(returned) and now is not None and now[1] is True and now != before
+
+
 def _cannot_write_in(folder: str) -> str:
 	"""Why no file can be made in the folder; "" when one can (ticket 201, F18). An empty
 	file is made and removed: ``os.access`` does not see the rights of a Windows folder,
@@ -927,8 +942,30 @@ class _Scale:
 		self.in_time()
 
 
+# What ``copy.deepcopy`` asks nothing of; most of what is stored.
+_COPIED_AS_IT_IS = frozenset({type(None), bool, int, float, complex, str, bytes, tuple, list, dict,
+							  set, frozenset, bytearray})
+
+
+class _Weigher(pickle.Pickler):
+	"""pickle, which also asks each value inside for ``__deepcopy__``, as ``copy.deepcopy``
+	does. TouchDesigner copies the storage before it saves it (its dialog names ``deepcopy``),
+	and a class whose ``__getattr__`` raises something else than an AttributeError can be
+	pickled and not copied: ``def __getattr__(self, name): return self[name]`` for one. No
+	copy is made. A ``__deepcopy__`` of the class's own that raises is not found out."""
+
+	def __init__(self, scale: _Scale):
+		super().__init__(scale, protocol=pickle.HIGHEST_PROTOCOL)
+
+	def persistent_id(self, value):
+		if type(value) not in _COPIED_AS_IT_IS and not isinstance(value, type):
+			getattr(value, "__deepcopy__", None)
+		return None
+
+
 # What pickle itself says about a value: names of types and functions only. Any other words
-# of an error are left out, because a class can put a part of the value into them.
+# of an error are left out, because a class can put a part of the value into them; also these
+# words, when Python code raised them and not pickle.
 _PICKLE_SAYS = re.compile(
 	r"cannot pickle '[\w.<>]+' object|Can't pickle local object '[\w.<>]+'"
 	r"|(?:attribute lookup \S+ on \S+ failed|import of module \S+ failed"
@@ -939,16 +976,26 @@ def _cut(text: str, most: int) -> str:
 	return text if len(text) <= most else text[:most].rstrip() + "..."
 
 
-def _why_not_saved(value, error: Exception) -> str:
-	"""``_thread.lock, TypeError: cannot pickle '_thread.lock' object``."""
-	kind = type(value)
-	name = (kind.__qualname__ if kind.__module__ == "builtins"
-			else f"{kind.__module__}.{kind.__qualname__}")
+def _class_name(value) -> str:
+	"""``_thread.lock``. A class can be made so that asking for its name raises."""
 	try:
-		said = _PICKLE_SAYS.search(str(error))
-	except Exception:  # noqa: BLE001 - it can hold an object that has no text
-		said = None
-	return (f"{_cut(name, _NAME_MAX)}, {_cut(type(error).__name__, _NAME_MAX)}"
+		kind = type(value)
+		return _cut(str(kind.__qualname__) if kind.__module__ == "builtins"
+					else f"{kind.__module__}.{kind.__qualname__}", _NAME_MAX)
+	except BaseException:  # noqa: BLE001
+		return "an object whose class has no readable name"
+
+
+def _why_not_saved(value, error: BaseException) -> str:
+	"""``_thread.lock, TypeError: cannot pickle '_thread.lock' object``. ``error`` as it was
+	caught around the pickling: with no Python code on the way to it, pickle raised it."""
+	said = None
+	if error.__traceback__ is not None and error.__traceback__.tb_next is None:
+		try:
+			said = _PICKLE_SAYS.search(str(error))
+		except Exception:  # noqa: BLE001 - it can hold an object that has no text
+			pass
+	return (f"{_class_name(value)}, {_class_name(error).rsplit('.', 1)[-1]}"
 			+ (f": {_cut(said[0], _WHY_NOT_SAVED_MAX)}" if said else ""))
 
 
@@ -959,7 +1006,8 @@ def _look_at_storage(path: str, storage, scale: _Scale, cannot: list) -> None:
 	Read on TouchDesigner 2025.33550 (ticket 230): pickle takes operators, parameters,
 	``tdu.Dependency``, the ``DependDict`` a StorageManager keeps, numpy arrays and instances
 	of a class in a DAT. It refuses locks, threads, sockets, open files, generators, lambdas,
-	modules, and whatever holds one. Whether an entry has a startup value, which the help says
+	modules, and whatever holds one. ``copy.deepcopy`` drew the line at the same place for
+	TouchDesigner's own kinds; for others see ``_Weigher``. Whether an entry has a startup value, which the help says
 	is saved in its place, nothing on an operator tells."""
 	for place, (key, value) in enumerate(dict(storage).items()):
 		what = ""
@@ -967,16 +1015,16 @@ def _look_at_storage(path: str, storage, scale: _Scale, cannot: list) -> None:
 			scale.in_time()
 			if type(key) is not str:
 				what, thing = "the key itself: ", key
-				pickle.Pickler(scale, protocol=pickle.HIGHEST_PROTOCOL).dump(key)
+				_Weigher(scale).dump(key)
 			what, thing = "", value
-			pickle.Pickler(scale, protocol=pickle.HIGHEST_PROTOCOL).dump(value)
+			_Weigher(scale).dump(value)
 		except _TimeIsUp:
 			raise
-		except Exception as e:  # noqa: BLE001 - whatever the value raises, it is not saved
-			try:
+		except BaseException as e:  # noqa: BLE001 - whatever the value raises, it is not
+			try:                   # saved; a SystemExit would leave the call without an answer
 				shown = repr(key)
-			except Exception:  # noqa: BLE001
-				shown = f"a {type(key).__name__}"
+			except BaseException:  # noqa: BLE001
+				shown = f"a {_class_name(key)}"
 			# ``unstore`` would take a pattern: with the key "cache*" also "cache_a".
 			literal = type(key) is str and len(shown) <= _NAME_MAX
 			held = f"op({path!r}).storage"
@@ -1092,17 +1140,25 @@ def _look_before_save(seconds: float) -> _Look:
 _LOOKED_BEFORE = "__looked_before_save__"
 
 
-def _looked_before(save):
+def _looked_before(save, saved=lambda: None):
 	"""``save`` itself, after the look every save takes (ticket 230). A script's
 	``project.save(...)`` is run as ``_looked_before(project.save)(...)``, so the look is at
 	the moment of the save: a script may take the value out, or put one in, before it.
-	What was not looked at goes to the script's error output, which the answer shows."""
+	What was not looked at goes to the script's error output, which the answer shows.
+	``saved()`` is called after a save that worked (ticket 195)."""
 	look = _look_before_save(_SAVE_CHECK_SECONDS)
 	if look.refusal:
 		raise ValueError(look.refusal)
 	for said in look.unsure:
 		print(f"project.save: {said}", file=sys.stderr)
-	return save
+
+	def saving(*args, **kwargs):
+		before = _saved_file()
+		returned = save(*args, **kwargs)
+		if _saved_anew(returned, before):
+			saved()
+		return returned
+	return saving
 
 
 def _look_before_each_save(tree: ast.Module) -> None:
@@ -1808,7 +1864,8 @@ class IApiService(Protocol):
 	def get_td_info(self) -> Result: ...
 	def get_td_python_classes(self, mode: str = "full") -> Result: ...
 	def get_td_python_class_details(self, class_name: str, mode: str = "own") -> Result: ...
-	def get_module_help(self, module_name: str, mode: str = "summary") -> Result: ...
+	def get_module_help(self, module_name: str, mode: str = "summary",
+						loaded_only: bool = False) -> Result: ...
 	def get_node_detail(self, node_path: str, pattern: Optional[str] = None,
 						limit: Optional[int] = None, offset: int = 0) -> Result: ...
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result: ...
@@ -1881,6 +1938,10 @@ def _places_of(error, namespace) -> list:
 	places = []
 	step = error.__traceback__.tb_next if error.__traceback__ else None  # the first is exec()
 	while step is not None and step.tb_frame.f_globals is not globals():
+		# Between the script and its own call.
+		if step.tb_frame.f_globals in (vars(script_watch), vars(unsaved_work)):
+			step = step.tb_next
+			continue
 		code, file = step.tb_frame.f_code, step.tb_frame.f_code.co_filename
 		if file == _SCRIPT_FILE:
 			own = step.tb_frame.f_globals is namespace
@@ -2047,6 +2108,9 @@ class TouchDesignerApiService(IApiService):
 		self._restore_retry_at = 0.0       # not before this (time.monotonic), after a failure
 		# (the project file as saved when they were made, how many edits since then)
 		self._edits_since_save = (None, 0)
+		# The last of those edits, to be named before they are thrown away (ticket 195).
+		self._last_edits = collections.deque(maxlen=unsaved_work.MOST_EDITS)
+		self._saved = None                 # unsaved_work.Saved, after a save it knows of
 
 		# Kept script results: the last SCRIPT_RESULTS_KEPT scripts that ran, oldest
 		# first, by id (the client's, or one made here). Per-process, like the above.
@@ -2203,6 +2267,11 @@ class TouchDesignerApiService(IApiService):
 			# Ticket 50 (MCP API 1.13.0): "on", "off", or "absent" (a component
 			# without the Follow Agent toggle).
 			"followAgent": follow_editor.switch_state(_safe_parent()),
+			# Ticket 195 (MCP API 1.26.0): the client asks this before it sends a script
+			# that closes the project; an older component closes at once.
+			"looksBeforeClosing": True,
+			# Ticket 326 (MCP API 1.27.0): project.load waits for a save, whatever the call says.
+			"loadWaitsForASave": True,
 		}
 
 		return success_result(server_info)
@@ -2256,7 +2325,7 @@ class TouchDesignerApiService(IApiService):
 			"saveVersion": read("saveVersion"),
 			"saveBuild": read("saveBuild"),
 			"saveTime": read("saveTime"),
-			"modified": _modified_flag(proj),
+			"modified": self._unsaved_work().sure,   # None: not known
 			"api_dirty_since_snapshot": bool(self._dirty_since_snapshot),
 		}
 
@@ -2329,18 +2398,56 @@ class TouchDesignerApiService(IApiService):
 		if self._restore_point_status.startswith("ok"):
 			self._restore_point_meta = {"source_mtime": src_mtime, "at_seq": self._mutation_seq}
 
-	def _count_edit(self) -> None:
+	def _count_edit(self, words: str, step: Optional[bool] = None) -> None:
 		"""Count an edit since the last save of the project file, by whoever saved it. The
 		file as it was at the edit is compared, not the time: a network drive has a clock
-		of its own. A script that saves at its end counts as one."""
+		of its own."""
 		saved = _saved_file()
 		since, edits = self._edits_since_save
+		if saved != since:
+			self._last_edits.clear()
 		self._edits_since_save = (saved, edits + 1 if saved == since else 1)
+		self._last_edits.append(unsaved_work.Edit(time.monotonic(), words, step))
 
-	def _record_mutation(self, tool: str, target: str, outcome: str = "ok") -> None:
+	def _edits_now(self) -> tuple:
+		"""How many edits were made since the project file was last saved, and the last ones
+		of them, oldest first."""
+		saved, edits = self._edits_since_save
+		return (edits, list(self._last_edits)) if saved == _saved_file() else (0, [])
+
+	def _undo_menu(self) -> Optional[list]:
+		"""What the Undo menu holds; None when it cannot be read or keeps nothing new."""
+		undo = getattr(getattr(td, "ui", None), "undo", None)
+		try:
+			if getattr(undo, "globalState", True) is False:
+				return None
+		except Exception:  # noqa: BLE001
+			return None
+		return undo_steps.names(getattr(td, "ui", None))
+
+	def _remember_saved(self) -> None:
+		"""The project was saved right now: what comes from here on is unsaved (ticket 195)."""
+		file = _saved_file()
+		self._edits_since_save = (file, 0)
+		self._last_edits.clear()
+		self._saved = unsaved_work.Saved(
+			file, unsaved_work.names_of(_modified(td.project)), self._undo_menu())
+
+	def _unsaved_work(self) -> unsaved_work.Unsaved:
+		"""What closing the open project now would lose (ticket 195)."""
+		count, last = self._edits_now()
+		return unsaved_work.compare(
+			self._saved, _saved_file(), count, last, _modified(td.project), self._undo_menu(),
+			undo_steps.STEP_PREFIX, has_file=(_saved_file() or (None, False))[1])
+
+	def _record_mutation(
+		self, tool: str, target: str, outcome: str = "ok", shown: str = "",
+		step: Optional[bool] = None, is_edit: bool = True
+	) -> None:
 		"""Single commit-point increment: bump the seq receipt, record the last
 		mutation, mark the session dirty since the last EXPLICIT snapshot. The one
 		server-side seq source; the future D4-live half reads it off the envelope.
+		``is_edit``: False for a script that only read; it is no unsaved work.
 		"""
 		self._mutation_seq += 1
 		self._last_mutation = {
@@ -2351,9 +2458,12 @@ class TouchDesignerApiService(IApiService):
 			"outcome": outcome,
 		}
 		self._dirty_since_snapshot = True
-		self._count_edit()
+		if is_edit:
+			self._count_edit(f"{tool} {shown or target}", step)
 
-	def _record_failed_mutation(self, tool: str, target: str) -> None:
+	def _record_failed_mutation(
+		self, tool: str, target: str, shown: str = "", is_edit: bool = True
+	) -> None:
 		"""R1 (review rider): an effectful call raised IN-BAND (script/method
 		exception) — the graph may be HALF-mutated, but the success-path stamp never
 		runs. mutation_seq must NOT advance (nothing committed a receipt — that part
@@ -2364,7 +2474,8 @@ class TouchDesignerApiService(IApiService):
 		recovery reader sees WHAT failed rather than a stale prior mutation.
 		"""
 		self._dirty_since_snapshot = True
-		self._count_edit()
+		if is_edit:
+			self._count_edit(f"{tool} {shown or target} (ended with an error)")
 		self._last_mutation = {
 			"seq": self._mutation_seq,  # unchanged: receipt of the last COMMIT, not this failure
 			"tool": tool,
@@ -2374,13 +2485,20 @@ class TouchDesignerApiService(IApiService):
 		}
 
 	def _stamp_mutation(
-		self, data: dict, tool: str, target: str, outcome: str = "ok"
+		self, data: dict, tool: str, target: str, outcome: str = "ok", shown: str = "",
+		is_edit: bool = True
 	) -> dict:
 		"""OBS-1: record the mutation, then stamp mutation_seq + restorePoint into the
 		mutator's response data so a client that never calls get_td_info still sees a
 		skipped/unavailable restore point. ``openProject`` (ticket 201, F20) lets it see
 		that another project has opened behind the port. Returns data for inline use."""
-		self._record_mutation(tool, target, outcome)
+		undo = data.get("undo")
+		step = None
+		if isinstance(undo, dict) and undo.get("recorded") is True:
+			step = True
+		elif isinstance(undo, dict) and undo.get("why") == undo_steps.WHY_NOTHING:
+			step = False
+		self._record_mutation(tool, target, outcome, shown, step, is_edit)
 		data["mutation_seq"] = self._mutation_seq
 		data["restorePoint"] = self._restore_point_triple()
 		proj = getattr(td, "project", None)
@@ -2402,9 +2520,15 @@ class TouchDesignerApiService(IApiService):
 			data["follow"] = report
 		return data
 
-	def _done_edit(self, data: dict, tool: str, target_path, follow_to) -> Result:
+	def _done_edit(self, data: dict, tool: str, target_path, follow_to,
+				   container=None, dead=()) -> Result:
 		"""The answer to an edit whose undo step has closed: count it
-		(``_stamp_mutation``), then let the editor follow it (``_follow``)."""
+		(``_stamp_mutation``), then let the editor follow it (``_follow``). ``noticed``
+		(ticket 227) says when ``container``, which the edit changed something in, is loaded
+		from a file, and which references find nothing since (``dead``)."""
+		noticed = script_watch.in_an_edit(container, list(dead))
+		if noticed:
+			data["noticed"] = noticed
 		return success_result(self._follow(self._stamp_mutation(data, tool, target_path), follow_to))
 
 	@staticmethod
@@ -2478,8 +2602,7 @@ class TouchDesignerApiService(IApiService):
 		except OSError as e:
 			return error_result(f"Cannot stat the project file: {e}")
 		source_mtime = self._iso_mtime(pre_mtime)
-		saved, edits = self._edits_since_save
-		missing = edits if saved == _saved_file() else 0
+		missing = self._edits_now()[0]
 
 		last_err = None
 		dst_used = None
@@ -2533,8 +2656,10 @@ class TouchDesignerApiService(IApiService):
 		if missing:
 			not_in_copy = (f"{_count(missing, 'edit')} made with these tools since that save "
 						   f"{'is' if missing == 1 else 'are'} not in it.")
-		elif _modified_flag(td.project):
+		elif self._unsaved_work().sure:
 			not_in_copy = "The open project has unsaved work that is not in it."
+		elif self._unsaved_work().sure is None and _modified(td.project):
+			not_in_copy = "What was changed by hand since that save, if anything, is not in it."
 		if not_in_copy:
 			not_in_copy += (" save_td_project with mode=\"increment\" saves the project as it "
 							"is now.")
@@ -2621,6 +2746,7 @@ class TouchDesignerApiService(IApiService):
 
 		unnumbered = os.path.join(folder, f"{base}.toe")
 		before = _file_state(unnumbered)
+		file_before = _saved_file()
 		pref = {}
 		try:
 			returned = _save_to_new_file(target, pref)
@@ -2659,6 +2785,8 @@ class TouchDesignerApiService(IApiService):
 			"captured": "in_memory",
 		}
 		self._dirty_since_snapshot = False
+		if _saved_anew(returned, file_before):
+			self._remember_saved()
 
 		message = f"Saved to {written}; the open project is now that file."
 		if not landed:
@@ -3005,8 +3133,12 @@ class TouchDesignerApiService(IApiService):
 				)
 		return success_result(class_details)
 
-	def get_module_help(self, module_name: str, mode: str = "summary") -> Result:
-		"""Get Python help() output for a module or class.
+	def get_module_help(
+		self, module_name: str, mode: str = "summary", loaded_only: bool = False
+	) -> Result:
+		"""Get Python help() output for a module or class. ``loaded_only`` (read-only mode,
+		ticket 196): only of modules that are loaded and what stands in them, so that no
+		code of a module runs and no live object (``td.ui``) is read.
 
 		W6.2 (B35) — `mode` controls response size:
 		  "summary" (default): short overview — type, first-line docstring,
@@ -3020,10 +3152,20 @@ class TouchDesignerApiService(IApiService):
 		reasonable MCP response budget.
 		"""
 
-		target = self._resolve_help_target(module_name)
-		if target is None:
-			log_message(f"Module not found: {module_name}", LogLevel.WARNING)
-			return error_result(f"Module not found: {module_name}")
+		if loaded_only:
+			target = self._loaded_help_target(module_name)
+			if target is None:
+				return error_result(
+					f"No help for {module_name}: in read-only mode help is given for modules that "
+					"are loaded and for what stands in them (json, td, td.OP), and this one is "
+					"not loaded, or not there, or reached through a live object.")
+		else:
+			failed = []
+			target = self._resolve_help_target(module_name, failed)
+			if target is None:
+				log_message(f"Module not found: {module_name}", LogLevel.WARNING)
+				return error_result(f"Module not found: {module_name}" + (
+					f" (it ended with {failed[0]} while it was loaded)" if failed else ""))
 
 		try:
 			mode_norm = (mode or "summary").strip().lower()
@@ -3182,6 +3324,10 @@ class TouchDesignerApiService(IApiService):
 		if collected["engine_comps"]:
 			data["engineComps"] = collected["engine_comps"]
 			data["engineNote"] = ENGINE_BLIND_NOTE
+		# Ticket 227 (MCP API 1.25.0): where cooking is off, all of this is of the last cook.
+		if collected["cooking_off"]:
+			data["cookingOff"] = collected["cooking_off"]
+			data["cookingOffNote"] = COOKING_OFF_NOTE
 		return success_result(data)
 
 	def get_nodes(
@@ -3373,7 +3519,9 @@ class TouchDesignerApiService(IApiService):
 		if raised is not None:
 			return self._made_then_failed(new_node, f"{parent_shown}/{node_name or '?'}", raised,
 										  param_report, undo_report)
-		return self._done_edit(result, "create_td_node", new_node.path, new_node)
+		return self._done_edit(
+			result, "create_td_node", new_node.path, new_node, parent_node,
+			script_watch.dead_after_writing(new_node, (param_report or {}).get("set") or ()))
 
 	def _created_answer(self, new_node, param_report, glsl_receipt, undo_report,
 						placed: bool, name_checked: bool) -> dict:
@@ -3482,6 +3630,8 @@ class TouchDesignerApiService(IApiService):
 			return refused
 
 		node_info = self._get_node_summary(node)
+		container = script_watch.container_of(node)
+		dead = script_watch.dead_references(td)
 		with undo_steps.step(td.ui, "delete_td_node", path) as undo_report:
 			node.destroy()
 
@@ -3491,9 +3641,11 @@ class TouchDesignerApiService(IApiService):
 			log_message(f"Failed to verify node deletion: {path}", LogLevel.WARNING)
 			return error_result(f"Failed to delete node: {path}")
 		log_message(f"Node deleted successfully: {path}", LogLevel.DEBUG)
-		return success_result(self._stamp_mutation(
-			{"deleted": True, "node": node_info, "undo": undo_report},
-			"delete_td_node", path))
+		data = {"deleted": True, "node": node_info, "undo": undo_report}
+		noticed = script_watch.in_an_edit(container, script_watch.newly_dead(td, dead))
+		if noticed:
+			data["noticed"] = noticed
+		return success_result(self._stamp_mutation(data, "delete_td_node", path))
 
 	def wire_node(
 		self,
@@ -3564,7 +3716,7 @@ class TouchDesignerApiService(IApiService):
 					{"inputs": _wired_inputs(target), "undo": undo_report})
 			return self._done_edit(self._wire_answer(
 				target, action, i_in, None, None, True, before, undo_report),
-				"wire_td_node", target_path, target)
+				"wire_td_node", target_path, target, script_watch.container_of(target))
 
 		if not source_path:
 			return error_result(
@@ -3633,7 +3785,7 @@ class TouchDesignerApiService(IApiService):
 				{"inputs": _wired_inputs(target), "undo": undo_report})
 		return self._done_edit(self._wire_answer(
 			target, action, i_in, source_shown, i_out, True, before, undo_report),
-			"wire_td_node", target_path, target)
+			"wire_td_node", target_path, target, script_watch.container_of(target))
 
 	def _input_after_a_failure(self, target_path: str, i_in: int, connector, before: list,
 							   undo_report: dict, same: str = "Nothing was wired") -> str:
@@ -3708,6 +3860,8 @@ class TouchDesignerApiService(IApiService):
 			return error_result(f"{method} is not a callable method")
 
 		raised = None
+		container = script_watch.container_of(node, method_name)
+		dead = script_watch.dead_references(td) if method_name == "destroy" else None
 		with undo_steps.step(
 			td.ui, "exec_node_method", f"{path}.{method_name}()"
 		) as undo_report:
@@ -3740,9 +3894,12 @@ class TouchDesignerApiService(IApiService):
 		if unread:
 			data["resultError"] = unread
 		data["undo"] = undo_report
-		return self._done_edit(data, "exec_node_method", path, lambda: td.op(path))
+		return self._done_edit(data, "exec_node_method", path, lambda: td.op(path),
+							   container, script_watch.newly_dead(td, dead))
 
-	def exec_python_script(self, script: str, script_id=None) -> Result:
+	def exec_python_script(
+		self, script: str, script_id=None, unsaved_work_is_lost=None
+	) -> Result:
 		"""Execute a Python script directly in TouchDesigner
 
 		Args:
@@ -3750,6 +3907,8 @@ class TouchDesignerApiService(IApiService):
 		    script_id: The client's id for this script. Its result and printed
 		        output are kept under it (see _keep_script_result), so a client that
 		        stopped waiting collects them with get_mutation_status.
+		    unsaved_work_is_lost: True: a script may quit over unsaved work (ticket 195).
+		        Anything else is no. It does not cover project.load (ticket 326).
 
 		Returns:
 		    Result: Success result with execution output or error result with message
@@ -3862,8 +4021,26 @@ class TouchDesignerApiService(IApiService):
 		save_refusal = self._script_save_refusal(tree)
 		if save_refusal:
 			return error_result(save_refusal)
+
+		# Ticket 195: closing or replacing the project throws unsaved work away.
+		known = unsaved_work_is_lost is True
+		held_back = unsaved_work.before_it_runs(
+			tree, _is_project_save, self._unsaved_work, time.monotonic(), known)
+		if held_back:
+			return error_result(held_back)
+		unsaved_work.follow(tree, _is_project_save)
+		gate = local_vars[unsaved_work.GATE] = unsaved_work.Gate(
+			td.project, known, self._unsaved_work, time.monotonic)
+
+		def saved():
+			self._remember_saved()
+			gate.saved()
+
 		_look_before_each_save(tree)
-		local_vars[_LOOKED_BEFORE] = _looked_before
+		local_vars[_LOOKED_BEFORE] = functools.partial(_looked_before, saved=saved)
+		# Ticket 227: what the script does without a word from TouchDesigner is noted.
+		watch = local_vars[script_watch.WATCH] = script_watch.Watch(td)
+		watch.follow(tree)
 
 		if (
 			tree.body
@@ -3896,6 +4073,7 @@ class TouchDesignerApiService(IApiService):
 			with undo_steps.step(
 				td.ui, "execute_python_script", undo_steps.script_excerpt(script)
 			) as undo_report:
+				watch.start()
 				try:
 					# Single namespace (globals IS locals) so the script behaves like real
 					# module-level code: comprehensions, generator expressions, and nested
@@ -3911,18 +4089,26 @@ class TouchDesignerApiService(IApiService):
 					# TouchDesigner replaces it by a function that prints "System
 					# exit requested with arguments: ..." and the script goes on.
 					exec_error = caught
+			# A script that left nothing to undo, and by its text only reads, is no edit.
+			only_read = (undo_report.get("why") == undo_steps.WHY_NOTHING
+						 and script_reads.only_reads(ast.parse(script)))
 			if exec_error is not None:
+				watch.close()
 				# R1: the script may have mutated the graph before raising — flag
 				# the session dirty (NO seq bump) before returning the error. The
 				# earlier returns (parse/compile SyntaxError, time.sleep guard) fire
 				# BEFORE any user code runs, so they correctly stay clean.
-				self._record_failed_mutation("execute_python_script", "<script>")
+				self._record_failed_mutation(
+					"execute_python_script", "<script>", undo_steps.script_excerpt(script),
+					is_edit=not only_read)
 				# Fold any output captured before the failure into the error string —
 				# it is the only field guaranteed to reach the client on an error path.
 				partial_stdout = stdout_capture.getvalue()
 				partial_stderr = stderr_capture.getvalue()
 				message = _script_error(exec_error, script, local_vars)
 				message += undo_steps.failure_note(undo_report)
+				if gate.loading:
+					message += unsaved_work.LOADS_NOW
 				self._keep_script_result(
 					script_id, script, started, time.perf_counter() - clock, "error",
 					stdout=partial_stdout, stderr=partial_stderr, error=message,
@@ -3949,7 +4135,13 @@ class TouchDesignerApiService(IApiService):
 			if unread:
 				data["resultError"] = unread
 			data.update({"stdout": stdout_val, "stderr": stderr_val, "undo": undo_report})
-			answer = self._stamp_mutation(data, "execute_python_script", "<script>")
+			if gate.loading:
+				data["loading"] = True
+			answer = self._stamp_mutation(data, "execute_python_script", "<script>",
+										  shown=undo_steps.script_excerpt(script),
+										  is_edit=not only_read)
+			if gate.nothing_since_a_save():
+				self._remember_saved()     # once more: the script's own Undo step is closed now
 			self._keep_script_result(
 				script_id, script, started, time.perf_counter() - clock, "ok",
 				result=processed_result, stdout=stdout_val, stderr=stderr_val,
@@ -3957,6 +4149,10 @@ class TouchDesignerApiService(IApiService):
 					"The script ran to its end, but its result could not be read: " + unread
 				) if unread else None,
 			)
+			# After the result is kept: a shader's compile can take its time.
+			noticed = watch.report(_shader_states)
+			if noticed:
+				answer["noticed"] = noticed
 			if follow_on:
 				# Once, at the end: the operator the script created last, else the one
 				# place() moved last; a script that only read moves nothing.
@@ -3969,11 +4165,17 @@ class TouchDesignerApiService(IApiService):
 	def _script_calls_time_sleep(tree: ast.Module) -> bool:
 		"""Best-effort static detector for a ``time.sleep()`` call in a user script.
 
-		Matches ``time.sleep(...)`` (an ``Attribute`` named ``sleep`` whose value is
-		the ``Name`` ``time``) and a bare ``sleep(...)`` call (covers
-		``from time import sleep``). This is a static deterrent, NOT a sandbox — a
-		script can still obfuscate the call (e.g. ``getattr(time, 'sleep')(...)``).
+		Matches ``time.sleep(...)``, a bare ``sleep(...)``, and the names an import of the
+		script gives them (``import time as t``, ``from time import sleep as x``). This is a
+		static deterrent, NOT a sandbox — a script can still obfuscate the call (e.g.
+		``getattr(time, 'sleep')(...)``), or wait in a loop.
 		"""
+		modules, functions = {"time"}, {"sleep"}
+		for node in ast.walk(tree):
+			if isinstance(node, ast.Import):
+				modules.update(a.asname for a in node.names if a.name == "time" and a.asname)
+			elif isinstance(node, ast.ImportFrom) and node.module == "time":
+				functions.update(a.asname for a in node.names if a.name == "sleep" and a.asname)
 		for node in ast.walk(tree):
 			if not isinstance(node, ast.Call):
 				continue
@@ -3982,10 +4184,10 @@ class TouchDesignerApiService(IApiService):
 				isinstance(func, ast.Attribute)
 				and func.attr == "sleep"
 				and isinstance(func.value, ast.Name)
-				and func.value.id == "time"
+				and func.value.id in modules
 			):
 				return True
-			if isinstance(func, ast.Name) and func.id == "sleep":
+			if isinstance(func, ast.Name) and func.id in functions:
 				return True
 		return False
 
@@ -4213,6 +4415,8 @@ class TouchDesignerApiService(IApiService):
 
 		# One undo step: every parameter written, and the GLSL receipt's docked
 		# `<name>_info` DAT when it makes one (utils/undo.py).
+		renames = isinstance(properties, dict) and "name" in properties
+		dead = script_watch.dead_references(td) if renames else None
 		with undo_steps.step(td.ui, "update_td_node_parameters", path) as undo_report:
 			menus = _MenuWrites(menu_hints, menu_raw)
 			updated_properties, failed_properties, differs = self._write_properties(
@@ -4249,7 +4453,12 @@ class TouchDesignerApiService(IApiService):
 			)
 			if glsl_receipt is not None:
 				result["glslStatus"] = glsl_receipt
-			return self._done_edit(result, "update_td_node_parameters", path, node)
+			lost = script_watch.newly_dead(td, dead)
+			lost += [reference for reference
+					 in script_watch.dead_after_writing(node, updated_properties)
+					 if reference not in lost]
+			return self._done_edit(result, "update_td_node_parameters", path, node,
+								   script_watch.container_of(node), lost)
 		else:
 			log_message(
 				f"No properties were updated. Failed: {failed_properties}",
@@ -4391,8 +4600,33 @@ class TouchDesignerApiService(IApiService):
 			)
 			return {"name": node.name if hasattr(node, "name") else "unknown"}
 
-	def _resolve_help_target(self, module_name: str) -> Optional[Any]:
-		"""Locate a module/class for help() lookup."""
+	@staticmethod
+	def _loaded_help_target(module_name: str) -> Optional[Any]:
+		"""A module that is loaded, or what stands in one or in a class of it; None for the
+		rest. Nothing is loaded and no live object is asked: ``td.mod.text1`` would run a
+		DAT, and a module can load another when it is asked for a name it has not got."""
+		own = {"td": td, "tdu": tdu}
+		name = str(module_name or "").strip()
+		for dotted in (name, f"td.{name}"):
+			parts = dotted.split(".")
+			for held in range(len(parts), 0, -1):       # the longest name that is a module
+				module = ".".join(parts[:held])
+				target = own.get(module) or sys.modules.get(module)
+				if target is None:
+					continue
+				for part in parts[held:]:
+					if inspect.isclass(target) or target is td or target is tdu:
+						target = getattr(target, part, None)
+					else:
+						target = vars(target).get(part) if inspect.ismodule(target) else None
+				if target is not None:
+					return target
+				break
+		return None
+
+	def _resolve_help_target(self, module_name: str, failed: list) -> Optional[Any]:
+		"""Locate a module/class for help() lookup. A module whose code ended the program
+		(SystemExit) goes into ``failed`` by the name of what it raised."""
 		if not module_name:
 			return None
 
@@ -4430,19 +4664,19 @@ class TouchDesignerApiService(IApiService):
 			return getattr(td, target_name)
 
 		# Try importing as a module
-		imported = self._import_module_safely(target_name)
+		imported = self._import_module_safely(target_name, failed)
 		if imported:
 			return imported
 
 		# Try importing with td. prefix
 		if not target_name.startswith("td."):
-			imported = self._import_module_safely(f"td.{target_name}")
+			imported = self._import_module_safely(f"td.{target_name}", failed)
 			if imported:
 				return imported
 
 		return None
 
-	def _import_module_safely(self, target: str) -> Optional[Any]:
+	def _import_module_safely(self, target: str, failed: list) -> Optional[Any]:
 		try:
 			return importlib.import_module(target)
 		except (ImportError, ModuleNotFoundError) as e:
@@ -4453,6 +4687,9 @@ class TouchDesignerApiService(IApiService):
 				f"Unexpected error importing module '{target}': {str(e)}",
 				LogLevel.WARNING,
 			)
+			return None
+		except BaseException as e:  # noqa: BLE001 - ``raise SystemExit`` in the module
+			failed.append(type(e).__name__)
 			return None
 
 	def _normalize_help_text(self, text: str) -> str:

@@ -172,11 +172,12 @@ def test_a_components_own_parameters(stack, tmp_path, key):
         return {"operators": [op("n1", "base", "COMP", customPars=RGB, **{key: params})]}
     for good in ({"Speed": E}, {"Tint": [E, 0, 0]}, {"Tint": [{"raw": 1}, 0, 0]}):
         assert errors(stack, base(good)) == [], good
-    # its values have their own rule and sentence: said once, with no piece of the schema
+    # its values are read as a built-in one's are, and get that sentence (ticket 258): said
+    # once, with no piece of the schema
     for bad, code in (({"Speed": {"x": 1}}, "Speed"), ({"Tint": [{"x": 1}, 0, 0]}, "Tintr")):
         assert problems(base(bad)) == []
         said, = errors(stack, base(bad))
-        assert f"custom parameter '{code}': value" in said and "is not understood" in said
+        assert f"custom parameter '{code}' is {{'x': 1}}. Write the value itself" in said
         with pytest.raises(ValueError) as e:
             built(tmp_path, base(bad))
         assert str(e.value) in said

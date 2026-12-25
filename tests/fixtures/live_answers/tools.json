@@ -563,6 +563,10 @@
      "check_path": {
       "type": "string",
       "description": "The component the script changes, e.g. /project1/comp. The error check after the script reads only there. Without it the whole project is checked (TouchDesigner's own /ui and /sys left out)."
+     },
+     "unsaved_work_is_lost": {
+      "type": "boolean",
+      "description": "Only for repeating a held-back script with project.quit(). With component 1.26.0 or newer, one with project.quit() or project.load(path) does not run over unsaved work, and the answer lists that work; right after save_td_project(mode=\"increment\") it runs at once. To an older component such a script is not sent without this, since it would close at once and list nothing. true says you know unsaved work will be lost, for this call only. It does not cover project.load: save first."
      }
     },
     "required": [

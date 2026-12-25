@@ -11,8 +11,7 @@ logger = logging.getLogger(__name__)
 from paths import resolve_td_tool, td_tool_missing_error
 
 from . import packing, working_folder
-from .toe_builder_bridge import (ToeBuilderBridge, _DESIGN, _LAYOUT, _OP_NAMES,
-                                 COMP_TILE_W, COMP_TILE_H, build_file_text)
+from .toe_builder_bridge import (ToeBuilderBridge, _DESIGN, _LAYOUT, _OP_NAMES, build_file_text)
 
 
 class ToxBuilder(ToeBuilderBridge):
@@ -50,7 +49,7 @@ class ToxBuilder(ToeBuilderBridge):
         self.project_dir = self._fresh_working_folder(self._artifact)
         self.toc_entries = []
         self._placed = {}
-        self._plan_layout(network, component_name, _LAYOUT.with_parent_groups(network))
+        self._plan_layout(network, component_name)
 
         self._build_connection_map(network.get("connections", []))
         # BUG-3: prime component interfaces before ANY op writes (design order is
@@ -72,95 +71,13 @@ class ToxBuilder(ToeBuilderBridge):
         self._write_file(f"{component_name}.parm", parm_content)
         (self.project_dir / component_name).mkdir(exist_ok=True)
 
-        flat_operators = network.get("operators", [])
-        if flat_operators:
-            self.log(f"[3/4] Writing {len(flat_operators)} operators...")
-
-            # =================================================================
-            # BUG-022 FIX: Respect 'parent' field for operator hierarchy
-            # Group operators by parent, write containers first, then children
-            # =================================================================
-
-            # Step 1: Identify parent containers and group children (core/design.py, the
-            # one reading of the "parent" form): parent name -> the operators that name
-            # it, the operators that name none, and those by name. The reader leaves out
-            # what is not an object; a build stops on it.
-            for op in flat_operators:
-                if not isinstance(op, dict):
-                    raise ValueError(
-                        f"\"operators\" must be a list of objects such as "
-                        f"{{\"name\": \"noise1\", \"type\": \"TOP:noise\"}}; got {str(op)[:60]!r}.")
-            parent_containers, root_operators, container_ops = _DESIGN.parent_groups(network)
-            self._parented = {f"{component_name}/{parent}/{child.get('name')}"
-                              for parent, group in parent_containers.items() for child in group}
-
-            # Step 2: Write parent containers first (create directories)
-            for parent_name in parent_containers.keys():
-                if parent_name in container_ops:
-                    # Parent is in our operators list, write it as container
-                    parent_op = container_ops[parent_name]
-                    container_path = f"{component_name}/{parent_name}"
-
-                    # Determine container type/position. Honour the declared type/family via
-                    # the shared resolver (BUG 2) instead of a blind COMP:{op_type}, so e.g.
-                    # type:"geometry" -> COMP:geo (not COMP:geometry).
-                    op_type = parent_op.get("type", "base")
-                    family = parent_op.get("family", "COMP")
-                    position = self._position(parent_op, self._auto_default(
-                        parent_op, component_name, parent_name, _LAYOUT.CONTAINER_HOME))
-                    td_type = self._map_op_type(op_type, component_name, family)
-
-                    # Write container .n file (honor the parent COMP's render/display flags — BUG-2)
-                    n_content = f"""{td_type}
-tile {position[0]} {position[1]} {COMP_TILE_W} {COMP_TILE_H}
-flags =  {self._flags_tokens(parent_op, td_type)}parlanguage 0
-{self._parent_rows(component_name, parent_name)}end
-"""
-                    self._write_file(f"{container_path}.n", n_content)
-                    # Apply the parent container's own parameters (instancing/material/...),
-                    # its custom parameters split off first (BUG-K).
-                    custom, parent_params, custom_lines = self._custom_pars(
-                        parent_op, parent_name, td_type, self._parameters(parent_op))
-                    parm_lines = ["?"]
-                    parm_lines += self._param_lines(
-                        self._writer_params(parent_op, parent_params), td_type,
-                        op_type, container_path, component_name, parent_name)
-                    parm_lines += custom_lines
-                    parm_lines.append("?")
-                    self._write_parm(f"{container_path}.parm", parm_lines, parent_name, td_type)
-                    if custom:
-                        self._write_custom_parameters(container_path, *custom)
-
-                    # Create container directory
-                    (self.project_dir / container_path).mkdir(parents=True, exist_ok=True)
-                    self.log(f"    Created container: {parent_name}")
-                else:
-                    # Parent not in operators list - create implicit container
-                    container_path = f"{component_name}/{parent_name}"
-                    home = self._auto_default({}, component_name, parent_name,
-                                              _LAYOUT.CONTAINER_HOME)
-                    n_content = f"""COMP:base
-tile {home[0]} {home[1]} {COMP_TILE_W} {COMP_TILE_H}
-flags =  parlanguage 0
-end
-"""
-                    self._write_file(f"{container_path}.n", n_content)
-                    self._write_file(f"{container_path}.parm", "?\n?\n")
-                    (self.project_dir / container_path).mkdir(parents=True, exist_ok=True)
-                    self.log(f"    Created implicit container: {parent_name}")
-
-            # Step 3: Write root-level operators (excluding ones we made into containers)
-            for idx, op in enumerate(root_operators):
-                op_name = op.get("name")
-                if op_name not in parent_containers:
-                    # Not a parent container, write as regular operator
-                    self._write_operator(op, component_name, idx)
-
-            # Step 4: Write child operators into their parent containers
-            for parent_name, children in parent_containers.items():
-                container_path = f"{component_name}/{parent_name}"
-                for idx, op in enumerate(children):
-                    self._write_operator(op, container_path, idx)
+        # (An operator that names a "parent" stands inside it in the network ``_settle``
+        # gave back: core/parent_form.py, the one reading of that form, BUG-022, ticket 97.)
+        operators = network.get("operators", [])
+        if operators:
+            self.log(f"[3/4] Writing {len(operators)} operators...")
+            for idx, op in enumerate(operators):
+                self._write_operator(op, component_name, idx)
 
         for container in network.get("containers", []):
             self._write_container(container, component_name)

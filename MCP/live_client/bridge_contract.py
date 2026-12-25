@@ -34,7 +34,7 @@ point at; this module holds the types and what is derived from a row (the input
 schema, the request, the wait, the risk file's content).
 
 One runner in the client (``_run_tool``) does every tool's exchange from its row:
-it asks ``refuse``, builds the request from the arguments (``build_request``),
+it asks ``refuse`` and ``ask_first``, builds the request from the arguments (``build_request``),
 sends it, and hands a reply that says success to ``answer``. ``answer`` gets the
 whole reply (``{"success": ..., "data": ...}``), the arguments and what was sent,
 and returns the content blocks. A reply that says no becomes ``"<failed>: <the
@@ -905,6 +905,105 @@ _ROWS = (
         shows="nothing before the save: with a stored value that cannot be saved an older "
               "component opens TouchDesigner's dialog, and the call gets no answer",
         readme="does not look at the stored values before a save"),
+    # ---- 1.25.0 --------------------------------------------------------------
+    # An answer without ``noticed`` is that of an older component, or of a new one that has
+    # nothing to say.
+    Capability(
+        key="shader_state_after_a_script", since="1.25.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows='nothing: "noticed" with "shaders" is missing also when no shader was changed',
+        readme="gives no compile state of a shader that a script changed"),
+    Capability(
+        key="ended_expression_said", since="1.25.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows='nothing: "endedExpressions" is missing also when none ended',
+        readme="when a plain value ended an expression"),
+    Capability(
+        key="connect_without_a_wire_said", since="1.25.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows='nothing: "noWire" is missing also when every wire was made',
+        readme="when a script's `connect()` made no wire"),
+    Capability(
+        key="dead_reference_said", since="1.25.0", kind="cannot_tell",
+        tools=("execute_python_script", "create_td_node", "update_td_node_parameters",
+               "delete_td_node", "exec_node_method"),
+        shows='nothing: "deadReferences" is missing also when every reference finds something',
+        readme="when a reference that TouchDesigner does not warn about finds nothing"),
+    Capability(
+        key="cooking_off_said", since="1.25.0", kind="cannot_tell",
+        tools=("execute_python_script", "get_td_node_errors", "get_cook_errors",
+               "get_error_summary"),
+        shows='nothing: "cookingOff" and "cooking_off" are missing also when all can cook',
+        readme="that cooking is off where a script or an error read goes"),
+    Capability(
+        key="loaded_from_a_file_said", since="1.25.0", kind="cannot_tell",
+        tools=("execute_python_script", "create_td_node", "update_td_node_parameters",
+               "delete_td_node", "wire_td_node", "exec_node_method"),
+        shows='nothing: "loadedFromFile" is missing also when no component is',
+        readme="that a component is loaded from a file at the next start"),
+    Capability(
+        key="save_answers_a_system_exit", since="1.25.0", kind="cannot_tell",
+        tools=("save_td_project", "execute_python_script"),
+        shows="nothing that says why: the save ends without a JSON answer",
+        readme="gave no answer to a save while a stored value raises `SystemExit`"),
+    # ---- 1.26.0 --------------------------------------------------------------
+    Capability(
+        key="closing_over_unsaved_work", since="1.26.0", kind="refuses",
+        tools=("execute_python_script",),
+        shows='get_td_info, asked before such a script is sent, has no "looksBeforeClosing": '
+              "after the script TouchDesigner is gone, and nothing could be said",
+        present=_has_key("looksBeforeClosing"),
+        sentence=("The script was NOT sent: it closes or replaces the project, and this "
+                  "webserver component is older than this client (MCP API before 1.26.0). It would "
+                  "do so at once, over unsaved work too, and not say what is lost. Save first "
+                  "with save_td_project(mode=\"increment\"), or ask the user whether anything is "
+                  "unsaved; then repeat the call with unsaved_work_is_lost=true. The current "
+                  "mcp_webserver_base.tox looks for unsaved work itself."),
+        readme="closes or replaces a project with unsaved work without a word",
+        has_example={"mcpApiVersion": "1.26.0", "looksBeforeClosing": True},
+        lacks_example={"mcpApiVersion": "1.25.0"}),
+    Capability(
+        key="unsaved_changes_told_apart", since="1.26.0", kind="cannot_tell",
+        tools=("get_td_info", "save_td_project"),
+        shows='nothing: "modified" is true of an untouched project as of a changed one',
+        readme='It says "Unsaved changes: yes" of a project nobody has touched'),
+    Capability(
+        key="sleep_under_other_names", since="1.26.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: the script waits, and TouchDesigner stands still",
+        readme="`time.sleep()` only under that name"),
+    Capability(
+        key="read_only_mode_in_the_tox", since="1.26.0", kind="cannot_tell", tools=ALL_TOOLS,
+        shows="no version: a 403 that calls the operation unclassified",
+        readme="refuses every request, reads too"),
+    Capability(
+        key="read_only_help_loads_nothing", since="1.26.0", kind="cannot_tell",
+        tools=("get_td_module_help",),
+        shows="nothing: the help of a module it loaded looks like that of a loaded one",
+        readme="still loads a module, and so runs it, to show its help"),
+    Capability(
+        key="no_names_without_the_token", since="1.26.0", kind="cannot_tell", tools=ALL_TOOLS,
+        shows="nothing: the client sends the token",
+        readme="A caller without the token gets the names of"),
+    # ---- 1.27.0 --------------------------------------------------------------
+    Capability(
+        key="load_waits_for_a_save", since="1.27.0", kind="refuses",
+        tools=("execute_python_script",),
+        shows='get_td_info, asked before such a script is sent, has no "loadWaitsForASave"',
+        present=_has_key("loadWaitsForASave"),
+        sentence=("The script was NOT sent: it loads a project with unsaved_work_is_lost=true, and "
+                  "this webserver component is older than this client (MCP API before 1.27.0). It "
+                  "would run it over unsaved work too, and then TouchDesigner asks in a window of "
+                  "its own: no call is answered until someone clicks it. Save first with "
+                  "save_td_project(mode=\"increment\"), then repeat the call without "
+                  "unsaved_work_is_lost."),
+        readme="lets `project.load(...)` through over unsaved work",
+        has_example={"mcpApiVersion": "1.27.0", "loadWaitsForASave": True},
+        lacks_example={"mcpApiVersion": "1.26.0", "looksBeforeClosing": True}),
+    Capability(
+        key="local_address_parameter", since="1.27.0", kind="cannot_tell", tools=ALL_TOOLS,
+        shows="nothing: no answer says which address the server listens on",
+        readme="has no **Local Address** parameter of its own"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})
@@ -994,6 +1093,8 @@ class LiveTool:
     failed: str = "Failed"           # the words before TouchDesigner's reason
     # used by few tools:
     refuse: Optional[Callable] = None        # (arguments) -> why nothing is sent, or None
+    # async (arguments) -> the same, where TouchDesigner has to be asked something first
+    ask_first: Optional[Callable] = None
     refused: Optional[Callable] = None       # (reply, arguments) -> the whole failure text, or None
     data_optional: bool = False      # a reply that says success and holds no data is an answer too
     script: bool = False             # a timeout says the script may still be running

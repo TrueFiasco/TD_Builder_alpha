@@ -44,7 +44,8 @@ starts, and the live server reads that file itself, so on one machine there is n
 
 To let only this machine reach the port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in the environment
 **TouchDesigner** starts with (not in this config file) and restart TouchDesigner. It needs the
-component from MCP API 1.8.0 on. See [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock".
+component from MCP API 1.8.0 on, and TouchDesigner 2025.33070 or newer: with the lock on, the live
+tools get no answer on 2025.32820. See [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock".
 
 **On a network you do not control** (a venue, a shared office, public Wi-Fi), switch the lock on: the connection is plain HTTP, so the token crosses the network readable. A client on another machine then reaches TouchDesigner through an SSH tunnel or a VPN.
 

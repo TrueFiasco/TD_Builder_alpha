@@ -9,6 +9,7 @@ Uses ground truth for parameter validation.
 import importlib
 import importlib.util
 import math
+import os
 import posixpath
 import re
 import sys
@@ -281,6 +282,8 @@ _BUILT_EMPTY = _import_engine_core("built_empty", "findings")
 _OP_NAMES = _import_engine_core("op_names", "legal_name")
 # The one list of the operators whose family was guessed (ticket 257).
 _FAMILY_GUESS = _import_engine_core("family_guess", "listed")
+# The names a project can have, which is the name of its file (ticket 271).
+_PROJECT_NAME = _import_engine_core("project_name", "problem")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
 # The flags a new operator has on, and the ones a design gives (ticket 212).
@@ -605,6 +608,34 @@ def _twice_warning(name: str, code: str, dropped: list, kept) -> str:
             f"last, {str(kept)[:40]}, was written.")
 
 
+def _reads_as_off(constant: str) -> bool:
+    """Whether a toggle is off once a file with this constant in its line is loaded, as read
+    in TouchDesigner 2025.33550 (ticket 247): off, false, an empty text and a number below 1.
+    Any other word, "no" too, leaves it as it is on a new operator."""
+    word = constant.strip('"').lower()
+    try:
+        return float(word) < 1
+    except ValueError:
+        return word in ("off", "false", "")
+
+
+def _component_files(td_type: str, lines: list) -> list:
+    """The component files a node with these .parm lines loads when the built file is opened
+    (ticket 271): constants, for what an expression gives is not known here. None under
+    `externaltox` where `enableexternaltox` is off, which is on when nothing is said; an
+    expression may switch it on. An Engine COMP's own `file` has no such switch."""
+    said = {}
+    for line in lines:
+        if line != "?":
+            code, mode, value = line.split(" ", 2)
+            said[code] = value if mode == "0" else None
+    codes = ["file"] if td_type == "COMP:engine" else []
+    if not _reads_as_off(said.get("enableexternaltox") or "on"):
+        codes.append("externaltox")
+    found = [_FILES.named("File", said.get(code)) for code in codes]
+    return [path for path, _absolute in filter(None, found)]
+
+
 def _py_str_literal(s: str) -> str:
     """A single-quoted Python string literal for `s`, safe to embed in a TD parameter
     EXPRESSION that _parm_line then double-quotes for the .parm line (G6).
@@ -732,6 +763,8 @@ class ToeBuilderBridge:
         # entry point sets it from the design: default True for .toe and .tox (ticket 72).
         self.standalone = True
         self._reset_file_tracking()
+        self._unfinished = None        # the folder of a build that is not yet in place
+        self._turn = None              # this build's turn (working_folder.take_turn)
         # The built file's name ("<project>.toe"/".tox"): keys this build's entries in the
         # output folder's record of what the builder wrote (output_guard.OutputGuard).
         self._artifact = None
@@ -756,16 +789,60 @@ class ToeBuilderBridge:
         was in the output folder is as it was."""
         return sorted(self._guard().planned())
 
+    def _file_name(self, project_name, network: dict, otherwise: str) -> str:
+        """The name of the built file: the caller's, else the design's "project", else
+        `otherwise`. One that is more than a name is refused in the words the tool uses
+        (core/project_name.py, ticket 271)."""
+        name = (_PROJECT_NAME.given(project_name) or _PROJECT_NAME.given(network.get("project"))
+                or otherwise)
+        refused = _PROJECT_NAME.problem(name)
+        if refused:
+            raise ValueError(refused)
+        return name
+
     def _fresh_working_folder(self, artifact: str) -> Path:
-        """The empty working folder `<artifact>.dir` this build writes into ("clock.toe" ->
-        clock.toe.dir). The previous build's folder and `<artifact>.toc` are removed first;
-        one that stays refused (a sync tool holding it) stops the build with a message that
-        names it (working_folder.WorkingFolderLocked), before anything else is written."""
-        folder = self.output_dir / f"{artifact}.dir"
-        working_folder.clear(folder, artifact)
-        working_folder.clear(self.output_dir / f"{artifact}.toc", artifact)
-        folder.mkdir(parents=True)
-        return folder
+        """The empty folder this build writes into ("clock.toe" -> clock.toe.new). It becomes
+        clock.toe.dir when the design has passed every check (_put_in_place); what is there
+        stays till then. A build of the same name at work in this process ends first
+        (ticket 271)."""
+        self._turn, made = working_folder.take_turn(self.output_dir,
+                                                    artifact.rpartition(".")[0])
+        if artifact.casefold() in {file.casefold() for file in made}:
+            self._warn(f"Another build of '{artifact}' into this folder ran at the same time. "
+                       f"This one came after it and replaced the file it made: give each its "
+                       f"own project_name to keep both.")
+        self._unfinished = working_folder.fresh(self.output_dir, artifact)
+        return self._unfinished
+
+    def _put_in_place(self):
+        """Every part of the design is written and checked, and until here nothing of the
+        output folder has changed. Now the unpacked project and the list of its components
+        take the place of what is there; what is not the builder's own is kept under Backup/
+        (output_guard.py, ticket 271). A build without a component removes the list an earlier
+        one left (ticket 269)."""
+        self._raise_if_it_loads_itself()
+        guard = self._guard()
+        self.project_dir = guard.put_project(self.project_dir, self._toc)
+        self._unfinished = None
+        self.project_written = True
+        if self._summary is not None:
+            rel, text = self._summary
+            guard.write(rel, text.replace("\n", os.linesep).encode("utf-8"))
+            self.log(f"  Wrote component summary: {rel} "
+                     f"({len(self.external_components)} components)")
+        else:
+            self._drop_component_summary()
+
+    def _build_over(self, made):
+        """The build has ended, with the file `made` or without one."""
+        turn, self._turn = self._turn, None
+        try:
+            if self._unfinished is not None:
+                working_folder.discard(self._unfinished)
+                self._unfinished = None
+        finally:
+            if turn is not None:
+                working_folder.end_turn(turn, self._artifact if made else None)
 
     def _warn(self, w: str):
         """Record (and log) a loud non-fatal finding for the build-result `warnings`."""
@@ -801,7 +878,7 @@ class ToeBuilderBridge:
         """One `adjusted` line: the design's name for a parameter was read as `written`."""
         self._adjusted[f"{owner}: {given} written as {written}"] = True
 
-    def _write_parm(self, path: str, lines: list, name: str):
+    def _write_parm(self, path: str, lines: list, name: str, td_type: str = ""):
         """Write a node's .parm file (`lines` from "?" to "?") with one line for each
         parameter, however many of the builder's steps gave it one (ticket 156): an empty
         link and the helper DAT docked for it, or a uniform and the parameter that holds it.
@@ -815,7 +892,9 @@ class ToeBuilderBridge:
             dropped = [v for v in values[:-1] if v not in ('""', values[-1])]
             if dropped:
                 self._warn(_twice_warning(name, code, dropped, values[-1]))
-        self._write_file(path, "\n".join(_last_of_each(lines)) + "\n")
+        lines = _last_of_each(lines)
+        self._loaded += [(name, tox) for tox in _component_files(td_type, lines)]
+        self._write_file(path, "\n".join(lines) + "\n")
 
     def _writer_params(self, op: dict, worked_out: dict, own=None, linked=None) -> dict:
         """The dictionary the parameter writer (_param_lines) gets for ``op``:
@@ -899,6 +978,7 @@ class ToeBuilderBridge:
         self.build_warnings.append(w)
         self.log(f"    WARNING: {w}")
 
+    @working_folder.in_its_turn
     def build_from_design(self, design: dict, project_name: str = None) -> Optional[Path]:
         """
         Convert TD Designer's network_design JSON to TOE file.
@@ -916,11 +996,11 @@ class ToeBuilderBridge:
 
         # Extract design data
         network = self._design_itself(design)
-        project_name = project_name or network.get("project", "untitled")
+        project_name = self._file_name(project_name, network, "untitled")
         # Ticket 72 (owner ruling 2026-12-23, "Embed by default"): a .toe embeds its DAT
         # text like a .tox, so the project is one file; "standalone": false links the
         # files relatively instead.
-        self.standalone = _truthy(network.get("standalone", True))
+        self.standalone = _DESIGN.standalone(network)
         self._reset_file_tracking()
         self._artifact = f"{project_name}.toe"
         # Ticket 78: one node for a component the design describes twice, and a stop,
@@ -979,6 +1059,7 @@ class ToeBuilderBridge:
 
         # 4b. External-tox component summary (build log)
         self._write_component_summary(project_name)
+        self._put_in_place()
 
         # 5. Collapse to TOE
         toe_path = self._collapse(project_name)
@@ -992,7 +1073,7 @@ class ToeBuilderBridge:
         return toe_path
 
     def _write_component_summary(self, project_name: str):
-        """Write a per-project build-log summary of the external-tox components a build
+        """Compose a per-project build-log summary of the external-tox components a build
         references (Round-4 #1) — `<project>.components.md` in the output dir. Each entry is
         a reusable, file-backed component; this makes the project self-documenting and is the
         place a component manifest (inputs/outputs/params) is surfaced (extended in #1b).
@@ -1024,19 +1105,17 @@ class ToeBuilderBridge:
         # The last one: it leaves out what another check has said (ticket 247).
         self._say_which_lines_are_lost()
         if not comps:
-            self._drop_component_summary(project_name)
-            return
+            return                          # an earlier build's list goes in _put_in_place
         lines = [f"# {self._artifact} — external components ({len(comps)})", ""]
         for c in comps:
             lines.append(f"- **{c['name']}** (`{c['td_type']}`) -> `{c['tox']}`  _(at `{c['path']}`)_")
-        summary_path = self.output_dir / f"{project_name}.components.md"
-        summary_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        self.log(f"  Wrote component summary: {summary_path.name} ({len(comps)} components)")
+        self._summary = f"{project_name}.components.md", "\n".join(lines) + "\n"
 
-    def _drop_component_summary(self, project_name: str):
+    def _drop_component_summary(self):
         """Remove the list of components an earlier build of this file left, now that it
         loads none (ticket 269). A list of the other kind of file (.toe, .tox) stays, and
         so does a text with a line no builder writes."""
+        project_name = self._artifact.rpartition(".")[0]
         path = self.output_dir / f"{project_name}.components.md"
         try:
             heading, *rest = path.read_text(encoding="utf-8").splitlines()
@@ -1243,7 +1322,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                                         container_path, parent_path, name)
         parm_lines += custom_lines
         parm_lines.append("?")
-        self._write_parm(f"{container_path}.parm", parm_lines, name)
+        self._write_parm(f"{container_path}.parm", parm_lines, name, td_type)
         if custom:
             self._write_custom_parameters(container_path, *custom)
 
@@ -1428,9 +1507,10 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
                 self._note_named_file(owner, td_type, td_param_name, td_value)
-            if isinstance(param_value, (list, tuple)) and not expression:
-                self._warn(_MENU.list_left_as_text(name, param_name, td_type, td_param_name,
-                                                   td_value))
+            listed = (_MENU.list_left_as_text(name, param_name, td_type, td_param_name, td_value)
+                      if isinstance(param_value, (list, tuple)) and not expression else None)
+            if listed:      # None where both tools say list_for_one (ticket 253)
+                self._warn(listed)
             # another name, or the parameter's own in another letter case (ticket 156)
             renamed = str(td_param_name) != str(param_name)
             revalued = (not expression and not isinstance(param_value, bool)
@@ -1777,7 +1857,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         parm_lines.extend(_left_out_lines(td_type, parm_lines))
 
         parm_lines.append("?")
-        self._write_parm(f"{full_path}.parm", parm_lines, name)
+        self._write_parm(f"{full_path}.parm", parm_lines, name, td_type)
 
         # BUG-3: wires INTO an external-tox comp -> TD-native compinputs block in
         # <name>.network (same machinery as palette placeholders; policy inside).
@@ -1831,6 +1911,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
     def _reset_file_tracking(self):
         """Start one build's record of the files it links or finds (ticket 72)."""
         self._output = None            # this build's OutputGuard, made when first asked for
+        # The list of the unpacked project's files and of the components it loads (name, text),
+        # which _put_in_place writes; and whether it has: the project is there, packed or not.
+        self._toc, self._summary, self.project_written = b"", None, False
         self._linked_files = []        # relative paths a linked build links (files_needed)
         # Standalone builds: files on disk this build could have linked and did not use,
         # and the ones a warning already names (_report_unused_files leaves those out).
@@ -1845,6 +1928,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # Ticket 128: what the design's own constants name in a parameter of style File
         # or Folder, {path: (style, not relative, [the operator and parameter, ...])}.
         self._named_files = {}
+        # Ticket 271: (operator, path) of each component file the built file loads.
+        self._loaded = []
         # Ticket 269: each such parameter that runs on an expression, as "operator parameter".
         self._not_looked_at = []
 
@@ -2416,7 +2501,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                     lines.append(_parm_line(f"vec{idx}value{comp}", 0, v))
 
         lines.append("?")
-        self._write_parm(f"{full_path}.parm", lines, op.get("name", ""))
+        self._write_parm(f"{full_path}.parm", lines, op.get("name", ""), td_type)
 
     def _glsl_pop_uniform_lines(self, uniforms) -> list:
         """Build GLSL POP Vectors-page uniform .parm lines (BUG 4).
@@ -2604,8 +2689,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 *({d["name"]: d["family"] for d in e[side]} for side in ("inputs", "outputs")))
 
     def _scope_of(self, container_path: str) -> str:
-        """The path below the project of a written container, "" for the project itself
-        (whose own name may hold a slash)."""
+        """The path below the project of a written container, "" for the project itself."""
         root = self._auto_root or container_path.split("/", 1)[0]
         return container_path[len(root) + 1:]
 
@@ -2941,6 +3025,12 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                               place=self._guard().place, toe=not as_tox)
         if parts.problems:
             raise ValueError(" ".join(parts.problems))
+        # Custom parameters no build can write, on any operator (ticket 258): td_validate's
+        # sentences, before a file is written.
+        refused = [said for severity, said in _CUSTOM_PARS.findings_in(parts.design)
+                   if severity == "error"]
+        if refused:
+            raise ValueError(" ".join(refused))
         self._inputs_at = _WIRES.inputs_at(network, parts.design.copies)
         for sentence in parts.remarks:
             self._warn(sentence)
@@ -3129,6 +3219,17 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             "unavailable_message": None,
         }
 
+    def _raise_if_it_loads_itself(self):
+        """Ticket 271: a component that loads the file it is built into is refused. The new
+        file would load itself, and the component it was to load would be gone."""
+        own = working_folder.one_file(self.output_dir / self._artifact)
+        for name, tox in self._loaded:
+            if working_folder.one_file(self.output_dir / tox) == own:
+                raise ValueError(
+                    f"'{name}' loads '{tox}', which is the file this build writes: the new "
+                    f"{self._artifact} would load itself, and the component it is to load "
+                    f"would be gone. Give the build another project_name.")
+
     def _resolve_external_tox_path(self, tox_ref: str):
         """Locate the referenced .tox at build time. Absolute paths stand alone; relative
         paths anchor to output_dir ONLY (TD resolves them against the project folder at
@@ -3279,7 +3380,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if spec.get("wrapper") and spec.get("subcompname"):
             parm_lines.append(_parm_line("subcompname", 0, str(spec["subcompname"])))
         parm_lines.append("?")
-        self._write_file(f"{full_path}.parm", "\n".join(parm_lines) + "\n")
+        self._write_parm(f"{full_path}.parm", parm_lines, target_name, inner_type)
 
         # Contents load from the external .tox at open; create the empty dir to load into.
         (self.project_dir / full_path).mkdir(parents=True, exist_ok=True)
@@ -3506,18 +3607,18 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         values out of `params` (a local copy). Returns (custom, params, value_lines):
         custom = (pars, pages) for _write_custom_parameters, or None. A malformed
         definition or value fails the build with td_validate's message; custom
-        parameters on an operator that is not a COMP are a warning (no effect)."""
-        if not _CUSTOM_PARS.has_custom_pars(op):
-            return None, params, []
-        pars, pages, problems = _CUSTOM_PARS.check_custom_pars(op, name)
-        if problems:
-            raise ValueError(" ".join(problems))
-        entries, rest, problems = _CUSTOM_PARS.value_entries(pars, params, name)
-        if problems:
-            raise ValueError(" ".join(problems))
-        if not td_type.startswith("COMP:"):
-            self._warn(_CUSTOM_PARS.no_effect_message(name, td_type))
-            return None, params, []
+        parameters on an operator that is not a COMP are a warning (no effect), and the
+        values given for them are left out."""
+        taken = _CUSTOM_PARS.take(op, params, name, td_type)
+        if taken.problems:
+            raise ValueError(" ".join(taken.problems))
+        for w in taken.warnings:
+            self._warn(w)
+        for given, written in taken.renamed:
+            self._say_name(name, given, written)
+        if not taken.pars:
+            return None, taken.rest, []
+        pars, pages, entries, rest = taken.pars, taken.pages, taken.entries, taken.rest
         lines = [_parm_line(code, mode, value, expr) for code, mode, value, expr in entries]
         # Ticket 128: a custom parameter declared with style file or folder names a file
         # with the value the design gives it, else with the default the design declares;
@@ -3677,7 +3778,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self.log(f"    Wrote binary .text file: {rel_path} ({len(content_bytes)} bytes)")
 
     def _write_toc(self, project_name: str) -> Path:
-        """Write TOC file with correct ordering."""
+        """Compose the TOC file with correct ordering (_put_in_place writes it)."""
         self.log("\n[4/5] Writing TOC...")
 
         def toc_sort_key(filepath):
@@ -3697,7 +3798,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         toc_content = '\n'.join(sorted_entries) + '\n'
 
         toc_path = self.output_dir / f"{project_name}.toe.toc"
-        toc_path.write_text(toc_content, encoding='utf-8', newline='\n')
+        self._toc = toc_content.encode("utf-8")
 
         self.log(f"  Created TOC with {len(sorted_entries)} entries")
         return toc_path

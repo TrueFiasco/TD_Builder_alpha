@@ -1,6 +1,8 @@
 """A component a design loads from a file of its own, with ``"external_tox"``: which one is
 really loaded, what is known of it, and what the design gives it for nothing. The one place
-both tools ask (tickets 264 and 267).
+both tools ask (tickets 264 and 267). A design can also name the file in the component's own
+parameter, ``"parameters": {"externaltox": ...}``: its values go the same way
+(``said_by_parameter``), its names are the ones of its type.
 
 Three things the ``.tox`` decides, not the design:
 
@@ -96,6 +98,9 @@ def reads_as_off(constant: str) -> bool:
 
 
 def _switched_off(params: dict, codes: dict, code: str) -> bool:
+    """What the line the build writes for this value does. The value goes into the file as
+    the design gives it, but for true and false; a step that writes a word another way
+    ("no" as ``off``) has to be asked here too."""
     given = [params[name] for name, c in codes.items() if c == code]
     if not given:
         return False
@@ -132,6 +137,43 @@ def lost_values(params: Optional[dict], node: Optional[dict] = None) -> List[str
     return sorted(lost)
 
 
+def _names_of_its_type(params: dict, token: str, declared) -> dict:
+    """``params`` with the names the build writes for the type's own parameters: ``Scale`` on
+    a Geometry COMP is its ``scale``, unless the design declares a ``Scale``."""
+    try:
+        listed = _names.codes_of(token)
+    except (OSError, ValueError):       # no KB to ask
+        return params
+    codes = _names.codes_given(params, token)
+    return {codes[name] if is_own(name) and name not in declared and codes[name] in listed
+            else name: value for name, value in params.items()}
+
+
+def said_by_parameter(design) -> List[Tuple[str, str]]:
+    """[(path, sentence)] for each COMP of ``design`` (``design.read``) that names its file in
+    the parameter ``externaltox`` and gives values the file's saved ones replace. Nothing
+    while the link is off: what the design gives it then stays as it is."""
+    said = []
+    for node in design.in_design_order():
+        params = None if node.is_palette or node.is_external else node.params_or_none()
+        if not params or not node.token.startswith("COMP:"):
+            continue
+        codes = _codes(params)
+        files = [value for name, value in params.items() if codes[name] == "externaltox"]
+        if not files or _values.is_empty(_values.plain(files[-1])) or link_off(params):
+            continue
+        try:
+            value, expression, _promote = _values.value_and_expr("", "externaltox", files[-1])
+        except ValueError:              # refused elsewhere
+            continue
+        given = _names_of_its_type(params, node.token, _custom_pars.names_of(node.raw))
+        sentence = said_of(node.rel_path, str(expression or value).replace("\\", "/"),
+                           lost_values(given, node.raw), unread=undeclared(given, node.raw))
+        if sentence:
+            said.append((node.path, sentence))
+    return said
+
+
 def undeclared(params: Optional[dict], node: Optional[dict] = None) -> List[str]:
     """The component's own names that the design gives a value and keeps from being reloaded
     (``reloadcustom`` off) without declaring them. Whether such a value stays was not read."""
@@ -158,15 +200,20 @@ def _to_keep(names: List[str]) -> str:
 
 
 def said_of(where: str, tox: str, names: List[str], off: bool = False,
-            unread: List[str] = ()) -> Optional[str]:
+            unread: List[str] = (), itself: str = "") -> Optional[str]:
     """The sentence of both tools for ``lost_values``, ``link_off`` and ``undeclared``, or
-    None; the palette's own is ``component_registry.palette_param_drop_message``."""
+    None; the palette's own is ``component_registry.palette_param_drop_message``. ``itself``:
+    the name of the file being built, when ``tox`` is that one, which only the build knows.
+    Such a design is refused while the link is on."""
     if off:
         return (f"'{where}': \"enableexternaltox\" is off, so TouchDesigner does not load "
                 f"'{tox}' when the project is opened. Until it is switched on the component "
                 f"is empty and a wire at one of its In or Out ops has nothing to hold on to"
                 + (f"; its values {names} name parameters it does not have before that"
-                   if names else "") + ".")
+                   if names else "") + "."
+                + (f" '{tox}' is also the file this build writes: switched on, the new "
+                   f"{itself} would load itself. Give the build another project_name."
+                   if itself else ""))
     said = []
     if names:
         said.append(

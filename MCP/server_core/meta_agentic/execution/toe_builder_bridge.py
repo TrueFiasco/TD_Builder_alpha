@@ -1042,6 +1042,7 @@ class ToeBuilderBridge:
         self._say_which_size_is_lost()
         self._say_what_is_switched_off()
         self._say_what_the_computer_fills()
+        self._say_what_a_parameter_loads()
         self._say_what_the_flags_do()
         self._say_which_texts_are_not_expressions()
         self._say_what_the_dat_files_do()
@@ -2626,7 +2627,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             off = _LOADED.link_off(given)
             said = _LOADED.said_of(entry["rel_path"], entry["tox"],
                                    _LOADED.lost_values(given, op), off,
-                                   _LOADED.undeclared(given, op))
+                                   _LOADED.undeclared(given, op),
+                                   self._artifact if off and self._is_the_built_file(entry["tox"])
+                                   else "")
             if said:
                 self._warn(said)
             part, labels = entry["part"], wires.get(id(op)) or []
@@ -3096,6 +3099,14 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if said:
             self._warn(said)
 
+    def _say_what_a_parameter_loads(self):
+        """One warning for each COMP that names a .tox in its own parameter ``externaltox`` and
+        gives values the file's saved ones replace, in td_validate's words
+        (core/loaded_component.py, ticket 264)."""
+        parts = getattr(self, "_parts", None)
+        for _path, said in _LOADED.said_by_parameter(parts.design) if parts else ():
+            self._warn(said)
+
     def _say_what_the_flags_do(self):
         """A warning for every Geometry COMP with nothing in it to draw, and one for flags
         that have no effect, in td_validate's words (core/operator_flags.py, ticket 212)."""
@@ -3211,12 +3222,16 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             "unavailable_message": None,
         }
 
+    def _is_the_built_file(self, tox: str) -> bool:
+        """Whether a component that names ``tox`` names the file this build writes."""
+        return (working_folder.one_file(self.output_dir / tox)
+                == working_folder.one_file(self.output_dir / self._artifact))
+
     def _raise_if_it_loads_itself(self):
         """Ticket 271: a component that loads the file it is built into is refused. The new
         file would load itself, and the component it was to load would be gone."""
-        own = working_folder.one_file(self.output_dir / self._artifact)
         for name, tox in self._loaded:
-            if working_folder.one_file(self.output_dir / tox) == own:
+            if self._is_the_built_file(tox):
                 raise ValueError(
                     f"'{name}' loads '{tox}', which is the file this build writes: the new "
                     f"{self._artifact} would load itself, and the component it is to load "

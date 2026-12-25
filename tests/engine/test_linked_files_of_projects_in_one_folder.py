@@ -57,13 +57,23 @@ def _linked(*operators):
     return {"standalone": False, "operators": list(operators), "connections": []}
 
 
+UNPACKED = re.compile(r"\.(toe|tox)\.(dir|toc)(/|$)")
+
+
 def _held(folder):
-    """{path: bytes} of everything a user has in the folder: the built files, the files
-    they link, the copies and the record. Not the unpacked working folders."""
+    """{path: content} of everything a user has in the folder: the built files, the files
+    they link, the copies and what the record says of them. Not the unpacked working folders,
+    nor their entries in the record: a build that is not packed leaves and notes them too
+    (ticket 271), so that the next one knows them for its own."""
     folder = Path(folder)
-    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*"))
-            if p.is_file() and not re.search(r"\.(toe|tox)\.(dir|toc)(/|$)",
-                                             p.relative_to(folder).as_posix())}
+    held = {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*"))
+            if p.is_file() and not UNPACKED.search(p.relative_to(folder).as_posix())}
+    record = json.loads(held.pop(og.RECORD_NAME, b"{}"))
+    builds = {artifact: {rel: sha for rel, sha in files.items() if not UNPACKED.search(rel)}
+              for artifact, files in record.get("builds", {}).items()}
+    if any(builds.values()):
+        held[og.RECORD_NAME] = builds, record["links"]
+    return held
 
 
 def _link(folder, artifact, dat="glsl1_pixel"):

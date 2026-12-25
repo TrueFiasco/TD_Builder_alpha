@@ -401,6 +401,13 @@ def test_a_name_the_file_already_has_is_never_written(line):
     assert starts.complete(text, {"timeslice": (True, None)}, _parm_line) == (text, 0)
 
 
+def test_the_second_line_of_a_text_is_no_parameter():
+    """A title of two lines whose second one begins like a parameter's name (ticket 260)."""
+    text, wrote = starts.complete('?\ntext 0 "one\nfont two"\n?\n', {"font": ("Arial", None)},
+                                  _parm_line)
+    assert (text, wrote) == ('?\ntext 0 "one\nfont two"\nfont 0 Arial\n?\n', 1)
+
+
 @pytest.mark.parametrize("text", ["", "?\n", "lag1 0 0.5\n", "?\nlag1 0 0.5\n", "?\r\n?\r\n"])
 def test_a_file_of_another_shape_is_left_alone(text):
     assert starts.complete(text, {"timeslice": (True, None)}, _parm_line) == (text, 0)

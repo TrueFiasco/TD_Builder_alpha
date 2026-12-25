@@ -59,9 +59,19 @@ it at `http://127.0.0.1:9981` (change that with the `TD_API_URL` env var). Every
 health check needs a token. The component writes it to `~/.td_builder/api_token` the first time it
 starts, and the live server reads that file itself, so on one machine there is nothing to set.
 
+**Two projects at once.** Two open projects with the component both use port 9981, and TouchDesigner
+does not say so: the one whose component started first gets every call, whichever window is in front,
+and the other one gets them when the first closes. `get_td_info` names the project that answers, and
+on Windows it says when a second TouchDesigner listens on the port. To work in both, give the second
+project a port of its own: set **Port** on its `mcp_webserver_base` component to 9982, save the
+project and open it again. Then copy the `td-builder-live` entry of the config file under the name
+`td-builder-live-2`, with `"TD_API_URL": "http://127.0.0.1:9982"` in it (the token is the same one),
+and restart Claude Desktop. Claude then has every live tool twice: say which project you mean.
+
 To let only this machine reach the port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in the environment
 **TouchDesigner** starts with (not in this config file) and restart TouchDesigner. It needs the
-component from MCP API 1.8.0 on. See [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock".
+component from MCP API 1.8.0 on, and TouchDesigner 2025.33070 or newer: with the lock on, the live
+tools get no answer on 2025.32820. See [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock".
 
 **On a network you do not control** (a venue, a shared office, public Wi-Fi), switch the lock on: the connection is plain HTTP, so the token crosses the network readable. A client on another machine then reaches TouchDesigner through an SSH tunnel or a VPN.
 

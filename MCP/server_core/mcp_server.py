@@ -138,6 +138,7 @@ from design_build import (
     lists_beside_an_empty_design as _lists_beside_an_empty_design,
     lists_beside_the_design as _lists_beside_the_design,
     no_design_given as _no_design_given,
+    refused_name as _refused_name,
     run_build as _run_build,
     td_build_project,  # noqa: F401  (the simple .tox road, called by name in the tests)
     the_design_itself as _the_design_itself,
@@ -2593,8 +2594,10 @@ async def list_tools() -> list[Tool]:
                 "answer's `files_needed` lists them. GLSL ops take the shader in "
                 "`shader`/`pixel_shader`, `compute_shader`, a GLSL MAT `vertex_shader` (unknown names "
                 "get the stub shader). Custom parameters of a COMP go in `customPars`. A Text, Table or Execute DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true` "
-                "(linked only with `\"standalone\": false`, else its text is embedded); "
-                "absolute, drive or `..` paths are refused. Any other DAT's `file` (File In, "
+                "(linked only with `\"standalone\": false`, else its text is embedded). The path "
+                "is relative to the output folder; with no text in the design the file has to be "
+                "there before the build. A Table DAT's `.csv` is cut at commas, any other file "
+                "at tabs. Absolute, drive or `..` paths are refused. Any other DAT's `file` (File In, "
                 "Media File Info) is its parameter, written as given.\n"
                 "Non-negotiables (KB-first params, string menu tokens, place/save, relative "
                 "paths): see docs/NON_NEGOTIABLES.md or the td-builder-howto skill."
@@ -2616,11 +2619,11 @@ async def list_tools() -> list[Tool]:
                     },
                     "project_name": {
                         "type": "string",
-                        "description": "Optional project name, the name of the file. Auto-generated if not provided. Any characters: the component inside a .tox gets an underscore for each one TouchDesigner does not allow ('My Show.tox' holds 'My_Show')."
+                        "description": "Optional project name: the name of the file alone, without a folder (that is output_dir) and without .toe or .tox. Auto-generated if not provided; a name inside the design is not used. Any other characters a file name can have: the component inside a .tox gets an underscore for each one TouchDesigner does not allow ('My Show.tox' holds 'My_Show')."
                     },
                     "output_dir": {
                         "type": "string",
-                        "description": "Optional output directory. Defaults to mcp_server/output."
+                        "description": "Optional output directory. A relative one begins in the folder the server was started in, `~` is the user's folder; the answer's `output_file` is the whole path. Defaults to MCP/server_core/output."
                     },
                     "mode": {
                         "type": "string",
@@ -4295,6 +4298,11 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 refusal = _type_refusal(network_design or design)
                 if refusal:
                     return [TextContent(type="text", text=json.dumps(refusal))]
+
+            # Ticket 271: a name that is more than a name, before a background build starts.
+            refusal = _refused_name(project_name)
+            if refusal:
+                return [TextContent(type="text", text=json.dumps(refusal))]
 
             # Ticket 164: lists given beside the design, which the build's answer names.
             loose = _lists_beside_the_design(arguments)

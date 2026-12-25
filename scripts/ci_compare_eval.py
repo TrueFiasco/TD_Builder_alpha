@@ -40,6 +40,11 @@ neither fail the gate nor hide a drop elsewhere. A re-bless
 (`run_eval.py --write-baseline`) puts the category into the baseline; from then
 on it is gated like the others.
 
+A category whose name starts with `advisory_` (eval/advisory_queries.jsonl, ticket
+324) is never a floor, in the committed baseline or not: it is printed as ADV and
+left out of the query count and the aggregate. A candidate that holds advisory
+categories and nothing else is reported and passes; nothing is gated then.
+
 Usage:
     python scripts/ci_compare_eval.py <committed_baseline.json> <candidate.json>
 Exit codes: 0 pass, 1 regression/malformed comparison, 2 usage/self-error.
@@ -53,6 +58,7 @@ from pathlib import Path
 
 AGG_TOL = 0.02
 CAT_TOL = 0.05
+ADVISORY_PREFIX = "advisory_"  # categories that are reported and never gated
 
 _METRIC_KEY = re.compile(r"^(?:recall_at_\d+|mrr|ndcg_at_\d+)$")
 
@@ -83,6 +89,23 @@ def _weighted(cats: dict, names: list[str], metric: str):
         total += v * n
         n_all += n
     return round(total / n_all, 4) if n_all else None
+
+
+def _split_advisory(cats: dict) -> tuple[dict, dict]:
+    """(the advisory categories, the others)."""
+    advisory = {c: v for c, v in cats.items() if c.startswith(ADVISORY_PREFIX)}
+    return advisory, {c: v for c, v in cats.items() if c not in advisory}
+
+
+def _questions(cats: dict) -> int:
+    return sum((block or {}).get("n") or 0 for block in cats.values())
+
+
+def _print_rows(rows: list[tuple]) -> None:
+    width = max(len(r[1]) for r in rows)
+    print(f"{'':4s} {'scope':{width}s} {'metric':28s} {'committed':>10s} {'candidate':>10s}")
+    for status, scope, metric, comm_v, cand_v, _ in rows:
+        print(f"{status:4s} {scope:{width}s} {metric:28s} {str(comm_v):>10s} {str(cand_v):>10s}")
 
 
 def main(argv: list[str]) -> int:
@@ -121,16 +144,30 @@ def main(argv: list[str]) -> int:
 
     comm_cats = comm_b.get("per_category") or {}
     cand_cats = cand_b.get("per_category") or {}
+    # Advisory categories: printed, then left out of everything below.
+    comm_adv, comm_cats = _split_advisory(comm_cats)
+    cand_adv, cand_cats = _split_advisory(cand_cats)
+    adv_cats = sorted(set(comm_adv) | set(cand_adv))
+    for cat in adv_cats:
+        comm_m, cand_m = comm_adv.get(cat) or {}, cand_adv.get(cat) or {}
+        for m in ["n"] + _metric_names(cand_m or comm_m):
+            rows.append(("ADV", f"category:{cat}", m, comm_m.get(m, "-"), cand_m.get(m, "-"), ""))
+    if cand_adv and not cand_cats:
+        _print_rows(rows)
+        print("ci_compare_eval: the candidate holds advisory categories only: nothing was gated")
+        return 0
     # Categories the committed baseline does not have yet: reported, not gated.
     new_cats = sorted(set(cand_cats) - set(comm_cats))
-    new_n = sum((cand_cats[c] or {}).get("n") or 0 for c in new_cats)
-    only = " (committed categories)" if new_cats else ""
+    new_n = _questions({c: cand_cats[c] for c in new_cats})
+    only = " (committed categories)" if new_cats or adv_cats else ""
 
     # Same experiment? Different query sets are not comparable.
     comm_nq = (committed.get("config") or {}).get("n_queries")
     cand_nq = (candidate.get("config") or {}).get("n_queries")
-    if new_cats and isinstance(cand_nq, int):
-        cand_nq -= new_n
+    if isinstance(comm_nq, int):
+        comm_nq -= _questions(comm_adv)
+    if isinstance(cand_nq, int):
+        cand_nq -= new_n + _questions(cand_adv)
     check("config", "n_queries" + only, comm_nq, cand_nq, comm_nq == cand_nq)
 
     comm_cc = committed.get("collection_count")
@@ -144,8 +181,8 @@ def main(argv: list[str]) -> int:
         print("ci_compare_eval: committed aggregate has no recognizable metrics", file=sys.stderr)
         return 1
     for m in names:
-        if new_cats:
-            # the candidate's aggregate holds the new questions too: compare like with like
+        if only:
+            # the aggregates hold the new or advisory questions too: compare like with like
             comm_v = _weighted(comm_cats, sorted(comm_cats), m)
             cand_v = _weighted(cand_cats, sorted(comm_cats), m)
         else:
@@ -183,10 +220,7 @@ def main(argv: list[str]) -> int:
         check("negative", "abstention_rate", comm_v, cand_v,
               isinstance(cand_v, (int, float)) and cand_v >= comm_v)
 
-    width = max(len(r[1]) for r in rows)
-    print(f"{'':4s} {'scope':{width}s} {'metric':28s} {'committed':>10s} {'candidate':>10s}")
-    for status, scope, metric, comm_v, cand_v, _ in rows:
-        print(f"{status:4s} {scope:{width}s} {metric:28s} {str(comm_v):>10s} {str(cand_v):>10s}")
+    _print_rows(rows)
     print(f"ci_compare_eval: {failures} failure(s), {warns} warning(s) "
           f"(AGG_TOL={AGG_TOL}, CAT_TOL={CAT_TOL})")
     if new_cats:

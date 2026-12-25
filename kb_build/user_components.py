@@ -63,8 +63,7 @@ from paths import (  # noqa: E402
 from core.component_manifest import (  # noqa: E402
     ComponentManifestError, manifest_from_tox)
 from core.component_manifest import offline_entry as _offline_entry  # noqa: E402
-from core.component_manifest import parm_quoted_fields as _parm_quoted_fields  # noqa: E402
-from core.component_manifest import quoted_lines as _quoted_lines  # noqa: E402
+from core import parm_text as _parm_text  # noqa: E402
 from core.custom_pars import STYLES as _STYLES, style_of as _style_of  # noqa: E402
 from core.unpacking import in_short as _in_short  # noqa: E402
 
@@ -172,14 +171,6 @@ _NO_VALUE_CLASSES = {style for style, spec in _STYLES.items() if spec[3] == "non
 
 # A switch's definition stores its value as 0 or 1, the .parm file as off or on.
 _SWITCH_VALUES = {"0": "off", "1": "on", "off": "off", "on": "on"}
-
-
-# Quote-aware tokenizer: [(token, was_quoted)] — the engine's parm_quoted_fields
-# is the SINGLE SOURCE for TD's quoting convention (double/single quoting, \q
-# escapes for the active quote kind, all other backslashes literal). The .parm
-# override seam (component_manifest) and this .cparm parser must never fork on
-# escaping (A1/A2), so this is a binding, not a copy.
-_cparm_tokens = _parm_quoted_fields
 
 
 def _num(s: str):
@@ -364,11 +355,11 @@ def _cparm_records(text: str) -> Tuple[List[str], List[dict], List[str]]:
     pages: List[str] = []
     pars: List[dict] = []
     warnings: List[str] = []
-    for raw in _quoted_lines(text or ""):
+    for raw in _parm_text.lines(text or ""):
         line = raw.strip()
         if not line or line == "?":
             continue
-        toks = _cparm_tokens(line)
+        toks = [(text, quoted) for text, quoted, *_where in _parm_text.fields(line)]
         vals = [t for t, _ in toks]
         quoted = [q for _, q in toks]
         if vals[0] == "pages":

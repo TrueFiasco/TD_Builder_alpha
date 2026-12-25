@@ -186,14 +186,14 @@ ARRIVES = {
         None, 'Custom 1 2 a "A 1" b B 0', [], []),
     "menu names that are numbers": (
         [{"name": "Size", "type": "menu", "menuNames": [256, 512], "default": 512}],
-        {"Size": 256}, "2 0 \"512\" \"\" Custom 4097 2 256 256 512 512 0", ["Size 64 256"], []),
+        {"Size": 256}, "2 0 512 \"\" Custom 4097 2 256 256 512 512 0", ["Size 64 256"], []),
     "a clamp that is off": ([{**SPEED, "clampMin": "off", "clampMax": "no"}], None,
                             f'Speed Speed {NUMBER} 2 1 "" "" Custom 0', [], []),
     "a clamp that is on": ([{**SPEED, "clampMin": "yes", "clampMax": "on", "max": 10}], None,
                            'Speed Speed 1 3 0 0 3 10 10 2 1 "" "" Custom 0', [], []),
     "an expression with a line break in it": (
         [{"name": "Title", "type": "str"}], {"Title": {"expr": "'one\\ntwo'"}}, None,
-        ["Title 113 \"\" 'one\\ntwo'"], []),
+        ["Title 113 \"\" 'one\\\\ntwo'"], []),       # a backslash is written as two (ticket 260)
     "a page under params": ([{"name": "Controls", "params": [SPEED]}], None,
                             f'Speed Speed {NUMBER} 2 1 "" "" Controls 0', [], []),
 }

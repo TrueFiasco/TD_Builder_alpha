@@ -74,6 +74,7 @@ from . import design_parts as _parts
 from . import item_lists as _item_lists
 from . import node_layout as _layout
 from . import op_types as _op_types
+from . import parm_text as _parm_text
 
 logger = logging.getLogger(__name__)
 
@@ -304,7 +305,8 @@ def complete(text: str, values: Dict[str, Value],
     ``.parm`` file as the builder writes it is given back as it is."""
     if not values or not (text.startswith("?\n") and text.endswith("\n?\n")):
         return text, 0
-    there = {line.split(None, 1)[0].lower() for line in text[2:-2].split("\n") if line.strip()}
+    there = {line.split(None, 1)[0].lower()
+             for line in _parm_text.lines(text[2:-2]) if line.strip()}
     new = [parm_line(code, EXPRESSION, value, expr) if expr else
            parm_line(code, CONSTANT, value)
            for code, (value, expr) in values.items() if code.lower() not in there

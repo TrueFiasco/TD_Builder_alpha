@@ -22,6 +22,7 @@ seam); the real toeexpand round trip lives in tests/engine/test_external_tox_man
 """
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 
@@ -472,8 +473,11 @@ def test_g6_apostrophe_path_escaped(tmp_path, monkeypatch):
     d = _build(tmp_path, {"operators": [{"name": "n", "palette": "q",
                                          "position": [0, 0]}]})
     parm = (d / "n.parm").read_text(encoding="utf-8")
-    # the apostrophe is escaped for the Python-expression layer -> balanced literal
-    assert "app.userPaletteFolder + '/my\\'s/comp.tox'" in parm, parm
+    # The apostrophe is escaped for Python, and that backslash once more for the file, as
+    # TouchDesigner saves one (core/parm_text.py): what it reads is Python for the path.
+    assert r"app.userPaletteFolder + '/my\\'s/comp.tox'" in parm, parm
+    expression = bridge._TEXT.fields(parm.splitlines()[1])[3][0]
+    assert ast.literal_eval(expression.partition(" + ")[2]) == "/my's/comp.tox", expression
 
 
 def test_u18_comp_inside_container(tmp_path, monkeypatch):

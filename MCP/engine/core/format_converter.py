@@ -15,8 +15,9 @@ from .models import (
     Input, ExtraFile, ParameterValue, ExpressionLanguage, ParameterMode
 )
 from .operator_registry import OperatorRegistry
+from .glsl_uniforms import design_names as _names_of_uniforms
 from .glsl_uniforms import design_uniform_findings
-from .custom_pars import declared_names as _declared_custom_names
+from .custom_pars import names_of as _custom_names_of
 from .custom_pars import design_custom_par_findings
 from .item_lists import design_item_list_findings
 from . import built_empty as _built_empty
@@ -57,6 +58,15 @@ _INTO = 'a "{}" into another component'
 _AT_THE_TOP = ', which the build puts at the top level, by "name"'
 _TWO_NAMES = 'a "name" that is not the end of its "path"'
 _THE_ROOT = "the root as an operator of its own"
+
+
+def _uniform_names(node: dict) -> set:
+    """The names under which ``node``, an operator of a design, gives a value to a uniform it
+    lists (core/glsl_uniforms.py)."""
+    try:
+        return _names_of_uniforms(node, _design.merged_params(node), _design.token(node))
+    except Exception:  # noqa: BLE001 -- parameters or a type no reader can walk: named elsewhere
+        return set()
 
 
 class DesignError(ValueError):
@@ -391,8 +401,11 @@ class FormatConverter:
         # With them the ones a loaded .tox declares, which no design lists (ticket 251).
         network.custom_par_names = {
             place: sorted(names) for place, node in enumerate(nodes)
-            for names in [{*_declared_custom_names(node),
+            for names in [{*_custom_names_of(node),
                            *_loaded_component.names_given(node)}] if names}
+        # The same for a value under the name of a uniform the operator lists (ticket 272).
+        network.uniform_names = {place: sorted(names) for place, node in enumerate(nodes)
+                                 for names in [_uniform_names(node)] if names}
         network.nested_operators = self._nested_operators(tree, nodes, metadata.root_comp)
         # Every palette reference below the top level, for the component-wiring stage: the
         # build refuses a name nobody registered and drops parameter values at any depth,
@@ -411,6 +424,10 @@ class FormatConverter:
         network.several_findings = _menu_values.stands_for_several(parts)
         # A component's extension asked for as an expression (ticket 246), said the same way.
         network.extension_findings = _menu_values.extension_findings(parts)
+        # Values that stand as a .parm file has them, quotation marks and all: written
+        # letter for letter, with the same warning (core/menu_values.py, ticket 260).
+        in_a_files_form = _menu_values.in_a_files_form(parts.design)
+        network.file_form_findings = [in_a_files_form] if in_a_files_form else []
         # A table "table_data" gives null (core/design_parts.py, ticket 215): the build
         # writes an empty one, with the same warning.
         network.table_findings = parts.notes
@@ -714,7 +731,7 @@ class FormatConverter:
                     continue    # design_parts.settle has the sentence for it
             out.append({"path": "/" + node.path, "name": node.name, "family": family,
                         "type": type_name, "parameters": {},
-                        "custom_parameters": sorted(_declared_custom_names(raw)),
+                        "custom_parameters": sorted(_custom_names_of(raw)),
                         "location": "/" + node.path, "stated": raw.get("type"),
                         "placed": placed})
         return out
@@ -818,7 +835,7 @@ class FormatConverter:
         # A palette placeholder takes no parameter values (the builder drops them with a
         # warning, reported by the component-wiring stage), so none are checked here.
         parameters = ({} if node.get("palette")
-                      else self._deserialize_parameters(node.get("params", {})))
+                      else self._each_parameter(node.get("params", {})))
 
         # Optional position (so builder JSON can preserve network layout)
         position = None
@@ -1196,7 +1213,7 @@ class FormatConverter:
             viewport = node_record[5]
             tile = node_record[6]
             flags_bitmask = node_record[7]
-            parameters = self._deserialize_parameters(node_record[8])
+            parameters = self._each_parameter(node_record[8])
 
             position = Position(viewport=viewport, tile=tile) if (viewport or tile) else None
             flags = self._bitmask_to_flags(flags_bitmask)
@@ -1252,6 +1269,14 @@ class FormatConverter:
             return [self._serialize_parameters(v) for v in params]
 
         return params
+
+    def _each_parameter(self, params: Any) -> Any:
+        """The parameters of one operator, each value read on its own. The map itself is
+        never one value, though its names may be those of a value object's keys: an Examine
+        DAT's ``expression`` (ticket 253)."""
+        if isinstance(params, dict):
+            return {k: self._deserialize_parameters(v) for k, v in params.items()}
+        return self._deserialize_parameters(params)
 
     def _deserialize_parameters(self, params: Any) -> Any:
         """Convert JSON parameter objects into ParameterValue instances when applicable."""

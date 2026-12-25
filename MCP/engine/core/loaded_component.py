@@ -109,7 +109,7 @@ def lost_values(params: Optional[dict], node: Optional[dict] = None) -> List[str
     params = params or {}
     codes = _codes(params)
     if _switched_off(params, codes, "enableexternaltox"):
-        declared = _custom_pars.declared_names(node)
+        declared = _custom_pars.names_of(node)
         return sorted(str(name) for name in codes if is_own(name) and name not in declared)
     kept = {own: _switched_off(params, codes, switch)
             for own, switch in ((True, "reloadcustom"), (False, "reloadbuiltin"))}
@@ -128,7 +128,7 @@ def undeclared(params: Optional[dict], node: Optional[dict] = None) -> List[str]
     if _switched_off(params, codes, "enableexternaltox") \
             or not _switched_off(params, codes, "reloadcustom"):
         return []
-    declared = _custom_pars.declared_names(node)
+    declared = _custom_pars.names_of(node)
     return sorted(str(name) for name in codes if is_own(name) and name not in declared)
 
 

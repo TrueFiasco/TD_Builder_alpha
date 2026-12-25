@@ -10,6 +10,8 @@ and the answer said "text embedded" and "self-contained" of it.
 ``left_to_a_file(parts)``  the DATs whose text the design leaves to a file. td_validate has no
                            output folder, so it can say no more than that
 ``empty_message(...)``     the build's sentence for one of them that came out empty
+``of_a_build(parts)``      a linked file that a build of some project writes for itself: the
+                           names are project_name.py's, and that build refuses the design
 ``relative_file(...)``     the one rule for a path: below the output folder, and a file's
 ``unusable(tree)``         its refusals in a design, for ``design_parts.settle``, which both
                            tools ask
@@ -43,6 +45,7 @@ from . import op_paths as _op_paths
 from . import operator_flags as _flags
 from . import param_names as _names
 from . import param_values as _values
+from . import project_name as _project_name
 
 # "https://...", "file:///...": no path, although only the first letters say so.
 _ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+://")
@@ -278,7 +281,7 @@ def table_fault(dat: str, file: str, text: Optional[str], linked: bool,
 def table_faults(parts) -> List[str]:
     """``table_fault`` for each Table DAT that has a ``file`` and gets its text or its rows from
     the design."""
-    linked = not _flags.is_on(parts.design.network.get("standalone", True))
+    linked = not _design.standalone(parts.design.network)
     said = [table_fault(node.rel_path, file, given if isinstance(given, str) else None, linked,
                         of_the_design=True)
             for node, token, file, given in files_named(parts) if token == "DAT:table" and given]
@@ -324,7 +327,7 @@ def left_to_a_file(parts) -> List[Tuple[Any, str]]:
     (``"standalone": false``) a file that another DAT of the design gives its text is filled."""
     named = list(files_named(parts))
     found = [(node, file) for node, _, file, given in named if given is None]
-    if _flags.is_on(parts.design.network.get("standalone", True)):
+    if _design.standalone(parts.design.network):
         return found
     filled = {_parts.file_key(file) for _, _, file, given in named if given}
     return [(node, file) for node, file in found if _parts.file_key(file) not in filled]
@@ -386,12 +389,32 @@ def relative_file(name: str, file) -> Tuple[str, Optional[str]]:
     return rel, why and refused(name, file, why)
 
 
+def _text_files(tree):
+    """(node, the file as the design names it) of every DAT whose own text has a file."""
+    for node, token in _dats(tree):
+        file = _names.text_file(node.params_or_none() or {}, node.raw.get("file"), token)
+        if file:
+            yield node, file
+
+
 def unusable(tree) -> List[str]:
     """One sentence for each DAT whose own text is to come from a path no build can use, also
-    when the design gives the text: a linked build would write it there."""
-    named = [(node.name, _names.text_file(node.params_or_none() or {}, node.raw.get("file"),
-                                          token)) for node, token in _dats(tree)]
-    said = [relative_file(name, file)[1] for name, file in named if file]
+    when the design gives the text: a linked build would write it there. The record of the
+    folder is such a path in a linked build (ticket 295)."""
+    linked = not _design.standalone(tree.network)
+    said = [relative_file(node.name, file)[1]
+            or linked and _project_name.record_refused(node.rel_path, file)
+            for node, file in _text_files(tree)]
+    return [sentence for sentence in said if sentence]
+
+
+def of_a_build(parts) -> List[str]:
+    """One sentence for each DAT of a linked build whose file the build of some project writes
+    for itself: ``glow.toe`` in a project of another name is a file like any other."""
+    if _design.standalone(parts.design.network):
+        return []
+    said = [_project_name.own_warning(node.rel_path, file)
+            for node, file in _text_files(parts.design)]
     return [sentence for sentence in said if sentence]
 
 
@@ -572,7 +595,8 @@ def findings(parts) -> List[Tuple[str, str]]:
     """What td_validate warns about: [(its code, the sentence)]."""
     if parts is None:
         return []
-    return ([("TEXT_LEFT_TO_A_FILE", _left_message(node, file))
+    return ([("FILE_OF_A_BUILD", said) for said in of_a_build(parts)] +
+            [("TEXT_LEFT_TO_A_FILE", _left_message(node, file))
              for node, file in left_to_a_file(parts)]
             + [("FILE_NOT_READ", said) for said in not_read(parts)]
             + [("FILE_BY_EXPRESSION", said) for said in by_expression(parts)]

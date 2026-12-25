@@ -97,8 +97,6 @@ def named(style: Optional[str], value, default=None,
     if style not in STYLES or not isinstance(value, str):
         return None
     path = value.strip()
-    if len(path) >= 2 and path[0] == path[-1] == '"':
-        path = path[1:-1].strip()
     if not path or _WEB.match(path) or _OWN.match(path):
         return None
     if isinstance(default, str) and path == default.strip():

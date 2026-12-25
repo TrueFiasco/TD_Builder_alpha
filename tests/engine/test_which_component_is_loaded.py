@@ -238,6 +238,18 @@ def test_a_list_for_one_of_them_is_not_counted(tmp_path, tox, given):
     assert f"['{list(given)[0]}'] have no effect" in said
 
 
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("given", [
+    {"align": ["horizlr", "vert"]}, {"Align": ["a", "b"]},
+    {"t": {"value": [1, 2, 3], "expr": "absTime.seconds"}}], ids=str)
+def test_only_the_loss_is_said_of_a_list(tmp_path, tox, given):
+    """What the placeholder's type would make of a list (ticket 253) says nothing of
+    a value the file replaces."""
+    said, = _build(tmp_path / "out", _design(_fx(
+        tox(PLAIN), parameters=given, type="container", family="COMP")))[1]
+    assert f"['{list(given)[0]}'] have no effect" in said
+
+
 # What was read in TouchDesigner 2025.33550 on 24 December 2026 (rows losecustom, keepcustom
 # and keepbuiltin): a value given in customPars is replaced like any other; with
 # "reloadcustom" off as well it stays; "reloadbuiltin" off keeps a built-in one.
@@ -268,6 +280,16 @@ def test_what_is_declared_and_kept_is_not_called_lost(tmp_path, tox, form):
         assert built == [] and _checked(design) == ([], [])
         # 64 marks a custom parameter's line; a default is in the .cparm
         assert ("Scale 64 2" in _lines(folder)) is bool(more)
+
+
+@pytest.mark.requires_kb
+def test_a_declared_one_given_by_its_label(tmp_path, tox):
+    """The build writes "Grow" as the declared ``Scale`` (ticket 258), so it is declared."""
+    design = _design(_fx(tox(PLAIN), parameters={"reloadcustom": False, "Grow": 2},
+                         customPars=[{**DECLARED[1], "label": "Grow"}]))
+    folder, built = _build(tmp_path / "out", design)
+    assert "Scale 64 2" in _lines(folder)
+    assert built == [] and _checked(design) == ([], [])
 
 
 @AT

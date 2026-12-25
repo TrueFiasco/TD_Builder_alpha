@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Changed
+- **The server says which knowledge base is really there, and what to do when it does not
+  match** (ticket 313). `KB/manifest.json` comes with the code, the large files with the
+  download: after a `git pull` alone the manifest names the new release, and the server
+  called the old files a match. It now asks the download's receipt. A mismatch carries one
+  sentence that says what to renew (`compat.what_to_do` in `get_server_info`, and the
+  warning at the start). A number with a suffix (`0.3.0-beta.1`) counts as the number before
+  it; it read as "unknown". A test holds the numbers this repository ships together: server,
+  package, `KB/manifest.json` and `scripts/vector_db_release.json`.
 - **Every operator made for two families takes its source from a wire** (ticket 286). Seven
   did (SOP to CHOP, CHOP to TOP ...). The wire into the other nine was refused: CHOP, SOP,
   TOP and DAT to POP, DAT to SOP, and POP to CHOP, SOP, TOP and DAT. The build turns it into
@@ -159,6 +167,49 @@
     split is refused with a sentence that says how to write it.
   - Unchanged: an unknown parameter name is reported under `params` at the top level only
     (the owner's ruling of 23 December 2026).
+- **A value object says no more than a build reads** (ticket 253). The build read `value`
+  and `expr` out of any object and passed over the rest, and so did `td_validate`: what
+  stood under another key was lost without a word.
+  - A bind, an export, and an expression that is no text are refused by both tools in one
+    sentence that names them, under `params` and `parameters` and at any depth.
+    `{"value": 3, "mode": "bind", "bindExpr": ...}` wrote `period 0 3`; the sentence says
+    that a design cannot bind and gives the expression to write. `language` and `td_mode`, which `td_convert` writes, stay read as before. A key
+    given alone (`{"bind": ...}`, `{"val": 3}`) is named too; an object of a vector's
+    components alone (`{"x": 1}`) keeps the sentence of a value that holds nothing.
+  - Two different expressions for one parameter, in one object or as the design's
+    `"expressions"` beside an object with its own, are written as before, the first, and
+    both tools now warn that the second is in no file. A warning, not a refusal: 22 review
+    designs give them and built.
+  - Any other key no build reads, or a mode other than constant and expression, beside a
+    value or an expression a build reads (`{"value": 3, "note": "x"}`, `"mode": 0`) is
+    written as before, `period 0 3`, and both tools warn in one sentence
+    (`param_values.object_warning`): what is left out, and the object without it,
+    `{"period": 3}`. So it is in a list's component, a `resolution`, and an item of a list
+    operator (`pt0posx`). An object with nothing a build reads (`{"note": "x"}`) is refused
+    as before.
+  - A block given as an object (`"const0": {"name": "speed", "value": 0.5}`, which wrote
+    `const0 0 0.5`) is refused with the block's fields as the KB lists them,
+    `"const0name": "speed", "const0value": 0.5`, and no longer with the advice to write a
+    list. A list goes over the components (`"vec0valuex": 1, "vec0valuey": 2`), and so do
+    `x` and `y`, and components by name (`"value": {"x": 1}`); a key no field takes is
+    named. A later block (`vec1`, `const5`) gets block 0's fields renumbered, the only ones
+    the KB lists. Each example, followed as printed, is valid and builds every value; a
+    block with no value a field takes gets no example.
+  - A list for a parameter that takes one menu word or one text of operator names, where
+    the build writes it as the Python text `"['over']"`, is warned of by both tools in one
+    sentence (the owner's ruling of 24 December: only warn). The build goes ahead. The
+    sentence says what the file holds and gives the form to write, `{"operand": "over"}`;
+    followed, it is said no more. Several names in one text only where the KB says the
+    parameter takes several (#337's `MenuIndex.takes_several`); a Select TOP's `top` takes
+    one operator, in #337's words. The builder's own warning for a list written as text
+    (`list_left_as_text`, #337) is silent where this one is said. Names the build writes
+    as one text (`"chops": ["a", "b"]` -> `"a b"`, #337) are right and get no sentence. A
+    list with `null` or an object in it is written by no build and stays refused, as on
+    `main`; its sentence now gives the form the parameter takes.
+    `"operand": ["over"]` ended the build in an internal error.
+  - `td_validate` no longer ends in a Python error on an operator whose parameters are named
+    like the keys of a value object (an Examine DAT's `"params": {"expression": ...}`), and
+    the schema it prints offers the modes `constant` and `expression` only.
 - **`null` and short lists in a design get one answer from `td_validate` and the build**
   (ticket 207). `td_validate` called these designs valid; the build ended on them with an
   internal error, or wrote the word `None` into the file.
@@ -272,6 +323,35 @@
   - Written once, in `MCP/engine/core/param_values.py` (`is_extension`, which `is_expression`
     asks); the sentence is `extension_findings` in `menu_values.py`. `python.md` says in one
     line how a design gives an extension.
+- **A shader gets the text and the numbers its design gives** (tickets 268, 272 and 276;
+  behaviour change). Three rules, each in one place that `td_validate` and both builders ask:
+  - *One set of uniforms* (`core/glsl_uniforms.settle`). `uniforms`, the parameters
+    `vec0name`, `vec0valuex` ... and `expressions` describe the same thing. An expression or a
+    value given under a uniform's name reached no uniform: a line `uTime` that TouchDesigner
+    drops. It now stands in that uniform's block, named under `adjusted`. A uniform took block
+    0 also when the design's own `vec0name` was there and wrote over it; it takes the block
+    that has its name, else the first without one. A value given beside `uniforms` counts, and
+    a warning names both places when another one is lost. A real parameter of the operator
+    (`npasses`) stays that parameter.
+  - *A text in the wrong place is refused with the right one* (`core/design_parts.py`). A
+    compute shader in `shader` of a GLSL TOP went into the pixel DAT, and an example ran; the
+    name of a file (`"shader": "shaders/a.frag"`) became the shader. `"uniforms"` under
+    `"parameters"` is sent beside `"name"`.
+  - *A GLSL TOP with nothing but a compute shader runs it* (`compute_alone`): the build writes
+    `mode` as `compute` and says so under `adjusted`. A design that sets `mode`, or brings a
+    pixel or a vertex shader, stays as it is. A `pixeldat` that only says the helper's own
+    name (`g1_pixel`), with no such DAT in the design, brings none.
+  - With a `type`, one number fills a uniform's vector, as `vec3(1.0)` does in GLSL; two of
+    three numbers, or one expression for three, are refused like four. A `null` in a list of
+    expressions is a component that stays a number, also at the end of the list.
+  - `pixeldat` given as a plain `op('frag')` beside `uniforms` is an expression, as it already
+    was without them.
+  - The advice fits what was given: the name of a TOP goes to a wire (GLSL TOP) or to
+    `sampler0name` (GLSL POP), not to `expr`; for a CHOP there is an expression for its first
+    channel; an operator without uniforms is told so. One
+    expression for a list (`"t": [1, 2, 3]` beside `"expressions": {"t": ...}`) is no longer
+    lost without a word, and a layer's `lay0opacity` is no longer called unknown to
+    TouchDesigner: the build does not know its name.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -1699,6 +1779,43 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **A client that cannot load skills gets the how-to skill's files from the offline server**
+  (ticket 307). `get_expert_prompt` takes `skill_file`: `skill_file="list"` names the files of
+  `Agents/td-builder-howto/`, and `skill_file="<name>"` returns one of them, `SKILL.md` or a
+  file beside it. No tool is added: the offline server has 18 as before. Until now such a
+  client had what a person pasted into the conversation, and `SKILL.md` alone has a table
+  that names files the model could not read.
+  - The names are what `skill_files()` in `scripts/skill_lint.py` lists, the function the
+    installer copies by, loaded from that file (`MCP/server_core/skill_pages.py`). The text
+    is the file in the skill's folder, read at each call, byte for byte. The repo holds no
+    second copy and the server no second way of listing.
+  - An answer stays under the answer budget (24,576 bytes). A longer file comes in parts, as
+    an expert prompt does: the first line of each answer says `part k of N`, the file's size
+    and the call that returns the next part, and the parts joined are the file. The nine
+    files are 1.5 to 16 KB today, so each is one answer. A list too long for one answer is
+    sent in parts the same way.
+  - A name that is not in the list is answered with the list, and no file is opened for it:
+    no path out of the folder, no dot file, no file the installer leaves out. A file that is
+    not UTF-8 text is named in the list and refused in one sentence.
+  - The schema no longer requires `expert_name`: a call gives `expert_name` or `skill_file`.
+    One with both, or with neither, is refused in one sentence that names both. An argument
+    sent empty counts as not sent. A call with `expert_name` answers as before.
+  - The always-on rules name the call in their first line (`docs/NON_NEGOTIABLES.md`):
+    `Detail: "td-builder-howto" skill; no skills? get_expert_prompt(skill_file="list").` To
+    make room under the 2,000 bytes, three lines are shorter and no rule is gone: the menu
+    rule keeps one example of its two (`operand="over" not 0`), the compaction rule reads
+    "After COMPACTION, re-read these rules (get_server_info) before live edits", and the
+    capability line reads "td_build_project builds openable .toe/.tox offline - TouchDesigner
+    need NOT run". The live server's rules are 1,999 bytes as before, the offline server's
+    971.
+  - The agent-eval scorer records such a call with the file's name (`skill_file`) and counts
+    no expert as fetched for it (`eval/agent_eval/score.py`); one harness test more, so
+    `EVAL_TESTS_FLOOR` is 282.
+  - Tests: `tests/unit/test_skill_files_reachable.py`. Every file of the skill comes back
+    equal to its bytes on disk; the list equals `skill_files()`; an unknown name is answered
+    with the valid names; a file of 155 KB, with a line longer than a part and no newline at
+    its end, comes in parts that are each under the budget and join to the file; the line in
+    the always-on rules is run as written and returns the list, in both scopes.
 - **What only TouchDesigner can make is not said to be missing** (ticket 290). The warning for
   an operator name that finds nothing (ticket 219) spoke of two right designs: a name inside a
   component that its `externaltox` parameter fills while the design lists something in it, and
@@ -2375,6 +2492,19 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The widgets of a printed control panel no longer lie on one another, and the widget
+  catalogue names channels that exist** (ticket 316; guidance only, no build changes).
+  - A build can neither place nor size a palette widget, and all of them stand at the same
+    place in a panel. Read in TouchDesigner 2025.33550: of the interface page's two sliders one
+    showed. The example sets `"align": "verttb"` now, and the page says why. So do the plan's
+    two regions, the `control_panel` pattern and the three ready layouts, with sizes the
+    widgets fit into. A test holds it for every printed panel with two or more widgets.
+  - The catalogue called the channel `v1` or `u`. It is `Value` on most, `X` and `Y` on
+    `slider2D`, `Value0` and up on `float2` to `float4`. The number of a drop-down menu is at
+    `out_menu0Index`; its `valueOut` is a table. The sizes were wrong as well: every widget is
+    450 wide. All fourteen were read, and a test holds the list.
+  - The rename example (`v1 v1 v1`) renamed nothing: it is one Rename CHOP for each widget,
+    from `*`, before the Merge CHOP.
 - **The nightly replay compares again, until the knowledge base publish** (owner,
   2026-12-24: "refresh by hand without a model run until then: agree"). From 20 December
   the Lane R step of `kb-full` refused every night (exit 3) on one field of
@@ -2587,6 +2717,29 @@
     tools now say so and give the bare name. Over 8,775 recorded designs no text leaves the
     design that way: the five that leave it are four bare `..` (the parent, a default of
     several parameters, still quiet) and one `../src` with no `src` in the design.
+- **A custom parameter a design declares arrives with its menu, its limits and its value, or
+  the design is refused** (ticket 258). Several forms were passed as valid and lost without a
+  word; the guide's own example lost every control when it was given to the tools as printed.
+  - `customPars` at the top of a design, on no operator, were dropped. `td_validate` and both
+    builds refuse them now and say where they belong. The guide's example stands inside
+    `"operators"`, and a test runs it through both tools.
+  - A value goes to the parameter it names also in another letter case (`count` for `Count`)
+    or by its label; the answer says so under `adjusted`. A built-in parameter of exactly
+    that name goes first (`translate` with a list of values is one: it is `tx`, `ty` and
+    `tz`), and a name that fits two is refused.
+  - Values take the forms a built-in parameter's take. A text that is an expression is written
+    as one for a parameter that names an operator (`"op('noise1')"`), and a value of a
+    `python` parameter always is, a number too, as TouchDesigner writes it: as a text it
+    arrived empty.
+  - `menuLabels` beside `menuItems` are the words shown. Menu keys on another type are refused
+    with the type to write.
+  - `clampMin` and `clampMax` take yes or no, also as the words an operator's flags take. A
+    number there held the value at `min` or `max`, not at that number; it is refused.
+  - On an operator that is no component the warning is true now: it names the values left out,
+    and for a Script operator the way that does work (`onSetupParameters`).
+  - A build that refuses a custom parameter does so before it writes any file.
+  - The rule stands in one place, `MCP/engine/core/custom_pars.py` (`take`), which
+    `td_validate`, both builds and every check that reads a node's parameters ask.
 - **A `"parent"` the `.tox` build cannot follow is refused** (ticket 241). The build kept
   only the last part of what `"parent"` names and never asked what it is, so three kinds of
   design were valid and SUCCESS and gave a wrong file: `"parent": "p/q"`, with `p` holding a
@@ -2723,6 +2876,13 @@
   than 1.26.0, which would close at once, unless the call has the argument. A plain `project.quit()` is run as `quit(force=True)`, so no dialog can open.
   `time.sleep` is also refused as `t.sleep` after `import time as t`, and under the name that
   `from time import sleep as x` gives it.
+- **With two TouchDesigners open, `get_td_info` says which project answers** (ticket 318; the live
+  client only, no new component). Two projects with the component both start on port 9981 without an
+  error, and the first gets every call, whichever window is in front; the client said so only with the
+  answer to an edit that was made already. `get_td_info` now says when a second TouchDesigner, or
+  another program, listens on the port, names the project that answers, and tells the way out. It asks
+  Windows; on another system, or for a TouchDesigner on another computer, nothing is said. The set-up
+  pages say how to work in two projects: another **Port** and a second live server entry.
 - **"Unsaved changes" of a live project is no longer always "yes"** (ticket 195). TouchDesigner's list
   of changed components has 92 names in an untouched project, and a save does not empty it. It is now
   compared with the list right after the last save. `get_td_info` says yes, no or not known, and a
@@ -2769,6 +2929,36 @@
   `~/.td_builder/api_token`, and after a failed start only a program on the same computer gets the
   reason. The token is checked before the size of a request and before its body is read, and a
   refused request is one line on the textport. With the token nothing changes.
+- **With the local-only lock on, the bridge answers only while it listens on this computer's own
+  address** (ticket 321; MCP API 1.27.0, rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner
+  yet). The Web Server DAT has that address when its server starts. On any other one, and while the
+  server moves to it, every request gets 403 with what to do. **A TouchDesigner build whose Web Server DAT has no Local Address
+  parameter answers nobody with the lock on:** 2025.33070 has the parameter, the 2025.32820
+  parameter capture does not. After a failed start the reason names folders only while the server
+  listens on this computer's own address; otherwise it gives the repair without them.
+- **The component has a Local Address of its own** (tickets 218 and 321; MCP API 1.27.0). Empty, as
+  it comes, is every network interface, as before. A reload leaves it as it was set, like Port,
+  Active and Follow Agent. If you had set an address on the Web Server DAT inside an older
+  component, type it into the new parameter when you swap or reload the component.
+- **Before a call goes out with the token, the live client looks who is on the port** (ticket 321;
+  the client alone, any component version). On Windows, with TouchDesigner on the same computer,
+  every program that listens on the port has to run under the client's account; if one does not,
+  the call is not sent and the answer names the program. `TD_BUILDER_LIVE_ANY_ACCOUNT=1` in the
+  client's environment leaves that out, for a TouchDesigner under another account or started as
+  administrator, or a port that Windows forwards. On every system the first call, and the first one after a failed connection,
+  asks the open route without the token, and the webserver component has to answer it. Where Windows
+  does not say who listens, and where the address is not known as this computer's, the call goes out
+  and `get_td_info` says that this was not checked.
+- **A script that loads another project over unsaved work waits for a save** (ticket 326; MCP API
+  1.27.0). With `unsaved_work_is_lost=true` it ran, the answer said success, and then TouchDesigner
+  asked in a window that blocks every later call. Now the argument covers `project.quit` only: a load
+  is held back, and the answer says how to save and load. The answer of a load that runs says that
+  TouchDesigner closes and starts again after it, also when the script failed after the load. The
+  client does not send a load with the argument to 1.26.0.
+- **A script of more than 1,000 lines is not read for what it changes** (the rest of ticket 195; MCP
+  API 1.27.0). Reading takes TouchDesigner's main thread 0.1 to 0.3 ms a line. Such a script counts
+  as one that changes something, so one that also closes the project is held back once, as over
+  unsaved work.
 - **Requests and files the component cannot use are named** (ticket 201, findings 13, 22, 23 and
   25; MCP API 1.22.0). A `.DS_Store` or `Thumbs.db` in the `modules` folder stopped the component with a decoding
   error; only `.py` and `.yaml` files are read now, and one that is not UTF-8 is named. `args`
@@ -4523,6 +4713,40 @@
     The tool's own text explains `incomplete` and `in_op`, for clients without the skill.
   - Proof on two of TouchDesigner's own components (1,219 and 95 operators): every operator of
     their lists is there, every file has its bytes, and 12,404 values read as before.
+- **A text comes out of a built file as the design gave it** (ticket 260). Read in
+  TouchDesigner 2025.33550 from built files: a folder path that ends in a backslash ran on
+  into the texts of the next operators, a title in quotation marks lost them,
+  `10 °C, Größe` came out garbled, and of the expression `"clip"+str(7)` only `clip` was
+  left, without the parameter behind it.
+  - The build writes a text the way TouchDesigner saves it. A component it saved with such
+    texts is in the tests, line by line: a backslash before every double quote and every
+    backslash, quotes around a field that is empty or holds white space, and the mark U+FEFF
+    before a field with a letter outside ASCII. A field that begins with a double quote
+    stands in quotes too. The definitions of custom parameters are written the same way; a
+    text in them may hold a backslash now, and a value under `parameters` a line break.
+  - Half a letter (a lone surrogate, `"\ud83d"`: a text cut inside an emoji) is refused by
+    `td_validate` and by the build, in one sentence that names the places. No file can hold
+    one; the design was valid, and the build ended in Python's `'utf-8' codec can't encode
+    character` with part of its files written. The rule is in `engine/core/half_letters.py`.
+  - The form stands in one module, `engine/core/parm_text.py`, which writes a field and reads
+    it. Both builders use it, and so does everything that reads such a file.
+  - The answers of `expand_toe_file` and the examples of the knowledge base show the text
+    itself, `Play Sound` where they showed `"Play Sound"`; `register_component` shows a
+    backslash once. 567 values of the example graph stood there as in a file; the server
+    makes texts of them when it loads the graph, and the next KB build writes them so.
+  - A value in quotation marks keeps them. The build took `"\"Play Sound\""` for a text
+    that was in the file's form already, because a design may have copied it from such an
+    answer. `td_validate` and `td_build_project` name these values once, each with the text to
+    give instead. It is a warning; a title may well stand in quotation marks.
+  - Proof: TouchDesigner 2025.33550 loaded a component of this builder and showed all 131
+    texts compared as the design gave them; saved again, they are the same. 90,739 fields of
+    3,541 parameter files TouchDesigner saved are read and written again byte for byte.
+    Fourteen of its components, taken apart by `expand_toe_file` and built again, keep the
+    text of each of their 3,914 parameters. Of 9,330 designs built with and without the
+    change, 15 write other lines (46), each one the same text in TouchDesigner's form. The
+    build gate compares Convert DAT and Merge DAT with TouchDesigner's own save
+    (`delimiters`, a backslash and a `t`); both failed, both pass, and the gate no longer
+    lists them as known failures.
 - **Names TouchDesigner does not take** (ticket 209, second half). A project may have any
   name a file can have: `My Show.tox` and `Bühne.tox` keep it, and the component inside gets
   a name TouchDesigner takes, with an underscore for every other character (`My_Show`,
@@ -4538,16 +4762,15 @@
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the
-  next build with the same name removes them first. OneDrive marks the folders it syncs
+  next build with the same name removes them. OneDrive marks the folders it syncs
   read-only, and Windows refused to remove them: the second build stopped with a bare
   `[WinError 5] Access is denied` on `clock.toe.dir\perform`. The read-only mark is now
   cleared on what is removed, and a file another program holds is tried again for up
-  to 3 s. Still refused after that, the build stops before it writes anything with a
+  to 3 s. Still refused after that, the build stops before it replaces anything with a
   message that names the folder and the file inside it, says a sync tool such as
   OneDrive may be holding it, and suggests an output folder outside the synced one;
-  the previous `.toe` / `.tox` and its `.toc` are as they were. The old `.toc` is now
-  removed with the old folder at the start of a build, rather than written over at the
-  end.
+  the previous `.toe` / `.tox` and its `.toc` are as they were. (Both are removed at the
+  end of a build, when the new ones are ready: ticket 271.)
 - **TouchDesigner's tools open no terminal window** (ticket 178). `toecollapse` and
   `toeexpand` are console programs. When the server runs without a console, for example under
   `pythonw.exe`, Windows opened a terminal for each of them: 5 to 12 s on a computer in full
@@ -5044,6 +5267,44 @@
   fails while it is packed leaves no broken `.toe` or `.tox` behind. A default build no longer says of another project's linked files that they "are
   not read". `.td_builder_written.json` has a new field, `links` (what each built file
   links now); a record without it is still read.
+- **A design build keeps every file it did not make, and its name is the name of a file**
+  (ticket 271; behaviour change). The copies a rebuild keeps of a person's work, described
+  in the next entry, were missing in these cases:
+  - **A folder in `project_name`.** `shows/clock` replaced a person's `shows/clock.toe`
+    without a copy and without a word, because the check looked at `clock.toe` in the
+    folder above; `../clock` was written outside the output folder. A name with `/`, `\`,
+    a drive or `..` is refused now, by the tool and by both builders, before anything is
+    written, and the message says to give the folder as `output_dir`. A name with a
+    character Windows takes in no file name (`what?`) is refused with one that works.
+  - **The unpacked project.** A build began by emptying `<name>.toe.dir` or
+    `<name>.tox.dir`, where `toeexpand` writes too, whoever's files were in it, and also
+    when the design was then refused. Now it writes into a folder of its own and puts that
+    in place when the design has passed every check, so a refused design changes nothing.
+    The folder the builder left there itself goes; any other is moved to
+    `Backup/<name>.before-rebuild-<N>.toe.dir` with its `.toc`, and `warnings` says so.
+    `<name>.components.md` is kept in the same way. The builder knows its own folder by one
+    checksum over its files in `.td_builder_written.json`; the folder of an older version
+    has none there and is kept once.
+  - **A component that loads the file it is built into.** A `.tox` build named `glow` whose
+    design loads `glow.tox` replaced that component with a file that loads itself. It is
+    refused, however the path is written (`./Glow.tox`), for `external_tox`, the parameter
+    `externaltox`, a registered component of the project folder and an Engine COMP's `file`;
+    not where `enableexternaltox` is switched off, for then the component loads nothing.
+  - **No `project_name`.** The file was named after the last four digits of the second, so
+    of two builds in one second the second replaced the first. The name made up is now one
+    that no file in the folder has.
+  - **Two builds of one name at one moment** in one server wrote into one folder: one of
+    them ended with "part(s) of the design are not in what was written", or both with
+    SUCCESS and only one design there. Now the second waits for the first, and its
+    `warnings` say that it replaced the first one's file.
+
+  Besides: `fx.tox` as `project_name` gives `fx.tox` and not `fx.tox.tox`, as on the command
+  line, and `adjusted` says so. A name inside the design names no file: a build without a
+  `project_name` says which one it did not use, and the pages of the three experts that
+  printed it there put `project_name` into the call. `"standalone": null` is like leaving it
+  out (it was read as a no, so the texts went into files beside the project); a value that
+  is neither yes nor no is refused by `td_validate` and by both builds in one sentence.
+  `td_build.py --format lossless` is as it was (ticket 274).
 - **A rebuild no longer silently replaces work, and bad GLSL `uniforms` are refused.**
   When a rebuild replaces a file the builder did not last write there (a hand-edited
   shader or a DAT's `file`, a `.toe`/`.tox` opened and saved in TouchDesigner), the
@@ -5057,6 +5318,26 @@
   name) are now a `td_validate` error and a build error with the same message
   (`MCP/engine/core/glsl_uniforms.py` decides for both); `uniforms` on an operator
   that does not take them (GLSL MAT, ...) is a warning.
+- **A DAT never takes the place of the file that is built** (tickets 295 and 300;
+  behaviour change). A linked build (`"standalone": false`) writes the text of its DATs
+  last. In the project `glow` a DAT with the file `glow.toe` left its text where the
+  project had been, and the answer said SUCCESS. `glow.toe.toc` and the folder's record
+  `.td_builder_written.json` were replaced in the same way, and a file in `glow.toe.dir`
+  got into the unpacked project.
+  - Such a design is refused, and the output folder stays as it was, however the path is
+    written (`./GLOW.toe`, `glow.toe ` with a blank at the end). The sentence names the DAT,
+    the file and what to change. `glow.tox` counts while `glow.toe` is built, because the two
+    are one project, and `glow.components.md` also when no component is loaded. The built file
+    of another project in that folder does not give way to a text either. `text/glow.toe`
+    builds as before, and so does every design without `"standalone": false`.
+  - `td_validate` refuses the record in the same words. It is not told the `project_name`, so
+    for the other names it warns and says which `project_name` would refuse the design.
+  - An `output_dir` that can be no folder (it is a file, its drive is not there) and a
+    `project_name` of more than 241 characters are refused in a sentence that says what to
+    give; the answer was Windows' own (`[WinError 183] ...`). A name of 242 to 247 characters
+    was built once, and every later build of it failed.
+  - A copy in `Backup/` was written over an earlier one when the design named the file with a
+    blank or a dot at its end, which Windows does not count (`notes.txt `).
 - **The live tools tell more** (webserver component MCP API 1.6.0; **swap the
   component in an existing project to get this**: delete it and drag in the new
   `MCP/td-webserver/mcp_webserver_base.tox` with the same `Port`, or restart

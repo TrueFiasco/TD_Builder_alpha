@@ -28,7 +28,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from . import component_registry as _registry
 from . import design as _design
-from . import operator_flags as _flags     # by its module: it asks core/wires.py, which asks this
+from . import operator_flags as _flags      # as a module: it loads this one (by way of wires)
 
 CODE = "COMPONENT_BUILT_EMPTY"         # td_validate's
 WIDGETS_IN = "UI/Basic Widgets"        # the palette folder of the widgets

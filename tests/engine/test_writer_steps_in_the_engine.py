@@ -491,10 +491,12 @@ def test_a_components_own_custom_values_are_taken_out():
     assert _given(comp) == {"w": 300}
     assert _given(dict(comp, operators=[{"name": "n1", "type": "null", "family": "TOP"}])) \
         == {"w": 300}
-    # custom parameters have no effect on an operator that is no component: nothing is taken
+    # custom parameters have no effect on an operator that is no component: their values are
+    # left out too, as the warning says (ticket 258: written, they are lines for a parameter
+    # that is not there)
     top = {"name": "n1", "type": "noise", "family": "TOP", "customPars": _ALIGN,
            "parameters": {"Align": "left", "period": 2}}
-    assert _given(top) == {"Align": "left", "period": 2}
+    assert _given(top) == {"period": 2}
     # a declaration or a value the build refuses: the parameters as they are
     bad = dict(comp, parameters={"Align": "nowhere", "w": 300})
     parts = design_parts.settle({"operators": [bad]})
@@ -523,8 +525,9 @@ def test_the_links_of_a_glsl_top_with_uniforms_are_taken_out():
                                        "resolution": [64, 64]}
     assert _given(glsl, linked=["computedat"]) == _given(glsl)
     # a link the design sets to the name of a DAT is the design's own and is written
+    # (and with no pixel shader beside it, its shader is the one that runs: ticket 276)
     named = dict(glsl, parameters={"computedat": "my_compute", "seed": 1})
-    assert _given(named) == {"computedat": "my_compute", "seed": 1}
+    assert _given(named) == {"computedat": "my_compute", "seed": 1, "mode": "compute"}
     # the design's own DAT of the helper's name is linked wherever it stands (ticket 160)
     dat = {"name": "g1_compute", "type": "text", "family": "DAT"}
     for both in ((dat, glsl), (glsl, dat)):
@@ -975,13 +978,17 @@ def test_a_components_custom_values_are_names_it_declares():
                 params = node.params_or_none()
                 if problems or params is None:
                     continue
-                _entries, rest, problems = custom_pars.value_entries(pars, params, node.name)
+                # the operator's own names count (ticket 258): "opacity" beside a declared
+                # "Opacity" is the built-in one of a Container COMP
+                _entries, rest, problems = custom_pars.value_entries(
+                    pars, params, node.name, node.token)
                 if problems:
                     continue
                 components += 1
                 taken = set(params) - set(rest)
                 taken_out += len(taken)
-                assert taken <= custom_pars.declared_names(raw), (label, node.path, taken)
+                assert taken <= custom_pars.declared_names(raw, params, node.token), \
+                    (label, node.path, taken)
                 if node.token.startswith("COMP:") and not node.is_palette:
                     assert not taken & set(design_parts.writer_params(node, parts)), label
     print(f"\ncomponents with custom parameters: {components}; values taken out: {taken_out}")

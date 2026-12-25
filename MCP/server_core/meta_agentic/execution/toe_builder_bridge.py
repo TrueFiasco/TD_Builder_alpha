@@ -1583,8 +1583,14 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         is_glsl_top = uniform_host == "TOP"
         is_glsl_pop = uniform_host == "POP"
         glsl_uniforms = []
+        parts = getattr(self, "_parts", None)
+        node = parts.design.node_of(op) if parts is not None else None
+        # what a name in the place of a number names: for the advice of a refusal
+        look = (_GLSL_UNIFORMS.operators_near(node, parts.design)
+                if uniform_host and node is not None else None)
         if uniform_host:
-            glsl_uniforms, problems = _GLSL_UNIFORMS.check_uniforms(op.get("uniforms"), name)
+            glsl_uniforms, problems = _GLSL_UNIFORMS.check_uniforms(
+                op.get("uniforms"), name, uniform_host, look)
             if problems:
                 raise ValueError(" ".join(problems))
         elif _GLSL_UNIFORMS.has_uniforms(op.get("uniforms")):
@@ -1709,8 +1715,30 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             params[output] = "P"
             self.log(f"    Auto-set {name}.{output} = P (GLSL POP default)")
 
+        # A GLSL TOP with nothing but a compute shader runs it (ticket 276).
+        if node is not None and _PARTS.compute_alone(node, parts.design):
+            params["mode"] = "compute"
+            self._adjusted[f"{name}: mode left out, written as compute: the design gives a "
+                           f"compute shader and no pixel shader"] = True
+
         # A TOP's size without its menu: the menu goes with it (ticket 214).
         params = _MENU.with_size_menu(params, td_type)
+
+        # The uniforms and the parameters beside them are one set (ticket 272): which block
+        # each takes, and what is written where both give a value, is decided there.
+        uniform_lines = []
+        if glsl_uniforms:
+            settled = _GLSL_UNIFORMS.settle(glsl_uniforms, params, td_type, op_type, name, look)
+            if settled.problems:
+                raise ValueError(" ".join(settled.problems))
+            params = settled.params
+            for given, written in settled.adjusted:
+                self._say_name(name, given, ", ".join(written))
+            for lost in settled.lost:
+                self._warn(lost)
+            uniform_lines = [_parm_line(code, 49, value, expr) if expr
+                             else _parm_line(code, 0, value)
+                             for code, value, expr in settled.lines]
 
         # Build .n file content (honor the operator's render/display/... flags — BUG-2)
         n_content = f"""{td_type}
@@ -1733,7 +1761,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # host's docked-DAT links (e.g. pixeldat -> <op>_pixel) land in its .parm without
         # mutating the caller's design dict.
         if is_glsl_top and glsl_uniforms:
-            self._build_glsl_parm(op, full_path, docked_wiring, glsl_uniforms,
+            self._build_glsl_parm(op, full_path, docked_wiring, uniform_lines,
                                   params, td_type, container_path, own_params)
             return  # Skip regular parm generation
 
@@ -1789,8 +1817,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         parm_lines.extend(external_raw_lines)
 
         # BUG 4: GLSL POP Vectors-page uniforms (vec{N}name / vec{N}type / vec{N}value{x..}).
-        if is_glsl_pop and glsl_uniforms:
-            parm_lines.extend(self._glsl_pop_uniform_lines(glsl_uniforms))
+        # (`vec{N}type` declares the uniform on a GLSL POP; a GLSL TOP has no such field.)
+        parm_lines.extend(uniform_lines)
 
         # Ticket 100: the parameters of WRITTEN_WHEN_LEFT_OUT a design leaves out get their
         # declared default written; one a design sets that TouchDesigner will not keep from
@@ -2371,8 +2399,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self.log(f"    [F6] Auto-added docked Info DAT '{host_name}_info' -> {host_name}")
 
     def _build_glsl_parm(self, op: dict, full_path: str, docked_wiring: dict,
-                         uniforms: list, params: dict, td_type: str, container_path: str,
-                         own_params: dict = None):
+                         uniform_lines: list, params: dict, td_type: str,
+                         container_path: str, own_params: dict = None):
         """Build .parm file for GLSL TOP with uniforms.
 
         GLSL TOP uniforms use special format in .parm files (Bug #8 fix):
@@ -2392,6 +2420,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             vec0valuew 32 0
             vec2name 0 iGlobalTime
             vec2valuex 49 1 absTime.seconds/100
+
+        ``uniform_lines`` are those lines, as glsl_uniforms.settle works them out: all four
+        components of each uniform, 0 where it gives none, and none a parameter gives.
         """
         lines = ["?"]
         # Local view only — never mutate the caller's design dict. docked_wiring carries the
@@ -2402,11 +2433,6 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         params = {k: v for k, v in params.items() if codes[k] not in docked_wiring}
         params.update(docked_wiring)
         codes.update({k: k for k in docked_wiring})
-        # `uniforms` arrives checked and normalised by glsl_uniforms.check_uniforms (both
-        # the dict and the list form; a malformed value already failed the build):
-        # [{"name", "values", "exprs", "type"}], one value/expression per component.
-
-        self.log(f"    Building GLSL parm with {len(uniforms)} uniforms")
 
         # Shader DAT reference (pixeldat or shader_dat)
         shader_dat = (_DESIGN.value_of(params, "pixeldat", codes)
@@ -2415,7 +2441,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if codes[given] == "pixeldat" and given != "pixeldat":
                 self._say_name(op.get("name", ""), given, "pixeldat")
         if shader_dat:
-            value, expr, _ = self._value_and_expr(op.get("name"), "pixeldat", shader_dat)
+            value, expr, promote = self._value_and_expr(op.get("name"), "pixeldat", shader_dat)
+            if not expr and promote and isinstance(value, str) \
+                    and _is_expression(value, "pixeldat"):
+                value, expr = 0, value      # as in every other parameter (ticket 268)
             lines.append(_parm_line("pixeldat", 49, value, expr) if expr
                          else _parm_line("pixeldat", 0, value))
 
@@ -2429,57 +2458,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         for pname in wired - {"pixeldat", "shader_dat"}:
             lines.append(_parm_line(pname, 0, params[pname]))
 
-        # Process uniforms array -> vec#name, vec#valuex/y/z/w format
-        for idx, uni in enumerate(uniforms):
-            # Uniform name: vec{N}name
-            lines.append(_parm_line(f"vec{idx}name", 0, uni["name"]))
-
-            # Value components: vec{N}valuex, vec{N}valuey, vec{N}valuez, vec{N}valuew
-            # (all four written; components the uniform does not give are 0)
-            for i, comp in enumerate(['x', 'y', 'z', 'w']):
-                v = uni["values"][i] if i < len(uni["values"]) else 0
-                comp_expr = uni["exprs"][i] if i < len(uni["exprs"]) else None
-
-                if comp_expr:
-                    # Mode 49 = Python expression (quoted -- a spaced expression
-                    # otherwise truncates AND desyncs every following param).
-                    lines.append(_parm_line(f"vec{idx}value{comp}", 49, v, comp_expr))
-                else:
-                    # Mode 0 = constant (TD sometimes uses 32 for reference values)
-                    lines.append(_parm_line(f"vec{idx}value{comp}", 0, v))
-
+        lines += uniform_lines
         lines.append("?")
         self._write_parm(f"{full_path}.parm", lines, op.get("name", ""), td_type)
-
-    def _glsl_pop_uniform_lines(self, uniforms) -> list:
-        """Build GLSL POP Vectors-page uniform .parm lines (BUG 4).
-
-        Takes the list glsl_uniforms.check_uniforms returns for the design's `uniforms`
-        (dict form ``{name: value}`` or list form ``[{"name","value"[, "type","expr"]}]``,
-        already checked). Emits, per uniform N:
-            vec{N}name 0 <name>
-            vec{N}type 0 <float|vec2|vec3|vec4>     # inferred from #components unless given
-            vec{N}value{x,y,z,w} <mode> <value> [expr]
-        `vec{N}type` is required on a GLSL POP to declare the uniform (the GLSL TOP path in
-        _build_glsl_parm omits it). Returns the lines (no leading/trailing `?`)."""
-        type_by_n = {1: "float", 2: "vec2", 3: "vec3", 4: "vec4"}
-        suffixes = ["x", "y", "z", "w"]
-        lines = []
-        for idx, uni in enumerate(uniforms):
-            comps = uni["values"]
-            utype = uni["type"] or type_by_n[len(comps)]
-
-            lines.append(_parm_line(f"vec{idx}name", 0, uni["name"]))
-            lines.append(_parm_line(f"vec{idx}type", 0, utype))
-            for i, comp in enumerate(comps):
-                # Per-component expression (mode 49 = Python expression, else mode 0 =
-                # constant); check_uniforms already mapped str/list/dict `expr` by component.
-                comp_expr = uni["exprs"][i]
-                if comp_expr:
-                    lines.append(_parm_line(f"vec{idx}value{suffixes[i]}", 49, comp, comp_expr))
-                else:
-                    lines.append(_parm_line(f"vec{idx}value{suffixes[i]}", 0, comp))
-        return lines
 
     # =========================================================================
     # PALETTE / PRE-BUILT COMPONENT REFERENCE (v2 -- external-tox placeholder)

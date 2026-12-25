@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import http.client
 import json
 import shutil
 import sqlite3
@@ -294,14 +295,48 @@ def _verify_and_receipt_artifacts(m: dict, kb: Path) -> None:
         print("Wrote the KB receipt.")
 
 
+_TRIES_WITHOUT_GAIN = 3
+
+
 def _download_https(url: str, dest: Path) -> bool:
-    """Plain public download. Returns True on success, False to allow fallback."""
+    """Plain public download. Returns True on success, False to allow fallback.
+
+    When the connection breaks off, ``read`` just ends, without an error (ticket 314: five
+    downloads of five on one computer, 5 to 10 MiB short). So what arrived is held against
+    the length the server named, and the rest is asked for until it is there, or until
+    three tries in a row bring no more than there was."""
+    have, most, idle = 0, 0, 0
     try:
         print(f"Downloading {url} ...")
-        req = urllib.request.Request(url, headers={"User-Agent": "td-builder-fetch"})
-        with urllib.request.urlopen(req) as resp, dest.open("wb") as out:  # noqa: S310
-            shutil.copyfileobj(resp, out)
-        return True
+        with dest.open("wb") as out:
+            while True:
+                headers = {"User-Agent": "td-builder-fetch"}
+                if have:
+                    headers["Range"] = f"bytes={have}-"
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req) as resp:  # noqa: S310
+                    if have and resp.status != 206:     # the whole file again, not the rest
+                        out.seek(0)
+                        out.truncate()
+                        have = 0
+                    length = resp.headers.get("Content-Length")
+                    whole = have + int(length) if length else None
+                    try:
+                        shutil.copyfileobj(resp, out)
+                    except (ConnectionError, TimeoutError, http.client.IncompleteRead):
+                        pass                            # the same as an early end
+                have = out.tell()
+                if whole is None or have >= whole:
+                    return True
+                idle = 0 if have > most else idle + 1
+                most = max(most, have)
+                if idle >= _TRIES_WITHOUT_GAIN:
+                    print(f"  The connection broke off at {have / 1048576:.1f} of "
+                          f"{whole / 1048576:.1f} MiB and brought nothing more; trying `gh` "
+                          "fallback if available.")
+                    return False
+                print(f"  The connection broke off at {have / 1048576:.1f} of "
+                      f"{whole / 1048576:.1f} MiB; asking for the rest.")
     except (urllib.error.HTTPError, urllib.error.URLError, OSError) as e:
         print(f"  HTTPS download failed ({e}); trying `gh` fallback if available.")
         return False

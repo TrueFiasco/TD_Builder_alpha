@@ -172,7 +172,7 @@ workflows:
       - feedbackTOP
       - glslTOP
       role: Ping-pong simulation
-      notes: "feedbackTOP.top points to glslTOP; uniforms bind to mouse via expressions"
+      notes: "feedbackTOP.top points to glslTOP; each uniform reads the mouse in its own 'expr'"
     - step: 4
       operators:
       - glslTOP

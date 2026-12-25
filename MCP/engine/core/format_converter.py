@@ -15,6 +15,7 @@ from .models import (
     Input, ExtraFile, ParameterValue, ExpressionLanguage, ParameterMode
 )
 from .operator_registry import OperatorRegistry
+from .glsl_uniforms import design_names as _names_of_uniforms
 from .glsl_uniforms import design_uniform_findings
 from .custom_pars import names_of as _custom_names_of
 from .custom_pars import loaded_names as _loaded_custom_names
@@ -56,6 +57,15 @@ _INTO = 'a "{}" into another component'
 _AT_THE_TOP = ', which the build puts at the top level, by "name"'
 _TWO_NAMES = 'a "name" that is not the end of its "path"'
 _THE_ROOT = "the root as an operator of its own"
+
+
+def _uniform_names(node: dict) -> set:
+    """The names under which ``node``, an operator of a design, gives a value to a uniform it
+    lists (core/glsl_uniforms.py)."""
+    try:
+        return _names_of_uniforms(node, _design.merged_params(node), _design.token(node))
+    except Exception:  # noqa: BLE001 -- parameters or a type no reader can walk: named elsewhere
+        return set()
 
 
 class DesignError(ValueError):
@@ -383,6 +393,9 @@ class FormatConverter:
         network.custom_par_names = {
             place: sorted(names) for place, node in enumerate(nodes)
             for names in [_custom_names_of(node)] if names}
+        # The same for a value under the name of a uniform the operator lists (ticket 272).
+        network.uniform_names = {place: sorted(names) for place, node in enumerate(nodes)
+                                 for names in [_uniform_names(node)] if names}
         # The names an operator that loads a .tox gives for that .tox's own custom
         # parameters, by its place too (ticket 251): the semantic stage does not look them up.
         network.loaded_par_names = {

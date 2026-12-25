@@ -3387,6 +3387,76 @@
   refusal of `script` beside `callbacks` came after an independent read: the shared reader
   answers none of those 10,300 designs differently for it, only the two new designs that
   show it (three more in `handwritten.py`).
+- **Every operator gets the helper DATs TouchDesigner gives it, of the right kind** (ticket
+  280, from ticket 175's hunt of the offline path: findings R87 to R90).
+  - A link parameter set to the name the build gives the helper (`"parameters": {"callbacks":
+    "timer1_callbacks"}` on a Timer CHOP named `timer1`), with no operator of that name in
+    the design, wrote the line and made no DAT: the operator pointed at nothing, and both
+    tools said so only as a warning that the name "finds no operator". It held for all 78
+    helpers that hang on a parameter (`callbacks`, `pixeldat`, `computedat`, `pdat`, `vdat`,
+    `rules`, `dat`, the three shaders of a GLSL Copy POP, the tables of the DMX, NDI and
+    audio operators). Such a link now counts as no link: the build makes the helper with
+    TouchDesigner's own first text, as it does when the parameter is left out, in a `.toe`
+    and a `.tox`, embedded and linked, at every depth, under `"parameters"` and `"params"`.
+    The room the layout keeps for the operator agrees. Any other name, a path (`./name`,
+    `/project1/name`), another letter case, an expression, the design's own DAT of that
+    name and an operator of that name that is no DAT are read as before.
+  - A node of that name on another level of the design (one level up or down, outside the
+    container, under a `"parent"`) is the one the link means. TouchDesigner does not find
+    it from there, so the build makes no second DAT, and both tools say as before which
+    path finds it: "Write '../timer1_callbacks' for the 'timer1_callbacks' of the design."
+  - Two operators may share that helper: `timer1` names its own `timer1_callbacks`, and
+    `timer2` links it too and carries the script. The DAT is made once and holds that
+    script, as it did before this ticket, in either order, embedded and linked. A text and
+    rows for one such DAT are refused. A `timer1` that names no DAT gets a helper of its
+    own, so there the two texts stay refused (ticket 97). And as with a link that is left
+    out, a node whose name differs from the helper's only in letter case is refused: the
+    one would be written over the other.
+  - The three ways to write one value name one DAT: `"x"`, `{"raw": "x"}` and `{"value":
+    "x"}` (with `"mode": "constant"` or without). `raw` writes the line as it is given; it
+    does not ask that the operator is left without its helper. `{"value": "mine"}` beside
+    the operator's own text was refused as "an expression", which it is not: the text now
+    goes in the DAT `mine`, as with the plain name. An empty `{"value": ""}`, which
+    `td_convert` writes for a link a person emptied, stays empty.
+  - The map of a DMX Out POP was written as `POP:dmxmap`, a type that does not exist. It is
+    `DAT:dmxmap` and starts switched off (`active off`, `excludeunused on`), as
+    TouchDesigner makes it. A helper is a DAT whatever family its operator has.
+  - The status helper of an Engine COMP (`<name>_info1`) was written as a second Info DAT.
+    It is an Info CHOP with `infotype enginestatus`, as TouchDesigner makes it; `_info2`
+    stays the Info DAT. The design's own Info CHOP of that name is that helper, and the
+    warning that the build "has no Info DAT" for it is gone.
+  - A helper that holds no text (that Info CHOP, the DMX Map DAT) is only an operator of its
+    own kind. A design's DAT of another kind under its name took its place without a word;
+    the build now says that the operator has no such helper, and why.
+  - A GLSL Advanced POP got `outputattrs P`, a parameter it does not have, so the list of
+    what its shader writes stayed empty. It gets `ptoutputattrs P`, and only when the
+    design names none of `ptoutputattrs`, `primoutputattrs` and `vertoutputattrs` (a design
+    that named one of them got the stray line beside it). A GLSL POP keeps `outputattrs P`.
+  - A GLSL Select POP got a docked Info DAT. TouchDesigner makes it without one, and so
+    does the build. Every other GLSL operator keeps its Info DAT.
+  - `"shader"` and `"compute_shader"` on a GLSL Copy POP stay refused: the refusal names its
+    three fields (`ptCompute`, `vertCompute`, `primCompute`) since ticket 270, and a test
+    now holds it. The build's warning that it "does not read" those three fields, while it
+    writes their text, is gone with ticket 97.
+  Which helpers an operator gets, and what each is written as, stands in
+  `core/node_layout.py` (`docked_children`, `no_link`, `link_value`, `helper_token`,
+  `own_kind_only`, `info_fallback`); the layout, `td_validate` and both builds ask there. The GLSL POP's list is
+  `design_parts.output_attrs_default`, read by `writer_params` and by the builder's own
+  step. `KB/docked_dats.json` says what the two special helpers are (`"family"`,
+  `"params"`), edited by hand as in ticket 103; no KB build. Proof
+  (`scripts/design_corpus/`, no model run, no TouchDesigner): of 10,709 designs, 78 of
+  them new with this ticket, 93 come out differently, 50 older ones and 43 new. In 28 the
+  helper is made and the warning of both tools is gone (finding R88's own and 27 new); in
+  6 the map is a DAT; in 12 the status is an Info CHOP, in 1 more the design's own Info
+  CHOP is taken for it without the warning, and in 4 more the warning says which helper
+  is missing; in 5 the Info DAT of a GLSL Select POP is gone; in 29 a GLSL Advanced POP
+  has `ptoutputattrs P` or loses the stray line; in 3 a text goes in the DAT that
+  `{"value": ...}` names, where the build refused it, and 11 generated ones stay refused
+  without the untrue "an expression". Two designs that hold every operator type count in
+  four of these. No design is refused that was not before. 150 of the others, drawn at
+  random, come out of `td_validate` and both builds the same, file for file. (Those runs
+  were made before ticket 97 came in and the shared helper was repaired; two designs of a
+  shared helper are in the corpus since.)
 - **A build no longer leaves a part of the design out and answers SUCCESS** (ticket 78).
   In the second skills A/B round (48 model trials) 11 of the 12 failed trials, in every
   arm, had one cause: the design named the right part, `td_build_project` left it out

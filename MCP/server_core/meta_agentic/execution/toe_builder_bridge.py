@@ -1552,7 +1552,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             # a REUSED design lose them on a second build (the _write_docked_dats skip at
             # `(op.get("parameters") or {}).get(host_param)` fires the 2nd time). See the
             # double-build regression test.
-        elif "glsl" in td_type.lower():
+        elif _LAYOUT.info_fallback(td_type):
             self._write_docked_info_dat(name, container_path, position)  # defensive: glsl needs an info DAT
 
         # Get inputs from connection map
@@ -1641,10 +1641,12 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
 
         # Builder-convenience: a GLSL POP imported with outputattrs='' leaves P undeclared
         # and fails to compile. Default outputattrs='P' when the design omits it (mirrors the
-        # sopToCHOP attribscope default above); an explicit value is preserved.
-        if is_glsl_pop and "outputattrs" not in _NAMES.codes_given(params, td_type).values():
-            params["outputattrs"] = "P"
-            self.log(f"    Auto-set {name}.outputattrs = P (GLSL POP default)")
+        # sopToCHOP attribscope default above); an explicit value is preserved. Which
+        # parameter that is on which GLSL POP: core/design_parts.output_attrs_default.
+        output = _PARTS.output_attrs_default(td_type, _NAMES.codes_given(params, td_type))
+        if output:
+            params[output] = "P"
+            self.log(f"    Auto-set {name}.{output} = P (GLSL POP default)")
 
         # A TOP's size without its menu: the menu goes with it (ticket 214).
         params = _MENU.with_size_menu(params, td_type)
@@ -1980,7 +1982,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
           - text DATs  (shaders/scripts): text embedded, language spec-driven (glsl/python/text)
           - table DATs (data):            rows embedded, no language
           - info DATs:                    fileless, child.op -> host
-          - other (e.g. dmxmap):          fileless, child_param -> host (best-effort)
+          - other:                        fileless, child_param -> host, and the values
+                                          TouchDesigner makes it with (the spec's "params"):
+                                          the DMX Map DAT of a DMX Out POP, the Info CHOP
+                                          of an Engine COMP
+        What a helper is written as is core/node_layout.helper_token (ticket 280).
         Content/table DATs embed their text (the default, ticket 72); with "standalone":
         false they are file-backed (file + syncfile + loadonstart) and edited on disk. The
         author-provided content (the expert's shader/script) goes to the matching role; every
@@ -1996,7 +2002,6 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # op has no separate pixel DAT, so a GLSL TOP's pixel shader is never duplicated
         # into its compute DAT (BUG 3).
         has_pixel = any(s.get("role") == "pixel" for s in specs)
-        family = td_type.split(":")[0] if ":" in td_type else "DAT"
         # Which helpers are docked, and under which name: the rule the layout planner
         # reads too (core/node_layout.py). A helper is <host><suffix>. A design that
         # sets a helper's link param (pixeldat -> a hand-authored Text DAT) gets none
@@ -2006,8 +2011,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # that name itself, that DAT takes the text (_given) and none is docked.
         parts = getattr(self, "_parts", None)
         beside = parts.beside(op) if parts is not None else None
-        docked = dict(_LAYOUT.docked_children(op, host_name, td_type, _load_docked_dats(),
-                                              self._design_exprs.get(id(op)), beside))
+        docked = dict(_LAYOUT.docked_children(
+            op, host_name, td_type, _load_docked_dats(), self._design_exprs.get(id(op)),
+            beside, anywhere=parts.names() if parts is not None else None))
         given = self._parameters(op)
         codes = _NAMES.codes_given(given, td_type)      # a link may be set by its label too
         for i, spec in enumerate(specs):
@@ -2029,12 +2035,15 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             child_rel = f"{container_path}/{child}"
             # The design's own node of the helper's name, wherever it stands in the list:
             # a DAT is the helper and is linked, anything else is not (tickets 160, 167).
-            # No helper is written then, not even one the design's node would replace:
-            # its .text, or in a linked build its file, would stay behind.
-            helper = (f"DAT:{spec['dat']}" if spec["dat"] in ("text", "table", "info")
-                      else f"{family}:{spec['dat']}")     # a POP's DMX Map is a POP
+            # A helper that holds no text (the Info CHOP of an Engine COMP, the DMX Map
+            # DAT of a DMX Out POP) is only an operator of its own kind. No helper is
+            # written then, not even one the design's node would replace: its .text, or
+            # in a linked build its file, would stay behind.
+            helper = _LAYOUT.helper_token(spec)
             own = parts.token_beside(op, child) if parts is not None else None
-            no_dat = parts.no_dat_beside(op, child) if own not in (None, helper) else None
+            no_dat = parts.no_dat_beside(
+                op, child, helper if _LAYOUT.own_kind_only(spec) else "") \
+                if own is not None else None
             if no_dat:
                 self._warn_no_helper(host_name, child, no_dat, spec)
                 continue
@@ -2045,7 +2054,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             ix, iy = _LAYOUT.docked_position(position, i)
             flags = spec.get("flags", "viewer 1")
             dat = spec["dat"]
-            if dat == "info":
+            if helper == "DAT:info":
                 n = (f"DAT:info\ntile {ix} {iy} {TILE_W} {TILE_H}\nflags =  {flags} parlanguage 0\n"
                      f"color 0.67 0.67 0.67 \ndock {host_name}\nend\n")
                 parm = ("?\n" + _parm_line("op", 0, host_name) + "\n"
@@ -2054,6 +2063,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 authored = self._authored_for_role(
                     op, spec.get("role", ""), allow_generic=not has_pixel,
                     in_callbacks=_PARTS.script_in_callbacks(td_type, _load_docked_dats()))
+                if not authored and parts is not None:      # another operator's, for this DAT
+                    authored = parts.text_in(child_rel, dat)
                 n = (f"DAT:{dat}\ntile {ix} {iy} {TILE_W} {TILE_H}\nflags =  {flags} parlanguage 0\n"
                      f"color 0.67 0.67 0.67 \ndock {host_name}\nend\n")
                 # Its file in a linked build: the usual name, or one of its own where that
@@ -2116,15 +2127,17 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                         parm += _parm_line("extension", 0, spec["extension"]) + "\n"
                 parm += "?\n"
             else:
-                # special docked op (e.g. dmxmap): fileless, child points back at host
-                n = (f"{family}:{dat}\ntile {ix} {iy} {TILE_W} {TILE_H}\nflags =  {flags} parlanguage 0\n"
+                # A helper that holds no text and is no Info DAT (the DMX Map DAT of a DMX
+                # Out POP, the Info CHOP of an Engine COMP): fileless, it names its
+                # operator and starts with the values TouchDesigner makes it with.
+                n = (f"{helper}\ntile {ix} {iy} {TILE_W} {TILE_H}\nflags =  {flags} parlanguage 0\n"
                      f"color 0.67 0.67 0.67 \ndock {host_name}\nend\n")
                 parm = "?\n"
                 if spec.get("child_param"):
                     parm += _parm_line(spec["child_param"], 0, host_name) + "\n"
+                for code, value in (spec.get("params") or {}).items():
+                    parm += _parm_line(code, 0, value) + "\n"
                 parm += "?\n"
-                self.log(f"    [docking] note: special docked type '{dat}' on {host_name} "
-                         f"({child}) written best-effort -- verify")
             self._write_file(f"{child_rel}.n", n)
             self._write_file(f"{child_rel}.parm", parm)
             if hp and not set_to:      # a link the design sets is written as its own line
@@ -2153,8 +2166,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
     def _warn_no_helper(self, host_name: str, child: str, taken: str, spec: dict):
         """Say that an operator has no helper DAT because its name is taken (ticket 167)."""
         hp, dat = spec.get("host_param"), spec["dat"]
-        kind = {"text": "Text DAT", "table": "Table DAT", "info": "Info DAT"}.get(
-            dat, f"helper of type {dat}")
+        kind = {"DAT:text": "Text DAT", "DAT:table": "Table DAT", "DAT:info": "Info DAT",
+                "CHOP:info": "Info CHOP", "DAT:dmxmap": "DMX Map DAT"}.get(
+                    _LAYOUT.helper_token(spec), f"helper of type {dat}")
         what = f"{kind} for \"{hp}\"" if hp else kind
         self._warn(
             f"'{host_name}' has no {what}: the build names it '{child}', and the design "

@@ -226,12 +226,14 @@ def test_a_missing_info_dat_is_named_too(tmp_path, order):
 
 @pytest.mark.parametrize("order", ["before", "after"])
 def test_the_designs_own_helper_of_a_special_kind_is_no_reason_to_warn(tmp_path, order):
-    """The helper of a DMX Out POP is a DMX Map POP: no DAT, and still the helper."""
+    """The helper of a DMX Out POP is a DMX Map DAT, neither text nor table nor info
+    (ticket 280: it was written and read as ``POP:dmxmap``, a type that does not exist)."""
     host = _host("POP:dmxout")
-    own = {"name": "cb_dmxmap", "type": "dmxmap", "family": "POP"}
+    own = {"name": "cb_dmxmap", "type": "dmxmap", "family": "DAT"}
     folder, warnings = _build_and_warnings(
         tmp_path, "tox", "top", [own, host] if order == "before" else [host, own])
-    assert (folder / "cb_dmxmap.n").read_text(encoding="utf-8").startswith("POP:dmxmap")
+    node = (folder / "cb_dmxmap.n").read_text(encoding="utf-8")
+    assert node.startswith("DAT:dmxmap") and "dock cb" not in node
     assert not [w for w in warnings if "has no" in w]
 
 

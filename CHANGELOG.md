@@ -909,6 +909,29 @@
   with no such parameter gets the answer it got before, byte for byte: of the 2,006 designs
   of the design corpus, the 72 that changed differ in `files_needed` alone, and each sets a
   file parameter. The corpus snapshot now records `files_needed`.
+- **The build answer names every file that has to travel, and says where it did not look**
+  (ticket 269; the text of the answer, no built file changes). `files_needed` said
+  "self-contained" of a project that loads a component from the user's own disk, or whose
+  Movie File In TOP reads its path from a table.
+  - A component the user registered with `register_component` is named, as one given by
+    `external_tox` always was. One in the user's palette folder is named with the sentence
+    that another machine needs it in that folder too. Only TouchDesigner's own palette is
+    left out.
+  - A component file is named with its place (beside the `.toe` that loads it), a path that
+    is not relative apart, as a movie was, and one at a web address without a place.
+  - A File or Folder parameter on an expression is named as one nobody looked at: `no file
+    named by a plain value; player file runs on an expression and was not looked at, so it
+    may need a file beside show.toe`. An operator inside a component is named with its path
+    (`deck/player file`). The sentence for no file at all says "self-contained as
+    far as its plain values say".
+  - A Web Render TOP's `url` without a scheme (`www.example.com`, `about:blank`) is an
+    address and no longer called a file. `file:` addresses and paths of this machine are.
+  - `output_file` is always the whole path. A relative `output_dir` begins in the folder the
+    server was started in, as before, and `~` in front is the user's folder: a folder called
+    `~` was made. The argument's description names the real default folder.
+  - `<name>.components.md` goes when a build loads no component any more. Its heading names
+    the built file, since a `.toe` and a `.tox` of one name share the list. A list with a
+    line of somebody's own stays.
 - **A DAT that reads its `file` keeps it** (ticket 154; behaviour change for five DATs, a
   fix). Ticket 72's link took the `file` of every DAT as the DAT's own text. A File In DAT,
   Media File Info DAT, MPCDI DAT, Clip DAT or File Out DAT whose design set `file` lost the

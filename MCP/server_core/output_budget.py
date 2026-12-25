@@ -75,8 +75,9 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES,
     * Over budget → degrade toward the COMPACT hit shape, never the legacy
       (pre-W-C) one: the W-C fidelity fields — ``parameter_names`` (the full
       post-collapse name list), ``score_kind`` and ``parameters_capped`` — survive
-      EVERY stage, as does the TRUE ``parameter_count``. Stages, with the envelope
-      re-measured between each so later stages fire only when still needed:
+      EVERY stage, as do the TRUE ``parameter_count`` and
+      ``ground_truth_param_count``. Stages, with the envelope re-measured between
+      each so later stages fire only when still needed:
 
         1. strip the heavy hydrated ``parameters`` dicts (exactly the compact
            shape), leaving a ``{parameters_omitted, parameter_count}`` marker: the
@@ -116,8 +117,7 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES,
         pc = h.get("parameter_count")
         if pc is None and isinstance(h.get("parameters"), (list, dict)):
             pc = len(h["parameters"])
-        h.pop("parameters", None)
-        h.pop("ground_truth_param_count", None)
+        h.pop("parameters", None)           # both counts stay: the short form holds them
         h["parameters_omitted"] = True
         if pc is not None:
             h["parameter_count"] = pc

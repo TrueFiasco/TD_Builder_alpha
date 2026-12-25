@@ -6,6 +6,9 @@ with:
 
   ``value_and_expr(owner, name, value)``
       one value of a design -> (value, expression or None, may be promoted)
+  ``on_or_off(value)``
+      how a value that says on or off is written on a switch, None for one that says
+      neither (ticket 275)
   ``is_expression(text, *names)``
       whether a plain text is written as an expression
   ``is_extension(*names)``
@@ -75,6 +78,29 @@ def is_empty(value) -> bool:
         return ("value" in value and value["value"] is not None and not value.get("expr")
                 and not value.get("expression") and is_empty(value["value"]))
     return value is None or (isinstance(value, str) and not value.strip())
+
+
+_ON_OR_OFF = {"on": "on", "true": "on", "yes": "on", "off": "off", "false": "off", "no": "off"}
+
+
+def on_or_off(value) -> Any:
+    """How a value that says on or off is written on a switch: true and false, and the words
+    for them in any letter case, as ``on`` and ``off``; 0 and 1 as they are given, in a text
+    too. None for a value that says neither. TouchDesigner 2025.33550 leaves a switch as on a
+    new operator when a file gives it a word it does not know, "yes" and "no" too."""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, str) and value.strip().lower() in _ON_OR_OFF:
+        return _ON_OR_OFF[value.strip().lower()]
+    return value if number(value) in (0, 1) else None
+
+
+def number(value) -> Optional[float]:
+    """The number ``value`` is or is the text of, else None."""
+    try:
+        return float(value) if isinstance(value, (int, float, str)) else None
+    except (ValueError, OverflowError):
+        return None
 
 
 def raw_problem(owner, pname, value) -> Optional[str]:

@@ -2785,6 +2785,28 @@
     right: a name of block N is a parameter where block 0 has that field, and the operator
     has the sequence (`core/repeating_blocks.py`, moved into the engine for it). The
     registry's own `const1name` to `const9value` for the Constant CHOP are gone with it.
+- **A number or a wrong word on a switch is said, and no longer written** (ticket 275).
+  `"threshold": 0.3` on a Trigger CHOP was valid and SUCCESS, and the file held
+  `threshold 0 0.3`. `threshold` is a switch there ("Release = Trigger Threshold"), the level
+  is `threshup`, and TouchDesigner 2025.33550 switches it off without a word. The KB knows
+  3,597 switches; 87 of their names are a number on another operator. One rule now,
+  `core/switch_values.py`, which the parameter walk of both builds and of `td_validate` asks:
+  - On a switch, a number other than 0 and 1, a word that is neither on nor off, an empty
+    text and a list are left out. Both tools say so in one warning, which names the switch by
+    its label and the parameters of the operator that sound like it and take the value:
+    `threshup` and `threshdown` here, `samples` for `resample` of a Trail CHOP,
+    `extrudedepth` for `extrude` of a Text SOP, `rootfolder` for `foldercol` of a Folder DAT.
+  - `yes` and `no` are written as `on` and `off` (so are `true` and `false` as words, in any
+    letter case). TouchDesigner does not know them in a file and left the switch as on a new
+    operator, so `"no"` left on what starts on.
+  - `true` and `false` on a number are written as 1 and 0, with a warning. The file held `on`,
+    which TouchDesigner reads as 0: `"gain": true` on a Math CHOP gave 0.
+  - `true`, `false`, 0, 1, `"on"`, `"off"`, an expression and `{"raw": ...}` are written as
+    before, and so is a value of a parameter the KB does not list or gives another type. The
+    custom switches a component declares keep their own rule, which refuses the design.
+  - Over 9,584 stored designs, no recorded, handwritten or test design holds such a value: 749
+    generated ones and five of the hunt for ticket 175 have the new warning. 616 of these are
+    refused for another reason; the files of 140 designs differ, in the lines named here.
 - **A name that starts with a digit is taken by both tools** (ticket 240, finding 87 of the
   review of 23 December). `1n` or `9` as an operator, a component or a palette component at
   the top level was refused by `td_validate` only, with the JSON schema's pattern as the whole

@@ -299,6 +299,7 @@ _FILES = _import_engine_core("file_parameters", "style")
 _VALUES = _import_engine_core("param_values", "value_and_expr")
 _NAMES = _import_engine_core("param_names", "written_name")
 _MENU = _import_engine_core("menu_values", "menu_step")
+_SWITCHES = _import_engine_core("switch_values", "written")
 _OFF = _import_engine_core("switched_off", "findings")
 # Menus TouchDesigner fills from the computer it runs on (ticket 325).
 _MACHINE = _import_engine_core("machine_filled", "finding")
@@ -1335,6 +1336,13 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         # (param_name_resolver, which asks core/param_names.py).
         for entry in _MENU.entries(params, td_type, op_type, name, resolve=resolve_param_name):
             param_name, param_value = entry.given, entry.value
+            # A number or a wrong word on a switch is left out, true on a number is 1: said in
+            # td_validate's words, by the place below the root (core/switch_values.py, ticket 275).
+            wrong = _MENU.switch_sentence(full_path.split("/", 1)[-1], td_type, entry)
+            if wrong:
+                self._warn(wrong)
+            if entry.kind == _MENU.NO_SWITCH:
+                continue
             # Handle resolution specially
             if entry.kind == _MENU.RESOLUTION:
                 for i, comp_name in enumerate(entry.names):
@@ -1410,8 +1418,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 # A name that stands for several parameters (core/param_groups.py, ticket
                 # 248): the one value is written to each of them.
                 for part in entry.names:
-                    td_value = (param_value if entry.raw
-                                else resolve_menu_value(part, param_value))
+                    td_value = (param_value if entry.raw else resolve_menu_value(
+                        part, _SWITCHES.written(td_type, part, param_value, entry.expression)))
                     if entry.expression:
                         lines.append(_parm_line(part, 49, td_value, entry.expression))
                         self._note_expression(owner, td_type, part)
@@ -1439,9 +1447,11 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             # fail-soft returned "invalid", so this menu-resolve branch always ran); it was
             # quarantined in W3a. Name resolution is done above by resolve_param_name against
             # the shipped KB — the single source of truth. See quarantine/README.md.
-            # {"raw": X} is written as it is and never gets there (ticket 105).
-            td_value = (param_value if entry.kind == _MENU.RAW
-                        else resolve_menu_value(td_param_name, param_value))
+            # {"raw": X} is written as it is and never gets there (ticket 105). "yes" on a
+            # switch is on, true on a number is 1 (core/switch_values.py, ticket 275).
+            td_value = (param_value if entry.kind == _MENU.RAW else resolve_menu_value(
+                td_param_name, _SWITCHES.written(
+                    td_type, td_param_name, param_value, entry.expression)))
 
             expression = entry.expression
             if expression:

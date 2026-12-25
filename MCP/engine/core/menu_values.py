@@ -20,6 +20,9 @@ as one. So the walk is here once (ticket 104), moved as it is out of the builder
       the warning for a value given under a name that stands for several parameters and
       left out (``core/param_groups.py``, ticket 248): the build says it as it walks the
       parameters, td_validate for every node beforehand, in the same words
+  ``switch_sentence(owner, token, entry)`` and ``switch_findings(parts)``
+      the same for a number or a wrong word on a switch, which is left out, and for true or
+      false on a number, written as 1 or 0 (``core/switch_values.py``, ticket 275)
 
 This module judges nothing. The menu step itself and the two value maps are where they
 were, in the builder.
@@ -38,6 +41,7 @@ from . import menu_index as _menu_index
 from . import op_paths as _op_paths
 from . import param_groups as _groups
 from . import param_names as _names
+from . import switch_values as _switches
 from . import param_values as _values
 from . import parm_text as _parm_text
 
@@ -52,6 +56,7 @@ TWICE = "twice"              # given again further on: left out (``given_twice``
 # A name that stands for several parameters (core/param_groups.py, ticket 248):
 PARTS = _groups.PARTS        # ``rad: 0.5`` -> radx, rady, radz; ``expr: "..."`` -> expr0expr
 NO_PLACE = _groups.NO_PLACE  # ``t: 0.5``: left out (``stands_for_several`` names the parts)
+NO_SWITCH = "no_switch"      # 0.3 on a switch: left out (``switch_sentence``, ticket 275)
 
 # Vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
 VECTOR_PARAMS = {
@@ -92,6 +97,7 @@ class Entry(NamedTuple):
     ``kind``        which way it goes (``STEP`` ...; ``RAW``: past the menu step)
     ``given``       its name as the design gives it
     ``written``     the name it is written under (``STEP``, ``RAW``, ``TWICE``; for
+                    ``NO_SWITCH`` the switch, which gets no line; for
                     ``NO_LABEL`` the name that was refused; for ``PARTS`` and ``NO_PLACE``
                     the group's or the counter's own name, ``rad`` for ``radius``, under
                     which nothing is written), else ""
@@ -507,6 +513,12 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
 
         # A name that stands for several parameters: a group's or a counter's (ticket 248).
         where = _groups.place(td_type, td_param_name, param_value, inline_expression)
+        if inline_expression is None and not raw:   # a number on a switch (ticket 275)
+            switch = (td_param_name if where is None else
+                      where.names[0] if where.kind == PARTS else None)
+            if switch and _switches.is_wrong(td_type, switch, param_value):
+                yield Entry(NO_SWITCH, param_name, switch, param_value, None)
+                continue
         if where is not None:
             yield Entry(where.kind, param_name, td_param_name, param_value, inline_expression,
                         where.names, raw)
@@ -547,7 +559,8 @@ def given_twice(design, *, resolve=None) -> List[str]:
                 names = (component_names(entry.given, entry.value, token)[:len(entry.value)]
                          if entry.kind in (RESOLUTION, VECTOR, INDEXED)
                          else entry.names if entry.kind == PARTS
-                         else () if entry.kind in (NO_LABEL, NO_PLACE) else (entry.written,))
+                         else () if entry.kind in (NO_LABEL, NO_PLACE, NO_SWITCH)
+                         else (entry.written,))
                 for name in names:
                     by_name.setdefault(name, []).append(entry.given)
         except OSError:
@@ -684,6 +697,40 @@ def unchecked_sentence(names, most: int = 8) -> Optional[str]:
     return f"Written unchecked, as asked: {', '.join(names[:most])}{more}."
 
 
+def switch_sentence(owner: str, td_type: str, entry: Entry) -> Optional[str]:
+    """The sentence for an entry of the operator at ``owner``, its place below the root
+    (``c/n1``; of the type ``td_type``), whose value is neither on nor off on a switch
+    (``NO_SWITCH``, left out) or true or false on a number (written as 1 or 0), else None. The
+    build says it as it walks the parameters, td_validate for every node beforehand
+    (``switch_findings``; ``core/switch_values.py``, ticket 275)."""
+    code = entry.names[0] if entry.kind == PARTS else entry.written
+    if entry.kind != NO_SWITCH and (
+            entry.kind not in (STEP, PARTS) or entry.raw or entry.expression is not None
+            or not _switches.is_true_on_a_number(td_type, code, entry.value)):
+        return None
+    return _switches.sentence(owner, td_type, entry.given, code, entry.value)
+
+
+def switch_findings(parts, *, resolve=None) -> List[str]:
+    """td_validate's ``switch_sentence`` for each value of the design (``parts``,
+    ``design_parts.settle``) that has one. The parameters are the ones the writer gets, walked
+    as the writer walks them; a palette component's are not written, so not judged."""
+    said = []
+    for node in parts.design.walk():
+        token = node.token if node.parent_form else _parts.written_token(node)
+        op_type = design_type(node)
+        if not token or not isinstance(op_type, str) \
+                or (node.is_palette and not node.parent_form):
+            continue
+        try:
+            given = list(entries(_parts.writer_params(node, parts), token, op_type, node.name,
+                                 resolve=resolve, strict=False))
+        except OSError:
+            return said
+        said += filter(None, (switch_sentence(node.rel_path, token, entry) for entry in given))
+    return said
+
+
 class Step(NamedTuple):
     """A value that reaches the menu step.
 
@@ -725,10 +772,13 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     params = _parts.writer_params(node, parts, own=own, linked=linked)
     for entry in entries(params, token, op_type, node.name, resolve=resolve, strict=False):
         if entry.kind == STEP:
-            yield Step(entry.given, entry.written, entry.value, entry.expression)
+            yield Step(entry.given, entry.written,
+                       _switches.written(token, entry.written, entry.value, entry.expression),
+                       entry.expression)
         elif entry.kind == PARTS and not entry.raw:     # each part as its own parameter
             for part in entry.names:
-                yield Step(entry.given, part, entry.value, entry.expression)
+                yield Step(entry.given, part, _switches.written(
+                    token, part, entry.value, entry.expression), entry.expression)
 
 
 # An expression that reaches a class through a DAT's module (op('./MyExt').module.MyExt(me),

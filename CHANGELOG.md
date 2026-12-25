@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### Changed
+- **Search: a parameter page that repeats on several operators is shown once, and two
+  ranking weights went from 3 to 5** (ticket 324).
+  - *Copies once.* 1,077 of 2,827 parameter pages are a copy of another operator's page
+    but for the operator's name (the "Common" page, for example), and one page could fill
+    8 of 10 results. The best ranked one stays, and its metadata says on how many other
+    operators the page stands (`also_on_operators`). `RS_USE_COPY_DEDUP=0` turns this off.
+  - *The weights.* The page of the operator a question names rises by 5
+    (`OP_PARAM_BOOST`), and a concept entry falls by 5 (`CONCEPT_DEMOTE`); a `Palette:`
+    entry still falls by another 3. Measured by a re-score over stored candidates on the
+    gate, the held-out set and 81 everyday questions: the gate's parameter first-place
+    score 0.958 -> 1.000, held-out palette 0.792 -> 0.833, held-out operator +0.008, and
+    no question falls. `RS_OP_PARAM_BOOST=3` with `RS_CONCEPT_DEMOTE=3` is the ranking
+    before.
 - **Every operator made for two families takes its source from a wire** (ticket 286). Seven
   did (SOP to CHOP, CHOP to TOP ...). The wire into the other nine was refused: CHOP, SOP,
   TOP and DAT to POP, DAT to SOP, and POP to CHOP, SOP, TOP and DAT. The build turns it into
@@ -576,7 +589,7 @@
   failed the nightly gate on python, nDCG@10 0.6366 against a floor of 0.6548, and
   `Palette:` entries stood in the top 5 of 24 questions not about the palette (build one:
   1).
-  - *The ranking.* A chunk of type `concept` ranks `TYPE_DEMOTE` (3.0) lower on every
+  - *The ranking.* A chunk of type `concept` ranks 3.0 lower (5.0 since ticket 324) on every
     question, and one whose term starts with `Palette:` another 3.0 lower
     (`retrieval_stack._boost_logit`; `CONCEPT_DEMOTE`, `PALETTE_CONCEPT_DEMOTE`). A nudge
     on the ranking sum, not a filter: no entry leaves the index, the score a hit reports

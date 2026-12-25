@@ -179,6 +179,24 @@ def _env_flag(name: str, default: bool) -> bool:
     return v.strip().lower() in ("1", "true", "yes", "on")
 
 
+_OPERATOR_WORDS_RE = re.compile(r"\(\w+ operator\)")
+
+
+def _copy_key(content: Optional[str], meta: dict) -> Optional[str]:
+    """The text of a parameter page without the operator it belongs to, or None for any
+    other chunk type. Two operators that share a page ("Common") get the same key."""
+    if meta.get("type") != "parameter_group":
+        return None
+    text = content or ""
+    names = {meta.get(k) for k in ("name", "operator_name", "python_class")}
+    # the longest first: one name can be a part of another
+    for name in sorted((n for n in names if n and isinstance(n, str)),
+                       key=lambda n: (-len(n), n)):
+        text = text.replace(name, "\0")
+    text = _OPERATOR_WORDS_RE.sub("(\0 operator)", text)
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
 def _sigmoid(x: float) -> float:
     if x >= 0:
         z = math.exp(-x)
@@ -196,6 +214,8 @@ class RetrievalConfig:
         self.use_router = _env_flag("RS_USE_ROUTER", True)
         self.use_floor = _env_flag("RS_USE_FLOOR", True)
         self.use_dedup = _env_flag("RS_USE_DEDUP", True)
+        # a parameter page that repeats on several operators is shown once (ticket 324)
+        self.use_copy_dedup = _env_flag("RS_USE_COPY_DEDUP", True)
         self.use_graph = _env_flag("RS_USE_GRAPH", False)   # measured; off by default
         self.debug = _env_flag("RS_DEBUG", False)
 
@@ -207,6 +227,8 @@ class RetrievalConfig:
         self.threads = int(os.environ.get("RS_THREADS", "4"))
         self.rrf_k = int(os.environ.get("RS_RRF_K", "60"))
         self.rrf_prior = float(os.environ.get("RS_RRF_PRIOR", str(RRF_PRIOR)))
+        self.op_param_boost = float(os.environ.get("RS_OP_PARAM_BOOST", str(OP_PARAM_BOOST)))
+        self.concept_demote = float(os.environ.get("RS_CONCEPT_DEMOTE", str(CONCEPT_DEMOTE)))
         # W7 user-component injection: dense pre-select cap (bounds cross-encoder
         # cost on bulk-heavy stores; exact-name direct-injection bypasses it) and
         # the no-CE fallback scale (dense_score × scale into the rrf*100 fallback
@@ -261,23 +283,30 @@ INTENT_TYPES = {
     "operator_lookup_strict": ((), ("block_overview", "block_usecase", "block_io")),
 }
 
-# A concept entry (a page's stub, or a term's definition) ranks TYPE_DEMOTE lower on
-# every question, and one whose term starts with "Palette:" another TYPE_DEMOTE lower
-# (ticket 86). A rebuilt KB gives 652 such entries a written stub and the call that reads
-# the page, and they filled the lists: python questions (nDCG@10 0.6366 on build two
+# A concept entry (a page's stub, or a term's definition) ranks CONCEPT_DEMOTE lower on
+# every question, and one whose term starts with "Palette:" another
+# PALETTE_CONCEPT_DEMOTE lower (ticket 86). A rebuilt KB gives 652 such entries a written
+# stub and the call that reads the page, and they filled the lists: python questions (nDCG@10 0.6366 on build two
 # against a floor of 0.6548), and `Palette:` entries in the top 5 of questions not about
 # the palette (24, against 1 in build one). Measured on build two with the nightly
 # command: python 0.6731; `Palette:` entries in all top-10 lists 76 -> 21, in those top
-# 5 24 -> 0. The sizes are the existing demote, not tuned. The palette's own blocks
+# 5 24 -> 0. Those runs had 3.0 for both. The palette's own blocks
 # (block_*) answer palette questions; a page stays reachable by name through
 # get_operator_info(operator_name='guide:<page>').
-CONCEPT_DEMOTE = TYPE_DEMOTE
-PALETTE_CONCEPT_DEMOTE = TYPE_DEMOTE
+# CONCEPT_DEMOTE went from 3 to 5 in ticket 324. It was measured by a re-score over stored
+# candidates on the gate, the held-out set and 81 everyday questions. Held-out palette
+# rises 0.792 -> 0.833 and held-out operator by 0.008. No question falls. Every value from
+# 4 to 8 moves the same questions. RS_CONCEPT_DEMOTE sets another value for a gate run.
+CONCEPT_DEMOTE = 5.0
+PALETTE_CONCEPT_DEMOTE = 3.0
 
 # The one decisive, justified DATA lever (Phase-1 finding): a NAMED operator being
 # configured -> strongly prefer THAT operator's parameter_group; a python query that
 # names an operator -> its class_method (e.g. AudiofileinCHOP_Class.metadata).
-OP_PARAM_BOOST = 3.0
+# OP_PARAM_BOOST went from 3 to 5 in ticket 324, measured by the same re-score. The gate's
+# parameter first-place score rises 0.958 -> 1.000. No question falls. Every value from 4
+# to 8 moves the same questions. RS_OP_PARAM_BOOST sets another value for a gate run.
+OP_PARAM_BOOST = 5.0
 OP_METHOD_BOOST = 2.0
 
 # Implied operator family from the query ("channel(s)"->CHOP, "texture/image/pixel"
@@ -304,6 +333,9 @@ SCORE_SHIFT = 1.5
 
 
 class RetrievalStack:
+    # copy key -> number of operators with that page; made at the first need
+    _copy_counts: Optional[Dict[str, int]] = None
+
     def __init__(self, kb_root, vector_search, knowledge_graph=None, config: Optional[RetrievalConfig] = None,
                  user_store: Optional[Path] = None):
         self.kb_root = Path(kb_root)
@@ -860,7 +892,7 @@ class RetrievalStack:
         # concept entries rank lower on every question, `Palette:` ones lower still
         # (ticket 86; see CONCEPT_DEMOTE): a nudge on this sum, nothing leaves the index
         if ctype == "concept":
-            bonus -= CONCEPT_DEMOTE
+            bonus -= self.cfg.concept_demote
             if str(meta.get("term") or "").casefold().startswith("palette:"):
                 bonus -= PALETTE_CONCEPT_DEMOTE
 
@@ -874,7 +906,7 @@ class RetrievalStack:
             pyc = op["python_class"]
             if route.get("do_param_filter") and ctype == "parameter_group" \
                     and meta.get("python_class") == pyc:
-                bonus += OP_PARAM_BOOST
+                bonus += self.cfg.op_param_boost
             if route.get("has_python") and ctype == "class_method":
                 klass = pyc[:1].upper() + pyc[1:]
                 if meta.get("class") == klass:
@@ -949,13 +981,34 @@ class RetrievalStack:
         return out
 
     # -- dedup ---------------------------------------------------------------
+    def _operators_per_page(self) -> Dict[str, int]:
+        """copy key -> number of distinct operators with that page in the whole knowledge
+        base. Empty when the BM25 rows are not loaded."""
+        if self._copy_counts is None:
+            metas = getattr(self, "_bm25_metas", None)
+            if not metas:
+                return {}
+            ops: Dict[str, set] = {}
+            for text, meta in zip(self._bm25_texts, metas):
+                meta = meta or {}
+                key = _copy_key(text, meta)
+                if key:
+                    ops.setdefault(key, set()).add(meta.get("python_class") or meta.get("name"))
+            # one assignment of the finished map: searches may run in several threads
+            self._copy_counts = {key: len(names) for key, names in ops.items()}
+        return self._copy_counts
+
     def _dedup(self, cands: List[dict], n_results: int) -> List[dict]:
         """Collapse exact-duplicate ids / near-identical text. Results are NEVER dropped
         by a score floor here — abstention is handled by score calibration (SCORE_SHIFT)
-        so a vague-but-valid query keeps its results (the dense baseline's behavior)."""
+        so a vague-but-valid query keeps its results (the dense baseline's behavior).
+
+        A parameter page that repeats on several operators is kept once, the best ranked;
+        its metadata says on how many others it stands (``also_on_operators``)."""
         out: List[dict] = []
         seen_ids = set()
         seen_text = set()
+        copies: Dict[str, list] = {}             # copy key -> [place in out, copies skipped]
         for c in cands:
             cid = c["id"]
             if cid in seen_ids:
@@ -965,10 +1018,26 @@ class RetrievalStack:
                 if tkey and tkey in seen_text:
                     continue
                 seen_text.add(tkey)
+            if self.cfg.use_copy_dedup:
+                ckey = _copy_key(c["content"], c["metadata"])
+                if ckey:
+                    if ckey in copies:
+                        copies[ckey][1] += 1
+                        continue
+                    copies[ckey] = [len(out), 0]
             seen_ids.add(cid)
             out.append(c)
             if len(out) >= n_results:
                 break
+        if copies:
+            per_page = self._operators_per_page()
+            for ckey, (place, skipped) in copies.items():
+                others = per_page[ckey] - 1 if ckey in per_page else skipped
+                if others >= 1:
+                    # a copy: the candidate's own metadata may be shared
+                    hit = out[place]
+                    out[place] = {**hit, "metadata": {**hit["metadata"],
+                                                      "also_on_operators": others}}
         return out
 
     # -- public --------------------------------------------------------------

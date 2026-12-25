@@ -300,6 +300,8 @@ _VALUES = _import_engine_core("param_values", "value_and_expr")
 _NAMES = _import_engine_core("param_names", "written_name")
 _MENU = _import_engine_core("menu_values", "menu_step")
 _OFF = _import_engine_core("switched_off", "findings")
+# Menus TouchDesigner fills from the computer it runs on (ticket 325).
+_MACHINE = _import_engine_core("machine_filled", "finding")
 # What a design says of a component it loads with external_tox, and what is really loaded:
 # td_validate asks the same module (tickets 264 and 267).
 _LOADED = _import_engine_core("loaded_component", "loaded")
@@ -1039,6 +1041,7 @@ class ToeBuilderBridge:
         self._say_what_is_unchecked()
         self._say_which_size_is_lost()
         self._say_what_is_switched_off()
+        self._say_what_the_computer_fills()
         self._say_what_the_flags_do()
         self._say_which_texts_are_not_expressions()
         self._say_what_the_dat_files_do()
@@ -3083,6 +3086,14 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         parts = getattr(self, "_parts", None)
         for said in _OFF.findings(parts.design, self._reached,
                                   resolve=resolve_param_name) if parts else ():
+            self._warn(said)
+
+    def _say_what_the_computer_fills(self):
+        """One warning that names every value for a menu TouchDesigner fills from the computer
+        it runs on, in td_validate's words (core/machine_filled.py, ticket 325)."""
+        parts = getattr(self, "_parts", None)
+        said = _MACHINE.finding(parts, resolve=resolve_param_name) if parts else None
+        if said:
             self._warn(said)
 
     def _say_what_the_flags_do(self):

@@ -1847,6 +1847,20 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **Both tools say when a value belongs to one computer** (ticket 325). TouchDesigner fills some
+  menus from the computer it runs on: `localaddress` of an OSC In CHOP, `font` of a Text TOP,
+  `device` of an Audio Device In CHOP. The knowledge base holds no list for them, so a value was
+  written as given and nobody said it had not been checked. `td_validate`
+  (`MACHINE_FILLED_MENU`) and `td_build_project` now give one warning for the whole design. It
+  names the parameters, the script line that reads the list with TouchDesigner open, and the
+  other way out: leave the parameter out, and TouchDesigner starts it itself. Nothing is
+  refused, and no value is repeated in the message.
+  - The rule is in `MCP/engine/core/machine_filled.py`. It takes the knowledge base's mark and,
+    because most of these parameters carry none, the known names where the parameter is a text or
+    a menu. `get_parameter_detail` and the short form of `query_graph` ask the same rule, so
+    `localaddress` of an OSC In CHOP is now marked there too.
+  - Not named: an empty value, the parameter's own default, `localhost`, a loopback or an "every
+    interface" address, an expression, and `{"raw": ...}`, which has a warning of its own.
 - **A KB build makes the files for a search without torch** (ticket 324). Both search models
   as ONNX (`models/<model>/model.onnx`), and `param_lane/`: every parameter of the registry,
   one entry for each distinct code, label and description, with its vector. Loading torch

@@ -909,6 +909,29 @@
   with no such parameter gets the answer it got before, byte for byte: of the 2,006 designs
   of the design corpus, the 72 that changed differ in `files_needed` alone, and each sets a
   file parameter. The corpus snapshot now records `files_needed`.
+- **The build answer names every file that has to travel, and says where it did not look**
+  (ticket 269; the text of the answer, no built file changes). `files_needed` said
+  "self-contained" of a project that loads a component from the user's own disk, or whose
+  Movie File In TOP reads its path from a table.
+  - A component the user registered with `register_component` is named, as one given by
+    `external_tox` always was. One in the user's palette folder is named with the sentence
+    that another machine needs it in that folder too. Only TouchDesigner's own palette is
+    left out.
+  - A component file is named with its place (beside the `.toe` that loads it), a path that
+    is not relative apart, as a movie was, and one at a web address without a place.
+  - A File or Folder parameter on an expression is named as one nobody looked at: `no file
+    named by a plain value; player file runs on an expression and was not looked at, so it
+    may need a file beside show.toe`. An operator inside a component is named with its path
+    (`deck/player file`). The sentence for no file at all says "self-contained as
+    far as its plain values say".
+  - A Web Render TOP's `url` without a scheme (`www.example.com`, `about:blank`) is an
+    address and no longer called a file. `file:` addresses and paths of this machine are.
+  - `output_file` is always the whole path. A relative `output_dir` begins in the folder the
+    server was started in, as before, and `~` in front is the user's folder: a folder called
+    `~` was made. The argument's description names the real default folder.
+  - `<name>.components.md` goes when a build loads no component any more. Its heading names
+    the built file, since a `.toe` and a `.tox` of one name share the list. A list with a
+    line of somebody's own stays.
 - **A DAT that reads its `file` keeps it** (ticket 154; behaviour change for five DATs, a
   fix). Ticket 72's link took the `file` of every DAT as the DAT's own text. A File In DAT,
   Media File Info DAT, MPCDI DAT, Clip DAT or File Out DAT whose design set `file` lost the
@@ -960,6 +983,35 @@
   - A file in the output folder that cannot be read or written, or is not UTF-8, is named as
     the design names it. The answer held the whole path on this computer, or no name at all.
   - The rule is in one place, `MCP/engine/core/dat_files.py`, which both tools ask.
+- **A table comes out of its file as TouchDesigner reads it** (ticket 265, a fix; how
+  TouchDesigner 2025.33550 cuts a file was read with small files of each kind). A Table DAT with
+  `"file": "data.csv"` and no rows in the design got one column, with the commas and the quotes
+  in its cells.
+  - A `.csv` is cut at its commas; a cell in quotes may hold commas, line ends and doubled
+    quotes, and an empty line is no row. Any other file is cut at its tabs. The carriage return
+    of a file with Windows line ends is in no cell any more. A text the design gives beside a
+    `.csv` is cut the same way; one whose tabs part the cells is cut at them, and one with both in
+    its first line gets a warning that says which.
+  - A linked build (`"standalone": false`) wrote tabs into a `.csv`, which TouchDesigner reads as
+    one column. It writes commas, and quotes where a cell needs them.
+  - Both kinds of build name a `.csv` with semicolons or tabs in place of commas. A linked build
+    also names one with a quote mark out of place (TouchDesigner reads **no** row of that file and
+    says so only in its log), a table in a `.dat`, which it reads only in the form it writes
+    itself, and a file that is not UTF-8, of which TouchDesigner leaves the text or the cells
+    empty without a word. `td_validate` says it where the design shows it.
+  - A carriage return alone ends a line for the build. TouchDesigner drops it in a `.tsv` and runs
+    the two cells beside it together; both kinds of build name the line.
+  - A DAT whose `file` is an expression, and which has no text in the design, came out empty
+    without a word. Both tools say so, and whether TouchDesigner fills it later.
+  - A byte order mark at the start of a file is no part of the text or of the first cell. A file
+    with zero bytes, as in UTF-16, is refused as not UTF-8. A refusal that only the output folder
+    shows comes before anything is written.
+  - `loadonstart` and `syncfile` beside a linked `file` are written as given. `loadonstart` alone
+    was lost, and beside `syncfile` it was always on; `{"value": false}` and an expression both
+    counted as on.
+  - `"file": {"value": "a.txt"}` is the path `a.txt`. It was written into the parameter without
+    any check: `td_validate` and the build took an address and an absolute path, and an empty
+    DAT was not named. `{"raw": ...}` is still written as it stands.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
   do not change). The command had a writer of its own that checked nothing and read a design

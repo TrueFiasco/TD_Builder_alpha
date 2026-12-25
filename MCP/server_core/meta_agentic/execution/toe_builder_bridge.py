@@ -675,9 +675,6 @@ def _checked_relative_file(op_name: str, path, output_dir: Path) -> str:
     return rel
 
 
-_table_text = _PARTS.table_file_text     # what the file of a linked Table DAT holds
-
-
 class ToeBuilderBridge:
     """Bridge between TD Designer JSON and TOE file generation."""
 
@@ -990,7 +987,9 @@ class ToeBuilderBridge:
         """Write a per-project build-log summary of the external-tox components a build
         references (Round-4 #1) — `<project>.components.md` in the output dir. Each entry is
         a reusable, file-backed component; this makes the project self-documenting and is the
-        place a component manifest (inputs/outputs/params) is surfaced (extended in #1b)."""
+        place a component manifest (inputs/outputs/params) is surfaced (extended in #1b).
+        Ticket 269: its heading names the built file, since a .toe and a .tox of one name
+        share the list, and a build without such a component removes the one it left."""
         # Every operator is written: from here on the files are read (ticket 178).
         working_folder.open_ahead(self.project_dir, self.toc_entries)
         # Ticket 101, the one call for both builders: a parameter the design leaves out
@@ -1017,13 +1016,34 @@ class ToeBuilderBridge:
         # The last one: it leaves out what another check has said (ticket 247).
         self._say_which_lines_are_lost()
         if not comps:
+            self._drop_component_summary(project_name)
             return
-        lines = [f"# {project_name} — external components ({len(comps)})", ""]
+        lines = [f"# {self._artifact} — external components ({len(comps)})", ""]
         for c in comps:
             lines.append(f"- **{c['name']}** (`{c['td_type']}`) -> `{c['tox']}`  _(at `{c['path']}`)_")
         summary_path = self.output_dir / f"{project_name}.components.md"
         summary_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.log(f"  Wrote component summary: {summary_path.name} ({len(comps)} components)")
+
+    def _drop_component_summary(self, project_name: str):
+        """Remove the list of components an earlier build of this file left, now that it
+        loads none (ticket 269). A list of the other kind of file (.toe, .tox) stays, and
+        so does a text with a line no builder writes."""
+        path = self.output_dir / f"{project_name}.components.md"
+        try:
+            heading, *rest = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, ValueError):       # none there, or not a text of the builder's
+            return
+        # An older builder's heading names the project without its kind.
+        ours = any(re.fullmatch(re.escape(f"# {of} — external components (") + r"\d+\)", heading)
+                   for of in (self._artifact, project_name))
+        if ours and all(not line or line.startswith("- **") for line in rest):
+            try:
+                path.unlink()
+            except OSError as e:
+                self._warn(f"'{path.name}' in the output folder lists the components of an "
+                           f"earlier build and could not be removed ({e.strerror or e}): "
+                           f"{self._artifact} loads none.")
 
     def _build_connection_map(self, connections: list):
         """Build a map of target -> [sources] from connections list.
@@ -1204,7 +1224,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         # Write container .parm file (apply the container's own parameters via the shared loop)
         # Custom parameters (.cparm) and their values are split off first (BUG-K).
         custom, container_params, custom_lines = self._custom_pars(
-            container, name, td_type, self._parameters(container))
+            container, name, td_type, self._parameters(container), container_path)
         parm_lines = ["?"]
         parm_lines += self._param_lines(self._writer_params(container, container_params),
                                         td_type, container.get("type", "container"),
@@ -1275,6 +1295,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         it is written under, whether it runs on an expression) is decided by the walk in
         core/menu_values.py, which a check of a design's menu values walks too (ticket
         104). What is written for each is decided here."""
+        owner = self._in_design(full_path)
         lines = []
 
         # resolve_param_name is looked up here, at call time: the KB-derived resolver
@@ -1360,9 +1381,10 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                                 else resolve_menu_value(part, param_value))
                     if entry.expression:
                         lines.append(_parm_line(part, 49, td_value, entry.expression))
+                        self._note_expression(owner, td_type, part)
                     else:
                         lines.append(_parm_line(part, 0, td_value))
-                        self._note_named_file(name, td_type, part, td_value)
+                        self._note_named_file(owner, td_type, part, td_value)
                 revalued = (not entry.expression and not isinstance(param_value, bool)
                             and str(td_value).lower() != str(param_value).lower())
                 self._adjusted[
@@ -1389,10 +1411,11 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             if expression:
                 # Mode 49 = Python expression (mode 17 is for CHOP expressions).
                 lines.append(_parm_line(td_param_name, 49, td_value, expression))
+                self._note_expression(owner, td_type, td_param_name)
             else:
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
-                self._note_named_file(name, td_type, td_param_name, td_value)
+                self._note_named_file(owner, td_type, td_param_name, td_value)
             if isinstance(param_value, (list, tuple)) and not expression:
                 self._warn(_MENU.list_left_as_text(name, param_name, td_type, td_param_name,
                                                    td_value))
@@ -1488,7 +1511,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                     break
             comp_path = f"{container_path}/{name}".replace("project1/", "")
             self.external_components.append(
-                {"name": name, "path": comp_path, "tox": tox_ref, "td_type": td_type})
+                {"name": name, "path": comp_path, "tox": tox_ref, "td_type": td_type,
+                 "source": "project", "file": tox_ref})
             # Contents load from the .tox at runtime; create an empty dir to load into.
             (self.project_dir / f"{container_path}/{name}").mkdir(parents=True, exist_ok=True)
             # BUG-3: interface entry primed by _prepass_component_io; record the real path.
@@ -1532,7 +1556,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
 
         # Custom parameters (.cparm) and their values in `parameters`: checked by the rule
         # set td_validate shares; values leave `params` and are written below.
-        custom, params, custom_lines = self._custom_pars(op, name, td_type, params)
+        custom, params, custom_lines = self._custom_pars(op, name, td_type, params,
+                                                         f"{container_path}/{name}")
         list_cparm, params, list_lines = self._item_list(name, td_type, params)
 
         # Live create() auto-docks an op's helper DATs (GLSL shader/info DATs, callback
@@ -1799,16 +1824,27 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # and the ones a warning already names (_report_unused_files leaves those out).
         self._unused_files = []
         self._files_spoken_for = set()
-        # Ticket 237: the DATs whose text the design leaves to a file, (path, token, file),
-        # and those of a standalone build that came out empty, (path, file).
+        # Ticket 237: the DATs whose text the design leaves to a file, (path, token, file,
+        # whether TouchDesigner is told to read it as UTF-8), and those of a standalone build
+        # that came out empty, (path, file).
         self._left_to_a_file = []
+        self._file_texts = {}          # the texts of such files, by path (_text_of_file)
         self._came_out_empty = []
         # Ticket 128: what the design's own constants name in a parameter of style File
         # or Folder, {path: (style, not relative, [the operator and parameter, ...])}.
         self._named_files = {}
+        # Ticket 269: each such parameter that runs on an expression, as "operator parameter".
+        self._not_looked_at = []
+
+    @staticmethod
+    def _in_design(full_path: str) -> str:
+        """An operator's path in the design ("deck/movie1"): the written path without its
+        root, which files_needed names an operator by (ticket 269)."""
+        return full_path.split("/", 1)[-1]
 
     def _note_named_file(self, name: str, td_type: str, code: str, value, style=None):
-        """Ticket 128: record a constant the design gives a File or Folder parameter.
+        """Ticket 128: record a constant the design gives a File or Folder parameter of the
+        operator at `name`, its path in the design (_in_design).
         Called with the design's own values only: an expression, a parameter the design
         leaves out (and so ticket 101's starting values) and the lines the builder writes
         itself (a DAT's file link, an external_tox) never come here. A built-in
@@ -1816,16 +1852,42 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         not a file of the design; a custom parameter passes the style it was declared
         with."""
         default = None
+        address = style is None and _FILES.is_address(code)
         if style is None:
             style = _FILES.style(td_type, code)
             default = kb_parameter_default(td_type, code) if style else None
-        found = _FILES.named(style, value, default)
+        found = _FILES.named(style, value, default, address)
         if found is None:
             return
         path, absolute = found
         owners = self._named_files.setdefault(path, (style, absolute, []))[2]
         if f"{name} {code}" not in owners:
             owners.append(f"{name} {code}")
+
+    def _note_expression(self, name: str, td_type: str, code: str, style=None):
+        """Ticket 269: record a File or Folder parameter that runs on an expression, of the
+        operator at `name` (_in_design). What it names is known only when it runs, so the
+        answer says that nobody looked. A custom parameter passes the style it was declared
+        with."""
+        if style or _FILES.style(td_type, code):
+            self._not_looked_at.append(f"{name} {code}")
+
+    def _component_files(self) -> dict:
+        """Ticket 269: the component files the built file loads from somewhere else than
+        TouchDesigner's own palette, {how it finds them: [path, ...]}. A component the user
+        registered is loaded by its path like an `external_tox`, or from the palette folder
+        of the user who opens the file."""
+        found = {"relative": set(), "not relative": set(), "user": set(), "web": set()}
+        for c in self.external_components:
+            if c["source"] == "user":
+                found["user"].add(c["file"])
+            elif c["source"] == "project" and _FILES.on_the_web(c["file"]):
+                found["web"].add(c["file"])
+            elif c["source"] == "project":
+                named = _FILES.named("File", c["file"])
+                if named is not None:
+                    found["not relative" if named[1] else "relative"].add(named[0])
+        return {how: sorted(paths) for how, paths in found.items() if paths}
 
     def files_needed(self) -> str:
         """Ticket 72, for the build answer: what must travel with the built file. A
@@ -1834,31 +1896,36 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         Ticket 128: and every file or folder a parameter of the design names (Movie File
         In TOP `file`, Folder DAT `rootfolder`), a path that is not relative apart; one
         that ticket 72 already lists is not named twice. Ticket 237: and the file a DAT of a
-        standalone build should have had its text from, when it came out empty."""
+        standalone build should have had its text from, when it came out empty. Ticket 269:
+        a component of the user's own registry is named too, each component file with its
+        place, and a file parameter on an expression is said not to be looked at."""
         art = self._artifact or "the built file"
         linked = sorted(set(self._linked_files))
-        comps = sorted({str(c.get("tox")) for c in self.external_components
-                        if not str(c.get("tox", "")).startswith("palette:")})
-        listed = set(linked) | {c.replace("\\", "/") for c in comps}
+        comps = self._component_files()
+        listed = set(linked) | {p for paths in comps.values() for p in paths}
         named = {p: e for p, e in sorted(self._named_files.items()) if p not in listed}
         empty = self._came_out_empty
-        if not linked and not comps and not named and not empty:
-            return (f"none: {art} is self-contained (shader, script and table text "
-                    f"embedded, no file linked)")
+        unread = list(dict.fromkeys(self._not_looked_at))
+        if not linked and not comps and not named and not empty and not unread:
+            return (f"none: {art} is self-contained as far as its plain values say (shader, "
+                    f"script and table text embedded, no file linked)")
         where = (f"beside {art}" if art.endswith(".toe")
                  else f"beside the .toe that loads {art}")
+        by = {"relative": f"by relative path, {where}",
+              "not relative": "by a path that is not relative, which a copy of the project on "
+                              "another machine does not find (copy them into the project "
+                              "folder and name them by relative path)",
+              "user": "from the user's palette folder, where another machine needs them as "
+                      "well",
+              "web": "from a web address, which the machine that opens it must reach"}
         parts = []
         if linked:
             folders = sorted({p.split("/")[0] + "/" if "/" in p else p for p in linked})
             parts.append(f"{', '.join(repr(f) for f in folders)} {where}, holding the "
                          f"{len(linked)} file(s) it links by relative path: {', '.join(linked)}")
-        if comps:
-            parts.append(f"the component file(s) it loads by path: {', '.join(comps)}")
-        for absolute, how in ((False, f"by relative path, {where}"),
-                              (True, "by a path that is not relative, which a copy of the "
-                                     "project on another machine does not find (copy them "
-                                     "into the project folder and name them by relative "
-                                     "path)")):
+        for how, paths in comps.items():
+            parts.append(f"the component file(s) it loads {by[how]}: {', '.join(paths)}")
+        for absolute, how in ((False, by["relative"]), (True, by["not relative"])):
             items = [(f"the folder '{p}'" if style == "Folder" else f"'{p}'")
                      + f" ({', '.join(owners)})"
                      for p, (style, absl, owners) in named.items() if absl is absolute]
@@ -1869,6 +1936,15 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             parts.append(f"the text of {len(empty)} DAT(s) that came out empty: "
                          + ", ".join(f"'{file}' ({dat})" for dat, file in empty)
                          + ", to be put in the output folder before the next build")
+        if unread:
+            if not parts:
+                # never "none" in front: the builder expert's page leaves such a line out
+                parts.append("no file named by a plain value")
+            parts.append(f"{', '.join(unread)} "
+                         + ("runs on an expression and was not looked at, so it may need a file"
+                            if len(unread) == 1 else
+                            "run on an expression and were not looked at, so they may need files")
+                         + f" {where}")
         return "; ".join(parts)
 
     def _report_unused_files(self):
@@ -1911,13 +1987,56 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             return None  # nothing to link (or an expression form)
         path = _NAMES.text_file(taken, op.get("file"), td_type)
         rel = _checked_relative_file(name, path, self.output_dir)
-        sync = _truthy(op.get("sync")) or _truthy(_VALUES.plain(taken.get("syncfile", False)))
-        return {"path": rel, "sync": sync}
+        return {"path": rel, "sync": _truthy(op.get("sync")),
+                "given": {k: v for k, v in taken.items() if k != "file" and v not in (None, "")}}
+
+    def _link_switches(self, name: str, link: dict) -> list:
+        """The lines `syncfile` and `loadonstart` of a linked DAT. Each is written as the
+        design gives it; one it leaves out is on when the DAT is synced, by `sync` or by
+        `syncfile`, and has no line otherwise (ticket 265)."""
+        lines, sync = [], link["sync"]
+        for code in ("syncfile", "loadonstart"):
+            value, expr, promote = self._value_and_expr(name, code, link["given"].get(code, sync))
+            if promote and isinstance(value, str) and _is_expression(value):
+                value, expr = 0, value
+            on = bool(expr) or _truthy(value) or (code == "syncfile" and sync)
+            sync = sync or (code == "syncfile" and on)
+            if expr:
+                lines.append(_parm_line(code, 49, 0, expr))
+            elif on or code in link["given"]:
+                lines.append(_parm_line(code, 0, on))
+        return lines
+
+    def _text_of_file(self, name: str, rel: str) -> str:
+        """The text of the file ``rel`` in the output folder for the DAT ``name`` of a
+        standalone build, read once, or a refusal. (Bytes to text with no newline
+        translation: line ends and tabs survive as they are.)"""
+        if rel not in self._file_texts:
+            try:
+                self._file_texts[rel] = _DAT_FILES.text_in((self.output_dir / rel).read_bytes())
+            except OSError as e:
+                raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
+                                 f"could not be read ({e.strerror or e}).") from e
+            except UnicodeDecodeError as e:
+                raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
+                                 f"{_DAT_FILES.not_utf8(e)}. Save it as UTF-8, or put its text "
+                                 f"in the design.") from e
+        return self._file_texts[rel]
+
+    def _look_at_the_dat_files(self, parts):
+        """Refuse what only the output folder shows of the files the DATs of the design name,
+        before anything is written: one no build can use, and in a standalone build one whose
+        text cannot be taken (ticket 265)."""
+        for node, _token, file, given in _DAT_FILES.files_named(parts):
+            rel = _checked_relative_file(node.name, file, self.output_dir)
+            if self.standalone and given is None and (self.output_dir / rel).is_file():
+                self._text_of_file(node.name, rel)
 
     def _apply_file_link(self, op: dict, name: str, link: dict, held, parm_lines: list,
                          td_type: str = ""):
         """Ticket 17: carry out a DAT's file link. ``held`` is the text or the rows the
-        design gives the DAT, if any; returns what to embed in it.
+        design gives the DAT, if any; returns what to embed in it: a text, or the rows of a
+        table whose file says how they are cut (core/dat_files.rows_in).
 
         Linked build ("standalone": false): write `file` (+ `syncfile on`/`loadonstart
         on` when synced) into the .parm, and hold the file for the output folder
@@ -1929,25 +2048,22 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         ends (_say_what_the_dat_files_do, ticket 237)."""
         rel = link["path"]
         fpath = self.output_dir / rel
-        text = held or None
+        table, text = td_type == "DAT:table", held or None
+        if table and isinstance(text, str) and _DAT_FILES.is_csv(rel):
+            held = _DAT_FILES.rows_beside(rel, text)
+        if text is not None and (table or isinstance(text, list)):
+            text = _DAT_FILES.linked_text(rel, text)
         if text is None:
             node = self._parts.design.node_of(op) if getattr(self, "_parts", None) else None
-            self._left_to_a_file.append((node.rel_path if node else name, td_type, rel))
-        elif isinstance(text, list) or "table" in td_type.lower():
-            text = _table_text(text)
+            as_utf8 = all(line.split()[-1] == "utf8" for line in parm_lines
+                          if line.startswith("defaultreadencoding "))
+            self._left_to_a_file.append((node.rel_path if node else name, td_type, rel, as_utf8))
         if self.standalone:
             if text is None and fpath.is_file():
-                # bytes -> str with no newline translation: CRLF/tabs survive as-is
-                try:
-                    held = fpath.read_bytes().decode("utf-8")
-                except OSError as e:
-                    raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
-                                     f"could not be read ({e.strerror or e}).") from e
-                except UnicodeDecodeError as e:
-                    raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
-                                     f"is not UTF-8 (byte 0x{e.object[e.start]:02x} at position "
-                                     f"{e.start}). Save it as UTF-8, or put its text in the "
-                                     f"design.") from e
+                held = self._text_of_file(name, rel)
+                if table:
+                    held = (None if _DAT_FILES.holds_nothing(td_type, held)
+                            else _DAT_FILES.rows_in(rel, held))
             self._files_spoken_for.add(rel)   # this warning names it already
             if text is None and not held:
                 return held
@@ -1958,9 +2074,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             self.log(f"    {w}")
             return held
         parm_lines.append(_parm_line("file", 0, rel))
-        if link["sync"]:
-            parm_lines.append(_parm_line("syncfile", 0, "on"))
-            parm_lines.append(_parm_line("loadonstart", 0, "on"))
+        parm_lines.extend(self._link_switches(name, link))
         if td_type in _DATS_WITH_READ_ENCODING and \
                 not any(ln.startswith("defaultreadencoding ") for ln in parm_lines):
             parm_lines.append(_parm_line("defaultreadencoding", 0, "utf8"))
@@ -2830,6 +2944,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # a text where a DAT is named (ticket 270), one that may be lost (ticket 296)
         for note in parts.link_texts + parts.unread_texts:
             self._warn(note)
+        self._look_at_the_dat_files(parts)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
         # warning too); the build goes ahead.
@@ -2909,14 +3024,26 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 
     def _say_what_the_dat_files_do(self):
         """A warning for every DAT that comes out empty for want of the file the design names
-        for it, and for every "file" that nothing reads, the second in td_validate's words
-        (core/dat_files.py, ticket 237)."""
-        for dat, td_type, rel in self._left_to_a_file:
+        for it, for a table TouchDesigner would not read from its file, and for every "file"
+        that nothing reads, the last in td_validate's words (core/dat_files.py, tickets 237
+        and 265)."""
+        for dat, td_type, rel, as_utf8 in self._left_to_a_file:
             there = (self.output_dir / rel).is_file()
-            size = (self.output_dir / rel).stat().st_size if there else 0
-            if not self.standalone:     # another DAT of the design may give the file its text
-                size = len(self._guard().held(rel, b"")) or size
-            if size:
+            # (in a linked build another DAT of the design may give the file its text)
+            data = b"" if self.standalone else self._guard().held(rel, b"")
+            try:
+                data = data or ((self.output_dir / rel).read_bytes() if there else b"")
+            except OSError:             # only a linked build comes here: it leaves the file be
+                continue
+            text, wrong = _DAT_FILES.linked_file_text(data)     # (another build refuses it)
+            if wrong and as_utf8 and not _DAT_FILES.is_own_dat(rel, text):
+                self._warn(_DAT_FILES.not_utf8_message(dat, td_type, rel, wrong))
+                continue
+            if not _DAT_FILES.holds_nothing(td_type, text):
+                fault = td_type == "DAT:table" and _DAT_FILES.table_fault(
+                    dat, rel, text, not self.standalone)
+                if fault:
+                    self._warn(fault)
                 continue
             if self.standalone:
                 self._came_out_empty.append((dat, rel))
@@ -2924,7 +3051,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 dat, td_type, rel, there,
                 (self._artifact or "the built file") if self.standalone else ""))
         parts = getattr(self, "_parts", None)
-        for sentence in _DAT_FILES.not_read(parts) if parts is not None else []:
+        for sentence in ((*_DAT_FILES.not_read(parts), *_DAT_FILES.by_expression(parts),
+                          *_DAT_FILES.table_faults(parts)) if parts is not None else ()):
             self._warn(sentence)
 
     def _raise_on_lost_parts(self):
@@ -3168,6 +3296,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             "path": full_path.replace("project1/", ""),
             "tox": f"palette:{component_name} ({source}: {tox_path})",
             "td_type": inner_type,
+            "source": source, "file": tox_path,
         })
         return True
 
@@ -3364,7 +3493,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             raise ValueError(_WIRES.no_out_ops(consumer, source))
         raise ValueError(_WIRES.which_out_op(consumer, source, names))
 
-    def _custom_pars(self, op: dict, name: str, td_type: str, params: dict):
+    def _custom_pars(self, op: dict, name: str, td_type: str, params: dict, full_path: str):
         """Check an operator's custom parameters (customPars / custom_pars / customPages)
         with the rules td_validate shares (engine/core/custom_pars.py) and split their
         values out of `params` (a local copy). Returns (custom, params, value_lines):
@@ -3385,7 +3514,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         lines = [_parm_line(code, mode, value, expr) for code, mode, value, expr in entries]
         # Ticket 128: a custom parameter declared with style file or folder names a file
         # with the value the design gives it, else with the default the design declares;
-        # an expression names none known before it runs.
+        # an expression names none known before it runs (_note_expression).
+        owner = self._in_design(full_path)
         for p in pars:
             style = {"file": "File", "folder": "Folder"}.get(p["style"])
             if style is None:
@@ -3393,7 +3523,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             given = [(value, expr) for code, _mode, value, expr in entries if code == p["name"]]
             value, expr = given[0] if given else (p["defaults"][0][1], None)
             if expr is None:
-                self._note_named_file(name, td_type, p["name"], value, style)
+                self._note_named_file(owner, td_type, p["name"], value, style)
+            else:
+                self._note_expression(owner, td_type, p["name"], style)
         return (pars, pages), rest, lines
 
     def _write_custom_parameters(self, comp_path: str, pars: list, pages: list):

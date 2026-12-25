@@ -103,6 +103,34 @@ def test_the_answer_says_how_to_get_what_it_left_out():
     assert len(note.encode("utf-8")) < 400
 
 
+def test_the_note_promises_no_more_of_the_long_form_than_it_gives():
+    """Of 171 long answers 106 were cut and 13 lost every record: "twelve records per hit"
+    was not true of them."""
+    assert "as many as fit in 24 KB" in sa.NOTE
+    assert "as many as fit in 24 KB" in sa.COMPACT_ARGUMENT
+    assert "twelve parameter records per hit and" not in sa.NOTE
+
+
+def test_a_long_answer_made_short_loses_its_records():
+    answer = _answer()
+    for hit in answer["semantic_results"]:
+        if "parameter_names" in hit:
+            hit["parameters"], hit["parameters_capped"] = {"one": {"description": "d"}}, True
+    out = sa.short_form(answer, note=sa.LONG_DID_NOT_FIT)
+    assert all("parameters" not in h and "parameters_capped" not in h for h in out["semantic_results"])
+    assert out["_short_form"] == sa.LONG_DID_NOT_FIT
+    assert {k: v for k, v in out.items() if k != "_short_form"} \
+        == {k: v for k, v in sa.short_form(_answer()).items() if k != "_short_form"}
+
+
+def test_the_note_of_a_long_answer_that_did_not_fit_is_no_longer_than_the_usual_one():
+    """So that such an answer fits wherever the default answer to the same question fits."""
+    assert ob.emitted(sa.LONG_DID_NOT_FIT) <= ob.emitted(sa.NOTE)
+    for call in ("compact=false", "n_results", "get_parameter_detail(operator_name=",
+                 "find_operator_examples(operator="):
+        assert call in sa.LONG_DID_NOT_FIT
+
+
 def test_nothing_else_changes():
     before = _answer()
     out = sa.short_form(copy.deepcopy(before))
@@ -217,3 +245,175 @@ def test_the_answer_as_sent_fits_the_limit_with_its_note():
     assert cut is True
     assert len(json.dumps(out).encode("utf-8")) <= limit
     assert "parameters" in out["semantic_results"][0]
+
+
+# -- what goes first, and what the long form may never lose ---------------------------
+
+def _made(hits=5, content=600, records=12, record=300, examples=2, example=900, common=10, value=300,
+          one_operator=False):
+    """An answer as the handler has it for ``compact=false``, before the limit is applied."""
+    answer = {"query": "q", "semantic_results": [], "relationships": {}, "search_type": "hybrid"}
+    for i in range(hits):
+        hit = _hit("Op0 TOP" if one_operator else f"Op{i} TOP", "Page", names=[f"p{j}" for j in range(30)])
+        hit["content"] += " " + "c" * content
+        hit["parameters"] = {f"p{j}": {"description": "y" * record} for j in range(records)}
+        hit["parameters_capped"] = True
+        answer["semantic_results"].append(hit)
+        answer["relationships"][hit["metadata"]["operator_name"]] = {
+            "family": "TOP",
+            "common_parameters": {f"c{j}": "z" * value for j in range(common)},
+            "sample_examples": [{"label": f"e{j}", "blob": "w" * example} for j in range(examples)]}
+    return answer
+
+
+def _both(answer, limit):
+    """The default answer and the ``compact=false`` answer to one question, as sent."""
+    short = copy.deepcopy(answer)
+    for hit in short["semantic_results"]:                 # the handler leaves them out
+        hit.pop("parameters", None), hit.pop("parameters_capped", None)
+    short, _ = ob.fit_search_answer(sa.short_form(short), True, max_bytes=limit)
+    long_, _ = ob.fit_search_answer(copy.deepcopy(answer), False, max_bytes=limit)
+    return short, long_
+
+
+def _less(short, long_):
+    """Every field the short answer holds and the long one holds less of."""
+    out = []
+    for place, (a, b) in enumerate(zip(short["semantic_results"], long_["semantic_results"]), start=1):
+        for key, value in a.items():
+            if key == "parameter_names_in_result":
+                if "parameter_names" not in b and b.get(key) != value:
+                    out.append((place, key))
+            elif key == "content":
+                if len(b.get("content", "")) < len(value):
+                    out.append((place, key))
+            elif key not in ("content_chars_omitted", "content_hint") and b.get(key) != value:
+                out.append((place, key))
+    for operator, a in short["relationships"].items():
+        b = long_["relationships"][operator]
+        for key, value in a.items():
+            if key == "examples_omitted":
+                if len(b.get("sample_examples", ())) != value and b.get(key) != value:
+                    out.append((operator, key))
+            elif key == "common_parameter_names":
+                if list(b.get("common_parameters", ())) != value and b.get(key) != value:
+                    out.append((operator, key))
+            elif b.get(key) != value:
+                out.append((operator, key))
+    if len(short["semantic_results"]) != len(long_["semantic_results"]):
+        out.append("the number of hits")
+    return out
+
+
+def test_the_examples_go_before_the_values_of_the_common_parameters():
+    answer = _made(hits=5, records=0, examples=2, example=2000, common=10, value=300)
+    limit = ob.emitted(answer) - 5 * 2 * 1000              # some of the examples' bytes must go
+    out, cut = ob.budget_hybrid_results(copy.deepcopy(answer), max_bytes=limit)
+    assert cut is True
+    for rel in out["relationships"].values():
+        assert rel["examples_omitted"] == 2 and "sample_examples" not in rel
+        assert len(rel["common_parameters"]) == 10 and "common_parameter_names" not in rel
+    note = out["_truncation"]
+    assert "sample examples omitted on 5 operator(s)" in note["reason"]
+    assert "common parameters" not in note["reason"]
+    assert "find_operator_examples(operator=" in note["hint"]
+
+
+def test_the_values_of_the_common_parameters_go_when_the_examples_were_not_enough():
+    answer = _made(hits=5, records=0, examples=2, example=300, common=10, value=900)
+    out, cut = ob.budget_hybrid_results(copy.deepcopy(answer), max_bytes=ob.emitted(answer) // 2)
+    assert cut is True
+    for rel in out["relationships"].values():
+        assert rel["examples_omitted"] == 2
+        assert rel["common_parameter_names"] == [f"c{j}" for j in range(10)]
+    reason = out["_truncation"]["reason"]
+    assert reason.index("sample examples omitted") < reason.index("common parameters reduced to names")
+
+
+def test_a_note_without_omitted_examples_does_not_name_their_call():
+    answer = _made(hits=5, examples=0, common=0)
+    out, cut = ob.budget_hybrid_results(answer, max_bytes=ob.emitted(answer) - 3000)
+    assert cut is True and "find_operator_examples" not in out["_truncation"]["hint"]
+
+
+def test_a_cut_text_says_that_fewer_results_give_it_whole():
+    answer = _made(hits=8, content=6000, records=0, examples=0, common=0)
+    out, cut = ob.budget_hybrid_results(answer, max_bytes=ob.emitted(answer) // 2)
+    assert cut is True and out["semantic_results"][0]["content_chars_omitted"] > 0
+    assert "smaller n_results" in out["_truncation"]["hint"]
+
+
+def test_the_fullest_note_fits_the_room_kept_for_it():
+    answer = _made(hits=9, content=6000, examples=2, example=900, common=10, value=900)
+    answer["semantic_results"].append({
+        "content": "USER COMPONENT I/O: glowKit (User) " + "z" * 6000, "score": 0.5, "score_kind": "reranked",
+        "metadata": {"name": "glowKit", "license_tier": "user", "type": "block_io", "io_parts": 3}})
+    out, cut = ob.budget_hybrid_results(answer, max_bytes=ob.HYBRID_SEARCH_MAX_BYTES)
+    reason, hint = out["_truncation"]["reason"], out["_truncation"]["hint"]
+    for stage in ("parameters omitted from 9 hit(s)", "sample examples omitted", "common parameters reduced",
+                  "content trimmed"):
+        assert stage in reason
+    assert "content_hint" in hint and "find_operator_examples" in hint and "n_results" in hint
+    assert ob.emitted({"_truncation": out["_truncation"]}) + 2 <= ob.NOTE_ROOM
+    assert ob.emitted(out) <= ob.HYBRID_SEARCH_MAX_BYTES
+
+
+def test_the_long_form_that_fits_without_its_records_keeps_all_else():
+    answer = _made(hits=5)
+    without = copy.deepcopy(answer)
+    for hit in without["semantic_results"]:
+        hit.pop("parameters")
+    out, cut = ob.fit_search_answer(answer, False, max_bytes=ob.emitted(without) + ob.NOTE_ROOM + 400)
+    assert cut is True and "_short_form" not in out
+    assert all("parameter_names" in h and len(h["content"]) > 600 for h in out["semantic_results"])
+    assert all(len(r["sample_examples"]) == 2 and len(r["common_parameters"]) == 10
+               for r in out["relationships"].values())
+
+
+def test_a_long_form_that_cannot_fit_is_the_short_form_and_says_so():
+    """Not the long form with its values and texts cut below what the default answer holds."""
+    answer = _made(hits=6, one_operator=True, records=12)
+    short, _ = _both(answer, limit=10 ** 9)
+    limit = ob.emitted(short) + 50                          # the default answer fits as it is
+    short, long_ = _both(answer, limit)
+    assert "_truncation" not in short and "_truncation" not in long_
+    assert long_["_short_form"] == sa.LONG_DID_NOT_FIT
+    assert {k: v for k, v in long_.items() if k != "_short_form"} \
+        == {k: v for k, v in short.items() if k != "_short_form"}
+    assert ob.emitted(long_) <= limit
+
+
+@pytest.mark.parametrize("one_operator", [False, True])
+@pytest.mark.parametrize("shape", [
+    dict(hits=5), dict(hits=5, content=3000), dict(hits=10, content=1500),
+    dict(hits=5, examples=2, example=4000, common=3, value=50),
+    dict(hits=5, examples=0, common=20, value=600),
+    dict(hits=3, records=12, record=900), dict(hits=8, records=0),
+    dict(hits=10, content=4000, common=12, value=400, example=2500),
+])
+def test_the_long_form_never_holds_less_than_the_short_form(shape, one_operator):
+    """For the same hits, at every limit from "all of it fits" down to "hardly any of it":
+    whatever the default answer holds, the ``compact=false`` answer holds too."""
+    answer = _made(one_operator=one_operator, **shape)
+    whole = ob.emitted(answer)
+    short_whole = ob.emitted(_both(answer, limit=10 ** 9)[0])
+    limits = sorted({whole + 10, whole - 10, short_whole + 2000, short_whole + ob.NOTE_ROOM,
+                     short_whole + 300, short_whole + 1, short_whole, short_whole - 1,
+                     short_whole - 300, short_whole * 3 // 4, short_whole // 2, short_whole // 4}
+                    | set(range(short_whole - 1500, short_whole + 1500, 97)))
+    for limit in limits:
+        if limit < 2000:
+            continue
+        short, long_ = _both(answer, limit)
+        assert _less(short, long_) == [], (limit, short_whole, whole)
+        if ob.emitted(short) <= limit:                      # where the short answer can be made to fit
+            assert ob.emitted(long_) <= limit, (limit, short_whole, whole)
+
+
+def test_the_handler_gives_the_short_form_when_the_long_one_cannot_fit(call, monkeypatch):
+    short, size = call()
+    monkeypatch.setattr(ob, "HYBRID_SEARCH_MAX_BYTES", size + 100)
+    long_, long_size = call(compact=False)
+    assert long_["_short_form"] == sa.LONG_DID_NOT_FIT and long_size <= size + 100
+    assert {k: v for k, v in long_.items() if k != "_short_form"} \
+        == {k: v for k, v in short.items() if k != "_short_form"}

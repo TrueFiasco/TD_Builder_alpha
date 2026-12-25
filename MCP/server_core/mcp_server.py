@@ -66,7 +66,7 @@ except ImportError:
 
 # Output budgets for the two flood-prone tools (W4b). server_core is on sys.path
 # (inserted above); output_budget is a pure json/os module — safe to import here.
-from output_budget import budget_hybrid_results  # noqa: E402
+from output_budget import budget_hybrid_results, fit_search_answer  # noqa: E402,F401
 import search_answer  # noqa: E402  (ticket 324: hybrid_search's short form; pure)
 from output_budget import _cap as _budget_cap, sized as _sized  # noqa: E402
 from stdio_input import take_stdin  # noqa: E402
@@ -3665,7 +3665,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # per-result parameter lists and add a non-error `_truncation` signal.
             # semantic_results is preserved (test_p03); scorer envelope stays ok.
             if isinstance(results, dict):
-                results, _ = budget_hybrid_results(results)
+                results, _ = fit_search_answer(results, compact)
 
             return [TextContent(
                 type="text",

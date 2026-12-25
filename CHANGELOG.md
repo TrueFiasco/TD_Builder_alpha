@@ -39,12 +39,19 @@
     sample examples become their count (`examples_omitted`). `_short_form` names the calls
     that give the rest: `get_parameter_detail`, `get_operator_info`,
     `find_operator_examples`.
-  - *The long form is there on request:* `compact=false`, as before. An agent or script
-    that read the twelve records from the default answer must now pass it.
+  - *The long form is there on request:* `compact=false`. An agent or script that read
+    the twelve records from the default answer must now pass it. It gives as many records
+    and examples as fit in 24 KB (below).
   - *The server's limit for this tool is 24 KB, the client's* (was 64 KB, which never
     protected an answer; `TD_HYBRID_SEARCH_MAX_BYTES` sets another). A long answer over it
     loses the parameter records of its last hits first, and only as many as it takes, so
-    the first hits keep theirs. The size is measured as the answer is sent.
+    the first hits keep theirs; then its sample examples. If it is still over, the caller
+    gets the short form of the same answer, which says so: the long form never holds less
+    than the default answer. The size is measured as the answer is sent.
+  - *What an answer over the limit loses, in order* (either form): the sample examples,
+    and only then the values of the common parameters (both went together), and last the
+    texts beyond 280 characters. The note then names `find_operator_examples`, and a
+    smaller `n_results` for whole texts.
   - *`operators.json` is parsed once at the start.* The search's router took the 38 MB
     apart a second time; it now gets name, class and family of each operator from the
     graph that has read the file.

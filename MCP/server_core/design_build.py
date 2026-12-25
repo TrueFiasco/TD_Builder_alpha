@@ -18,6 +18,7 @@ the builder by mode:
 """
 import itertools
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -65,6 +66,20 @@ def what_failed(tool: str, exc: BaseException) -> str:
             f"shape of the arguments, or report it. The server log has the details.")
 
 
+def output_folder(output_dir=None) -> str:
+    """The folder a build writes into, by its whole path, so that ``output_file`` is one
+    too (ticket 269): the caller's, a relative one below the folder this program was
+    started in; ``output`` beside this file when none is given. A ``~`` in front is the
+    user's folder. A folder was made that is called so, and a relative path came back
+    without a word on where it begins."""
+    if not output_dir:
+        output_dir = Path(__file__).parent / "output"
+    folder = str(output_dir)
+    if re.match(r"~(?:[\\/]|$)", folder):
+        folder = os.path.expanduser(folder)
+    return folder if os.path.isabs(folder) else os.path.abspath(folder)
+
+
 async def td_build_project(design: Dict, project_name: str = None, output_dir: str = None) -> Dict:
     """
     Build a TouchDesigner .tox file from a network design specification.
@@ -86,7 +101,7 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
             is missing/unreadable at build time fails the build with the reason.
         project_name: Optional project name, the name of the file alone (a folder goes into
             output_dir; made up if not provided)
-        output_dir: Optional output directory (defaults to MCP/server_core/output)
+        output_dir: Optional output directory (``output_folder``)
 
     Returns:
         Dict with status, file path, and build details
@@ -228,7 +243,7 @@ async def _under_its_name(build, names_held, project_name, output_dir, kind,
     if name:
         name, ending = names.without_ending(name)
     try:
-        folder = Path(output_dir or Path(__file__).parent / "output")
+        folder = Path(output_folder(output_dir))
         folder.mkdir(parents=True, exist_ok=True)
         if not name:
             name, claim = _name_no_file_has(folder)

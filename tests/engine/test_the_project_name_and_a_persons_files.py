@@ -601,6 +601,23 @@ def test_notes_in_the_list_of_components_are_kept(tmp_path, packs, kind):
     assert _names(tmp_path / "Backup") == ["clock.components.before-rebuild-1.md"]
 
 
+@pytest.mark.requires_kb
+@KINDS
+def test_a_refused_build_leaves_the_list_of_components(tmp_path, packs, kind):
+    """A build that loads no component removes the list an earlier one left (ticket 269), and
+    like every change of the folder it waits till the design has passed every check."""
+    _built(tmp_path, "clock", kind, {"operators": [_loads("two.tox")]})
+    listed = tmp_path / "clock.components.md"
+    was = listed.read_text(encoding="utf-8")
+    part = {"name": "part", "type": "base", "family": "COMP",
+            "parameters": {"externaltox": f"clock.{kind}", "enableexternaltox": True}}
+    answer = _build(tmp_path, "clock", kind, {"operators": [part]}, "network_design")
+    assert answer["status"] == "ERROR" and "would load itself" in answer["message"], answer
+    assert listed.exists() and listed.read_text(encoding="utf-8") == was
+    _built(tmp_path, "clock", kind)
+    assert not listed.exists()
+
+
 # ---------------------------------------------------------------------------
 # No name in the call
 # ---------------------------------------------------------------------------

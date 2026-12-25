@@ -145,7 +145,7 @@ Concretely: before you call `create_td_node` for any op type, OR set non-trivial
 3. `find_similar_networks(example_id=...)` — broader pattern match
 4. `get_operator_info(operator_name=..., compact=True)` — params, families, descriptions
 5. `get_parameter_detail(operator_name=..., parameter_name=...)` — defaults, types, valid values for one specific param
-6. `hybrid_search(query=...)` — fallback semantic search
+6. `hybrid_search(query=...)` — fallback semantic search. Its answer is short: texts and parameter names. One parameter's record is step 5
 
 Take the exemplar's tool calls and adapt — don't paraphrase from memory.
 

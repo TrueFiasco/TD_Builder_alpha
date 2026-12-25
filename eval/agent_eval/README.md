@@ -553,6 +553,15 @@ Before tagging any post-remediation release:
 
 ## Changelog
 
+- **s21 v3: its prompt says `compact=false`** (2026-12-25, ticket 324). Since
+  `hybrid_search` answers in the short form by default, "in the default
+  (non-compact) mode" named a mode that is no longer the default. The patterns
+  and the recorded trace (which calls with `compact: false`) are unchanged, so
+  the replay lane needs no re-bless. The prompt is not stored in the trace or in
+  `baseline.json`; the baseline record keeps the `version` it was measured under,
+  so a partial capture that leaves s21 out names it as version drift until the
+  next capture covers it. The tool list keeps its 18 names, so
+  `tool_inventory_hash` (names only) is as before.
 - **For 0.3.0, the live lists and an install from nothing stand in for the
   manual live suites** (2026-12-25). Point 3 of the release procedure named the
   ladder and Penrose suites, which are not in this repository. The release list

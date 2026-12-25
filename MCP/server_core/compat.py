@@ -74,7 +74,8 @@ def installed_kb(kb_root, manifest: dict) -> Tuple[Optional[str], Optional[str]]
     return fetched, _read_object(Path(kb_root) / "sources.lock.json").get("td_build")
 
 
-_SEMVER = re.compile(r"([0-9]+)\.([0-9]+)\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?")
+# Nine digits at most: Python refuses to read a number of thousands, with a ValueError.
+_SEMVER = re.compile(r"([0-9]{1,9})\.([0-9]{1,9})\.[0-9]{1,9}(?:[-+][0-9A-Za-z.+-]+)?")
 
 
 def _minor_tuple(v) -> Optional[Tuple[int, int]]:
@@ -93,9 +94,11 @@ def _minor_tuple(v) -> Optional[Tuple[int, int]]:
 def _what_to_do(server_version, kb_version, s, k) -> str:
     """The sentence a user gets with a mismatch: the older of the two is to be renewed."""
     if k < s:
+        # --replace: without it the script leaves a KB that was built on this computer alone.
         return (f"The knowledge base in KB/ is {kb_version}; server {server_version} needs "
                 f"{s[0]}.{s[1]}. Close every program that uses this server, run "
-                f"`python scripts/fetch_vector_db.py` in the repository's folder, then start again.")
+                f"`python scripts/fetch_vector_db.py --replace` in the repository's folder, then start "
+                f"again. The files it replaces are moved aside, not deleted.")
     return (f"The knowledge base in KB/ is {kb_version} and needs a newer server than "
             f"{server_version}. Close every program that uses this server, update the code "
             f"(`git pull` in the repository's folder), then start again.")

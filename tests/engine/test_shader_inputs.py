@@ -563,12 +563,25 @@ def test_one_expression_for_a_list_of_numbers_is_named(tmp_path, name, value, fi
     assert not [w for w in after.said if "expression" in w]
 
 
-def test_a_list_of_expressions_beside_a_list_of_numbers_is_no_single_one(tmp_path):
-    got = ask(tmp_path, {"name": "a1", "type": "geometry", "family": "COMP",
-                         "parameters": {"t": [1, 2, 3]}, "expressions": {"t": [SECONDS, "0", "0"]}})
-    said, = [w for w in got.said if "expression" in w]
-    assert "a list of expressions" in said and "one expression" not in said
-    assert "Give each expression to its own field: tx, ty, tz." in said
+def test_a_list_of_expressions_beside_a_list_of_numbers_is_refused(tmp_path):
+    op = {"name": "a1", "type": "geometry", "family": "COMP", "parameters": {"t": [1, 2, 3]}}
+    said = refused(tmp_path, dict(op, expressions={"t": [SECONDS, "0", "0"]}))
+    assert "'t'" in said and "has an expression that is no text" in said      # ticket 253
+    after = ask(tmp_path, dict(op, parameters={"t": [{"expr": SECONDS}, 2, 3]}))
+    assert after.parm["a1"]["tx"].endswith(SECONDS) and after.parm["a1"]["ty"] == "0 2"
+    assert not [w for w in after.said if "expression" in w]
+
+
+@pytest.mark.parametrize("given, lost, line", [
+    ({"value": 2, "note": "x"}, "'note'", "0 2"),
+    ([{"value": 2, "note": "x"}, 3], "'note'", "0 2"),
+    ({"expr": SECONDS, "expression": "me.id"}, "two expressions", f"49 1.0 {SECONDS}")])
+def test_what_no_build_reads_under_a_uniforms_name_is_said(tmp_path, given, lost, line):
+    """As under the name of a parameter (ticket 253)."""
+    got = ask(tmp_path, glsl(uniforms={"uGain": 1.0}, parameters={"uGain": given}))
+    said, = [w for w in got.said if lost in w]
+    assert "'uGain'" in said and said in got.warnings
+    assert got.parm["g1"]["vec0valuex"] == line
 
 
 # --- ticket 276: a compute shader alone ---------------------------------------------------

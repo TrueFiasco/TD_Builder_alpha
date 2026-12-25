@@ -639,6 +639,28 @@ def designs() -> dict:
     out["files/a .tox beside name of a component with an inside"] = {"operators": [
         {"name": "c1", "type": "base", "family": "COMP", "file": "a.tox", "operators": [
             {"name": "n1", "type": "null", "family": "DAT"}]}]}
+    cells = [["name", "text"], ["a, b", 'say "x"'], ["", "1"]]
+    for standalone in (True, False):            # what a table's file brings (ticket 265)
+        end = "" if standalone else ", linked"
+        for label, more in (("rows, .csv", {"file": "t.csv", "rows": cells}),
+                            ("commas as text, .csv", {"file": "t.csv", "text": "a,b\n1,2"}),
+                            ("tabs as text, .csv", {"file": "t.csv", "text": "a\tb\n1\t2"}),
+                            ("semicolons as text, .csv", {"file": "t.csv", "text": "a;b\n1;2"}),
+                            ("tabs in cells, .csv", {"file": "t.csv", "text": "a,b\n1\t2,3\n"}),
+                            ("tabs and commas, .csv", {"file": "t.csv", "text": "a\tb,c\n1\t2,3"}),
+                            ("commas in cells, .csv", {"file": "t.csv", "text": "a, b\tc\n1\t2"}),
+                            ("an expression", {"file": {"expr": "me.name + '.csv'"}}),
+                            ("rows, .dat", {"file": "t.dat", "rows": cells})):
+            out[f"files/{label}{end}"] = {"standalone": standalone, "operators": [
+                {"name": "t1", "type": "table", "family": "DAT", **more}]}
+    for label, more in (("loadonstart alone", {"loadonstart": True}),
+                        ("syncfile without loadonstart", {"syncfile": True, "loadonstart": False}),
+                        ("syncfile as an object that is off", {"syncfile": {"value": False}})):
+        out[f"files/{label}, linked"] = {"standalone": False, "operators": [
+            dict(left["text"], text="x", parameters={"file": "a.txt", **more})]}
+    for label, path in (("an address", "https://a.b/c"), ("a drive", "C:/x/a.txt")):
+        out[f"files/{label} as an object"] = {"operators": [
+            dict(left["text"], file={"value": path}, text="x")]}
     out["files/two on one file, linked"] = {"standalone": False, "operators": [
         dict(left["text"], text="void main(){}"), dict(left["text"], name="d2")]}
     for kind in ("text", "filein"):
@@ -1757,6 +1779,25 @@ def _component_wire_shapes():
     out["extension/two levels down"] = {"operators": [comp("outer", [
         {"name": "c1", "type": "container", "family": "COMP", "parameters": {"ext0object": call},
          "operators": held}])]}
+    # texts a parameter file writes in another form: backslashes, quotation marks, letters
+    # outside ASCII, two lines (ticket 260); the last stands as a file has it
+    out["letters/in parameters"] = {"operators": [
+        {"name": "videos", "type": "folder", "family": "DAT",
+         "parameters": {"rootfolder": "C:\\My Videos\\", "extensions": "mov mp4"}},
+        *({"name": f"t{n}", "type": "text", "family": "TOP",
+           "parameters": {"text": text, "fontsizex": 20}} for n, text in enumerate((
+               '"Hello World"', '"Hello"', 'say "hi" to me', "10 °C, Größe", "Größe",
+               "C:\\media\\new.mov", "Line one\nLine two", {"expr": "'10 °C ' + me.name"},
+               {"expr": 'str("a") + "b"'}, {"raw": "C:\\my x\\"},
+               '"op(\\"n\\").name + me.name"')))]}
+    out["letters/in custom parameters"] = {"operators": [
+        {"name": "c1", "type": "base", "family": "COMP", "operators": [op("n")],
+         "customPars": [
+             {"name": "Title", "type": "str", "label": "Größe", "page": "Übersicht",
+              "default": 'C:\\a "b"\\'},
+             {"name": "Mode", "type": "menu", "menuNames": ["a", "b"], "page": "Übersicht",
+              "menuLabels": ["Größe eins", '"zwei"']}],
+         "parameters": {"Title": "10 °C\nzwei"}}]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

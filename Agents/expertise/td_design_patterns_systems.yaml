@@ -231,6 +231,8 @@ design_patterns:
     hierarchy:
       - name: "container1"
         type: "containerCOMP"
+        # Without align the two widgets lie on one another; each is 450 wide as built
+        parameters: {w: 450, h: 300, align: "verttb"}
         children:
           - name: "slider1"
             palette: "sliderVert"    # a build leaves a native Slider or Button COMP empty
@@ -242,12 +244,6 @@ design_patterns:
         param: "opacity"
         expr: "op('container1/slider1/valueOut')[0]"
         notes: "The operator to drive: a parameter {'expr': ...}, never a connection of type 'expression'"
-      - operator: "containerCOMP"
-        param: "w"
-        value: "400"
-      - operator: "containerCOMP"
-        param: "h"
-        value: "300"
     common_errors:
       - error: "Slider not visible"
         cause: "Container not viewer active"

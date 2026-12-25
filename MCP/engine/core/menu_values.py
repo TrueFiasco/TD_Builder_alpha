@@ -38,6 +38,7 @@ from . import op_paths as _op_paths
 from . import param_groups as _groups
 from . import param_names as _names
 from . import param_values as _values
+from . import parm_text as _parm_text
 
 # The ways a parameter goes (``Entry.kind``).
 STEP = "step"                # through the name step, then the menu step
@@ -278,11 +279,18 @@ def split_list(param_name, value, token: str) -> Optional[tuple]:
 _FIELD_ENDS = frozenset("xyzwrgbauv1234")
 
 
-def list_left_as_text(owner: str, given, token: str, code: str, text) -> str:
+def list_left_as_text(owner: str, given, token: str, code: str, text) -> Optional[str]:
     """The build's warning for a list it writes as one text (``split_list`` has no form for
     it, and it is no list of operators for a parameter that takes them): it names the
     fields to set when the KB lists them, and says that the parameter takes one value when
-    the KB knows it as one, or one operator (a Select TOP's "top"; ticket 251)."""
+    the KB knows it as one, or one operator (a Select TOP's "top"; ticket 251). None for a
+    parameter of one menu word or of operator names: both tools say ``list_for_one`` of it
+    (ticket 253)."""
+    try:
+        if _one_of(token, code)[0] is not None:
+            return None
+    except Exception:  # noqa: BLE001 -- no KB: the sentence below stands
+        pass
     index = _menu_index.installed()
     codes = index.codes(token)
     fields = [c for c in codes if len(c) == len(code) + 1 and c.startswith(code)
@@ -307,6 +315,95 @@ def component_names(param_name, value, token: str) -> Optional[tuple]:
         return None
     kind, names = split
     return tuple(f"{names[0]}{i + 1}" for i in range(len(value))) if kind == INDEXED else names
+
+
+def block_fields(token: str, param_name) -> tuple:
+    """The fields of the block whose number ends ``param_name`` ("const0" -> const0name,
+    const0value), as the KB lists them for the operator ``token``; () for a name that numbers
+    no block, that is a parameter itself, and without a KB (ticket 253). A vector's own name
+    is left out where the KB lists its fields too (``vec0value`` beside ``vec0valuex``): a
+    file holds the fields. A later block (``vec1``) has block 0's fields, renumbered."""
+    name = str(param_name).lower()
+    if not name[-1:].isdigit():
+        return ()
+    try:
+        listed = _names.codes_of(token)
+    except Exception:  # noqa: BLE001 -- no KB, or none to read: the plain sentence stands
+        return ()
+    if name in listed:
+        return ()
+    fields = _fields_under(listed, name)
+    head = re.sub(r"\d+$", "", name)
+    if not fields and head and head + "0" != name:
+        # the KB lists block 0 only: a later block's fields are block 0's, renumbered,
+        # where the KB's sequence says so (param_groups.block_zero)
+        number = str(param_name)[len(head):]
+        fields = [str(param_name)[:len(head)] + number + code[len(head) + 1:]
+                  for code in _fields_under(listed, head + "0")]
+        fields = [f for f in fields if _groups.block_zero(token, f)]
+    return tuple(code for code in fields if not any(
+        len(other) == len(code) + 1 and other.lower().startswith(code.lower())
+        for other in fields))
+
+
+def _fields_under(listed, name: str) -> list:
+    return [code for codes in listed.values() for code in codes
+            if code.lower().startswith(name) and code[len(name):].isalpha()]
+
+
+def _one_of(token: str, written) -> tuple:
+    """-> (the KB record of parameter ``written`` when it takes one word of a menu or one
+    text of operator names, else None; whether it takes several operators). Raises without
+    a KB, and for a node no lookup can read."""
+    index = _menu_index.installed()
+    found = index.find(token, written)
+    if not found or found.menu.get("type") not in ("menu", "op"):
+        return None, False
+    return found, index.takes_several(token, written)
+
+
+def list_for_one(param_name, value, token: str, op_type: str, given_lower, *,
+                 written: bool = True) -> Optional[str]:
+    """The end of the warning for a list given for a parameter that takes one word of a menu
+    or one text of operator names, as the KB says, or None (ticket 253). Such a list is
+    written as the Python text ``['a', 'b']``, which is no word of the menu and names no
+    operator; names the build writes as one text (``op_paths.names_as_text``) are left
+    alone. The build goes ahead, and td_validate and the build say this
+    sentence (the owner's ruling, 24 Dec); the builder's own ``list_left_as_text`` is then
+    silent. ``given_lower``: all names the design gives the operator, in lower case
+    (``param_names.written_name``). Nothing is said without a KB, or for a parameter it
+    does not know, and nothing raises: it runs inside ``design_parts.settle``, where an
+    error would hide every later sentence. ``written`` False: the list holds null or an
+    object, which no build writes (a refusal, as on main); the sentence then gives only the
+    form the parameter takes."""
+    if split_list(param_name, value, token) is not None:
+        return None
+    try:
+        code = _names.written_name(str(op_type or ""), token, param_name, given_lower)
+        found, several = _one_of(token, code)
+        joined = found is not None and found.menu.get("type") == "op" \
+            and _op_paths.names_as_text(token, code, value) is not None
+    except Exception:  # noqa: BLE001 -- no KB, or a node no lookup can read (type null)
+        return None
+    if found is None or joined:     # names the build writes as one text (ticket 251)
+        return None
+    words = [one for one in value if isinstance(one, str)]
+    head = f"It is written as the text {json.dumps(str(list(value)))}, which "
+    menu = found.menu.get("type") == "menu"
+    lead = ("" if not written else f"{head}is no word of the menu. " if menu
+            else f"{head}names no operator. ")
+    if menu:
+        word = (words[0] if words else
+                str(found.menu.get("default") or (found.menu.get("menuNames") or ("word",))[0]))
+        return (f"{lead}A menu takes one of its words, not a list: "
+                f"{{\"{param_name}\": {json.dumps(word)}}}.")
+    if several:
+        names = " ".join(words) if words and len(words) == len(value) else "a b"
+        return (f"{lead}It takes one text, not a list: the name of an operator, or several "
+                f"with a space between them, {{\"{param_name}\": {json.dumps(names)}}}.")
+    name = words[0] if words else "a"           # one operator: ticket 251's reading
+    return (f"{lead}'{code}' takes one operator: give it one name. "
+            f"Write {{\"{param_name}\": {json.dumps(name)}}}.")
 
 
 def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
@@ -415,18 +512,22 @@ def given_twice(design, *, resolve=None) -> List[str]:
     ``tx``): every name with its value, and the last, which is the one a build writes.
     td_validate and both builders say it in these words (ticket 211).
 
-    Not looked at: a palette component (its parameters are not written), the custom
-    parameters a component declares (``Speed`` beside a built-in ``speed`` is another one)
-    and the items of a list operator (given twice they are refused). Without a knowledge
-    base no name can be read, and nothing is said."""
+    The custom parameters a component declares are counted among themselves (``Speed`` beside
+    a built-in ``speed`` is another one; ``custom_pars.meant``). Not looked at: a palette
+    component (its parameters are not written) and the items of a list operator (given twice
+    they are refused). Without a knowledge base no name can be read, and nothing is said."""
     said = []
     for node in design.walk():
         token = _parts.written_token(node)
-        op_type, own = design_type(node), _custom_pars.declared_names(node.raw)
-        given = {k: v for k, v in (node.params_or_none() or {}).items()
-                 if k not in own and not _item_lists.is_item(token, str(k))}
+        op_type, given = design_type(node), node.params_or_none() or {}
         if node.is_palette or len(given) < 2 or not isinstance(op_type, str):
             continue
+        own = _custom_pars.declared_names(node.raw, given, token)
+        for code, names in _custom_pars.given_for(node.raw, given, token).items():
+            if len(names) > 1:
+                said.append(_twice_sentence(node, given, names, [code]))
+        given = {k: v for k, v in given.items()
+                 if k not in own and not _item_lists.is_item(token, str(k))}
         by_name: dict = {}          # {name written: the names given for it, in order}
         try:
             for entry in entries(given, token, op_type, node.name, resolve=resolve, strict=False):
@@ -442,12 +543,15 @@ def given_twice(design, *, resolve=None) -> List[str]:
         for name, names in by_name.items():
             if len(names) > 1:
                 together.setdefault(tuple(names), []).append(name)
-        for names, codes in together.items():
-            shown = ", ".join(f'"{n}": {_short(given[n])}' for n in names)
-            said.append(f"'{node.rel_path}': the parameter{'s' if len(codes) > 1 else ''} "
-                        f"{', '.join(codes)} {'are' if len(codes) > 1 else 'is'} given more "
-                        f"than once: {shown}. Only the last, \"{names[-1]}\", counts.")
+        said += [_twice_sentence(node, given, names, codes) for names, codes in together.items()]
     return said
+
+
+def _twice_sentence(node, given: dict, names, codes) -> str:
+    shown = ", ".join(f'"{n}": {_short(given[n])}' for n in names)
+    return (f"'{node.rel_path}': the parameter{'s' if len(codes) > 1 else ''} "
+            f"{', '.join(codes)} {'are' if len(codes) > 1 else 'is'} given more "
+            f"than once: {shown}. Only the last, \"{names[-1]}\", counts.")
 
 
 def left_out_sentence(owner: str, td_type: str, entry: Entry) -> str:
@@ -488,6 +592,47 @@ def _short(value, most: int = 60) -> str:
     """A value as the design writes it, cut to ``most`` letters."""
     text = json.dumps(value, ensure_ascii=False, default=str)
     return text if len(text) <= most else text[:most - 3] + "..."
+
+
+def in_a_files_form(design, most: int = 8) -> Optional[str]:
+    """One sentence that names the values of ``design`` (``design.read``) that look like a
+    field of a .parm file ('"Play Sound"', '""'), or None. They are written letter for
+    letter; before ticket 260 the build took their quotation marks for the file's own, and
+    the answers of this project showed values in that form. td_validate and both builders
+    say it. Not looked at: ``{"raw": X}``, a palette component (its parameters are not
+    written)."""
+    found = []
+    for node in design.walk():
+        # The parameters of one that some "parent" names are written. Ticket 97 takes that
+        # form out of the reader, and the field with it.
+        if node.is_palette and not getattr(node, "parent_form", False):
+            continue
+        for pname, value in (node.params_or_none() or {}).items():
+            for one in value if isinstance(value, (list, tuple)) else [value]:
+                if _values.is_raw(one):
+                    continue
+                given, is_code = _values.text_of(node.name, pname, one)
+                text = _parm_text.stands_for(given or "")
+                # "Hello" and 'C:\\media' are good Python: an expression counts when its
+                # double quotes go and an expression is left.
+                if text is None or (is_code and not ('"' in given
+                                                     and _values.is_expression(text))):
+                    continue
+                found.append((f"{node.name}.{pname} {_short(given)}", _short(text), given))
+    if not found:
+        return None
+    several = len(found) > 1
+    shown = [f.replace(_parm_text.MARK, "\\ufeff") for f, _text, _given in found[:most]]
+    if len(found) > most:
+        shown.append(f"and {len(found) - most} more")
+    texts = list(dict.fromkeys(text for _f, text, _given in found))[:most]
+    signs = [what for sign, what in (('"', "quotation marks"), ("\\", "backslashes"),
+                                     (_parm_text.MARK, "byte order mark \\ufeff"))
+             if any(sign in given for _f, _text, given in found)]
+    return (f"{'These values are' if several else 'This value is'} written letter for letter, "
+            f"{'their' if several else 'its'} {' and '.join(signs)} too: "
+            f"{', '.join(shown)}. If {'they were' if several else 'it was'} copied from a file, "
+            f"give the {'texts themselves' if several else 'text itself'}: {', '.join(texts)}.")
 
 
 def written_unchecked(parts, *, resolve=None) -> List[str]:
@@ -828,8 +973,8 @@ def _text_said(owner, pname, value, token, *names, number: Optional[bool] = None
 
 def _elsewhere_said(node, token) -> List[str]:
     """The sentences for the values the build writes apart from the parameter writer: the
-    items of a list operator (``design_parts.writer_items``) and the expressions of a
-    component's own parameters, whose plain text is never one."""
+    items of a list operator (``design_parts.writer_items``) and the values of a component's
+    own parameters that may be an expression (``custom_pars.expressions_given``)."""
     said = []
     items, params = _parts.writer_items(node, token)
     for code, value in items:
@@ -837,9 +982,8 @@ def _elsewhere_said(node, token) -> List[str]:
                          number=_item_lists.takes_number(token, params, code))
         said += [one] if one else []
     for code, value in _parts.custom_values(node, token):
-        if isinstance(value, dict):
-            one = _text_said(node.name, code, value, token, code, number=False)
-            said += [one] if one else []
+        one = _text_said(node.name, code, value, token, code, number=False)
+        said += [one] if one else []
     return said
 
 

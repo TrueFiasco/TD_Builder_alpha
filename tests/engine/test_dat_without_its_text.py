@@ -17,8 +17,7 @@ sys.path.insert(0, str(REPO))
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
-from meta_agentic.execution.toe_builder_bridge import (  # noqa: E402
-    ToeBuilderBridge, _table_text)
+from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from core import (  # noqa: E402
     dat_files, design as design_reader, design_parts, file_parameters, node_layout)
@@ -235,16 +234,16 @@ def test_two_linked_dats_that_both_have_no_text_are_both_named(tmp_path, kind):
 def test_a_linked_table_gets_the_rows_of_table_data(tmp_path, kind):
     """They were embedded, and the linked file was made empty: with sync on TouchDesigner
     loads the file."""
-    b = _build(tmp_path, _design(_dat("t", "table", file="data/a.csv", sync=True),
+    b = _build(tmp_path, _design(_dat("t", "table", file="data/a.tsv", sync=True),
                                  table_data={"t": [["k", "v"], ["a", 1]]}, standalone=False), kind)
-    assert (tmp_path / "data/a.csv").read_bytes() == b"k\tv\na\t1\n"
+    assert (tmp_path / "data/a.tsv").read_bytes() == b"k\tv\na\t1\n"
     assert not [w for w in b.build_warnings if " is empty" in w]
 
 
 def _table(where, rows, **more):
     if where == "table_data":
-        return _design(_dat("t", "table", file="data/a.csv"), table_data={"t": rows}, **more)
-    return _design(_dat("t", "table", file="data/a.csv", rows=rows), **more)
+        return _design(_dat("t", "table", file="data/a.tsv"), table_data={"t": rows}, **more)
+    return _design(_dat("t", "table", file="data/a.tsv", rows=rows), **more)
 
 
 WHERE = pytest.mark.parametrize("where", ["table_data", "rows"])
@@ -254,12 +253,12 @@ WHERE = pytest.mark.parametrize("where", ["table_data", "rows"])
 @WHERE
 def test_the_designs_rows_replace_a_file_that_is_there(tmp_path, where, kind):
     """The design wins, and what was in the file is kept in Backup/ and named."""
-    _put(tmp_path, "data/a.csv", "mine\n")
+    _put(tmp_path, "data/a.tsv", "mine\n")
     b = _build(tmp_path, _table(where, [["k", "v"]], standalone=False), kind)
-    assert (tmp_path / "data/a.csv").read_bytes() == b"k\tv\n"
-    kept = "Backup/data/a.before-rebuild-1.csv"
+    assert (tmp_path / "data/a.tsv").read_bytes() == b"k\tv\n"
+    kept = "Backup/data/a.before-rebuild-1.tsv"
     assert (tmp_path / kept).read_bytes() == b"mine\n"
-    assert len([w for w in b.build_warnings if "'data/a.csv'" in w and f"'{kept}'" in w]) == 1
+    assert len([w for w in b.build_warnings if "'data/a.tsv'" in w and f"'{kept}'" in w]) == 1
 
 
 @KINDS
@@ -269,17 +268,17 @@ def test_a_list_with_no_row_in_it_is_one_row(tmp_path, cell, text, where, kind):
     """The linked file holds the row the table holds. A number ended the build with an
     internal error, a word was cut into letters."""
     b = _build(tmp_path / "linked", _table(where, [cell], standalone=False), kind)
-    assert (tmp_path / "linked/data/a.csv").read_bytes() == f"{text}\n".encode()
+    assert (tmp_path / "linked/data/a.tsv").read_bytes() == f"{text}\n".encode()
     alone = _build(tmp_path / "alone", _table(where, [cell]), kind)
     assert [design_parts.read_table_file(_root(Path(x.output_dir), kind) / "t.table")
             for x in (b, alone)] == [[[text]]] * 2
 
 
 def test_the_linked_file_holds_the_rows_as_the_table_does():
-    assert _table_text(["key", "value"]) == "key\tvalue\n"
-    assert _table_text([1, None, 2.5]) == "1\t\t2.5\n"
-    assert _table_text([["a", None], None, [1]]) == "a\t\n\n1\n"
-    assert _table_text([]) == ""
+    assert dat_files.linked_text("t.tsv", ["key", "value"]) == "key\tvalue\n"
+    assert dat_files.linked_text("t.tsv", [1, None, 2.5]) == "1\t\t2.5\n"
+    assert dat_files.linked_text("t.tsv", [["a", None], None, [1]]) == "a\t\n\n1\n"
+    assert dat_files.linked_text("t.tsv", []) == ""
 
 
 # ---- with a text, or the file, nothing is new -----------------------------------------

@@ -4227,6 +4227,15 @@
     design is refused, as it was into an operator.
   - td_validate names the wires it could not check inside a component too, and the advice for a
     refused wire names an In op of the wire's own family, no longer the first by letter.
+- **What the check of a loaded component still left out** (follow-up to ticket 264).
+  - A component that names its file in its own parameter (`"parameters": {"externaltox": ...}`)
+    loses the values beside it in the same way, and both tools now say it in the same words. Not
+    while `enableexternaltox` is off: what the design gives the component then stays.
+  - `"enableexternaltox": "no"` beside `external_tox` is neither on nor off, and the component
+    is loaded. The build says so, as it did for the parameter; the same for `reloadcustom`,
+    `reloadbuiltin` and the other switches of the link.
+  - A component whose `external_tox` is the built file, with the link off, builds as before.
+    The warning now adds that the file would load itself once the link is switched on.
 - **A registered component whose file has changed since, or is gone, is said by both tools**
   (ticket 267; a warning). A build wires a registered component by the In and Out ops of its
   registration and never looked at the file. `register_component` now keeps the file's size,

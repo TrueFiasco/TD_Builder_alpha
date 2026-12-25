@@ -107,6 +107,11 @@ PALETTE_AT_THE_TOP = (
     "'palette' is a per-operator field, not a design-level key. "
     "Use {\"operators\": [{\"name\": \"glow\", \"palette\": \"bloom\"}], ...} — "
     "names come from KB/palette_components.json (277 registered components).")
+# Keys that look like the name of the file. It is an argument of the build, and none of its
+# keys names it (ticket 271).
+_FILE_NAME_KEYS = ("project_name", "name")
+# What a design may write for a yes and for a no, in any letter case.
+_YES, _NO = ("true", "yes", "on", "1"), ("false", "no", "off", "0")
 
 
 def network_of(design: dict) -> dict:
@@ -193,6 +198,10 @@ def _with_the_key_meant(level: dict, keys: List[str]) -> str:
     holds (wires, or operators)."""
     named = []
     for key in keys:
+        if key in _FILE_NAME_KEYS:
+            named.append(f'"{key}" (the name of the file is the argument project_name of '
+                         f'td_build_project)')
+            continue
         near, value = near_key(key, TOP_KEYS), level[key]
         if key in _OF_AN_OPERATOR:
             near = None
@@ -233,6 +242,51 @@ def unread_notes(design) -> List[str]:
                      f'{"it has" if len(unread) == 1 else "they have"} no effect.'
                      + _belongs_on_an_operator(unread))
     return notes
+
+
+def file_names_held(design) -> List[Tuple[str, str]]:
+    """The names a design holds for the file it is to become, with the key of each. No build
+    takes one of them (ticket 271): the name is the call's ``project_name``, and a build
+    without one makes up a name. ``untitled`` is what td_convert writes for a design that
+    has no name."""
+    held, level = [], design
+    for _ in range(_WRAPPERS_READ):
+        if not isinstance(level, dict):
+            break
+        meta = level.get("meta")
+        held += [(f'"{key}"', level.get(key)) for key in (*_FILE_NAME_KEYS, "project")]
+        held += [('"project_name" in "meta"', meta.get("project_name")
+                  if isinstance(meta, dict) else None)]
+        level = level.get("network_design")
+    return [(key, name) for key, name in held
+            if isinstance(name, str) and name.strip() and name.strip().lower() != "untitled"]
+
+
+def yes_or_no(value) -> Optional[bool]:
+    """``value`` read as a yes or a no, and None when it says neither."""
+    if isinstance(value, str):
+        word = value.strip().lower()
+        return True if word in _YES else False if word in _NO else None
+    return bool(value) if isinstance(value, (bool, int, float)) and value in (0, 1) else None
+
+
+def standalone(network: dict) -> bool:
+    """A build of this design puts the text of its DATs into the built file: yes, unless the
+    design says no. Left out and ``null`` are the same."""
+    given = network.get("standalone")
+    return given is None or yes_or_no(given) is not False
+
+
+def standalone_problems(network: dict) -> List[str]:
+    """The refusal of a ``"standalone"`` that says neither yes nor no, in td_validate and in
+    both builds (ticket 271). ``"embed"``, an empty text and a list were read as a no, so the
+    text went into files beside the project; a 2 was read as a yes."""
+    given = network.get("standalone")
+    if given is None or yes_or_no(given) is not None:
+        return []
+    return [f'"standalone" must be true or false, and it is {json.dumps(given, default=str)[:60]}. '
+            f'true, as when it is left out, puts the text of every shader, script and table into '
+            f'the built file; false links it as files beside it.']
 
 
 def not_an_object(design) -> str:

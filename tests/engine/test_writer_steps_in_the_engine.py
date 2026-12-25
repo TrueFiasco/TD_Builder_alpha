@@ -525,8 +525,9 @@ def test_the_links_of_a_glsl_top_with_uniforms_are_taken_out():
                                        "resolution": [64, 64]}
     assert _given(glsl, linked=["computedat"]) == _given(glsl)
     # a link the design sets to the name of a DAT is the design's own and is written
+    # (and with no pixel shader beside it, its shader is the one that runs: ticket 276)
     named = dict(glsl, parameters={"computedat": "my_compute", "seed": 1})
-    assert _given(named) == {"computedat": "my_compute", "seed": 1}
+    assert _given(named) == {"computedat": "my_compute", "seed": 1, "mode": "compute"}
     # the design's own DAT of the helper's name is linked wherever it stands (ticket 160)
     dat = {"name": "g1_compute", "type": "text", "family": "DAT"}
     for both in ((dat, glsl), (glsl, dat)):

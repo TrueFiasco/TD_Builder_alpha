@@ -153,6 +153,55 @@ def test_the_lock_refuses_a_request_addressed_to_another_name(lock_on):
     assert said and "rebind.evil.example:9981" in said and "127.0.0.1" in said
 
 
+# --------------------------------------------------------------------------
+# bind_denial: with the lock on, only a server that listens on this computer's own
+# address answers
+# --------------------------------------------------------------------------
+
+def _servers():
+    """{what: a Web Server DAT that does not listen on this computer's own address}"""
+    return {"every interface": _Dat(""), "another address": _Dat("192.168.1.20"),
+            "an expression": _Dat("127.0.0.1", driven="192.168.1.20"),
+            "no such parameter": _Dat(has_par=False), "a failing parameter": _Dat(broken=True),
+            "no DAT": None}
+
+
+@pytest.mark.parametrize("server", ["every interface", "another address", "an expression",
+                                    "no such parameter", "a failing parameter", "no DAT"])
+def test_with_the_lock_on_a_server_on_another_address_answers_nobody(monkeypatch, server):
+    assert policy.bind_denial(_servers()[server]) is None               # the lock is off
+    monkeypatch.setenv(policy.LOCAL_ONLY_ENV, "1")
+    said, hint = policy.bind_denial(_servers()[server])
+    assert said.startswith("Forbidden") and policy.LOCAL_ONLY_ENV in said
+    assert "Local Address" in said and "remove the variable" in hint
+    # What to set, only where there is something to set.
+    assert ("to 127.0.0.1" in hint) is (server != "no such parameter")
+    assert ("newer TouchDesigner" in hint) is (server == "no such parameter")
+
+
+def test_with_the_lock_on_a_server_on_this_computers_own_address_answers(lock_on):
+    for dat in (_Dat("127.0.0.1"), _Dat("::1"), _Dat("", driven="127.0.0.1")):
+        assert policy.bind_denial(dat) is None
+
+
+@pytest.mark.parametrize("address", [
+    "127.0.0.1:9981", "127.0.0.1%x", "[127.0.0.1]junk", "[127.0.0.1]", "[::1]", "::1%1",
+    "::ffff:127.0.0.1", " 127.0.0.1", "localhost"])
+def test_with_the_lock_on_only_a_bare_address_counts_as_this_computers_own(lock_on, address):
+    assert policy.bind_denial(_Dat("", driven=address)) is not None
+    typed = _Dat(address)
+    assert policy.apply_bind(typed)["changed"] is True
+    assert typed.par.localaddress.val == "127.0.0.1" and policy.bind_denial(typed) is None
+
+
+def test_while_the_server_moves_the_bridge_answers_nobody(monkeypatch):
+    assert policy.bind_denial(_Dat("127.0.0.1"), moving=True) is None   # the lock is off
+    monkeypatch.setenv(policy.LOCAL_ONLY_ENV, "1")
+    said, hint = policy.bind_denial(_Dat("127.0.0.1"), moving=True)
+    assert said.startswith("Forbidden") and "moving to 127.0.0.1" in said
+    assert "again" in hint
+
+
 def test_the_hint_names_the_variable_and_the_way_in():
     assert policy.LOCAL_ONLY_ENV in policy.DENIAL_HINT
     assert "127.0.0.1" in policy.DENIAL_HINT and "SSH tunnel" in policy.DENIAL_HINT
@@ -163,8 +212,10 @@ def test_the_hint_names_the_variable_and_the_way_in():
 # --------------------------------------------------------------------------
 
 class _Par:
-    def __init__(self, value="", driven=None, broken=False):
+    def __init__(self, value="", driven=None, broken=False, mode=None):
         self._val, self._driven, self._broken = value, driven, broken
+        self.mode = types.SimpleNamespace(
+            name=mode or ("CONSTANT" if driven is None else "EXPRESSION"))
         self.writes = []
 
     @property
@@ -249,12 +300,16 @@ def test_lock_on_without_a_dat_does_not_raise(lock_on):
     assert status["why"] == "no_dat" and status["changed"] is False
 
 
-def test_lock_on_says_so_when_an_expression_keeps_the_address(lock_on):
-    dat = _Dat("", driven="192.168.1.20")
+@pytest.mark.parametrize("mode", ["EXPRESSION", "BIND", "EXPORT"])
+def test_lock_on_leaves_an_address_that_something_drives_and_says_so(lock_on, mode):
+    """The component's own Local Address drives the DAT's: the lock writes nothing over it."""
+    dat = _Dat("", driven="192.168.1.20", mode=mode)
     status = policy.apply_bind(dat)
     assert status["why"] == "not_settable" and status["changed"] is False
     assert status["listen"] == "other" and dat.storage == {}
-    assert "403" in policy.describe(status)
+    assert dat.par.localaddress.writes == []
+    said = policy.describe(status)
+    assert "every request is refused with 403" in said and "other machines" not in said
 
 
 def test_a_failing_parameter_never_raises(lock_on):

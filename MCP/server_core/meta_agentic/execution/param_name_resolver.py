@@ -101,28 +101,33 @@ def _get_operator_short_name(op_name: str) -> str:
 # 104). The names below are the ones this module always had; each asks the engine.
 # ============================================================================
 
-_engine_names_module = None
+_engine_modules: Dict[str, Any] = {}
 
 
 def _engine_names():
-    """The engine's core/param_names.py: the module the builder already holds
-    (toe_builder_bridge._import_engine_core), else found the way the builder finds an
-    engine module -- as ``core.param_names``, or by file path under the package name
-    ``td_builder_core`` when no engine ``core`` is importable."""
-    global _engine_names_module
-    if _engine_names_module is None:
+    """The engine's core/param_names.py."""
+    return engine_module("param_names", "resolve_param_name")
+
+
+def engine_module(name: str, probe: str):
+    """The engine's core/<name>.py, known by its attribute ``probe``: the module the builder
+    already holds (toe_builder_bridge._import_engine_core), else found the way the builder
+    finds an engine module -- as ``core.<name>``, or by file path under the package name
+    ``td_builder_core`` when no engine ``core`` is importable. For the modules the builder
+    imports itself: this one and output_guard.py."""
+    if name not in _engine_modules:
         import importlib
         import importlib.util
         mod = None
         for package in ("core", "td_builder_core"):
-            held = _sys.modules.get(f"{package}.param_names")
-            if held is not None and hasattr(held, "resolve_param_name"):
+            held = _sys.modules.get(f"{package}.{name}")
+            if held is not None and hasattr(held, probe):
                 mod = held
                 break
         if mod is None:
             try:
-                mod = importlib.import_module("core.param_names")
-                if not hasattr(mod, "resolve_param_name"):
+                mod = importlib.import_module(f"core.{name}")
+                if not hasattr(mod, probe):
                     mod = None
             except Exception:  # noqa: BLE001 -- no engine on the path, or a foreign 'core'
                 mod = None
@@ -140,9 +145,9 @@ def _engine_names():
                 except BaseException:
                     _sys.modules.pop(alias, None)
                     raise
-            mod = importlib.import_module(f"{alias}.param_names")
-        _engine_names_module = mod
-    return _engine_names_module
+            mod = importlib.import_module(f"{alias}.{name}")
+        _engine_modules[name] = mod
+    return _engine_modules[name]
 
 
 def __getattr__(name):
@@ -281,7 +286,7 @@ def resolve_menu_value(param_name: str, value) -> str:
     # "off". TD's loader actually accepts "on"/"off", "1"/"0" and even
     # "True"/"False" interchangeably for toggles, so this is output hygiene (match
     # what TD itself writes), NOT a correctness fix -- the real .parm corruption is
-    # unquoted whitespace (see _td_quote_token), not the bool spelling. Handled
+    # unquoted whitespace (core/parm_text.py), not the bool spelling. Handled
     # before the menu lookup so a bool never accidentally matches an int menu key
     # (False == 0, True == 1).
     if isinstance(value, bool):

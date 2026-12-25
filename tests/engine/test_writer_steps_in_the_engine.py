@@ -707,6 +707,9 @@ def test_the_four_calls_of_the_parameter_writer_take_its_dictionary(tmp_path, mo
     root = "p" if as_tox else "project1"
     wanted = ["n1", "g1", "c1", "c1/s1", "p1", "p1/k1"]
     assert sorted(path for path, _ in got) == sorted(f"{root}/{w}" for w in wanted)
+    # The builder's own calls name what it links and sets itself; a check that reads the
+    # same dictionary during the build (menu_values.text_findings, ticket 259) names neither.
+    handed = [h for h in handed if h[2]]
     assert len(handed) == len(got)
     for path, params in got:
         assert any(params is out and path == at for at, out, _ in handed), path

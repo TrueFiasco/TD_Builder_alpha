@@ -1011,6 +1011,7 @@ class ToeBuilderBridge:
         self._say_which_size_is_lost()
         self._say_what_is_switched_off()
         self._say_what_the_flags_do()
+        self._say_which_texts_are_not_expressions()
         self._say_what_the_dat_files_do()
         comps = getattr(self, "external_components", None)
         # The last one: it leaves out what another check has said (ticket 247).
@@ -1283,7 +1284,10 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             # Handle resolution specially
             if entry.kind == _MENU.RESOLUTION:
                 for i, comp_name in enumerate(entry.names):
-                    value, expr, _auto = self._value_and_expr(name, comp_name, param_value[i])
+                    value, expr, auto = self._value_and_expr(name, comp_name, param_value[i])
+                    if not expr and auto and isinstance(value, str):    # as in t (ticket 259)
+                        expr = _MENU.text_expression(value, td_type, comp_name)
+                        value = 0 if expr else value
                     lines.append(_parm_line(comp_name, 49, value, expr) if expr
                                  else _parm_line(comp_name, 0, value))
                 continue
@@ -1295,11 +1299,14 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                         comp_value, expr, auto = self._value_and_expr(
                             name, comp_name, param_value[i])
                         # Check if component value is an expression
+                        text = (_MENU.text_expression(comp_value, td_type, comp_name)
+                                if not expr and auto and isinstance(comp_value, str) else None)
                         if expr:
                             lines.append(_parm_line(comp_name, 49, comp_value, expr))
-                        elif auto and isinstance(comp_value, str) and _is_expression(comp_value):
-                            lines.append(_parm_line(comp_name, 49, 0, comp_value))
-                        elif _VALUES.is_raw(param_value[i]):
+                        elif text is not None:
+                            lines.append(_parm_line(comp_name, 49, 0, text))
+                        elif _VALUES.is_raw(param_value[i]) or isinstance(comp_value, str):
+                            # a text of a vector is no menu word: as given (ticket 259)
                             lines.append(_parm_line(comp_name, 0, comp_value))
                         else:
                             td_value = self._format_param_value(comp_value)
@@ -1313,11 +1320,14 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                     indexed_name = f"{base_name}{i+1}"
                     raw = _VALUES.is_raw(val)
                     val, expr, auto = self._value_and_expr(name, indexed_name, val)
+                    text = (_MENU.text_expression(val, td_type, indexed_name)
+                            if not expr and auto and isinstance(val, str) else None)
                     if expr:
                         lines.append(_parm_line(indexed_name, 49, val, expr))
-                    elif auto and isinstance(val, str) and _is_expression(val):
-                        lines.append(_parm_line(indexed_name, 49, 0, val))
-                    elif raw:
+                    elif text is not None:
+                        lines.append(_parm_line(indexed_name, 49, 0, text))
+                    elif raw or isinstance(val, str):
+                        # a text of a numbered list is no menu word: as given (ticket 259)
                         lines.append(_parm_line(indexed_name, 0, val))
                     else:
                         td_value = self._format_param_value(val)
@@ -1767,8 +1777,12 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         lines = []
         for code, value in values:
             value, expr, promote = self._value_and_expr(name, code, value)
-            if not expr and promote and isinstance(value, str) and _is_expression(value, code):
-                value, expr = 0, value
+            if not expr and promote and isinstance(value, str):
+                # the rule of any plain text, asked of the item's own field (ticket 259)
+                expression = _MENU.text_expression(
+                    value, td_type, code, number=_ITEM_LISTS.takes_number(td_type, params, code))
+                if expression is not None:
+                    value, expr = 0, expression
             if isinstance(value, bool):
                 value = "on" if value else "off"
             lines.append(_parm_line(code, 67108977, value, expr) if expr
@@ -2870,6 +2884,14 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         parts = getattr(self, "_parts", None)
         for _code, sentence in _FLAGS.findings(parts.design) if parts is not None else []:
             self._warn(sentence)
+
+    def _say_which_texts_are_not_expressions(self):
+        """A warning for each plain text written as a text although it holds a word of an
+        expression or is given for a number, and for each expression written without the "="
+        in front of it, in td_validate's words (core/menu_values.py, ticket 259)."""
+        parts = getattr(self, "_parts", None)
+        for said in _MENU.text_findings(parts, resolve=resolve_param_name) if parts else []:
+            self._warn(said)
 
     def _say_what_the_dat_files_do(self):
         """A warning for every DAT that comes out empty for want of the file the design names

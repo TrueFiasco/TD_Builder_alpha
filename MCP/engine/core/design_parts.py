@@ -1830,9 +1830,7 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     token = written_token(node)
 
     def without_custom(params):
-        if not custom_pars.has_custom_pars(raw):
-            return params
-        return custom_pars.take(raw, params, name, token).rest
+        return _without_custom(node, token, params)
 
     if node.is_container:                   # the container writer
         return without_custom(params)
@@ -1868,6 +1866,49 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
         if uniforms and not problems:
             wired |= {"pixeldat", "shader_dat"}
     return {k: v for k, v in params.items() if codes.get(k, k) not in wired}
+
+
+def _without_custom(node, token: str, params: dict) -> dict:
+    """``params`` without the values of the custom parameters ``node`` declares
+    (``custom_pars.take``); all of them where the build refuses the design."""
+    from . import custom_pars
+
+    if not custom_pars.has_custom_pars(node.raw):
+        return params
+    return custom_pars.take(node.raw, params, node.name, token).rest
+
+
+def custom_values(node, token: str) -> list:
+    """The values the design gives ``node``'s own custom parameters that may be written as an
+    expression, [(name, value)], where the build writes them; ``writer_params`` leaves them
+    out (ticket 259)."""
+    from . import custom_pars
+
+    params = dict(node.params_or_none() or {})
+    if node.is_palette or not custom_pars.has_custom_pars(node.raw) \
+            or not custom_pars.take(node.raw, params, node.name, token).pars:
+        return []
+    return custom_pars.expressions_given(node.raw, params, node.name, token)
+
+
+def writer_items(node, token: str):
+    """The items of a list operator the build writes for ``node`` from a text or an object
+    of the design, [(code, value)], and the parameters ``item_lists.take`` read them from;
+    ([], {}) for none, or where the build refuses the list. ``writer_params`` leaves them
+    out (ticket 259)."""
+    from . import item_lists, param_names
+
+    params = node.params_or_none()
+    if not params or node.is_palette or node.is_container:
+        return [], {}
+    renamed, twice = param_names.item_list_names(token, _without_custom(
+        node, token, dict(params)))
+    if twice:
+        return [], {}
+    _cparm, _rest, values, errors, _warnings = item_lists.take(token, renamed, node.name)
+    if errors:
+        return [], {}
+    return [(code, v) for code, v in values if isinstance(v, (str, dict))], renamed
 
 
 def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:

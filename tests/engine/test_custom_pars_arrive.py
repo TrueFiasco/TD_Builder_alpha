@@ -349,6 +349,31 @@ def test_one_value_twice_is_said_by_both_tools(tools, values, shown, line, place
 
 
 @both_modes
+def test_an_equals_sign_is_left_out_and_said_wherever_an_expression_stands(tools, mode):
+    """Ticket 259 leaves the "=" of a spreadsheet out and says so. It counts for every value and
+    default here that is written as an expression; a text that is only a text keeps it."""
+    pars = [SPEED, SRC, {"name": "Py", "type": "Python"}, {"name": "Tint", "type": "rgb"},
+            {"name": "Say", "type": "str"},
+            {"name": "Home", "type": "OP", "default": "=me.parent()"},
+            {"name": "Pd", "type": "Python", "default": "=me.name"}]
+    noise = {"name": "n1", "type": "noise", "family": "TOP"}     # needs no wire
+    design = {"operators": [noise, _ctl(pars, {
+        "Speed": {"expr": "=me.digits"}, "Src": "=op('n1')", "Py": "=me.path",
+        "Tint": [{"expr": "=me.digits"}, 0, 1], "Say": "=me.digits"})]}
+    verdict, answer, files = tools(design, mode)
+    errors, warnings, _message, built = _said(verdict, answer)
+    assert (errors, answer["status"]) == ([], "SUCCESS"), (verdict, answer)
+    lines = files["ctl.parm"][1:-1]
+    expressions = {line.split()[0] for line in lines if line.split()[1] == "113"}
+    assert expressions == {"Speed", "Src", "Py", "Tintr", "Home", "Pd"}, lines
+    assert not [line for line in lines if "=" in line and not line.startswith("Say ")], lines
+    assert "Say 64 =me.digits" in lines
+    assert not [line for line in files["ctl.cparm"] if "=" in line]
+    assert {re.search(r"parameter '(\w+)'", said)[1] for said in warnings} == expressions
+    assert len(warnings) == len(expressions) and sorted(warnings) == sorted(built)
+
+
+@both_modes
 def test_the_names_of_a_components_params_are_not_unknown(tools, mode):
     """Under ``params`` td_validate looks each name up; one that goes to a declared parameter
     is not looked up."""

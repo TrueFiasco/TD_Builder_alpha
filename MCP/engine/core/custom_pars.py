@@ -339,7 +339,7 @@ def _one(par, name, page):
     label = _text(par.get("label", par.get("display", name)), "label", name)
     rec = {"name": name, "label": label, "style": style, "kind": kind, "n": n,
            "suffixes": suffixes, "page": page, "menu": None, "enable": None, "help": None,
-           "default_expr": None,
+           "default_expr": None, "default_given": None,
            "code_style": code_style, "layout": layout}
     integer = code_style == 0x02
     rec["range"] = (_range(par, name, n, integer) if kind == "number"
@@ -386,7 +386,8 @@ def _one(par, name, page):
         text = "" if default is None else _text(default, "default", name)
         if text and (style == "python" or (style in OPERATOR_STYLES
                                            and _values.is_expression(text, name))):
-            rec["default_expr"], text = text, ""
+            rec["default_given"], text = text, ""
+            rec["default_expr"] = _values.without_equals(rec["default_given"])
         rec["defaults"] = [(0, text)]
     else:
         if default not in (None, "", 0, False):
@@ -783,6 +784,29 @@ def _value_entry(p, code, value):
     if expr is not None:
         return (code, CPARM_EXPRESSION_MODE, value, expr)
     return (code, CPARM_CONSTANT_MODE, value, None)
+
+
+def expressions_given(op, params, op_name, token="") -> list:
+    """[(name written, value)] of the declared parameters' values and defaults a build may
+    write as an expression, in a form ``value_and_expr`` reads. Not in it: a plain text of a
+    kind that names no operator, which is the text it is. What such a text becomes and the
+    sentence for it are ``param_values.text_kind``'s (ticket 259)."""
+    pars, _pages, problems = check_custom_pars(op, op_name)
+    if problems:
+        return []
+    by_name, out = _by_name(pars), []
+    for key, name in meant(pars, params, token)[0].items():
+        p, comp = by_name[name]
+        value, codes = params[key], [name]
+        if comp is None and p["n"] > 1:
+            value, codes = _values.plain(value), [name + s for s in p["suffixes"]]
+        for code, one in zip(codes, value if len(codes) > 1 else [value]):
+            text, expr, _promote = _read(code, one)
+            if p["style"] == "python" and expr is None and isinstance(text, str):
+                one = {"expr": text}
+            if expr is not None or p["style"] == "python" or p["style"] in OPERATOR_STYLES:
+                out.append((code, one))
+    return out + [(p["name"], {"expr": p["default_given"]}) for p in pars if p["default_given"]]
 
 
 class Taken(NamedTuple):

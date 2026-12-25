@@ -1495,9 +1495,10 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
                 self._note_named_file(owner, td_type, td_param_name, td_value)
-            if isinstance(param_value, (list, tuple)) and not expression:
-                self._warn(_MENU.list_left_as_text(name, param_name, td_type, td_param_name,
-                                                   td_value))
+            listed = (_MENU.list_left_as_text(name, param_name, td_type, td_param_name, td_value)
+                      if isinstance(param_value, (list, tuple)) and not expression else None)
+            if listed:      # None where both tools say list_for_one (ticket 253)
+                self._warn(listed)
             # another name, or the parameter's own in another letter case (ticket 156)
             renamed = str(td_param_name) != str(param_name)
             revalued = (not expression and not isinstance(param_value, bool)
@@ -3012,6 +3013,12 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                               place=self._guard().place, toe=not as_tox)
         if parts.problems:
             raise ValueError(" ".join(parts.problems))
+        # Custom parameters no build can write, on any operator (ticket 258): td_validate's
+        # sentences, before a file is written.
+        refused = [said for severity, said in _CUSTOM_PARS.findings_in(parts.design)
+                   if severity == "error"]
+        if refused:
+            raise ValueError(" ".join(refused))
         self._inputs_at = _WIRES.inputs_at(network, parts.design.copies)
         for sentence in parts.remarks:
             self._warn(sentence)
@@ -3587,18 +3594,18 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         values out of `params` (a local copy). Returns (custom, params, value_lines):
         custom = (pars, pages) for _write_custom_parameters, or None. A malformed
         definition or value fails the build with td_validate's message; custom
-        parameters on an operator that is not a COMP are a warning (no effect)."""
-        if not _CUSTOM_PARS.has_custom_pars(op):
-            return None, params, []
-        pars, pages, problems = _CUSTOM_PARS.check_custom_pars(op, name)
-        if problems:
-            raise ValueError(" ".join(problems))
-        entries, rest, problems = _CUSTOM_PARS.value_entries(pars, params, name)
-        if problems:
-            raise ValueError(" ".join(problems))
-        if not td_type.startswith("COMP:"):
-            self._warn(_CUSTOM_PARS.no_effect_message(name, td_type))
-            return None, params, []
+        parameters on an operator that is not a COMP are a warning (no effect), and the
+        values given for them are left out."""
+        taken = _CUSTOM_PARS.take(op, params, name, td_type)
+        if taken.problems:
+            raise ValueError(" ".join(taken.problems))
+        for w in taken.warnings:
+            self._warn(w)
+        for given, written in taken.renamed:
+            self._say_name(name, given, written)
+        if not taken.pars:
+            return None, taken.rest, []
+        pars, pages, entries, rest = taken.pars, taken.pages, taken.entries, taken.rest
         lines = [_parm_line(code, mode, value, expr) for code, mode, value, expr in entries]
         # Ticket 128: a custom parameter declared with style file or folder names a file
         # with the value the design gives it, else with the default the design declares;

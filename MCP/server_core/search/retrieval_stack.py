@@ -305,7 +305,8 @@ SCORE_SHIFT = 1.5
 
 class RetrievalStack:
     def __init__(self, kb_root, vector_search, knowledge_graph=None, config: Optional[RetrievalConfig] = None,
-                 user_store: Optional[Path] = None):
+                 user_store: Optional[Path] = None, *,
+                 operators: Optional[List[dict]] = None):
         self.kb_root = Path(kb_root)
         self.vector_search = vector_search           # TDDocSearch: .collection, .model
         self.collection = getattr(vector_search, "collection", None)
@@ -327,7 +328,7 @@ class RetrievalStack:
         self._user_store_path: Optional[Path] = Path(user_store) if user_store else None
 
         self._load_bm25()
-        self._load_identity()
+        self._load_identity(operators)
         # the reranker is heavy, so load it at init only when rerank is enabled
         # (_load_reranker itself no-ops on repeat calls / after a failed load)
         if self.cfg.use_rerank:
@@ -398,18 +399,22 @@ class RetrievalStack:
             print(f"[retrieval_stack] reranker load failed ({e}); rerank disabled")
             self._reranker_failed = True
 
-    def _load_identity(self):
-        """operators.json -> normalized-name -> {name, python_class, family} for the router."""
+    def _load_identity(self, operators: Optional[List[dict]] = None):
+        """operators.json -> normalized-name -> {name, python_class, family} for the router.
+
+        ``operators`` is that file's "operators" list when the caller has already
+        parsed it; the file is then not read again."""
         self._op_by_norm: Dict[str, dict] = {}
         self._op_norms_by_len: List[str] = []
-        opj = self.kb_root / "operators.json"
-        if not opj.exists():
-            return
-        try:
-            ops = json.loads(opj.read_text(encoding="utf-8")).get("operators", [])
-        except Exception:
-            return
-        for o in ops:
+        if operators is None:
+            opj = self.kb_root / "operators.json"
+            if not opj.exists():
+                return
+            try:
+                operators = json.loads(opj.read_text(encoding="utf-8")).get("operators", [])
+            except Exception:
+                return
+        for o in operators:
             nm = o.get("name")
             if not nm:
                 continue

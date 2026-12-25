@@ -320,9 +320,9 @@ vec4 in the `uniforms` array goes to the Vectors page instead — both feed the 
   (then `vec1name = 'uCells'; g.par.vec1valuex = 8; g.par.vec1valuey = 8`, …).
   Colour: `g.par.color0name = 'uTint'; g.par.color0rgbr = 0.3` (etc.).
 
-> A uniform declared in source but **not** assigned on a page reads silently as `0` — only
-> `op('glsl1').warnings()` reports it (not the info DAT; seen on 2025.33550). Always declare in source **and**
-> assign on a page. (The GLSL POP is the opposite — its pages auto-declare; see below.)
+> A uniform declared in source but **not** assigned on a page reads silently as `0` or a stray value — only
+> `op('glsl1').warnings()` reports it (not the info DAT; seen on 2025.33550: 0 in three shaders, 0.5 and 1
+> in a fourth), so never look for a 0 to find one. Always declare in source **and** assign on a page. (The GLSL POP is the opposite — its pages auto-declare; see below.)
 
 ---
 
@@ -427,7 +427,7 @@ Decision rule:
 
 The GLSL TOP is the inverse case: it does not inject Vectors/Colors-page uniforms,
 so a TOP shader must declare them itself (wiki: Write a GLSL TOP, "Uniforms", and
-its addendum). Mixing up the two is a common cause of "compiles but reads 0".
+its addendum). Mixing up the two is a common cause of "compiles but reads 0 or a stray value".
 
 ### No string literals in TD attribute names
 

@@ -203,7 +203,7 @@ def findings(design, wired, *, resolve=None) -> List[str]:
     with a wire on its first input (``wires.design_wire_problems``)."""
     said: List[str] = []
     for node in design.in_design_order():
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         off, op_type = reading().get(token), _menus.design_type(node)
         own = _custom_pars.declared_names(node.raw)
         asked = {k: v for k, v in (node.params_or_none() or {}).items()

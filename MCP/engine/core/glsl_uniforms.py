@@ -665,15 +665,14 @@ def misplaced(op_name, token, given) -> str:
     return f"operator '{op_name}' ({token}): \"uniforms\" is no parameter. {_instead(token)}"
 
 
-def design_uniform_findings(builder_json, as_tox: bool = False):
+def design_uniform_findings(builder_json):
     """td_validate's half: [(severity, message)] for every operator in a builder-shape
     design that carries `uniforms`, at any depth. "error" = the builder would refuse the
     build with this same message; "warning" = `uniforms` has no effect, or a value of them
-    is given twice and lost (``settle``). The nodes are the
-    ones the builder writes, each judged by the token it writes (core/design.py; ``as_tox``
-    reads the ``"parent"`` form as the .tox builder does)."""
+    is given twice and lost (``settle``). The nodes are the ones the builder writes, each
+    judged by the token it writes (core/design.py)."""
     findings = []
-    tree = _design.read(builder_json, as_tox=as_tox)
+    tree = _design.read(builder_json)
     for node in tree.in_design_order():
         raw = node.raw
         if "uniforms" not in raw:

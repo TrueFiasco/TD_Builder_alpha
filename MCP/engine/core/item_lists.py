@@ -245,6 +245,26 @@ def is_item(td_type: str, code) -> bool:
     return bool(base) and re.match(rf"{base}(\d|$)", str(code), re.I) is not None
 
 
+def _used(td_type: str, params, base: str) -> frozenset:
+    """The field names and value names the design gives its items (``point_fields``)."""
+    return frozenset(re.sub(rf"^{base}\d*", "", str(c).lower()) for c in params
+                     if is_item(td_type, c))
+
+
+def takes_number(td_type: str, params: Dict[str, Any], code) -> bool:
+    """Whether the value ``code`` of an item (``pt3posx``) takes a number under these
+    operator parameters: a position, a weight, a component of an attribute; not a toggle,
+    a menu, nor a layer's TOP (ticket 259). Asked of the fields themselves, since the KB
+    lists the first points only."""
+    m = re.match(r"pt\d+(.*)$", str(code), re.I | re.S)
+    if td_type not in POINT_POPS or m is None:
+        return False
+    fields, _unknown = point_fields(td_type, params, _used(td_type, params, "pt"))
+    end = m.group(1).lower()
+    return any(f + s == end and type(d) in (int, float)
+               for f, spec in fields.items() for s, d in zip(spec.suffixes, spec.defaults))
+
+
 def take(td_type: str, params: Dict[str, Any], owner: str):
     """Split the list items off an operator's parameters.
 
@@ -257,9 +277,8 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
     base = "lay" if layers else "pt"
     what = "layer" if layers else "point"
     rest, got, errors, warnings, count = {}, {}, [], [], 0
-    used = frozenset(re.sub(rf"^{base}\d*", "", str(c).lower()) for c in params
-                     if is_item(td_type, c))
-    fields, unknown = (_LAYER, []) if layers else point_fields(td_type, params, used)
+    fields, unknown = (_LAYER, []) if layers else point_fields(td_type, params,
+                                                               _used(td_type, params, base))
     for name in [] if layers else _taken_names(params, fields):
         errors.append(f"'{owner}': its attribute '{name}' and a setting of its points would both "
                       f"use the parameter pt0{name}; rename the attribute.")
@@ -366,6 +385,11 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
     return cparm_text(base, fields), rest, values, errors, warnings
 
 
+def same_field(owner: str, label: str, code: str) -> str:
+    """The refusal of a field given under its label ("Position") and under its name."""
+    return f"'{owner}': '{label}' and '{code}' are the same parameter; give it once."
+
+
 def cparm_text(base: str, fields: Dict[str, Field]) -> str:
     lines = ["?"] + _HEADS[base] + [f"{spec.line(name)} {n}" for n, (name, spec)
                                     in enumerate(fields.items(), 1)] + ["?"]
@@ -373,20 +397,26 @@ def cparm_text(base: str, fields: Dict[str, Field]) -> str:
 
 
 def design_item_list_findings(builder_json,
-                              token_of: Optional[Callable[[dict], Optional[str]]] = None,
-                              as_tox: bool = False):
+                              token_of: Optional[Callable[[dict], Optional[str]]] = None):
     """td_validate's half: [("error" | "warning", message)] for every list in a builder-shape
     design, at any depth, in the builder's words. The nodes are the ones the builder
-    writes, each with the parameters it merges and the token it writes (core/design.py;
-    ``as_tox`` reads the ``"parent"`` form as the .tox builder does). ``token_of(node)``
-    -> "POP:line" or None, when given, stands in for the token."""
+    writes, each with the parameters it merges and the token it writes (core/design.py).
+    ``token_of(node)`` -> "POP:line" or None, when given, stands in for the token."""
+    from .param_names import item_list_names        # which asks this module for the fields
     findings = []
-    for node in _design.read(builder_json, as_tox=as_tox).in_design_order():
+    for node in _design.read(builder_json).in_design_order():
         params = node.params_or_none()     # None: the build refuses the node itself
         if params and not node.is_palette:
             name = str(node.raw.get("name") or node.raw.get("path") or "?")
-            token = token_of(node.raw) if token_of else node.token
-            _c, _r, _v, errors, warnings = take(token or "", params, name)
+            token = (token_of(node.raw) if token_of else node.token) or ""
+            try:
+                params, twice = item_list_names(token, params)
+            except OSError:                       # no KB to look a label up in
+                twice = None
+            if twice:
+                findings.append(("error", same_field(name, *twice)))
+                continue
+            _c, _r, _v, errors, warnings = take(token, params, name)
             findings.extend([("error", e) for e in errors]
                             + [("warning", w) for w in warnings])
     return findings

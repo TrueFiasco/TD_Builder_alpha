@@ -28,6 +28,12 @@ because the pass reads the finished ``.parm`` file and not the design: a name th
 line there keeps it. That covers what the builder writes on its own as well (the link to
 a docked DAT, a file link, the uniforms of a GLSL TOP).
 
+A switch that starts off is not written beside the parameter it is for (``SWITCH_FOR``). A
+new Button or Slider COMP has ``enablecloning`` and ``enableexternaltox`` off; written beside
+the ``clone`` or ``externaltox`` a design gives, they would keep TouchDesigner from filling
+the component (ticket 319). Left out, the switch gets its declared default, on. What fills a
+component is ``wires.filled_by``'s to say; this pass looks at the finished file only.
+
 Never written, each for the reason ``Starts.left_out`` gives:
 
   ``MACHINE``     a menu TouchDesigner fills from the machine (``machine_menu``).
@@ -86,6 +92,9 @@ BUILT_IN = ("points at a component of TouchDesigner's own, or reads an extension
 POINTS_AT = "marked in the KB as pointing at an operator a built file may not hold"
 SAME = "equal to the declared default, which a left-out parameter gets anyway"
 UNREADABLE = "not a value one line can carry"
+
+# {a switch: the parameter that does nothing while it is off}
+SWITCH_FOR = {"enablecloning": "clone", "enableexternaltox": "externaltox"}
 
 # './back': one operator below the component. './*' is a pattern and names none.
 _ONE_INSIDE = re.compile(r"^\./[^\s*?\[\]]+$")
@@ -288,7 +297,8 @@ def load(source=None) -> Starts:
 def complete(text: str, values: Dict[str, Value],
              parm_line: Callable[..., str]) -> Tuple[str, int]:
     """``text``, the ``.parm`` file of one node, with a line for every parameter of
-    ``values`` it has no line for: (the text, the number of lines added). The lines go
+    ``values`` it has no line for: (the text, the number of lines added). A switch of
+    ``SWITCH_FOR`` that starts off gets none beside its parameter's own line. The lines go
     after the ones that are there, before the closing ``?``. ``parm_line(name, mode,
     value, expr=None)`` is the builder's one way to write a line. A text that is not a
     ``.parm`` file as the builder writes it is given back as it is."""
@@ -297,7 +307,8 @@ def complete(text: str, values: Dict[str, Value],
     there = {line.split(None, 1)[0].lower() for line in text[2:-2].split("\n") if line.strip()}
     new = [parm_line(code, EXPRESSION, value, expr) if expr else
            parm_line(code, CONSTANT, value)
-           for code, (value, expr) in values.items() if code.lower() not in there]
+           for code, (value, expr) in values.items() if code.lower() not in there
+           and not (value is False and not expr and SWITCH_FOR.get(code.lower()) in there)]
     if not new:
         return text, 0
     return text[:-2] + "".join(line + "\n" for line in new) + "?\n", len(new)

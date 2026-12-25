@@ -127,6 +127,23 @@ def test_however_the_file_is_given(file):
     assert _by_the_rule({"operators": [_model("fbx", file=file)]}) == [_says("fbx")]
 
 
+LABELS = {"fbx": "fbxfile", "gltfin": "gltffile", "usd": "usdfile"}
+
+
+@pytest.mark.requires_kb        # the KB says which parameter a label is
+@pytest.mark.parametrize("kind", TYPES)
+def test_under_the_label_the_kb_gives_the_file(tmp_path, kind):
+    """The build writes "fbxfile" as ``file`` (the KB's label of it): so the rule reads it so."""
+    design = {"operators": [{"type": kind, "family": "COMP", "name": "m",
+                             "parameters": {LABELS[kind]: FILES[kind]}}]}
+    assert _by_the_rule(design) == [_says(kind)]
+    builder, top = _build(tmp_path, design)
+    assert _by_build(builder) == [_says(kind)]
+    assert f"file 0 {FILES[kind]}" in (top / "m.parm").read_text(encoding="utf-8")
+    design["operators"][0]["parameters"] = {LABELS[kind]: ""}
+    assert _by_the_rule(design) == []
+
+
 UNDER_PARAMS = {"operators": [{"name": "m", "type": "COMP:usd", "params": {"file": "a.usd"}}]}
 SEVERAL = {"operators": [_in("scene", *[_model("gltfin", f"g{i}") for i in range(3)],
                              _model("fbx", "car"))]}

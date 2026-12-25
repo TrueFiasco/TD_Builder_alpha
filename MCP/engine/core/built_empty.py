@@ -89,7 +89,10 @@ def left_empty(comp: dict, listed: Optional[dict] = None) -> str:
 def waits_for_import(comp: dict, listed: Optional[dict] = None) -> str:
     """The type, as a key of ``MODELS``, of a model component that names a file and that a
     build leaves empty: the design lists nothing inside it, and no ``.tox`` or clone fills it.
-    "" for any other one, and for one with no file: nothing waits for a pulse there."""
+    "" for any other one, and for one with no file: nothing waits for a pulse there. The file
+    may be given under any name the build writes as ``file``, such as the KB's label
+    "fbxfile" (``param_names.codes_given``)."""
+    from .param_names import codes_given
     from .wires import filled_elsewhere     # which asks this module too
     kind = _design.base_type(comp).lower()
     ops, _, nested = _design.children(comp)
@@ -99,7 +102,8 @@ def waits_for_import(comp: dict, listed: Optional[dict] = None) -> str:
         params = _design.merged_params(comp, listed)
     except ValueError:      # a parameter key that is not an object: the build refuses it
         return ""
-    return "" if _values.is_empty(_values.plain(_design.value_of(params, "file"))) else kind
+    file = _design.value_of(params, "file", codes_given(params, f"COMP:{kind}"))
+    return "" if _values.is_empty(_values.plain(file)) else kind
 
 
 def clones_nothing(node: dict, clone) -> bool:

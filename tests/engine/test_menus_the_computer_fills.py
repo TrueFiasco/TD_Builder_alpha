@@ -79,7 +79,8 @@ def _finding(design):
 
 @pytest.fixture
 def made_up_kb(monkeypatch):
-    """The four kinds of record, on two operators, without a knowledge base."""
+    """The kinds of record, the marked one too, which not every knowledge base has. How a
+    name is read still comes from the installed one."""
     from core import menu_index, param_names
     registry = {"operators": [
         {"name": "OSC In CHOP", "family": "CHOP", "build_token": "CHOP:oscin", "parameters": [
@@ -139,8 +140,9 @@ def test_inside_a_component_the_place_is_named(server, tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# What counts, without a knowledge base
+# What counts
 # ---------------------------------------------------------------------------
+@needs_kb
 @pytest.mark.parametrize("node, said", [
     (_op("a", "oscin", "CHOP", localaddress=ADDRESS), "'a'.localaddress"),
     (_op("a", "oscin", "CHOP", Localaddress={"value": ADDRESS}), "'a'.Localaddress"),
@@ -150,6 +152,7 @@ def test_a_value_of_one_computer_is_named(made_up_kb, node, said):
     assert _finding({"operators": [node]}).startswith(said + " takes ")
 
 
+@needs_kb
 @pytest.mark.parametrize("node", [
     _op("a", "oscin", "CHOP", localaddress=""),
     _op("a", "oscin", "CHOP", localaddress="127.0.0.1"),
@@ -164,6 +167,17 @@ def test_a_value_of_one_computer_is_named(made_up_kb, node, said):
         "asked for unchecked", "its default", "a number", "a type nobody knows"])
 def test_a_value_that_is_no_computers_is_not(made_up_kb, node):
     assert _finding({"operators": [node]}) is None
+
+
+def test_without_a_knowledge_base_nothing_is_said_and_nothing_breaks(monkeypatch):
+    """No name can be read then. td_validate ended in a FileNotFoundError."""
+    from core import menu_index, param_names
+
+    def missing(path=None):
+        raise FileNotFoundError("KB/operators.json")
+    monkeypatch.setattr(param_names, "load_kb", missing)
+    monkeypatch.setattr(menu_index, "installed", lambda: menu_index.MenuIndex({}))
+    assert _finding(_design()) is None
 
 
 @needs_kb

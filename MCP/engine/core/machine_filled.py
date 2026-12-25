@@ -75,9 +75,17 @@ def finding(parts, *, resolve=None) -> Optional[str]:
     index = _menu_index.installed()
     names, first = [], ""
     for node in parts.design.in_design_order():
-        token = _parts.written_token(node)
-        for step in _menus.menu_step(node, parts, resolve=resolve):
-            if step.expression is not None or isinstance(step.value, bool) \
+        token, op_type = _parts.written_token(node), _menus.design_type(node)
+        if not token or not isinstance(op_type, str):
+            continue
+        try:
+            steps = list(_menus.entries(_parts.writer_params(node, parts), token, op_type,
+                                        node.name, resolve=resolve, strict=False))
+        except OSError:                 # no knowledge base: no name can be read
+            return None
+        for step in steps:
+            if step.kind != _menus.STEP or step.raw or step.expression is not None \
+                    or isinstance(step.value, bool) \
                     or not isinstance(step.value, (str, int, float)):
                 continue
             found = index.find(token, step.written)

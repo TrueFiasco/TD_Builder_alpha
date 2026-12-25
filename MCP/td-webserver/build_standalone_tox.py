@@ -120,6 +120,16 @@ _WEBSERVER_PARM = (
 	'password 1024 ""\nlanguage 0 json\n?\n'
 )
 _PYTHON_PARM = "?\nlanguage 0 python\n?\n"
+# The files whose text stands in this script: the component, its parameters and its two DATs.
+OWN_FILES = {
+	".build": _BUILD,
+	f"{COMP}.n": _ROOT_N,
+	f"{COMP}.cparm": _ROOT_CPARM,
+	f"{COMP}.parm": _ROOT_PARM,
+	f"{COMP}/parameter1.n": _PARAMETER_N,
+	f"{COMP}/mpc_webserver.n": _WEBSERVER_N,
+	f"{COMP}/mpc_webserver.parm": _WEBSERVER_PARM,
+}
 
 
 def _text_n(tile_x: int, tile_y: int, w: int = 200, h: int = 100, extra_flags: str = "") -> str:
@@ -182,13 +192,8 @@ def compose_tox_dir(
 		out[rel] = content.encode("utf-8") if isinstance(content, str) else content
 		toc.append(rel)
 
-	put(".build", _BUILD)
-	put(f"{COMP}.n", _ROOT_N)
-	put(f"{COMP}.cparm", _ROOT_CPARM)
-	put(f"{COMP}.parm", _ROOT_PARM)
-	put(f"{COMP}/parameter1.n", _PARAMETER_N)
-	put(f"{COMP}/mpc_webserver.n", _WEBSERVER_N)
-	put(f"{COMP}/mpc_webserver.parm", _WEBSERVER_PARM)
+	for rel, text in OWN_FILES.items():
+		put(rel, text)
 	put(f"{COMP}/import_modules.n", _text_n(1550, 325, 650, 360, " activate on"))
 	put(f"{COMP}/import_modules.parm", _PYTHON_PARM)
 	put(f"{COMP}/import_modules.text", binary_text(_normalize(bootstrap_text)))
@@ -238,12 +243,13 @@ def sha256_bytes(blob: bytes) -> str:
 
 def content_hashes(files: dict[str, str], bootstrap_text: str, callbacks_text: str) -> dict[str, str]:
 	"""``{path: sha256}`` of every file the .tox embeds (UTF-8, CRLF folded to LF):
-	``modules/<relpath>`` for each module, plus the bootstrap, the callbacks and the
-	list of what only reads."""
+	``modules/<relpath>`` for each module, plus the bootstrap, the callbacks, the
+	list of what only reads, and ``OWN_FILES``."""
 	outside = _bootstrap_module().RISK_RELPATH
 	texts = {rel if rel == outside else f"modules/{rel}": text for rel, text in files.items()}
 	texts[BOOTSTRAP.name] = bootstrap_text
 	texts[CALLBACKS.name] = callbacks_text
+	texts.update(OWN_FILES)
 	return {k: sha256_bytes(_normalize(v).encode("utf-8")) for k, v in sorted(texts.items())}
 
 

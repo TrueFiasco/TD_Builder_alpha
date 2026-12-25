@@ -629,16 +629,27 @@ def test_a_request_over_the_size_limit_is_refused_before_any_script_runs(out):
 		c = boot_embedded()["controller"]
 		os.environ[LOCK] = "1"
 		old, new = Dat(), Dat()
+		clock = [100.0]
+		sys.modules["mcp.controllers.api_controller"].time = types.SimpleNamespace(
+			monotonic=lambda: clock[0])
 		first = call(c, LOCAL, TOKEN, dat=old)
 		after_first = old.par.localaddress.val
+		clock[0] += 0.5
+		beside = call(c, LOCAL, TOKEN, dat=old)        # it may have come in with the first
+		clock[0] += 0.6
+		later = call(c, LOCAL, TOKEN, dat=old)
 		old.par.localaddress.val = ""
 		call(c, LOCAL, TOKEN, dat=old)                 # only the first request sets it
 		said_locked = c.onServerStart(new)
+		at_start = call(c, LOCAL, TOKEN, dat=new)
+		c.onServerStart(new)                           # the server started again
+		started = call(c, LOCAL, TOKEN, dat=new)
 		locked = [new.par.localaddress.val, dict(new.storage)]
 		del os.environ[LOCK]
 		said_open = c.onServerStart(new)
 		print(json.dumps({
 			"first": first, "after_first": after_first, "after_second": old.par.localaddress.val,
+			"beside": beside, "later": later, "at_start": at_start, "started": started,
 			"said_locked": said_locked, "locked": locked,
 			"said_open": said_open, "opened": [new.par.localaddress.val, dict(new.storage)],
 		}))
@@ -646,8 +657,12 @@ def test_a_request_over_the_size_limit_is_refused_before_any_script_runs(out):
 def test_the_lock_moves_the_listen_address_at_server_start_and_on_the_first_request(out):
 	"""A new callbacks DAT calls the controller's onServerStart. A component that
 	still has the old callbacks DAT, running new code from disk, is covered by the
-	first request it serves."""
-	assert out["first"][0] == 200
+	first request it serves. While the server moves nobody is answered: until it has
+	started again, or for a second."""
+	for leg in ("first", "beside", "at_start"):
+		status, error, hint = out[leg]
+		assert status == 403 and "moving to 127.0.0.1" in error and "again" in hint, leg
+	assert out["later"][0] == out["started"][0] == 200
 	assert out["after_first"] == "127.0.0.1" and out["after_second"] == ""
 	assert out["locked"][0] == "127.0.0.1" and len(out["locked"][1]) == 1
 	assert out["said_locked"].startswith("local only") and "127.0.0.1" in out["said_locked"]
@@ -1014,7 +1029,8 @@ def test_a_refused_request_is_one_line_on_the_textport(out):
 			"with some token": dict(client=NETWORK, headers=TOKEN)}
 		def all_of_them(dat):
 			return {name: answer(c, dat=dat, **asked) for name, asked in callers.items()}
-		said = {"open": all_of_them(OWN), "elsewhere": all_of_them(Dat())}
+		said = {"open": all_of_them(OWN), "elsewhere": all_of_them(Dat()),
+				"no bare address": all_of_them(Dat("127.0.0.1:9981"))}
 		os.environ[LOCK] = "1"
 		said.update(locked=all_of_them(OWN), locked_elsewhere=all_of_them(Dat("192.168.1.20")))
 		print(json.dumps({**said, "result": ours(r)}))
@@ -1028,7 +1044,7 @@ def test_after_a_failed_start_only_this_computer_gets_the_folders(out):
 		assert ("madeupname" in text) is (name in here), (name, text)
 		if name not in here:
 			assert "see the textport" in json.loads(text)["error"]
-	for name, (status, text) in out["elsewhere"].items():
+	for name, (status, text) in [*out["elsewhere"].items(), *out["no bare address"].items()]:
 		error = json.loads(text)["error"]
 		assert status == 503 and "madeupname" not in text and "textport" in error, (name, text)
 		assert ("modules folder not found. Fix: put the 'modules' folder" in error) is (name in here)
@@ -1401,13 +1417,28 @@ def test_content_hashes_count_crlf_and_lf_as_equal():
 	lf = gen.content_hashes({"a.py": "x = 1\ny = 2\n"}, "boot\n", "cb\n")
 	crlf = gen.content_hashes({"a.py": "x = 1\r\ny = 2\r\n"}, "boot\r\n", "cb\r\n")
 	assert lf == crlf
-	assert set(lf) == {"modules/a.py", "import_modules.py", "webserver_callbacks.py"}
+	assert set(lf) - set(gen.OWN_FILES) == {
+		"modules/a.py", "import_modules.py", "webserver_callbacks.py"}
 	assert "live_tool_risk.json" in gen.content_hashes({"live_tool_risk.json": "{}"}, "", "")
 	assert lf != gen.content_hashes({"a.py": "x = 2\n"}, "boot\n", "cb\n")
 
 
+@pytest.mark.parametrize("name", [
+	"mcp_webserver_base.parm", "mcp_webserver_base.cparm", "mcp_webserver_base/mpc_webserver.parm"])
+def test_the_hashes_cover_the_parameters_the_build_writes(monkeypatch, name):
+	"""So the test below sees a committed .tox whose Web Server DAT or custom parameters are
+	older than the build script."""
+	before = gen.content_hashes({}, "", "")
+	assert gen.OWN_FILES[name] == gen.compose_tox_dir({}, "", "", "x")[0][name].decode("utf-8")
+	monkeypatch.setitem(gen.OWN_FILES, name, gen.OWN_FILES[name].replace("9981", "9980") + "\n")
+	changed = gen.content_hashes({}, "", "")
+	assert [k for k in before if before[k] != changed[k]] == [name]
+	assert gen.OWN_FILES[name] == gen.compose_tox_dir({}, "", "", "x")[0][name].decode("utf-8")
+
+
 def test_committed_tox_embeds_the_files_on_disk():
-	"""The shipped .tox carries a copy of modules/, the bootstrap and the callbacks.
+	"""The shipped .tox carries a copy of modules/, the bootstrap and the callbacks, and the
+	parameters the build script writes.
 	Reading a .tox needs TouchDesigner's toeexpand, so the build writes a manifest of
 	content hashes beside it. Check that the manifest belongs to the committed .tox
 	and that every embedded file still matches the file on disk."""

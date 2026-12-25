@@ -48,7 +48,7 @@ MADE_WITH = ("torch", "transformers", "sentence-transformers", "tokenizers", "on
 
 INPUTS = ("input_ids", "attention_mask", "token_type_ids")
 # Most a number may differ between ONNX and torch: ten times what rounding gave in the first
-# trials (2.3e-7 and 5e-6), which moves with the processor and the library versions. A real
+# trials (2.5e-7 and 5e-6), which moves with the processor and the library versions. A real
 # fault is far larger: a model exported in the wrong mode was off by 9e-4 and more.
 EMBEDDING_LIMIT, SCORE_LIMIT = 2e-6, 5e-5
 

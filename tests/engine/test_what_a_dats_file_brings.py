@@ -351,6 +351,48 @@ def test_a_switch_that_is_an_expression_stays_one(tmp_path):
                                 'loadonstart 49 0 "not me.time.play"']
 
 
+# TouchDesigner fills a linked DAT from its file only with one of the two switches on: without
+# both a Text, a Table and an Execute DAT are empty after loadTox (read on 2025.33550, ticket 287).
+
+@KINDS
+@pytest.mark.parametrize("there", [True, False])
+@pytest.mark.parametrize("type, file", [("text", "a.txt"), ("table", "a.tsv"), ("table", "a.csv"),
+                                        ("execute", "a.py"), ("chopexec", "a.py")])
+def test_a_linked_dat_without_a_text_loads_its_file(tmp_path, type, file, there, kind):
+    _build(tmp_path, _design(_dat(type=type, file=file), standalone=False), kind,
+           {file: b"# a,b\n"} if there else {})
+    assert _lines(tmp_path, kind) == [f"file 0 {file}", "loadonstart 0 on"]
+    assert (tmp_path / file).read_bytes() == (b"# a,b\n" if there else b"")
+
+
+@KINDS
+@pytest.mark.parametrize("sync, under, lines", [
+    (False, {}, ["loadonstart 0 on"]),
+    (None, {"loadonstart": ""}, ["loadonstart 0 on"]),
+    (None, {"syncfile": False}, ["syncfile 0 off", "loadonstart 0 on"]),
+    (None, {"loadonstart": False}, ["loadonstart 0 off"]),
+    (None, {"syncfile": False, "loadonstart": False}, ["syncfile 0 off", "loadonstart 0 off"]),
+    (None, {"loadonstart": {"expr": "me.time.play"}}, ["loadonstart 49 0 me.time.play"]),
+    (None, {"syncfile": True, "loadonstart": False}, ["syncfile 0 on", "loadonstart 0 off"]),
+    (True, {}, ["syncfile 0 on", "loadonstart 0 on"]),
+])
+def test_what_the_design_says_of_the_switches_stays(tmp_path, sync, under, lines, kind):
+    more = {} if sync is None else {"sync": sync}
+    design = _design(_dat(type="text", parameters={"file": "a.txt", **under}, **more),
+                     standalone=False)
+    _build(tmp_path, design, kind, {"a.txt": b"there"})
+    assert _lines(tmp_path, kind) == ["file 0 a.txt", *lines]
+
+
+@KINDS
+def test_only_the_dat_without_a_text_loads_the_file_two_share(tmp_path, kind):
+    """The one with the text holds it already, and the other gets it from the file."""
+    _build(tmp_path, _design(_dat("a", "text", file="a.txt", text="x"),
+                             _dat("b", "text", file="a.txt"), standalone=False), kind)
+    assert _lines(tmp_path, kind, "a") == ["file 0 a.txt"]
+    assert _lines(tmp_path, kind, "b") == ["file 0 a.txt", "loadonstart 0 on"]
+
+
 @pytest.mark.parametrize("under", [{"loadonstart": True}, {"syncfile": True}])
 def test_a_build_that_links_nothing_writes_no_switch(tmp_path, under):
     _build(tmp_path, _design(_dat(type="text", text="x", parameters={"file": "a.txt", **under})))

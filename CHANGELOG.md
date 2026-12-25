@@ -1132,6 +1132,11 @@
   - `"file": {"value": "a.txt"}` is the path `a.txt`. It was written into the parameter without
     any check: `td_validate` and the build took an address and an absolute path, and an empty
     DAT was not named. `{"raw": ...}` is still written as it stands.
+- **A linked DAT that has its text only from its file is no longer empty** (ticket 287, a fix).
+  In a build with `"standalone": false` a Text, Table or Execute DAT with a `file`, no text in
+  the design and no `"sync": true` got the file's name and nothing that loads it. Loaded as a
+  `.tox` in TouchDesigner 2025.33550 it was empty, without an error. It is built with Load on
+  Start on now. Sync to File stays off, and `"loadonstart": false` is written as given.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
   do not change). The command had a writer of its own that checked nothing and read a design
@@ -4017,6 +4022,20 @@
   error (50 did), and no SUCCESS holds a table written wrong (5 did). The 669 operator test
   designs, and the 68 recorded from trials, evaluations and the builds of two tickets, keep
   every answer and every file.
+- **A `"parent"` written from the root of the file finds its component, and one that goes up is
+  refused with advice a build can follow** (ticket 97, after the last read of its pull request).
+  - *`"parent": "/main/geo1"`* is the `geo1` of the file `main` also when a node inside a
+    component has the file's name (`v/main`): `geo1` at the top level was refused ("not in
+    'main'"). Where the top level has no component at that place, the path goes through
+    `v/main`, as it did. With a component at both places it can mean either, and is refused
+    with the paths of both; the operator went into the inner one without a word.
+  - *A path that goes on below a name two components have* (`"/main/k"`, a `main` in `v` and one
+    in `w`) is refused with the whole path to give, `"v/main/k"`. The sentence gave `"v/main"`,
+    and the design that followed it lost the `k`.
+  - *`"parent": "../geo1"`* is refused with the place where `geo1` stands. The sentence went on
+    to say that `..` should be added to `"operators"`, which no build takes. A path that goes
+    up and finds nothing (`"../x"`, `".."`) says that nothing is above the top level; `".."`
+    alone was "Operator name '..' cannot contain '.'".
 - **`td_validate` and the build give one answer for a component's wires, a conversion
   operator's first wire, the operator count and `table_data`** (ticket 88). Five places
   where the two tools still answered differently:

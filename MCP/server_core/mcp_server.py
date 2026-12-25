@@ -138,6 +138,7 @@ from design_build import (
     lists_beside_an_empty_design as _lists_beside_an_empty_design,
     lists_beside_the_design as _lists_beside_the_design,
     no_design_given as _no_design_given,
+    refused_name as _refused_name,
     run_build as _run_build,
     td_build_project,  # noqa: F401  (the simple .tox road, called by name in the tests)
     the_design_itself as _the_design_itself,
@@ -1033,13 +1034,14 @@ except Exception as e:
 # KB identity for get_server_info: SERVER_VERSION is a code constant decoupled
 # from the installed KB, and that decoupling has already caused version
 # confusion (server reported one version while the KB was another). Surface the
-# KB manifest's own version next to it. (_KB_ROOT comes from `paths` above.)
+# version of the KB whose files are there next to it (compat.installed_kb: the manifest
+# comes with the code, the files with the download). (_KB_ROOT comes from `paths` above.)
 _KB_MANIFEST_VERSION = None
 _KB_TD_BUILD = None  # informational (the KB's TouchDesigner build pin); never compared
 try:
     _kb_manifest = json.loads((_KB_ROOT / "manifest.json").read_text(encoding="utf-8"))
-    _KB_MANIFEST_VERSION = _kb_manifest.get("version")
-    _KB_TD_BUILD = _kb_manifest.get("td_build")
+    from compat import installed_kb as _installed_kb  # noqa: E402
+    _KB_MANIFEST_VERSION, _KB_TD_BUILD = _installed_kb(_KB_ROOT, _kb_manifest)
 except Exception as _e:
     print(f"WARNING: KB manifest unreadable at {_KB_ROOT / 'manifest.json'} ({_e}); "
           f"get_server_info will report kb_version=null", file=sys.stderr)
@@ -1429,9 +1431,8 @@ SERVER_VERSION = "0.2.1"
 from compat import compat_status as _compat_status  # noqa: E402
 _COMPAT = _compat_status(SERVER_VERSION, _KB_MANIFEST_VERSION, _KB_TD_BUILD)
 if _COMPAT["compatible"] is False:
-    print(f"WARNING: KB/server version mismatch - server {SERVER_VERSION} vs "
-          f"KB {_KB_MANIFEST_VERSION}. Running degraded; rebuild or refetch a matching KB "
-          f"(get_server_info.compat has details).", file=sys.stderr)
+    print(f"WARNING: KB/server version mismatch, running degraded. {_COMPAT['what_to_do']} "
+          f"(get_server_info.compat has details)", file=sys.stderr)
 
 # Tools that need the heavy knowledge graph / vector search. Only these
 # trigger the one-time _ensure_kb() lazy load; everything else (get_server_info,
@@ -2618,7 +2619,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "project_name": {
                         "type": "string",
-                        "description": "Optional project name, the name of the file. Auto-generated if not provided. Any characters: the component inside a .tox gets an underscore for each one TouchDesigner does not allow ('My Show.tox' holds 'My_Show')."
+                        "description": "Optional project name: the name of the file alone, without a folder (that is output_dir) and without .toe or .tox. Auto-generated if not provided; a name inside the design is not used. Any other characters a file name can have: the component inside a .tox gets an underscore for each one TouchDesigner does not allow ('My Show.tox' holds 'My_Show')."
                     },
                     "output_dir": {
                         "type": "string",
@@ -4297,6 +4298,11 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 refusal = _type_refusal(network_design or design)
                 if refusal:
                     return [TextContent(type="text", text=json.dumps(refusal))]
+
+            # Ticket 271: a name that is more than a name, before a background build starts.
+            refusal = _refused_name(project_name)
+            if refusal:
+                return [TextContent(type="text", text=json.dumps(refusal))]
 
             # Ticket 164: lists given beside the design, which the build's answer names.
             loose = _lists_beside_the_design(arguments)

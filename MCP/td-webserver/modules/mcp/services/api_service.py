@@ -2270,6 +2270,8 @@ class TouchDesignerApiService(IApiService):
 			# Ticket 195 (MCP API 1.26.0): the client asks this before it sends a script
 			# that closes the project; an older component closes at once.
 			"looksBeforeClosing": True,
+			# Ticket 326 (MCP API 1.27.0): project.load waits for a save, whatever the call says.
+			"loadWaitsForASave": True,
 		}
 
 		return success_result(server_info)
@@ -3905,8 +3907,8 @@ class TouchDesignerApiService(IApiService):
 		    script_id: The client's id for this script. Its result and printed
 		        output are kept under it (see _keep_script_result), so a client that
 		        stopped waiting collects them with get_mutation_status.
-		    unsaved_work_is_lost: True: a script that closes or replaces the project may
-		        do so over unsaved work (ticket 195). Anything else is no.
+		    unsaved_work_is_lost: True: a script may quit over unsaved work (ticket 195).
+		        Anything else is no. It does not cover project.load (ticket 326).
 
 		Returns:
 		    Result: Success result with execution output or error result with message
@@ -4022,11 +4024,10 @@ class TouchDesignerApiService(IApiService):
 
 		# Ticket 195: closing or replacing the project throws unsaved work away.
 		known = unsaved_work_is_lost is True
-		if not known:
-			held_back = unsaved_work.before_it_runs(
-				tree, _is_project_save, self._unsaved_work, time.monotonic())
-			if held_back:
-				return error_result(held_back)
+		held_back = unsaved_work.before_it_runs(
+			tree, _is_project_save, self._unsaved_work, time.monotonic(), known)
+		if held_back:
+			return error_result(held_back)
 		unsaved_work.follow(tree, _is_project_save)
 		gate = local_vars[unsaved_work.GATE] = unsaved_work.Gate(
 			td.project, known, self._unsaved_work, time.monotonic)
@@ -4106,6 +4107,8 @@ class TouchDesignerApiService(IApiService):
 				partial_stderr = stderr_capture.getvalue()
 				message = _script_error(exec_error, script, local_vars)
 				message += undo_steps.failure_note(undo_report)
+				if gate.loading:
+					message += unsaved_work.LOADS_NOW
 				self._keep_script_result(
 					script_id, script, started, time.perf_counter() - clock, "error",
 					stdout=partial_stdout, stderr=partial_stderr, error=message,
@@ -4132,6 +4135,8 @@ class TouchDesignerApiService(IApiService):
 			if unread:
 				data["resultError"] = unread
 			data.update({"stdout": stdout_val, "stderr": stderr_val, "undo": undo_report})
+			if gate.loading:
+				data["loading"] = True
 			answer = self._stamp_mutation(data, "execute_python_script", "<script>",
 										  shown=undo_steps.script_excerpt(script),
 										  is_edit=not only_read)

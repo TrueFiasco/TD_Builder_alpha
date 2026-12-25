@@ -771,6 +771,11 @@ case("info.restore_point_unavailable", "get_td_info", {},
 case("info.project_withheld", "get_td_info", {},
      D(plus(TD_INFO, project={"withheld": "no token"}, timeline=None, restorePoint={})))
 case("info.bare", "get_td_info", {}, D({"server": "TouchDesigner"}))
+# Two programs listen on the port (ticket 318).
+case("info.two_touchdesigners", "get_td_info", {}, D(TD_INFO),
+     listeners=["TouchDesigner.exe", "TouchDesigner.exe"])
+case("info.another_program_on_the_port", "get_td_info", {}, D(TD_INFO),
+     listeners=["TouchDesigner.exe", "python.exe"])
 case("info.older_no_project", "get_td_info", {}, D(without(TD_INFO, "project")),
      lacks="project_block", twin="info.current")
 case("info.older_no_follow", "get_td_info", {}, D(without(TD_INFO, "followAgent")),
@@ -1483,6 +1488,14 @@ case("script.closing_older", "execute_python_script", _CLOSE, D({"mcpApiVersion"
 case("script.closing_older_said_so", "execute_python_script",
      {**_CLOSE, "unsaved_work_is_lost": True}, D(plus(SCRIPT, result=None)))
 case("script.closing_not_asked", "execute_python_script", _CLOSE, X("ReadTimeout"))
+# A load with the statement: a component that takes it for one does not get it (ticket 326).
+_LOAD = {"script": "project.load('C:/shows/other.toe')", "unsaved_work_is_lost": True}
+case("script.loading", "execute_python_script", _LOAD,
+     D({"mcpApiVersion": "1.27.0", "looksBeforeClosing": True, "loadWaitsForASave": True}),
+     D(plus(SCRIPT, result=None, loading=True)))
+case("script.loading_older", "execute_python_script", _LOAD, _LOOKS,
+     D(plus(SCRIPT, result=None)),            # not used: the script is not sent
+     lacks="load_waits_for_a_save", twin="script.loading")
 case("script.cut", "execute_python_script", _RUN, D(plus(SCRIPT, stdout=LONG)),
      answer_max_bytes=SMALL)
 case("script.long_whole", "execute_python_script", _RUN, D(plus(SCRIPT, stdout=LONG)))

@@ -437,8 +437,9 @@ Example: If plan matched `audio_reactive_visuals`, create:
 ## Output Format
 
 ```yaml
+project_name: "{{design_name}}"  # beside the design in the call: it names the file
+
 design:
-  name: "{{design_name}}"
   goal: "{{user_intent}}"
   pattern: "{{matched_pattern}}"
   created_by: "td_designer"
@@ -1171,27 +1172,30 @@ Verify each operator chain against the KB before building (`find_operator_combin
 
 When creating reusable components that need user-adjustable values, give the COMP (any
 COMP: base, container, geometry, ...) a `customPars` list, or `customPages` grouped by page.
-`td_validate` and the builder check them with the same rules; anything else is refused with
-a message that lists the supported types.
+The component stands in the design's `operators` like any operator: at the top of the design
+itself these keys are refused. `td_validate` and the builder check them with the same rules;
+anything else is refused with a message that lists the supported types.
 
 ### Schema
 
 ```json
 {
-  "name": "myComponent",
-  "type": "base",
-  "family": "COMP",
-  "customPars": [
-    {"name": "Speed", "type": "float", "default": 1.0, "min": 0, "max": 10, "page": "Controls"},
-    {"name": "Active", "type": "toggle", "default": true, "page": "Controls"},
-    {"name": "Mode", "type": "menu", "menuNames": ["soft", "hard"],
-     "menuLabels": ["Soft", "Hard"], "default": "soft", "page": "Controls"}
-  ],
-  "parameters": {"Speed": 2.5, "Mode": "hard"},
-  "operators": [
-    {"name": "lfo1", "type": "lfo", "family": "CHOP",
-     "parameters": {"frequency": {"expr": "parent().par.Speed"}}}
-  ]
+  "operators": [{
+    "name": "myComponent",
+    "type": "base",
+    "family": "COMP",
+    "customPars": [
+      {"name": "Speed", "type": "float", "default": 1.0, "min": 0, "max": 10, "page": "Controls"},
+      {"name": "Active", "type": "toggle", "default": true, "page": "Controls"},
+      {"name": "Mode", "type": "menu", "menuNames": ["soft", "hard"],
+       "menuLabels": ["Soft", "Hard"], "default": "soft", "page": "Controls"}
+    ],
+    "parameters": {"Speed": 2.5, "Mode": "hard"},
+    "operators": [
+      {"name": "lfo1", "type": "lfo", "family": "CHOP",
+       "parameters": {"frequency": {"expr": "parent().par.Speed"}}}
+    ]
+  }]
 }
 ```
 
@@ -1199,10 +1203,11 @@ Grouped by page instead: `"customPages": [{"name": "Controls", "parameters": [ .
 
 - **name**: an upper-case letter then only lower-case letters and digits (`Speed`, `Color1`; not `speed`, not `MyPar`). Unique on the COMP.
 - **label** (default: the name), **page** (default `Custom`), **enable** (an expression; the parameter is greyed out when false), **help** (hover text).
-- **Numbers** (`float`, `int`, and the multi-value types): `default`, `min`, `max` (slider range), optional `clampMin`/`clampMax` (true to clamp), `normMin`/`normMax` when the slider range differs from min/max.
-- **Menus**: `menuNames` (the tokens, what expressions read) plus `menuLabels`, or `menuItems` (each item is both). `default` and values are a **name**, never an index.
-- **Values** go in the COMP's `parameters` by name (`{"Mode": "hard"}`, `{"Speed": {"expr": "absTime.seconds"}}`). A multi-value parameter takes a list (`{"Tint": [1, 0, 0]}`) or one component by its own name (`Tintr`).
-- Text values may not contain a backslash: use forward slashes in paths.
+- **Numbers** (`float`, `int`, and the multi-value types): `default`, `min`, `max` (slider range), optional `clampMin`/`clampMax` (`true` holds the value at `min`/`max`; never the limit itself), `normMin`/`normMax` when the slider range differs from min/max.
+- **Menus**: `menuNames` (the tokens, what expressions read) or `menuItems` (the same list), with `menuLabels` for the words shown, always with `"type": "menu"`. `default` and values are a **name**, never an index.
+- **Values** go in the COMP's `parameters` by name (`{"Mode": "hard"}`, `{"Speed": {"expr": "absTime.seconds"}}`), in the forms a built-in parameter takes. A multi-value parameter takes a list (`{"Tint": [1, 0, 0]}`) or one component by its own name (`Tintr`).
+- **Text** is written as you give it, quotation marks and backslashes included. A line break is allowed in a value under `parameters`, not in a label, help text or default.
+- Only a COMP gets them this way. A Script operator makes its own in `onSetupParameters(scriptOp)`, in its `callbacks` text, beside the `onCook(scriptOp)` it needs in any case: without one the operator has an error. A loaded Script CHOP had its controls at once; where they are not there, press Setup Parameters (`op('script1').par.setuppars.pulse()`).
 
 ### Supported Parameter Types
 
@@ -1213,7 +1218,8 @@ Grouped by page instead: `"customPages": [{"name": "Controls", "parameters": [ .
 | `xy`, `xyz`, `uv`, `wh` | 2-3 numbers | list | `Namex`/`y`/`z`, `Nameu`/`v`, `Namew`/`h` |
 | `rgb`, `rgba` | a colour | list | `Namer`, `Nameg`, `Nameb`, (`Namea`) |
 | `toggle` | on/off | true/false | the name |
-| `str`, `file`, `folder`, `python` | text | text | the name |
+| `str`, `file`, `folder` | text | text | the name |
+| `python` | an expression whose result is any object | the expression as text: `"[1, 2]"` | the name |
 | `op`, `comp`, `object`, `panelcomp`, `top`, `chop`, `sop`, `mat`, `dat`, `pop` | an operator path | path | the name |
 | `menu`, `strmenu` | a menu name (`strmenu` also accepts free text) | a name | the name |
 | `pulse`, `momentary`, `header` | a button / a section title | none | none |
@@ -1327,8 +1333,8 @@ Who makes the two calls depends on the size of the design:
 Even this 1-operator design MUST be validated and built:
 
 ```yaml
+project_name: "simple_noise"
 design:
-  name: "simple_noise"
   operators:
     - name: "noise1"
       type: "noise"
@@ -1336,7 +1342,8 @@ design:
   connections: []
 ```
 
-This produces: `/output/simple_noise.tox` via td_validate → td_build_project.
+This produces `simple_noise.tox` in `output_dir`: td_validate → td_build_project with this
+`design` and `project_name`. A name inside the design is not read.
 
 ### Complexity-Based Routing (CLIFF-APPROVED)
 

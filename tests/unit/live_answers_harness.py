@@ -201,6 +201,8 @@ def _pinned(live, script: _Script, settings: dict):
         stack.enter_context(mock.patch.object(
             live.httpx, "AsyncClient", functools.partial(_REAL_ASYNC_CLIENT, transport=transport)))
         stack.enter_context(mock.patch.object(live.td_stall_probe, "diagnose", diagnose))
+        # No question to the Windows of the computer that records or tests.
+        stack.enter_context(mock.patch.object(live.td_stall_probe, "_system", lambda: None))
         stack.enter_context(mock.patch.object(live.secrets, "token_hex", lambda n=4: "5c1d0a7e"))
         stack.enter_context(mock.patch.object(live.asyncio, "sleep", sleep))
         # What the installed KB knows about menus (ticket 108): none, or the case's own

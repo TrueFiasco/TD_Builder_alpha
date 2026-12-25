@@ -38,14 +38,15 @@ NODES = {"nodes": [], "totalCount": 0, "returnedCount": 0, "truncated": False}
 
 class _Windows:
     """Windows' answers about the port: {pid: (program, runs under this account)}. True, False,
-    or None when the account cannot be read. ``programs=None``: Windows does not say who listens."""
+    or None when the account cannot be read. ``programs=None``: Windows does not say who listens.
+    ``whole=False``: it gives only one of its two lists, for IPv4 and for IPv6."""
 
-    def __init__(self, programs):
-        self.programs = programs
+    def __init__(self, programs, whole=True):
+        self.programs, self.whole = programs, whole
 
-    def listening_pids(self, port):
+    def listening(self, port):
         assert port == 9981
-        return None if self.programs is None else set(self.programs)
+        return (None, False) if self.programs is None else (set(self.programs), self.whole)
 
     def exe_name(self, pid):
         return self.programs[pid][0]
@@ -95,8 +96,8 @@ def port(monkeypatch):
 
 @pytest.fixture()
 def windows(monkeypatch):
-    def says(programs):
-        monkeypatch.setattr(probe, "_system", lambda: _Windows(programs))
+    def says(programs, whole=True):
+        monkeypatch.setattr(probe, "_system", lambda: _Windows(programs, whole))
     return says
 
 
@@ -125,6 +126,7 @@ def test_every_program_on_the_port_has_to_run_under_this_account(port, windows, 
         assert "9981" in said and "other.exe" in said and "not sent" in said.lower()
         assert "TouchDesigner.exe" not in said and "may still" not in said
         assert "another Port" in said and "TD_API_URL" in said and port_check.ANY_ACCOUNT_ENV in said
+        assert "started as administrator" in said
 
 
 def test_a_program_whose_account_windows_does_not_tell_counts_as_another(port, windows):
@@ -158,11 +160,33 @@ def test_the_look_is_taken_before_every_call(port, windows):
     assert call()[0] is True and len(port.sent) == before
 
 
-@pytest.mark.parametrize("url", ["http://td.example:9981", "http://192.0.2.7:9981"])
-def test_a_touchdesigner_on_another_computer_is_not_looked_at(port, windows, monkeypatch, url):
+@pytest.mark.parametrize("host", [
+    "localhost", "LOCALHOST", "localhost.", "127.0.0.1", "127.0.0.2", "127.1", "2130706433",
+    "0x7f.1", "[::1]", "[::ffff:127.0.0.1]", "0.0.0.0", "[::]", "this-computer", "This-Computer."])
+def test_every_name_of_this_computer_is_looked_at(port, windows, monkeypatch, host):
+    monkeypatch.setattr(socket, "gethostname", lambda: "This-Computer")
     windows({4242: ("other.exe", False)})
-    monkeypatch.setattr(live, "TD_API_URL", url)
-    assert call()[0] is False
+    monkeypatch.setattr(live, "TD_API_URL", f"http://{host}:9981")
+    failed, said = call()
+    assert failed and port.sent == [] and "other.exe" in said
+
+
+@pytest.mark.parametrize("host", ["td.example", "192.0.2.7", "[2001:db8::7]", "127.0.0.1.example"])
+def test_another_address_is_not_looked_at_and_get_td_info_says_so(port, windows, monkeypatch, host):
+    windows({4242: ("other.exe", False)})
+    monkeypatch.setattr(live, "TD_API_URL", f"http://{host}:9981")
+    failed, said = call("get_td_info", {})
+    assert not failed
+    assert f"| Port check | not done: {host.strip('[]')} is not known as this computer" in said
+
+
+def test_when_windows_gives_one_list_of_two_get_td_info_says_so(port, windows):
+    windows({77: ("TouchDesigner.exe", True)}, whole=False)
+    failed, said = call("get_td_info", {})
+    assert not failed and "| Port check | not done: Windows did not say which programs" in said
+    windows({77: ("TouchDesigner.exe", True), 4242: ("other.exe", False)}, whole=False)
+    failed, said = call()
+    assert failed and "other.exe" in said               # what it does say still counts
 
 
 @pytest.mark.parametrize("fails", [False, True], ids=["no answer", "the look fails"])
@@ -171,10 +195,10 @@ def test_when_windows_does_not_say_who_listens_get_td_info_says_so(port, windows
     if fails:
         def broken(self, port):
             raise OSError("no such call in this Windows")
-        monkeypatch.setattr(_Windows, "listening_pids", broken)
+        monkeypatch.setattr(_Windows, "listening", broken)
     failed, said = call("get_td_info", {})
     assert not failed and "| Port check | not done: Windows did not say which programs" in said
-    monkeypatch.setattr(_Windows, "listening_pids", lambda self, port: {77})
+    monkeypatch.setattr(_Windows, "listening", lambda self, port: ({77}, True))
     windows({77: ("TouchDesigner.exe", True)})
     assert "Port check" not in call("get_td_info", {})[1]
 
@@ -263,18 +287,21 @@ def test_an_older_component_counts_as_the_component(port, data):
     assert call()[0] is False and port.tokens == [f"Bearer {TOKEN}"]
 
 
-def test_nothing_on_the_port_is_asked_once_and_the_next_call_starts_anew(port):
+@pytest.mark.parametrize("error, words", [
+    (httpx.ConnectError, "TouchDesigner not running"),
+    (httpx.ConnectTimeout, "could not open a connection")])
+def test_after_a_failed_connection_the_next_call_starts_anew(port, error, words):
     def refused(request):
-        raise httpx.ConnectError("refused")
+        raise error("no connection")
     port.answer = refused
     failed, said = call()
-    assert failed and "TouchDesigner not running" in said
+    assert failed and words in said
     assert port.sent == [("GET", OPEN, None)]           # one try, as before
     port.answer = port.bridge                           # TouchDesigner is started
     assert call()[0] is False
     port.answer = refused                               # and closed again
     call()
-    port.answer = _html(404)                            # and something else takes the port
+    port.answer = _html(404)                            # not the component's answer
     before = len(port.tokens)
     assert call()[0] is True and len(port.tokens) == before
 
@@ -299,7 +326,7 @@ def test_a_component_that_does_not_answer_in_time_got_no_call(port):
 
 
 def test_without_a_token_nothing_is_asked_first(port, monkeypatch):
-    """There is nothing to keep back, and the 401 says what is missing."""
+    """The call goes out at once, and the 401 says what is missing."""
     monkeypatch.setattr(live, "_token_or_fault", lambda: (None, ""))
     assert call()[0] is False
     assert port.sent == [("GET", "/api/nodes", None)]

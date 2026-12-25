@@ -11,8 +11,9 @@
     without the token, and its answer has to be in the component's form. The answer counts until
     a connection fails or another process listens on the port.
 
-A check that Windows does not answer lets the call go out, and ``get_td_info`` says so
-(``not_done``). Standard library and httpx only; ``td_live_client`` loads it by path.
+Where Windows does not answer, or answers in part, and where the address is not known as this
+computer's, the call goes out, and ``get_td_info`` says what was not done (``not_done``).
+Standard library and httpx only; ``td_live_client`` loads it by path.
 """
 from __future__ import annotations
 
@@ -30,21 +31,21 @@ MOST_SECONDS = 20.0                     # the longest wait for its answer
 
 # {address: the processes that listened there when the component answered; None: not known}
 _ANSWERED: Dict[str, Optional[frozenset]] = {}
-_NOT_LOOKED = set()                     # addresses of which Windows did not say who listens
+_NOT_DONE: Dict[str, str] = {}          # {address: what the last look could not tell}
 
 
 class NotSent(Exception):
-    """The call was not sent, and neither was the token. The text says why and what to do."""
+    """The call was not sent. The text says why and what to do."""
 
 
 def forget(url: str) -> None:
-    """A connection failed: whatever opens the port next is asked again."""
+    """A connection failed: the next call asks the open route again."""
     _ANSWERED.pop(url, None)
 
 
-def not_done(url: str) -> bool:
-    """Whether Windows did not say who listens when the last call went out."""
-    return url in _NOT_LOOKED
+def not_done(url: str) -> str:
+    """What the look before the last call could not tell; empty when nothing is missing."""
+    return _NOT_DONE.get(url, "")
 
 
 async def check(url: str, wait: float, *, verify, explain: Callable[[httpx.Response], str]) -> None:
@@ -53,10 +54,9 @@ async def check(url: str, wait: float, *, verify, explain: Callable[[httpx.Respo
     Raises ``NotSent``, or httpx's error of the question with ``waited`` set to its limit."""
     try:
         seen = td_stall_probe.who_listens(url)
-        looked = seen is None or seen.pids is not None
+        _NOT_DONE[url] = seen.not_done if seen is not None else ""
     except Exception:  # noqa: BLE001 - a look that fails is no look
-        seen, looked = None, False
-    (_NOT_LOOKED.discard if looked else _NOT_LOOKED.add)(url)
+        seen, _NOT_DONE[url] = None, td_stall_probe.NOT_SAID
     if seen is not None and seen.strangers and not _any_account():
         raise NotSent(_strangers_text(seen))
     pids = seen.pids if seen is not None else None
@@ -104,8 +104,8 @@ def _strangers_text(seen) -> str:
         f"not count {'them' if many else 'it'} as run by this client's account. The call was not "
         f"sent. Close {'them' if many else 'it'}, or give the webserver component another Port "
         f"and set TD_API_URL of this client to it. If {'they are' if many else 'it is'} meant to be "
-        f"there (TouchDesigner under another account, a port that Windows forwards), set "
-        f"{ANY_ACCOUNT_ENV}=1 in this client's environment and restart it."
+        f"there (TouchDesigner under another account or started as administrator, a port that "
+        f"Windows forwards), set {ANY_ACCOUNT_ENV}=1 in this client's environment and restart it."
     )
 
 

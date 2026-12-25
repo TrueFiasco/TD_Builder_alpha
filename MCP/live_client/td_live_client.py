@@ -219,10 +219,9 @@ class TDClient:
     async def _send(self, request: httpx.Request) -> httpx.Response:
         try:
             return _answered(await self._client.send(request))
-        except httpx.TimeoutException:
-            raise
-        except httpx.TransportError:
-            port_check.forget(self.base_url)
+        except httpx.TransportError as exc:
+            if isinstance(exc, httpx.ConnectTimeout) or not isinstance(exc, httpx.TimeoutException):
+                port_check.forget(self.base_url)
             raise
 
     async def get(self, endpoint: str, params: dict = None) -> httpx.Response:
@@ -2177,9 +2176,9 @@ def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
     if bridge_contract.has("timeline", info):
         text += _timeline_rows(info["timeline"])
     text += _follow_row(info)
-    if port_check.not_done(TD_API_URL):
-        text += ("| Port check | not done: Windows did not say which programs listen on the "
-                 "port |\n")
+    not_done = port_check.not_done(TD_API_URL)
+    if not_done:
+        text += f"| Port check | not done: {not_done} |\n"
     # Session restore point (pre-mutation safety copy). Surface it so the
     # AI can tell the user where rollback lives AND — critically — notice
     # when the best-effort copy did NOT happen (skipped/unavailable), i.e.

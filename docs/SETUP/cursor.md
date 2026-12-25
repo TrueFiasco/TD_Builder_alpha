@@ -8,6 +8,11 @@ MCP settings) — same shape as `MCP/claude_desktop_config.json` (replace `<RELE
 - **`td-builder-live`** → `<RELEASE_ROOT>/.venv/Scripts/python.exe <RELEASE_ROOT>/MCP/live_server.py` —
   24 live tools; only with TouchDesigner open.
 
+**Write the path with `/`**, also on Windows: `C:/TD_Builder_alpha/.venv/Scripts/python.exe`. A path
+pasted from Explorer has `\`, which JSON reads as the start of a special character: the whole file is
+refused, or the path is changed without a word (`\t` becomes a tab). `\\` in place of each `\`
+works too.
+
 The command must be the **venv's python** (the interpreter `pip install -e ".[dev]"` ran in):
 `<RELEASE_ROOT>\.venv\Scripts\python.exe` on Windows, `<RELEASE_ROOT>/.venv/bin/python` on
 macOS/Linux — a bare `python` is the system interpreter and fails with `ImportError`.

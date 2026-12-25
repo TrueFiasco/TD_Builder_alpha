@@ -1533,6 +1533,22 @@
   knowledge base, about half a minute after a server start (they said 5 to 10 minutes or
   more). The README no longer calls palette components broken, and says to close the AI
   app before updating the knowledge base.
+- **The quick start works as typed, and says where to report a problem** (tickets 314 and 315).
+  - It begins with getting the code, with git or as a ZIP, and every command names the venv's own
+    Python. Before, `Activate.ps1` was refused by Windows' default policy, and
+    `py -3.11 -m pytest` started the system Python, which has none of the packages.
+  - `scripts/fetch_vector_db.py` asks for the rest when the connection breaks off. Python's
+    download then ends without an error: on one computer five of five came out 5 to 10 MiB
+    short, and the script could only say so and stop.
+  - The pages for Claude Desktop and Cursor say to write paths with `/`: a pasted Windows path is
+    not valid JSON.
+  - The README's numbers say when they were measured. "Every release must pass" was not so: the
+    build check needs TouchDesigner, and its last full run on record is of 18 July 2026.
+  - The Claude Code page explains the app's permission rule for live scripts, what one gives up by
+    it, and how to be asked before a script closes the project.
+  - A bug form on GitHub asks for the versions, the design or the call, and the answer, and warns
+    not to paste a token, a licence key or a private path. The README and `docs/KNOWN_ISSUES.md`
+    link it, and say in a few lines what TD Builder does not do.
 - **The knowledge base is rebuilt: version 0.2.2, TouchDesigner 2025.33070** (release
   `kb-v0.2.2`; run `python scripts/fetch_vector_db.py` after updating). 669 entries and 6,549 chunks (were 663 and 6,447); every one of the 650
   operators TouchDesigner can create has an entry. Search quality on the same

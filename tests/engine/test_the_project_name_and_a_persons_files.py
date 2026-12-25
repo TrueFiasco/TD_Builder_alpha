@@ -601,6 +601,23 @@ def test_notes_in_the_list_of_components_are_kept(tmp_path, packs, kind):
     assert _names(tmp_path / "Backup") == ["clock.components.before-rebuild-1.md"]
 
 
+@pytest.mark.requires_kb
+@KINDS
+def test_a_refused_build_leaves_the_list_of_components(tmp_path, packs, kind):
+    """A build that loads no component removes the list an earlier one left (ticket 269), and
+    like every change of the folder it waits till the design has passed every check."""
+    _built(tmp_path, "clock", kind, {"operators": [_loads("two.tox")]})
+    listed = tmp_path / "clock.components.md"
+    was = listed.read_text(encoding="utf-8")
+    part = {"name": "part", "type": "base", "family": "COMP",
+            "parameters": {"externaltox": f"clock.{kind}", "enableexternaltox": True}}
+    answer = _build(tmp_path, "clock", kind, {"operators": [part]}, "network_design")
+    assert answer["status"] == "ERROR" and "would load itself" in answer["message"], answer
+    assert listed.exists() and listed.read_text(encoding="utf-8") == was
+    _built(tmp_path, "clock", kind)
+    assert not listed.exists()
+
+
 # ---------------------------------------------------------------------------
 # No name in the call
 # ---------------------------------------------------------------------------
@@ -767,6 +784,22 @@ def test_one_file_named_twice_stops_only_a_build_that_writes_it(server, tmp_path
     assert (answer["status"] == "SUCCESS") is embeds, answer
     verdict = json.loads(asyncio.run(server.call_tool("td_validate", {"network": design}))[0].text)
     assert verdict["valid"] is embeds, verdict
+
+
+@pytest.mark.parametrize("given, embeds", [(None, True), ("yes", True), (False, False), ("no", False)])
+def test_what_is_said_of_a_dats_file_fits_the_build(server, given, embeds):
+    """Embedded, a table does not come out of its .dat, and no DAT writes the file of another."""
+    def said(*operators):
+        verdict = json.loads(asyncio.run(server.call_tool("td_validate", {
+            "network": {"standalone": given, "operators": list(operators)}}))[0].text)
+        assert verdict["valid"] is True, verdict
+        return json.dumps(verdict["warnings"])
+
+    table = {"name": "t1", "type": "table", "family": "DAT", "text": "a\tb", "file": "t1.dat"}
+    assert ("only in the form it writes itself" in said(table)) is not embeds
+    first = {"name": "t1", "type": "text", "family": "DAT", "text": "x = 1", "file": "t.py"}
+    second = {"name": "t2", "type": "text", "family": "DAT", "file": "t.py"}
+    assert ("'t2': the design gives it no text" in said(first, second)) is embeds
 
 
 @KINDS

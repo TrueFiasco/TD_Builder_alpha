@@ -1095,7 +1095,9 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
     So is ``null``, for a parameter or in a list of components, and a list that has too few
     values for a parameter of several fields (tickets 207 and 213), or too many (ticket 242:
     ``menu_values.left_over``; where that is a warning, the sentence goes to ``left_over``),
-    or no list at all for the size of a TOP (ticket 290).
+    or no list at all for the size of a TOP (ticket 290). So is a value object that says
+    more than a build reads, a block given as one, and a list for a parameter that takes one
+    word of a menu or one text of operator names (ticket 253).
 
     ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
     rest a value is left alone where the build does not write the parameter from it: a
@@ -1123,8 +1125,8 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
         if not any(v is None or isinstance(v, (dict, list, tuple))
                    or menu_values.is_resolution(k) for k, v in rest.items()):
             continue
-        own = custom_pars.declared_names(node.raw)
         token = written_token(node)
+        own = custom_pars.declared_names(node.raw, params, token)
         renamed, twice = param_names.item_list_names(token, rest)
         items = []
         if not twice:
@@ -1132,12 +1134,20 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
             rest, items = ((left, items) if not faults else
                            ({k: v for k, v in renamed.items()
                              if not item_lists.is_item(token, str(k))}, []))
+        given_lower = {str(k).lower() for k in params}
         for pname, given in [(k, v) for k, v in rest.items() if k not in own] + list(items):
+            block = menu_values.block_fields(token, pname) if _values.unread_keys(given) else ()
+            twice = _values.two_expressions(node.name, pname, given)
+            if twice:
+                left_over.append(twice)
             try:
-                value, expr, _promote = _values.value_and_expr(node.name, pname, given)
+                value, expr, _promote = _values.value_and_expr(node.name, pname, given, block)
             except ValueError as e:
                 said.append(str(e))
                 continue
+            unread = _values.object_warning(node.name, pname, given, block)
+            if unread:
+                left_over.append(unread)
             if not isinstance(value, (list, tuple)):
                 one = None if _values.is_raw(given) else menu_values.size_in_one(pname, token)
                 if one:
@@ -1155,6 +1165,16 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                 if more[1]:
                     continue
             names = menu_values.component_names(pname, value, token)
+            # null or an object in the list: no build writes it, as on main (refused below);
+            # the sentence gives the form of the parameter
+            held = any(x is None or isinstance(x, dict) for x in value)
+            one = None if expr or names is not None else menu_values.list_for_one(
+                pname, value, token, menu_values.design_type(node), given_lower,
+                written=not held)
+            if one:     # a warning, the owner's ruling (24 Dec): the build goes ahead
+                (said if held else left_over).append(
+                    f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. {one}")
+                continue
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):
                 continue
@@ -1173,6 +1193,10 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                     _values.value_and_expr(node.name, name, one)
                 except ValueError as e:
                     said.append(str(e))
+                    continue
+                unread = _values.object_warning(node.name, name, one)
+                if unread:
+                    left_over.append(unread)
     return said
 
 
@@ -1834,7 +1858,7 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
       every parameter of a palette component (it loads with its saved values)
       ``subcompname`` of a component that loads its inside from a file
       a DAT's ``file`` / ``syncfile`` / ``loadonstart`` when it names a file as text
-      the values of a component's own custom parameters (``custom_pars.value_entries``)
+      the values of the custom parameters the node declares (``custom_pars.take``)
       the items of a list operator (``item_lists.take``)
       ``linked``, and on a GLSL TOP with uniforms ``pixeldat`` and ``shader_dat``
 
@@ -1868,7 +1892,7 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     token = written_token(node)
 
     def without_custom(params):
-        return _custom_split(node, token, params)[1]
+        return _without_custom(node, token, params)
 
     if node.is_container:                   # the container writer
         return without_custom(params)
@@ -1932,31 +1956,27 @@ def output_attrs_default(token: str, codes: dict) -> Optional[str]:
     return None if set(own) & set(codes.values()) else own[0]
 
 
-def _custom_split(node, token: str, params: dict):
-    """(the values ``params`` gives the component's own custom parameters, [(name, value)] as
-    given, and the other parameters) where the build writes them (``custom_pars``), else
-    ([], ``params``): no custom parameters, no component, or a step the build refuses."""
+def _without_custom(node, token: str, params: dict) -> dict:
+    """``params`` without the values of the custom parameters ``node`` declares
+    (``custom_pars.take``); all of them where the build refuses the design."""
     from . import custom_pars
 
-    raw, name = node.raw, node.name
-    if not custom_pars.has_custom_pars(raw) or not str(token).startswith("COMP:"):
-        return [], params
-    pars, _pages, problems = custom_pars.check_custom_pars(raw, name)
-    if problems:
-        return [], params
-    _entries, rest, problems = custom_pars.value_entries(pars, params, name)
-    if problems:
-        return [], params
-    return [(k, v) for k, v in params.items() if k not in rest], rest
+    if not custom_pars.has_custom_pars(node.raw):
+        return params
+    return custom_pars.take(node.raw, params, node.name, token).rest
 
 
 def custom_values(node, token: str) -> list:
-    """The values the design gives ``node``'s own custom parameters, [(name, value)] as given,
-    where the build writes them; ``writer_params`` leaves them out (ticket 259)."""
-    params = node.params_or_none()
-    if not params or node.is_palette:
+    """The values the design gives ``node``'s own custom parameters that may be written as an
+    expression, [(name, value)], where the build writes them; ``writer_params`` leaves them
+    out (ticket 259)."""
+    from . import custom_pars
+
+    params = dict(node.params_or_none() or {})
+    if node.is_palette or not custom_pars.has_custom_pars(node.raw) \
+            or not custom_pars.take(node.raw, params, node.name, token).pars:
         return []
-    return _custom_split(node, token, dict(params))[0]
+    return custom_pars.expressions_given(node.raw, params, node.name, token)
 
 
 def writer_items(node, token: str):
@@ -1969,8 +1989,8 @@ def writer_items(node, token: str):
     params = node.params_or_none()
     if not params or node.is_palette or node.is_container:
         return [], {}
-    renamed, twice = param_names.item_list_names(token, _custom_split(node, token,
-                                                                      dict(params))[1])
+    renamed, twice = param_names.item_list_names(token, _without_custom(
+        node, token, dict(params)))
     if twice:
         return [], {}
     _cparm, _rest, values, errors, _warnings = item_lists.take(token, renamed, node.name)

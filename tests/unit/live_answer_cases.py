@@ -771,6 +771,11 @@ case("info.restore_point_unavailable", "get_td_info", {},
 case("info.project_withheld", "get_td_info", {},
      D(plus(TD_INFO, project={"withheld": "no token"}, timeline=None, restorePoint={})))
 case("info.bare", "get_td_info", {}, D({"server": "TouchDesigner"}))
+# Two programs listen on the port (ticket 318).
+case("info.two_touchdesigners", "get_td_info", {}, D(TD_INFO),
+     listeners=["TouchDesigner.exe", "TouchDesigner.exe"])
+case("info.another_program_on_the_port", "get_td_info", {}, D(TD_INFO),
+     listeners=["TouchDesigner.exe", "python.exe"])
 case("info.older_no_project", "get_td_info", {}, D(without(TD_INFO, "project")),
      lacks="project_block", twin="info.current")
 case("info.older_no_follow", "get_td_info", {}, D(without(TD_INFO, "followAgent")),

@@ -50,11 +50,11 @@ Claude Code then keeps the token in plain text in its configuration file (`.clau
 `claude mcp get td-builder-live` prints it: do not share that output.
 
 **Two projects at once.** Two open projects with the component both use port 9981, and TouchDesigner
-does not say so: the one whose component started first gets every call, whichever window is in front,
-and the other one gets them when the first closes. `get_td_info` names the project that answers, and
-on Windows it says when a second TouchDesigner listens on the port. To work in both, give the second
-project a port of its own: set **Port** on its `mcp_webserver_base` component to 9982, save the
-project and open it again. Then add a second live server entry for it (the token is the same one):
+does not say so: only one of them gets the calls, whichever window is in front, and the other one
+gets them when that one closes. `get_td_info` names the project that answers, and on Windows it says
+when a second TouchDesigner listens on the port. To work in both, give the second project a port of
+its own: set **Port** on its `mcp_webserver_base` component to 9982. It counts at once; save the
+project to keep it. Then add a second live server entry for it (the token is the same one):
 ```powershell
 claude mcp add td-builder-live-2 --scope user -e PYTHONIOENCODING=utf-8 -e TD_API_URL=http://127.0.0.1:9982 -- "$ROOT\.venv\Scripts\python.exe" "$ROOT\MCP\live_server.py"
 ```

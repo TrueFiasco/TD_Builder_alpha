@@ -24,7 +24,7 @@ When receiving a design_spec from a td_designer step:
 ## Execution Rules
 1) Source-of-truth only: operator/parameter existence from the MCP tools (get_operator_info / get_parameter_detail / hybrid_search); usage evidence from find_operator_examples / find_operator_combination / find_similar_networks.
 2) No hallucinations: every operator/param/connection must trace to plan or evidence.
-3) Docked DATs are automatic: when `get_operator_info` lists a `docked_dats` block, the builder creates, docks and wires those helper DATs, their text embedded (GLSL `*_pixel`/`*_compute`/`*_info`, `*_callbacks` scripts, table DATs, …). Do NOT add them as separate operators or set their link params (`pixeldat`/`callbacks`/`dat`/…) — supply only the content (shader → `shader`, callbacks → `callbacks`/`script`).
+3) Docked DATs are automatic: when `get_operator_info` lists a `docked_dats` block, the builder creates, docks and wires those helper DATs, their text embedded (GLSL `*_pixel`/`*_compute`/`*_info`, `*_callbacks` scripts, table DATs, …). Do NOT add them as separate operators or set their link params (`pixeldat`/`callbacks`/`dat`/…) — supply only the content (shader → `shader`, a GLSL TOP's compute shader → `compute_shader`, callbacks → `callbacks`/`script`).
 4) Validate before build: run the `td_validate` MCP tool (6 blocking + 1 advisory stages) on builder JSON before any build attempt.
 5) Artifact by intent: a whole **project** → `mode="toe"` (a real `.toe`); a reusable **component** → `mode="tox"` (a `.tox`). Fall back to Text DAT, then instructions, only if a build actually errors — graceful degradation, not a default.
 6) **MANDATORY TOOL CALL**: every build MUST go through the `td_build_project` MCP tool (a TD Builder non-negotiable; canonical: docs/NON_NEGOTIABLES.md). No exceptions.
@@ -177,7 +177,7 @@ When td_glsl_expert provides shader code, embed in glslTOP/glslMAT:
 }
 ```
 
-The `shader` field fills the GLSL op's own pixel shader DAT, which the builder docks and links (a compute shader goes in `compute_shader`, a GLSL MAT's vertex shader in `vertex_shader`). A separate Text DAT takes its text in `content`.
+The `shader` field fills the GLSL op's own pixel shader DAT, which the builder docks and links (a compute shader goes in `compute_shader`: a GLSL TOP runs it with `mode` `compute`, which the build sets when the design gives no pixel shader; a GLSL MAT's vertex shader goes in `vertex_shader`). A separate Text DAT takes its text in `content`.
 
 ### Which input a wire takes
 

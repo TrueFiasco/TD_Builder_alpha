@@ -66,12 +66,9 @@ class SemanticValidator:
             # (FormatConverter.from_builder, by its place in ``operators``): its own,
             # never unknown.
             declared = getattr(network_json, "custom_par_names", None) or {}
-            # and the ones a loaded .tox declares, which no design lists (ticket 251)
-            loaded = getattr(network_json, "loaded_par_names", None) or {}
             uniforms = getattr(network_json, "uniform_names", None) or {}
             operators_data = [
-                {**self._operator_to_dict(
-                    op, [*(declared.get(place) or ()), *(loaded.get(place) or ())]),
+                {**self._operator_to_dict(op, declared.get(place)),
                  "uniform_names": uniforms.get(place)}
                 for place, op in enumerate(network_json.operators)]
             # The nodes of a builder design below its top-level operators (containers and

@@ -300,6 +300,9 @@ _VALUES = _import_engine_core("param_values", "value_and_expr")
 _NAMES = _import_engine_core("param_names", "written_name")
 _MENU = _import_engine_core("menu_values", "menu_step")
 _OFF = _import_engine_core("switched_off", "findings")
+# What a design says of a component it loads with external_tox, and what is really loaded:
+# td_validate asks the same module (tickets 264 and 267).
+_LOADED = _import_engine_core("loaded_component", "loaded")
 TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
 COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
 
@@ -560,17 +563,6 @@ def _twice_warning(name: str, code: str, dropped: list, kept) -> str:
             f"only the last, {shown[-1]}, was written.")
 
 
-def _reads_as_off(constant: str) -> bool:
-    """Whether a toggle is off once a file with this constant in its line is loaded, as read
-    in TouchDesigner 2025.33550 (ticket 247): off, false, an empty text and a number below 1.
-    Any other word, "no" too, leaves it as it is on a new operator."""
-    word = constant.strip('"').lower()
-    try:
-        return float(word) < 1
-    except ValueError:
-        return word in ("off", "false", "")
-
-
 def _component_files(td_type: str, lines: list) -> list:
     """The component files a node with these .parm lines loads when the built file is opened
     (ticket 271): constants, for what an expression gives is not known here. None under
@@ -583,7 +575,7 @@ def _component_files(td_type: str, lines: list) -> list:
             said[code] = value if mode == "0" else None
     codes = ["file"] if td_type == "COMP:engine" else []
     switch = said.get("enableexternaltox")
-    if switch is None or not _reads_as_off(switch):
+    if switch is None or not _LOADED.reads_as_off(switch):
         codes.append("externaltox")
     found = [_FILES.named("File", said.get(code)) for code in codes]
     return [path for path, _absolute in filter(None, found)]
@@ -718,6 +710,7 @@ class ToeBuilderBridge:
         # The built file's name ("<project>.toe"/".tox"): keys this build's entries in the
         # output folder's record of what the builder wrote (output_guard.OutputGuard).
         self._artifact = None
+        self._as_tox = False    # a .tox is built: a path in it begins beside the project
 
     def log(self, msg: str):
         if self.verbose:
@@ -1332,6 +1325,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         104). What is written for each is decided here."""
         owner = self._in_design(full_path)
         lines = []
+        # What the loaded file's saved values replace is named by _say_what_is_loaded.
+        lost = set(_LOADED.lost_values(params)) if op_type == _LOADED.LOADED else ()
 
         # resolve_param_name is looked up here, at call time: the KB-derived resolver
         # (param_name_resolver, which asks core/param_names.py).
@@ -1427,6 +1422,9 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                     + (f" with value {str(param_value)[:40]!r} written as "
                        f"{str(td_value)[:40]!r}" if revalued else "")] = True
                 continue
+
+            if param_name in lost and isinstance(param_value, (list, tuple)):
+                continue    # named already, and no one line of the file says a list
 
             # The name the parameter is written under (BUG-001: the KB-derived resolver,
             # then the sibling rule) and the expression it runs on, given or detected.
@@ -1534,17 +1532,22 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         if external_tox:
             if not (op_family and op_family.upper() == "COMP"):
                 td_type = "COMP:base"
-            tox_ref = str(external_tox).replace("\\", "/")
+            tox_ref = _LOADED.path_of(op)
             external_raw_lines.append(_parm_line("externaltox", 0, tox_ref))
-            external_raw_lines.append(_parm_line("enableexternaltox", 0, "on"))
+            # On, unless the design says itself whether the file is loaded (ticket 267).
+            if not _LOADED.gives(params, "enableexternaltox"):
+                external_raw_lines.append(_parm_line("enableexternaltox", 0, "on"))
             # subcompname loads a wrapper .tox's inner comp directly (palette-proven
             # mechanism); emitted RAW like externaltox — never through _param_lines
             # expression auto-detection.
-            for pkey in list(params.keys()):
-                if pkey.lower() == "subcompname":
-                    external_raw_lines.append(
-                        _parm_line("subcompname", 0, str(_VALUES.plain(params.pop(pkey)))))
-                    break
+            part = _LOADED.take_part(params)
+            if part is not None:
+                external_raw_lines.append(
+                    _parm_line("subcompname", 49, "", part[1]) if part[1] else
+                    _parm_line("subcompname", 0, str(part[0])))
+            # Its other values keep the names the design gives them: they are the loaded
+            # component's own, not the placeholder's (ticket 264).
+            op_type = _LOADED.LOADED
             comp_path = f"{container_path}/{name}".replace("project1/", "")
             self.external_components.append(
                 {"name": name, "path": comp_path, "tox": tox_ref, "td_type": td_type,
@@ -2477,6 +2480,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         components of one name on two levels are two entries, and a plain operator of a
         component's name is none (G3/G4)."""
         self.palette_io_map, self._loaded_io = {}, {}
+        try:    # a listed expression can name the component inside the file, too
+            listed = _DESIGN.listed_expressions(network, self._listed_roots())[0]
+        except Exception:  # noqa: BLE001 -- _sort_expressions names what is wrong
+            listed = {}
 
         def walk(ops, containers, scope=None):
             for node in list(ops or []) + list(containers or []):
@@ -2493,11 +2500,15 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if not name:
                 continue
             palette_component = op.get("palette")
-            external_tox = op.get("external_tox") or op.get("externaltox")
             if palette_component:
                 entry = self._palette_io_entry(palette_component, name)
-            elif external_tox:
-                entry = self._external_io_entry(name, op, external_tox)
+                for note in _component_registry().registry_notes(
+                        palette_component, name, _load_palette_components()):
+                    self._warn(note)
+            elif _LOADED.path_of(op):
+                entry = self._external_io_entry(
+                    name, _DESIGN.merged_params(op, listed.get(id(op))), _LOADED.path_of(op))
+                entry.update(node=op, rel_path=self._scoped(scope, [name]))
             else:
                 continue
             self.palette_io_map[self._scoped(scope, [name])] = entry
@@ -2566,10 +2577,19 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
             m.get("end")) for m in missing + misfits]
+        problems += [_WIRES.with_place(
+            self._loaded_io[id(u["node"])]["unavailable_message"],
+            f"/{self._place_root}/{u['wire']['entry']}" if u["wire"]["nested"]
+            else u["wire"]["entry"], u["wire"]["end"])
+            for u in unchecked if u["node"] is not None
+            and self._loaded_io[id(u["node"])]["part"].no_wires]
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
-        for sentence in [found["sentence"] for found in unchecked] + empty:
+        self._say_what_is_loaded(network, listed, {
+            id(u["node"]): u["labels"] for u in unchecked if u["node"] is not None})
+        for sentence in [found["sentence"] for found in unchecked if found["node"] is None] \
+                + empty:
             self._warn(sentence)
         for j in joined:
             if j["sentence"]:       # it may have been meant for data, or nobody checked it
@@ -2589,6 +2609,26 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self._sort_scope_wires(None, network.get("connections", []) or [], top, top_names,
                                carriers)
         self._wires_normalized = True
+
+    def _say_what_is_loaded(self, network: dict, listed: dict, wires: dict):
+        """For each component the design loads with external_tox, in the words of
+        core/loaded_component.py: the values that have no effect (td_validate says it too),
+        and why its file could not be read, with the wires written without a check
+        (``wires``: id of the node -> their labels)."""
+        for entry in self._loaded_io.values():
+            op = entry.get("node")
+            if op is None:              # a palette component: _prepass_component_io
+                continue
+            given = _DESIGN.merged_params(op, listed.get(id(op)))
+            off = _LOADED.link_off(given)
+            said = _LOADED.said_of(entry["rel_path"], entry["tox"],
+                                   _LOADED.lost_values(given, op), off,
+                                   _LOADED.undeclared(given, op))
+            if said:
+                self._warn(said)
+            part, labels = entry["part"], wires.get(id(op)) or []
+            if part.said and (labels or not (part.wired_only or off)):
+                self._warn(_LOADED.written_unchecked(part.said, labels))
 
     def _input_limits(self, node: dict, scope_name=None):
         """(OPType, minimum, maximum inputs, source parameter set from the first wire or
@@ -2856,7 +2896,12 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         """A compinputs source: relative to the component's parent; a bare component
         source resolves to its single Out op (or fails loud)."""
         s, node, scope = wire["src"], wire["node"], wire["scope"]
-        if len(s) > 1:
+        if len(s) > 1:      # it can name an Out op a loaded component does not have
+            try:
+                self._check_explicit_component_output(self._scoped(scope, s), comp_name)
+            except ValueError as e:
+                raise ValueError(_WIRES.with_place(
+                    str(e), self._wire_entries.get(wire["pair"]), "from")) from e
             return "/".join(s)
         sibling = node.get(s[0])
         if sibling is not None:
@@ -2943,7 +2988,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         has the DAT it is written in (core/design_parts.py, which td_validate shares).
         A part no build would write stops the build here, with td_validate's sentence.
         The design passed in is not written to."""
-        self._parts = None
+        self._parts, self._as_tox = None, as_tox
         if not isinstance(network, dict):
             return network
         meta = network.get("meta")
@@ -3181,78 +3226,39 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 pass
         return None, tried
 
-    def _external_io_entry(self, name: str, op: dict, external_tox) -> dict:
+    def _external_io_entry(self, name: str, params: dict, tox_ref: str) -> dict:
         """Manifest-backed io_map entry for an external_tox reference (BUG-3).
 
-        Best-effort: a missing/unreadable manifest (or an unresolvable wrapper) primes an
-        UNUSABLE entry (inputs/outputs None) carrying the composed failure message; the
-        consumption points raise it only when the comp is actually wired, so an unwired
-        placeholder keeps building exactly as before (pinned behavior). The offline
-        manifest name-sorts — it is a NAME authority only, so index_authority is always
-        False and a bare wire binds only a single-connector comp."""
-        tox_ref = str(external_tox).replace("\\", "/")
-        entry = {
-            "inputs": None,
-            "outputs": None,
+        What is known of the component TouchDesigner loads, and the sentences for when
+        nothing is, are core/loaded_component.py's (tickets 264 and 267). A file that is
+        missing or cannot be read primes an UNUSABLE entry (inputs/outputs None); the
+        consumption points raise its message only when the comp is wired in a way that
+        needs them, and the answer's warnings say it otherwise, so an unwired placeholder
+        keeps building (pinned behavior). The offline manifest name-sorts — it is a NAME
+        authority only, so index_authority is always False and a bare wire binds only a
+        single-connector comp."""
+        resolved, tried = self._resolve_external_tox_path(tox_ref)
+        if resolved is None:
+            part = _LOADED.not_found(name, tried, self._artifact, self._as_tox)
+        else:
+            try:
+                read = _load_external_manifest(resolved)
+            except Exception as e:  # noqa: BLE001 -- whatever stops the reading is said
+                part = _LOADED.unreadable(name, tox_ref, getattr(e, "kind", "expand_failed"), e)
+            else:
+                part = _LOADED.loaded(name, tox_ref, read, _LOADED.take_part(dict(params)))
+        if part.said:
+            logger.warning("%s", part.said)
+        return {
+            "inputs": part.inputs,
+            "outputs": part.outputs,
             "path": None,
             "index_authority": False,
             "origin": "external_tox",
             "tox": tox_ref,
-            "unavailable_message": None,
+            "unavailable_message": part.refusal,
+            "part": part,
         }
-        resolved, tried = self._resolve_external_tox_path(tox_ref)
-        if resolved is None:
-            entry["unavailable_message"] = (
-                f"external_tox component '{name}' is wired but its .tox was not found "
-                f"(tried {', '.join(repr(str(t)) for t in tried)}). The builder needs the file "
-                f"at build time to resolve the component's inner in/out ops — a component is "
-                f"never itself a data source. Fix the path, or wire only explicit out-op paths "
-                f"('{name}/<outOp>') with no inputs into '{name}'.")
-        else:
-            try:
-                res = _load_external_manifest(resolved)
-            except Exception as e:
-                kind = getattr(e, "kind", "expand_failed")
-                if kind == "tool_missing":
-                    entry["unavailable_message"] = (
-                        f"external_tox component '{name}' is wired but its interface cannot be "
-                        f"read: {e} Alternatively wire only explicit out-op paths "
-                        f"('{name}/<outOp>') with no inputs into '{name}'.")
-                elif kind == "timeout":
-                    entry["unavailable_message"] = (
-                        f"external_tox component '{name}': {e}. The file may be very large or "
-                        f"damaged; expand it once manually (expand_toe_file) to inspect it.")
-                else:
-                    entry["unavailable_message"] = (
-                        f"external_tox component '{name}': '{tox_ref}' could not be read ({e}). "
-                        f"Re-save the .tox from TouchDesigner, or wire only explicit out-op "
-                        f"paths with no inputs.")
-            else:
-                man = res.get("manifest") or {}
-                has_subcomp = any(k.lower() == "subcompname"
-                                  for k in self._parameters(op))
-                if man.get("wrapper") and not has_subcomp:
-                    inner = (res.get("subcompname")
-                             or (man.get("interface_path") or "").split("/")[-1])
-                    entry["unavailable_message"] = (
-                        f"'{name}' references a wrapper-style .tox ({tox_ref}; interface at "
-                        f"'{man.get('interface_path')}'): its in/out ops are not direct children "
-                        f"of the loaded root, so wires cannot bind. Set \"parameters\": "
-                        f"{{\"subcompname\": \"{inner}\"}} on '{name}' so TouchDesigner loads "
-                        f"the inner component directly, or register the component in the user "
-                        f"registry (registration records its subcompname, and the \"palette\" "
-                        f"field then emits it automatically; a raw external_tox reference still "
-                        f"needs the explicit parameter).")
-                else:
-                    entry["inputs"] = [
-                        {"name": d["name"], "family": (d.get("op_type") or "").split(":")[0]}
-                        for d in man.get("inputs", [])]
-                    entry["outputs"] = [
-                        {"name": d["name"], "family": (d.get("op_type") or "").split(":")[0]}
-                        for d in man.get("outputs", [])]
-        if entry["unavailable_message"]:
-            logger.warning("%s; building the placeholder unwired.", entry["unavailable_message"])
-        return entry
 
     def _embed_palette_v2(self, component_name: str, target_name: str, container_path: str, position: list) -> bool:
         """Write a placeholder COMP that loads a registered pre-built component.
@@ -3406,9 +3412,12 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 sentence, self._wire_entries.get((wire["key"], wire["source"])), "to"))
 
         # Which In op each wire takes, and one wire written twice is one: core/wires.py.
+        for w in wires:
+            w["family"] = self._source_family(w["source"])
         bound, refused = _WIRES.into_loaded(comp_name, tox, in_names,
                                             entry.get("index_authority", True), wires,
-                                            self._to_write(key))
+                                            self._to_write(key),
+                                            {d["name"]: d["family"] for d in in_ops})
         for _kind, sentence, wire, _in_op in refused:
             refuse(sentence, wire)
         for n, ws in bound.items():

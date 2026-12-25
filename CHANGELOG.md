@@ -4114,6 +4114,42 @@
   text), which both tools refused. So is what a COMP gets from its `externaltox` or `clone`
   parameter, which nobody can see in the design (`td_validate` refused that at the top
   level).
+- **Which component is loaded from a file, and what the design gives it for nothing, is one
+  rule for both tools** (tickets 264 and 267; `MCP/engine/core/loaded_component.py`).
+  TouchDesigner reads an `external_tox` when the project is opened, and says nothing of what
+  it then drops. Both tools called these designs fine:
+  - *Values.* `"parameters": {"Amount": 0.5}` on such a component has no effect: the values
+    saved in the `.tox` replace it. Both tools now say so, at every depth, as they do for a
+    palette component, also for a value declared in `customPars`, and name the way to keep it,
+    as it was read in TouchDesigner 2025.33550: `reloadbuiltin` off for a built-in one,
+    `reloadcustom` off together with `customPars` for a custom one. Nothing is said of a
+    switch of the link itself, nor of what the design keeps that way. Its own names are written as they are
+    given: `Scale` became `scale`, a list named `Size` became `sizex` and `sizey`, and under
+    `params` td_validate refused them ("does not exist for COMP:base").
+  - *The part that is loaded.* With `subcompname` the In and Out ops are those of the
+    component it names, where the build took the root's: right wires were refused, wrong ones
+    written. A name the file does not hold is a warning, and an error with a wire. Given as an
+    expression it is written as one.
+  - *A wrapper file without `subcompname`* is refused with any wire. A wire out of a named Out
+    op was written into nothing.
+  - *A file that is missing or cannot be read* is a warning with the reason, the wires that
+    were written without a check, and the folder a relative path begins in: the `.toe`'s, or
+    for a `.tox` the one of the project that loads it. Still refused: a wire that cannot be
+    written without the file.
+  - `"enableexternaltox": false` counts (the build's own line `on` followed it), and both tools
+    say that the component then stays empty.
+  - `palette` and `external_tox` on one operator are refused by both tools: only the first was
+    loaded. A wire from an Out op that a loaded component does not have into a component of the
+    design is refused, as it was into an operator.
+  - td_validate names the wires it could not check inside a component too, and the advice for a
+    refused wire names an In op of the wire's own family, no longer the first by letter.
+- **A registered component whose file has changed since, or is gone, is said by both tools**
+  (ticket 267; a warning). A build wires a registered component by the In and Out ops of its
+  registration and never looked at the file. `register_component` now keeps the file's size,
+  time and checksum in the entry; an older entry has none and is compared with nothing. A
+  damaged entry under the name of a component TouchDesigner ships, or a registry file nobody
+  can read, is a warning as well: the shipped component was loaded in its place without a word.
+  A byte order mark at the start of that file is no damage any more.
 - **`c/out1` stays `c/out1` when a parameter fills the component `c`** (ticket 236).
   `noise1/out1` is `noise1`, and the build shortened the name the same way for a COMP whose
   `externaltox` or `clone` parameter gives it its content. `c/out1` and `c/out2` were both

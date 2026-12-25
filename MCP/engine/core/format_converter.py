@@ -18,13 +18,13 @@ from .operator_registry import OperatorRegistry
 from .glsl_uniforms import design_names as _names_of_uniforms
 from .glsl_uniforms import design_uniform_findings
 from .custom_pars import names_of as _custom_names_of
-from .custom_pars import loaded_names as _loaded_custom_names
 from .custom_pars import design_custom_par_findings
 from .item_lists import design_item_list_findings
 from . import built_empty as _built_empty
 from . import design as _design
 from . import design_parts as _design_parts
 from . import input_limits as _input_limits
+from . import loaded_component as _loaded_component
 from . import menu_values as _menu_values
 from . import switched_off as _switched_off
 from . import wires as _wires
@@ -33,6 +33,7 @@ from . import dat_files as _dat_files
 from . import operator_flags as _operator_flags
 from .component_registry import (
     connectors as _registry_connectors,
+    registry_notes as _registry_notes,
     load_registry as _load_component_registry,
     unknown_component_message,
 )
@@ -365,7 +366,14 @@ class FormatConverter:
         network.unchecked_sources = [
             {"sentence": u["sentence"], "location":
                 f"/{metadata.root_comp}/{u['component']}" if u["nested"] else u["component"]}
-            for u in unchecked]
+            for u in unchecked if u["node"] is None]
+        # ... and the wires of a component below the top level whose .tox only the build
+        # reads (ticket 267). The component-wiring stage says it for the top level's.
+        network.unread_components = [
+            {"location": f"/{metadata.root_comp}/{u['component']}",
+             "sentence": _loaded_component.not_read(
+                 u["component"], _loaded_component.path_of(u["node"]), u["labels"])}
+            for u in unchecked if u["node"] is not None and u["nested"]]
         # ... and the numbers that reach another In op of a component than its list has in
         # that place: a warning, in the words of the build's (ticket 277).
         network.counted_findings = [
@@ -390,17 +398,14 @@ class FormatConverter:
         # The custom parameters each top-level operator declares, by its place in
         # ``operators``: its own parameters, which the semantic and schema stages must not
         # take for unknown ones.
+        # With them the ones a loaded .tox declares, which no design lists (ticket 251).
         network.custom_par_names = {
             place: sorted(names) for place, node in enumerate(nodes)
-            for names in [_custom_names_of(node)] if names}
+            for names in [{*_custom_names_of(node),
+                           *_loaded_component.names_given(node)}] if names}
         # The same for a value under the name of a uniform the operator lists (ticket 272).
         network.uniform_names = {place: sorted(names) for place, node in enumerate(nodes)
                                  for names in [_uniform_names(node)] if names}
-        # The names an operator that loads a .tox gives for that .tox's own custom
-        # parameters, by its place too (ticket 251): the semantic stage does not look them up.
-        network.loaded_par_names = {
-            place: sorted(names) for place, node in enumerate(nodes)
-            for names in [_loaded_custom_names(node)] if names}
         network.nested_operators = self._nested_operators(tree, nodes, metadata.root_comp)
         # Every palette reference below the top level, for the component-wiring stage: the
         # build refuses a name nobody registered and drops parameter values at any depth,
@@ -558,7 +563,7 @@ class FormatConverter:
         name = _called(node, "container" if entry else None)
         if not _design.usable_name(name):
             return _design_parts.no_name(where)
-        return _design_parts.component_not_text(f"{where} ('{name}')", node)
+        return _design_parts.component_problem(f"{where} ('{name}')", node)
 
     def _type_problem(self, node: Dict[str, Any], where: str) -> Optional[str]:
         """What is wrong with the type a builder node states, for a node whose form is
@@ -732,15 +737,20 @@ class FormatConverter:
         return out
 
     def _nested_palettes(self, tree, registry_cache: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Every palette reference the build writes inside a component, in design order:
-        {"path", "name", "interface"}. ``path`` is the one the build gives it
+        """Every palette and external_tox reference the build writes inside a component, in
+        design order: {"path", "name", "interface"}. ``path`` is the one the build gives it
         (``/project1/c/pal``), the form of every nested finding's location; ``interface``
         is what ``_component_interface`` gives a top-level one."""
-        return [{"path": "/" + node.path, "name": node.name,
-                 "interface": self._component_interface(
-                     node.raw, {"kind": "palette", "palette": node.raw["palette"]},
-                     registry_cache)}
-                for node in tree.in_design_order() if node.scope and node.is_palette]
+        out: List[Dict[str, Any]] = []
+        for node in tree.in_design_order():
+            raw = node.raw
+            if not node.scope or not isinstance(raw, dict) or not _is_component_node(raw):
+                continue
+            io = ({"kind": "palette", "palette": raw["palette"]} if raw.get("palette")
+                  else {"kind": "external_tox"})
+            out.append({"path": "/" + node.path, "name": node.name, "interface": dict(
+                self._component_interface(raw, io, registry_cache), rel_path=node.rel_path)})
+        return out
 
     def _component_interface(self, node: Dict[str, Any], io: Dict[str, Any],
                              registry_cache: Dict[str, Any]) -> Dict[str, Any]:
@@ -770,11 +780,19 @@ class FormatConverter:
                         "dropped_params": dropped}
             return {"kind": "palette", "palette": name, "known": True,
                     "tox": str(spec.get("tox_path") or f"{name}.tox").replace("\\", "/"),
+                    "notes": _registry_notes(name, node.get("name", "container"), reg),
                     "dropped_params": dropped, **_registry_connectors(spec)}
         if kind == "external_tox":
-            tox = node.get("external_tox") or node.get("externaltox")
+            try:
+                given = _design.merged_params(
+                    node, (registry_cache.get("listed") or {}).get(id(node)))
+            except ValueError:      # a parameter key that is no object: refused elsewhere
+                given = {}
             return {"kind": "external_tox", "known": False,
-                    "tox": str(tox).replace("\\", "/")}
+                    "tox": _loaded_component.path_of(node),
+                    "link_off": _loaded_component.link_off(given),
+                    "dropped_params": _loaded_component.lost_values(given, node),
+                    "undeclared": _loaded_component.undeclared(given, node)}
 
         # A COMP the design defines: its In and Out ops as the builder finds them, in
         # TouchDesigner's connector order (connectorder, then the name), each with the

@@ -253,8 +253,8 @@ ITSELF = {
     "beside one of its name that is switched off": [
         {"name": "a", "type": "base", "family": "COMP", "operators": [_names_it(False)]},
         _names_it(True)],
-    "by the field, which switches it on": [
-        _loads("glow.tox", parameters={"enableexternaltox": False})],
+    "by the field, and left on by such a word": [
+        _loads("glow.tox", parameters={"enableexternaltox": "no"})],
     "as it is written": [{"name": "part", "type": "base", "family": "COMP",
                           "parameters": {"externaltox": {"raw": "./glow.tox"}}}],
     "in an Engine COMP": [{"name": "part", "type": "engine", "family": "COMP",
@@ -316,15 +316,20 @@ HOLDERS = {
 
 
 @pytest.mark.requires_kb
-@pytest.mark.parametrize("holder, off", [
-    *[("by itself", off) for off in (False, 0, 0.0, "off", "0", "false", "", {"raw": "off"},
-                                     {"value": False})],
-    *[(holder, False) for holder in list(HOLDERS)[1:]]])
-def test_a_component_with_loading_switched_off_loads_nothing(tmp_path, packs, holder, off):
+@pytest.mark.parametrize("by, holder, off", [
+    *[(by, "by itself", off) for by in ("the parameter", "the field")
+      for off in (False, 0, 0.0, "off", "0", "false", "", {"raw": "off"}, {"value": False})],
+    *[("the parameter", holder, False) for holder in list(HOLDERS)[1:]],
+    # with the field, operators inside are refused for a reason of their own
+    ("the field", "in a component", False)])
+def test_a_component_with_loading_switched_off_loads_nothing(tmp_path, packs, by, holder, off):
     """TouchDesigner takes what is in it from the built file: no reason to refuse the design.
-    The file that stood there is kept, like any other."""
+    The file that stood there is kept, like any other. The field ``external_tox`` switches
+    loading on only when the design does not say it itself (ticket 267)."""
     _put(tmp_path, **{"glow.tox": "a person's component"})
-    answer = _built(tmp_path, "glow", "tox", {"operators": HOLDERS[holder](_names_it(off))})
+    part = _names_it(off) if by == "the parameter" else _loads(
+        "glow.tox", parameters={"enableexternaltox": off})
+    answer = _built(tmp_path, "glow", "tox", {"operators": HOLDERS[holder](part)})
     copy_of = "Backup/glow.before-rebuild-1.tox"
     assert any(copy_of in said for said in answer["warnings"]), answer
     assert (tmp_path / copy_of).read_text(encoding="utf-8") == "a person's component"
@@ -593,9 +598,11 @@ def test_notes_in_the_list_of_components_are_kept(tmp_path, packs, kind):
     assert len([w for w in answer["warnings"] if copy_of in w]) == 1, answer
     assert (tmp_path / copy_of).read_text(encoding="utf-8").endswith("\nmy notes\n")
     assert listed.read_text(encoding="utf-8") == own
-    # what the builder wrote is replaced quietly, also when another component is loaded ...
+    # what the builder wrote is replaced quietly, also when another component is loaded (that
+    # the component's file is not there is said of each) ...
     other = _built(tmp_path, "clock", kind, {"operators": [_loads("three.tox")]})
-    assert other.get("warnings", []) == first.get("warnings", [])
+    assert [w.replace("three.tox", "two.tox") for w in other.get("warnings", [])] \
+        == first.get("warnings", [])
     # ... and is no file "left by an earlier linked build"
     assert not _built(tmp_path, "clock", kind).get("warnings")
     assert _names(tmp_path / "Backup") == ["clock.components.before-rebuild-1.md"]

@@ -1,7 +1,7 @@
 {
  "about": "Written by build_standalone_tox.py beside the .tox it built: sha256 of the .tox and of each file it embeds (CRLF folded to LF). Checked by tests/unit/test_webserver_standalone_boot.py.",
- "built_from": "MCP API 1.27.0 @ 189829e5",
- "tox_sha256": "0238866e995bea8e68fe0397c415246e16231edd4256298a8a2c0c4bdc93391d",
+ "built_from": "MCP API 1.27.0 @ bf83179d",
+ "tox_sha256": "bc5e1d0b9230a2871db52f0981e44dfabd71691764a7933430df449c2b5cd14a",
  "files": {
   ".build": "4787fc67190b7ef17f4d1970e59c54f92931c57d7ff2bfb4e18b44eb73b6a698",
   "import_modules.py": "7d2eb2117b54d30406c0a53beccbcb6491b6d339524e282b4dbd28f5a62e35b8",
@@ -22,7 +22,7 @@
   "modules/mcp/controllers/session_handlers.py": "f62624bcd1f2547f5dbac8226f709617b98d7f0d405e964ffe072ad16272a4ca",
   "modules/mcp/controllers/tier_policy.py": "093d01ccf6c25a9f2b0a6fdcde0d02427a50cb9def73b63e8aaf4cfefa3618d0",
   "modules/mcp/services/__init__.py": "aaf6189009c7e6043230c7d692af9e30ee07f44dcea307a189d19ffe2d7b4c5c",
-  "modules/mcp/services/api_service.py": "8e9077d65bf90480e1327a23e772049775f066bc6cba99a1c20685e3ba08bb21",
+  "modules/mcp/services/api_service.py": "6aff1579d2b8c0d7bb512c2dd636ede880c7d72100998adb975c256a78f629b2",
   "modules/mcp/services/capture_service.py": "c1ed90e3301b046a156c13399d9ab01cf8ddbc8f65c72f546526d2f16adb83f3",
   "modules/mcp/services/error_monitor.py": "daad79ac973ddf120d43c882b693de0fd9b6215f561803fa47dc098d7d3499fb",
   "modules/mcp/services/glsl_status.py": "5f9b397c7ba135b6c8a8375675197c1b6851662e22ba86d067eb5881ab89b29a",
@@ -45,7 +45,7 @@
   "modules/utils/temp_viewers.py": "747c506705d8342bfbaa117a1b9c6bf6994cb3a17b67d2a3e06aecb98e7c02e0",
   "modules/utils/types.py": "d5da07f582bf83b89a3325f4c202e07002f83a810114986fe09f88c82519a8c2",
   "modules/utils/undo.py": "c39816f3162d00ec96bc2a643ec00d675406c9f9c2953e306163ac8e0c12dc74",
-  "modules/utils/unsaved_work.py": "fbe16cec2f9cc84a2aa44f4aac00394174a4395ddecc9246044fb5b32d3f8b9a",
+  "modules/utils/unsaved_work.py": "04371ecf5a0047327d4cbdefbf0e58c72839cba8fb16ec1bcaf73cfaf0849b00",
   "modules/utils/utils_logging.py": "efba2dc3394071a8f0002bde76d9461f94895701cad67112f02ddc13b6c57a49",
   "modules/utils/version.py": "9272ed2523ca3922f0bc47d400c959efa05be20769a5bd7405012294c8be8df6",
   "webserver_callbacks.py": "af9820ef89a4d40684974bff322c5dc1c10acc9968b512fcb6fceaadf1c24ed8"

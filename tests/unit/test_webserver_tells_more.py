@@ -557,7 +557,9 @@ def test_td_info_shows_the_project(live, api, service, monkeypatch):
         version="099", build="2025.33070", osName="Windows", osVersion="10"))
     _, text, _ = live("get_td_info", {}, service.get_td_info())
     assert "| Project file | D:/work/show/show.12.toe |" in text
-    assert "| Save number | 12 |" in text and "| Unsaved changes | no |" in text
+    assert "| Save number | 12 |" in text
+    # A callback's change shows neither here nor in TouchDesigner (read in 2025.33550).
+    assert "| Unsaved changes | no (a change the project makes by itself does not show here) |" in text
 
 
 def test_td_info_from_an_older_component_says_it_is_older(live):

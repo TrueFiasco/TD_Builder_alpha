@@ -503,16 +503,34 @@ same licensing line `bless()` draws by refusing to store result envelopes.
 
 ## Release procedure (D-E) — agent-gate capture is REQUIRED before tagging
 
+The whole release list, from a ready `main` to a public tag, is
+[`docs/RELEASING.md`](../../docs/RELEASING.md). The capture is its steps 11 to 14: when it
+runs, what "green" means, and what this harness's exit code and the `baseline.json` it writes
+do and do not say. The rule of this section stands: no tag without the capture. Where the two
+pages differ on how, follow the list. Point 3 says what stands in for the manual live suites
+for 0.3.0.
+
 Before tagging any post-remediation release:
 
 1. Run a fresh **full capture**: `run_agent_eval.py --lane model --capture-baseline
-   --n 5` (or `--lane model --all --k 3` for a gate check without re-baselining).
+   --n 5 --spend-cap 50` (or `--lane model --all --k 3` for a gate check without
+   re-baselining). The cap is needed because 18 scenarios at five trials cost about
+   28 to 32 dollars at API price (5.30 dollars for one trial of each of 17 on
+   2026-12-17), above the 25 dollars of `sweep_spend_cap_usd`, and at that default the
+   sweep stops itself and books every later trial ERROR, the last scenarios (s19 to
+   s21, all gates) among them.
 2. The gate set must be **green**. A red gate scenario **BLOCKS the tag** unless
    the owner writes an override note that joins the release record (name the
-   scenario, the fingerprint, and why shipping anyway is acceptable).
-3. This sits beside the manual live suites (ladder P3–5, Penrose P10–P12) in the
-   release checklist — the automated agent-gate covers the offline behavior; the
-   manual suites cover live behavior. Both are required.
+   scenario, the fingerprint, and why shipping anyway is acceptable). For 0.3.0,
+   green is every scenario of the committed gate set at five passes of five
+   (`docs/RELEASING.md`, step 13).
+3. The automated agent-gate covers the offline behavior; live behavior needs a
+   proof of its own. This rule names two manual live suites for it (ladder P3–5,
+   Penrose P10–P12). They are not in this repository and cannot be run as
+   written. **For 0.3.0** the live lists, an install from nothing and the owner's
+   own testing stand in for them (`docs/RELEASING.md`, Part 4), and the owner
+   signs off that replacement before the tag. The suites come back into this rule
+   when they are in the repository.
 
 ## Re-baseline / re-bless procedures
 
@@ -535,6 +553,21 @@ Before tagging any post-remediation release:
 
 ## Changelog
 
+- **For 0.3.0, the live lists and an install from nothing stand in for the
+  manual live suites** (2026-12-25). Point 3 of the release procedure named the
+  ladder and Penrose suites, which are not in this repository. The release list
+  (`docs/RELEASING.md`) says what stands in for them and what green is for this
+  release; the owner signs both off before the tag. No scenario, gate set or
+  baseline changed.
+- **The baseline's identity is refreshed by hand; the release capture names
+  its spend cap** (2026-12-25, owner 2026-12-24: "refresh by hand without a
+  model run until then: agree"). `live_tool_inventory_hash` now holds the hash
+  of the 24 live tools of pull requests 126 and 127, with `engine_code_hash`
+  and `git_sha` of the main it was checked on, under the note
+  `_provenance.identity_refresh_2026_12_25`; no record, pass rate or trace
+  changed. The nightly compares again, until the knowledge base publish moves
+  `kb_sha`. The release procedure passes `--spend-cap 50`: a full capture costs
+  more than the 25 dollars of `config.json`, which stays as it is.
 - **"Compared" means a FAIL there is red; the identity records the setting
   sources; the pull-request step reads pytest's summary** (code review
   2026-12-23, range 2, after ticket 67). A scenario recorded below 5/5 that is

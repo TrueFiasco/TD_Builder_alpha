@@ -1136,6 +1136,36 @@ def _encode(model, texts, normalize: bool = False, batch_size: int = 256, thread
                         batch_size=batch_size, normalize_embeddings=normalize)
 
 
+def write_collection(vdb: Path, collection: str, ids: list, embeddings, documents: list,
+                     metadatas: list, batch: int = 512) -> int:
+    """A new collection in the folder ``vdb``, its vector index saved up to the last chunk.
+
+    Chroma saves the index after every ``sync_threshold`` chunks (1,000 unless told). What
+    comes after the last save it puts into the index again at each start, on several threads:
+    the index then differs from start to start, and with it what a search finds. So the
+    short batch goes first and each later one is a save."""
+    import sqlite3
+    import chromadb
+    n = len(ids)
+    each = max(3, min(batch, n))          # Chroma takes no less than 3
+    coll = chromadb.PersistentClient(path=str(vdb)).create_collection(   # default L2 space
+        collection, metadata={"hnsw:sync_threshold": each, "hnsw:batch_size": min(100, each)})
+    cuts = sorted({0, *range(n % batch, n + 1, batch)})
+    for i, j in zip(cuts, cuts[1:]):
+        coll.upsert(ids=ids[i:j], embeddings=[e.tolist() for e in embeddings[i:j]],
+                    documents=documents[i:j], metadatas=metadatas[i:j])
+    if n >= each:
+        db = sqlite3.connect(f"{(Path(vdb) / 'chroma.sqlite3').resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            saved = dict(db.execute("SELECT s.scope, m.seq_id FROM max_seq_id m JOIN segments s ON s.id = m.segment_id"))
+        finally:
+            db.close()
+        if saved.get("VECTOR") is None or saved["VECTOR"] != saved.get("METADATA"):
+            raise RuntimeError(f"Chroma saved the vector index only up to {saved.get('VECTOR')} of "
+                               f"{saved.get('METADATA')} in {vdb}: a search would not find the same at each start")
+    return coll.count()
+
+
 # ---------------------------------------------------------------------------
 # Vector DB build — replicates the shipped search_docs round-trip exactly.
 # ---------------------------------------------------------------------------
@@ -1143,7 +1173,6 @@ def build_vector_db(rows: list[dict], out_dir: Path,
                     collection: str = COLLECTION, model_id: str = MODEL_ID,
                     batch: int = 512, normalize: bool = False) -> int:
     import shutil
-    import chromadb
     from sentence_transformers import SentenceTransformer
 
     model = SentenceTransformer(model_id)
@@ -1157,9 +1186,6 @@ def build_vector_db(rows: list[dict], out_dir: Path,
         shutil.rmtree(vdb)
     vdb.mkdir(parents=True, exist_ok=True)
 
-    client = chromadb.PersistentClient(path=str(vdb))
-    coll = client.create_collection(collection)   # default L2 space, matching shipped
-
     # disambiguate duplicate ids; keep the original id in meta.orig_id (shipped behavior)
     seen: dict[str, int] = {}
     ids: list[str] = []
@@ -1169,12 +1195,5 @@ def build_vector_db(rows: list[dict], out_dir: Path,
         ids.append(rid if c == 0 else f"{rid}__dup{c}")
         seen[rid] = c + 1
 
-    for i in range(0, len(rows), batch):
-        j = min(i + batch, len(rows))
-        coll.upsert(
-            ids=ids[i:j],
-            embeddings=[e.tolist() for e in embs[i:j]],
-            documents=texts[i:j],
-            metadatas=[{**coerce_meta(r["meta"]), "orig_id": r["id"]} for r in rows[i:j]],
-        )
-    return coll.count()
+    return write_collection(vdb, collection, ids, embs, texts,
+                            [{**coerce_meta(r["meta"]), "orig_id": r["id"]} for r in rows], batch)

@@ -43,8 +43,8 @@ DATA = _REPO_ROOT / "MCP" / "engine" / "core" / "file_parameters.json"
 # The measurement the list is written from: on the maintainer's machine, never in CI.
 MEASURED = Path(r"C:/TD_Builder_v0.1_tests/reports/kb-edits-2026-12-18")
 FAMILIES = ("CHOP", "TOP", "SOP", "DAT", "COMP", "MAT", "POP")
-SELF_CONTAINED = ("none: {} is self-contained (shader, script and table text embedded, no "
-                  "file linked)")
+SELF_CONTAINED = ("none: {} is self-contained as far as its plain values say (shader, script and "
+                  "table text embedded, no file linked)")
 
 
 # --------------------------------------------------------------------------------------
@@ -136,7 +136,8 @@ def test_style_and_named():
     named = lambda v, d=None: fp.named("File", v, d)  # noqa: E731
     assert named("media/clip.mov") == ("media/clip.mov", False)
     assert named("media\\clip.mov") == ("media/clip.mov", False)
-    assert named('"media/clip.mov"') == ("media/clip.mov", False)
+    # quotation marks belong to the text: TouchDesigner looks for them in the name (ticket 260)
+    assert named('"media/clip.mov"') == ('"media/clip.mov"', False)
     assert named("clip.mov") == ("clip.mov", False)
     for absolute in ("C:/media/clip.mov", "C:\\media\\clip.mov", "/media/clip.mov",
                      "\\\\server\\share\\clip.mov", "$MEDIA/clip.mov",
@@ -239,15 +240,10 @@ def test_a_movie_file_in_with_a_file_names_it(tmp_path, tox):
 @BOTH
 @pytest.mark.parametrize("op", [
     {"name": "movie1", "type": "moviefilein", "family": "TOP"},
-    {"name": "movie1", "type": "moviefilein", "family": "TOP",
-     "parameters": {"file": {"expr": "project.folder + '/media/clip.mov'"}}},
-    {"name": "movie1", "type": "moviefilein", "family": "TOP",
-     "expressions": {"file": "project.folder + '/media/clip.mov'"}},
     _movie(value="$TT/Map/Banana.tif"),
     _movie(value="https://example.com/clip.mp4"),
     _movie(value=""),
-], ids=["left out", "an expression", "an expression apart", "TouchDesigner's own folder",
-        "a web address", "empty"])
+], ids=["left out", "TouchDesigner's own folder", "a web address", "empty"])
 def test_what_names_no_file_of_the_project_is_not_listed(tmp_path, tox, op):
     b = _build(tmp_path, [op], tox)
     assert b.files_needed() == SELF_CONTAINED.format("p.tox" if tox else "p.toe")
@@ -310,8 +306,9 @@ def test_a_component_file_ticket_72_lists_appears_once(tmp_path, tox):
            _movie()]
     b = _build(tmp_path, ops, tox)
     assert b.files_needed() == (
-        "the component file(s) it loads by path: comps/c1.tox; the 1 file(s) and folder(s) "
-        f"its parameters name by relative path, {_where(tox)}: 'media/clip.mov' (movie1 file)")
+        f"the component file(s) it loads by relative path, {_where(tox)}: comps/c1.tox; the 1 "
+        f"file(s) and folder(s) its parameters name by relative path, {_where(tox)}: "
+        f"'media/clip.mov' (movie1 file)")
 
 
 @pytest.mark.requires_kb
@@ -360,7 +357,8 @@ def _comp(pars, values=None, name="c1"):
 @BOTH
 def test_a_custom_file_or_folder_parameter_is_listed(tmp_path, tox):
     """The style the design declares it with says it names a file or a folder: the value
-    the design gives it, else the default it declares. An expression is not listed."""
+    the design gives it, else the default it declares. An expression is named as one
+    nobody looked at (ticket 269)."""
     pars = [{"name": "Clip", "type": "file", "page": "Media"},
             {"name": "Stills", "type": "folder", "page": "Media", "default": "stills"},
             {"name": "Lut", "type": "file", "page": "Media"},
@@ -369,7 +367,8 @@ def test_a_custom_file_or_folder_parameter_is_listed(tmp_path, tox):
                                        "Lut": {"expr": "project.folder + '/a.cube'"}})], tox)
     assert b.files_needed() == (
         f"the 2 file(s) and folder(s) its parameters name by relative path, {_where(tox)}: "
-        f"'media/clip.mov' (c1 Clip), the folder 'stills' (c1 Stills)")
+        f"'media/clip.mov' (c1 Clip), the folder 'stills' (c1 Stills); c1 Lut runs on an "
+        f"expression and was not looked at, so it may need a file {_where(tox)}")
 
 
 def _start(folder):

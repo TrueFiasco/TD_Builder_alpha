@@ -1039,25 +1039,26 @@ def _score_artifact(spec, run: NormalizedRun, work_dir: Path, res: ScoreResult) 
 
 
 def _decode_dat_text(path: Path) -> str:
-    """Text of an expanded DAT `.text`/`.table`. `.text` is TD's binary form
-    (b"2\\n*" + 5 x u32 + u32 length + utf-8 body); `.table` is b"1\\n*" + pad +
-    4 x u32 (?, rows, cols, ?) then cells (u32 type, u8 len, bytes, 3 pad),
-    returned as tab-separated rows. Anything else is read as plain utf-8."""
+    """Text of an expanded DAT `.text`/`.table`. Both are TD's binary form, with
+    numbers of four bytes, high byte first: `.text` is b"2\\n*" + 5 numbers + the
+    length + the utf-8 body; `.table` is b"1\\n*" + 4 numbers (1, rows, cols, 0),
+    then each cell as its kind (2), its length and its bytes, returned as
+    tab-separated rows. Anything else is read as plain utf-8."""
     import struct
     raw = path.read_bytes()
     try:
         if path.suffix == ".text" and raw[:3] == b"2\n*" and len(raw) >= 27:
             (n,) = struct.unpack(">I", raw[23:27])
             return raw[27:27 + n].decode("utf-8", errors="replace")
-        if path.suffix == ".table" and raw[:3] == b"1\n*" and len(raw) >= 22:
-            _, rows, cols, _ = struct.unpack("<4I", raw[6:22])
-            pos, out = 22, []
+        if path.suffix == ".table" and raw[:3] == b"1\n*" and len(raw) >= 19:
+            _, rows, cols, _ = struct.unpack(">4I", raw[3:19])
+            pos, out = 19, []
             for _r in range(rows):
                 row = []
                 for _c in range(cols):
-                    ln = raw[pos + 4]
-                    row.append(raw[pos + 5:pos + 5 + ln].decode("utf-8", errors="replace"))
-                    pos += 5 + ln + 3
+                    _kind, ln = struct.unpack(">2I", raw[pos:pos + 8])
+                    row.append(raw[pos + 8:pos + 8 + ln].decode("utf-8", errors="replace"))
+                    pos += 8 + ln
                 out.append("\t".join(row))
             return "\n".join(out) + "\n"
     except (struct.error, IndexError):
@@ -1221,8 +1222,10 @@ def guidance_uptake(run: NormalizedRun, skills_root: Path | None = None) -> dict
                         that returned content books ERROR instead)
     expert_fetches      every get_expert_prompt call: expert, phase, part (the
                         tool's defaults filled in), turn, ok, and parts when the
-                        answer says "part k of N"
-    experts_fetched     distinct expert/phase pairs fetched successfully
+                        answer says "part k of N". A call for a file of the how-to
+                        skill has expert None and skill_file in place of phase
+    experts_fetched     distinct expert/phase pairs fetched successfully (a skill
+                        file is not one)
     first_build_turn    turn of the first td_build_project call, to tell
                         guidance read before building from guidance read after
     """
@@ -1251,8 +1254,13 @@ def guidance_uptake(run: NormalizedRun, skills_root: Path | None = None) -> dict
         if tc.name != EXPERT_TOOL:
             continue
         args = tc.args or {}
-        fetch = {"expert": args.get("expert_name"), "phase": args.get("phase") or "build",
+        fetch = {"expert": args.get("expert_name") or None,
+                 "phase": args.get("phase") or "build",
                  "part": _as_int(args.get("part"), 1), "turn": tc.turn, "ok": tc.ok}
+        if fetch["expert"] is None and args.get("skill_file"):
+            # A file of the how-to skill, not an expert (ticket 307): no phase.
+            fetch = {"expert": None, "skill_file": args["skill_file"],
+                     **{k: fetch[k] for k in ("part", "turn", "ok")}}
         m = _EXPERT_PART_RE.search((tc.result_text or "").split("\n", 1)[0])
         if m:
             fetch["parts"] = int(m.group(2))
@@ -1266,7 +1274,8 @@ def guidance_uptake(run: NormalizedRun, skills_root: Path | None = None) -> dict
         "skill_file_reads": reads,
         "other_reads": other_reads,
         "expert_fetches": experts,
-        "experts_fetched": sorted({f"{e['expert']}/{e['phase']}" for e in experts if e["ok"]}),
+        "experts_fetched": sorted({f"{e['expert']}/{e['phase']}" for e in experts
+                                   if e["ok"] and "skill_file" not in e}),
         "first_build_turn": next((tc.turn for tc in run.tool_calls
                                   if tc.name == "td_build_project"), None),
     }

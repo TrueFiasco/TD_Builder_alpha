@@ -13,6 +13,28 @@
   stops the start. The advised command renews a KB built on this computer too, in one step.
   A test holds the numbers this repository ships together: server,
   package, `KB/manifest.json` and `scripts/vector_db_release.json`.
+- **Search: a parameter page that repeats on several operators is shown once** (ticket 324).
+  - *Copies once.* 1,077 of 2,827 parameter pages are a copy of another operator's page
+    but for the operator's name (the "Common" page, for example), and one page could fill
+    8 of 10 results. The best ranked one stays. Its metadata says on how many other
+    operators the page stands (`also_on_operators`) and names up to three of them
+    (`also_on`). Two pages count as one only if they also hold the same parameter codes:
+    the Layout page of Parameter COMP reads like Container COMP's and has two codes more,
+    so those stay two results. `RS_USE_COPY_DEDUP=0` turns this off, and so does
+    `RS_USE_DEDUP=0`, which now turns off every removal of duplicates.
+  - *One score reads lower and the search is not worse.* nDCG@10 of
+    `eval/param_unnamed_queries.jsonl` falls from 0.5914 to 0.5274 on the fourth build of
+    0.3.0, with recall@5 and the first-place score unchanged. That set counted every copy
+    of one page as a further right answer; shown once, a list holds fewer of them.
+  - *Two ranking weights can be set for a gate run and are not changed.*
+    `RS_OP_PARAM_BOOST` (the page of the operator a question names) and
+    `RS_CONCEPT_DEMOTE` (concept entries) both stay at 3. They are tried at 5 on the gate
+    of the next knowledge base: a re-score over stored candidates gave the gate's
+    parameter first-place score 0.958 -> 1.000 and held-out palette 0.792 -> 0.833 with no
+    question lower. The constants are raised only if that gate confirms it.
+- **The search starts about 3 s sooner** (ticket 324). The embedding model is loaded from
+  the local cache first (0.2 s against 3.3 s); before, each start asked the network. A
+  fresh install still downloads it once.
 - **Every operator made for two families takes its source from a wire** (ticket 286). Seven
   did (SOP to CHOP, CHOP to TOP ...). The wire into the other nine was refused: CHOP, SOP,
   TOP and DAT to POP, DAT to SOP, and POP to CHOP, SOP, TOP and DAT. The build turns it into
@@ -1535,6 +1557,22 @@
   knowledge base, about half a minute after a server start (they said 5 to 10 minutes or
   more). The README no longer calls palette components broken, and says to close the AI
   app before updating the knowledge base.
+- **The quick start works as typed, and says where to report a problem** (tickets 314 and 315).
+  - It begins with getting the code, with git or as a ZIP, and every command names the venv's own
+    Python. Before, `Activate.ps1` was refused by Windows' default policy, and
+    `py -3.11 -m pytest` started the system Python, which has none of the packages.
+  - `scripts/fetch_vector_db.py` asks for the rest when the connection breaks off. Python's
+    download then ends without an error: on one computer five of five came out 5 to 10 MiB
+    short, and the script could only say so and stop.
+  - The pages for Claude Desktop and Cursor say to write paths with `/`: a pasted Windows path is
+    not valid JSON.
+  - The README's numbers say when they were measured. "Every release must pass" was not so: the
+    build check needs TouchDesigner, and its last full run on record is of 18 July 2026.
+  - The Claude Code page explains the app's permission rule for live scripts, what one gives up by
+    it, and how to be asked before a script closes the project.
+  - A bug form on GitHub asks for the versions, the design or the call, and the answer, and warns
+    not to paste a token, a licence key or a private path. The README and `docs/KNOWN_ISSUES.md`
+    link it, and say in a few lines what TD Builder does not do.
 - **The knowledge base is rebuilt: version 0.2.2, TouchDesigner 2025.33070** (release
   `kb-v0.2.2`; run `python scripts/fetch_vector_db.py` after updating). 669 entries and 6,549 chunks (were 663 and 6,447); every one of the 650
   operators TouchDesigner can create has an entry. Search quality on the same
@@ -1781,6 +1819,13 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **A KB build makes the files for a search without torch** (ticket 324). Both search models
+  as ONNX (`models/<model>/model.onnx`), and `param_lane/`: every parameter of the registry,
+  one entry for each distinct code, label and description, with its vector. Loading torch
+  and sentence-transformers is most of a server's start today. Nothing in this version reads
+  the files: they are in the KB so that the code that does needs no second download. The
+  step checks itself against torch before it writes (`kb_build/build_search_files.py`). A KB
+  to be published is built with `--version X.Y.Z`: its manifest then names version and release.
 - **A client that cannot load skills gets the how-to skill's files from the offline server**
   (ticket 307). `get_expert_prompt` takes `skill_file`: `skill_file="list"` names the files of
   `Agents/td-builder-howto/`, and `skill_file="<name>"` returns one of them, `SKILL.md` or a
@@ -2880,11 +2925,12 @@
   `from time import sleep as x` gives it.
 - **With two TouchDesigners open, `get_td_info` says which project answers** (ticket 318; the live
   client only, no new component). Two projects with the component both start on port 9981 without an
-  error, and the first gets every call, whichever window is in front; the client said so only with the
+  error, and only one gets the calls, whichever window is in front; the client said so only with the
   answer to an edit that was made already. `get_td_info` now says when a second TouchDesigner, or
   another program, listens on the port, names the project that answers, and tells the way out. It asks
   Windows; on another system, or for a TouchDesigner on another computer, nothing is said. The set-up
-  pages say how to work in two projects: another **Port** and a second live server entry.
+  pages say how to work in two projects: another **Port**, which counts at once, and a second live
+  server entry.
 - **"Unsaved changes" of a live project is no longer always "yes"** (ticket 195). TouchDesigner's list
   of changed components has 92 names in an untouched project, and a save does not empty it. It is now
   compared with the list right after the last save. `get_td_info` says yes, no or not known, and a

@@ -2624,6 +2624,29 @@
     tools now say so and give the bare name. Over 8,775 recorded designs no text leaves the
     design that way: the five that leave it are four bare `..` (the parent, a default of
     several parameters, still quiet) and one `../src` with no `src` in the design.
+- **A custom parameter a design declares arrives with its menu, its limits and its value, or
+  the design is refused** (ticket 258). Several forms were passed as valid and lost without a
+  word; the guide's own example lost every control when it was given to the tools as printed.
+  - `customPars` at the top of a design, on no operator, were dropped. `td_validate` and both
+    builds refuse them now and say where they belong. The guide's example stands inside
+    `"operators"`, and a test runs it through both tools.
+  - A value goes to the parameter it names also in another letter case (`count` for `Count`)
+    or by its label; the answer says so under `adjusted`. A built-in parameter of exactly
+    that name goes first (`translate` with a list of values is one: it is `tx`, `ty` and
+    `tz`), and a name that fits two is refused.
+  - Values take the forms a built-in parameter's take. A text that is an expression is written
+    as one for a parameter that names an operator (`"op('noise1')"`), and a value of a
+    `python` parameter always is, a number too, as TouchDesigner writes it: as a text it
+    arrived empty.
+  - `menuLabels` beside `menuItems` are the words shown. Menu keys on another type are refused
+    with the type to write.
+  - `clampMin` and `clampMax` take yes or no, also as the words an operator's flags take. A
+    number there held the value at `min` or `max`, not at that number; it is refused.
+  - On an operator that is no component the warning is true now: it names the values left out,
+    and for a Script operator the way that does work (`onSetupParameters`).
+  - A build that refuses a custom parameter does so before it writes any file.
+  - The rule stands in one place, `MCP/engine/core/custom_pars.py` (`take`), which
+    `td_validate`, both builds and every check that reads a node's parameters ask.
 - **A `"parent"` the `.tox` build cannot follow is refused** (ticket 241). The build kept
   only the last part of what `"parent"` names and never asked what it is, so three kinds of
   design were valid and SUCCESS and gave a wrong file: `"parent": "p/q"`, with `p` holding a

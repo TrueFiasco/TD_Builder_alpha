@@ -1123,8 +1123,8 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
         if not any(v is None or isinstance(v, (dict, list, tuple))
                    or menu_values.is_resolution(k) for k, v in rest.items()):
             continue
-        own = custom_pars.declared_names(node.raw)
         token = written_token(node)
+        own = custom_pars.declared_names(node.raw, params, token)
         renamed, twice = param_names.item_list_names(token, rest)
         items = []
         if not twice:
@@ -1834,7 +1834,7 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
       every parameter of a palette component (it loads with its saved values)
       ``subcompname`` of a component that loads its inside from a file
       a DAT's ``file`` / ``syncfile`` / ``loadonstart`` when it names a file as text
-      the values of a component's own custom parameters (``custom_pars.value_entries``)
+      the values of the custom parameters the node declares (``custom_pars.take``)
       the items of a list operator (``item_lists.take``)
       ``linked``, and on a GLSL TOP with uniforms ``pixeldat`` and ``shader_dat``
 
@@ -1868,7 +1868,7 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     token = written_token(node)
 
     def without_custom(params):
-        return _custom_split(node, token, params)[1]
+        return _without_custom(node, token, params)
 
     if node.is_container:                   # the container writer
         return without_custom(params)
@@ -1932,31 +1932,27 @@ def output_attrs_default(token: str, codes: dict) -> Optional[str]:
     return None if set(own) & set(codes.values()) else own[0]
 
 
-def _custom_split(node, token: str, params: dict):
-    """(the values ``params`` gives the component's own custom parameters, [(name, value)] as
-    given, and the other parameters) where the build writes them (``custom_pars``), else
-    ([], ``params``): no custom parameters, no component, or a step the build refuses."""
+def _without_custom(node, token: str, params: dict) -> dict:
+    """``params`` without the values of the custom parameters ``node`` declares
+    (``custom_pars.take``); all of them where the build refuses the design."""
     from . import custom_pars
 
-    raw, name = node.raw, node.name
-    if not custom_pars.has_custom_pars(raw) or not str(token).startswith("COMP:"):
-        return [], params
-    pars, _pages, problems = custom_pars.check_custom_pars(raw, name)
-    if problems:
-        return [], params
-    _entries, rest, problems = custom_pars.value_entries(pars, params, name)
-    if problems:
-        return [], params
-    return [(k, v) for k, v in params.items() if k not in rest], rest
+    if not custom_pars.has_custom_pars(node.raw):
+        return params
+    return custom_pars.take(node.raw, params, node.name, token).rest
 
 
 def custom_values(node, token: str) -> list:
-    """The values the design gives ``node``'s own custom parameters, [(name, value)] as given,
-    where the build writes them; ``writer_params`` leaves them out (ticket 259)."""
-    params = node.params_or_none()
-    if not params or node.is_palette:
+    """The values the design gives ``node``'s own custom parameters that may be written as an
+    expression, [(name, value)], where the build writes them; ``writer_params`` leaves them
+    out (ticket 259)."""
+    from . import custom_pars
+
+    params = dict(node.params_or_none() or {})
+    if node.is_palette or not custom_pars.has_custom_pars(node.raw) \
+            or not custom_pars.take(node.raw, params, node.name, token).pars:
         return []
-    return _custom_split(node, token, dict(params))[0]
+    return custom_pars.expressions_given(node.raw, params, node.name, token)
 
 
 def writer_items(node, token: str):
@@ -1969,8 +1965,8 @@ def writer_items(node, token: str):
     params = node.params_or_none()
     if not params or node.is_palette or node.is_container:
         return [], {}
-    renamed, twice = param_names.item_list_names(token, _custom_split(node, token,
-                                                                      dict(params))[1])
+    renamed, twice = param_names.item_list_names(token, _without_custom(
+        node, token, dict(params)))
     if twice:
         return [], {}
     _cparm, _rest, values, errors, _warnings = item_lists.take(token, renamed, node.name)

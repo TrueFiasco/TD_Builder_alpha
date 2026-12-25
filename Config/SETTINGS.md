@@ -66,6 +66,12 @@ root `.env`), like the other offline knobs above.
   edited component before and after it and says which are new, still there and gone, or that
   nothing is new (two extra reads, the timeline read along with them). `0`, `off`, `false` or `no` switches it off.
 
+- `TD_BUILDER_LIVE_ANY_ACCOUNT` (default: unset) — unset, the client sends a call only when every
+  program that listens on TouchDesigner's port runs under its own account (on Windows, with
+  TouchDesigner on the same computer). Set to `1` for a TouchDesigner under another account or
+  started as administrator, or for a port that Windows itself forwards. See `MCP/COMM_LAYER.md`,
+  "Who is on the port".
+
 Set these in the MCP client config's `"env"` block for `td-builder-live` (see `MCP/README.md`).
 The **live server reads only the process environment** — it does not load the root `.env` (that
 file feeds the offline server's search stack).
@@ -73,8 +79,8 @@ file feeds the offline server's search stack).
 Five settings belong to **TouchDesigner's own environment**, not to the MCP client config, because
 the webserver component inside TouchDesigner reads them:
 - `TD_BUILDER_LIVE_LOCAL_ONLY` (default: unset) — unset, the component's port answers every
-  machine on the network that presents the token. Set to `1`, the port is bound to `127.0.0.1`
-  and callers from other machines are refused. Set it where TouchDesigner will inherit it
+  machine on the network that presents the token. Set to `1`, the port is bound to `127.0.0.1`,
+  and the component answers only while it is. Set it where TouchDesigner will inherit it
   (Windows: `setx TD_BUILDER_LIVE_LOCAL_ONLY 1`), then restart TouchDesigner. See
   `MCP/COMM_LAYER.md`, "Local-only lock".
 - `TD_BUILDER_LIVE_UNDO` (default: unset = on) — unset, each live edit (a node tool,
@@ -104,6 +110,10 @@ One switch is a **parameter on the webserver component** itself, not an environm
   component older than MCP API 1.13.0 has no such toggle: drag in the current
   `mcp_webserver_base.tox`. See `MCP/td-webserver/README.md`, "Follow Agent".
 
+The component's **Port** (default 9981) and **Local Address** (`Localaddress`, default empty: every
+network interface; since MCP API 1.27.0) say where its server listens. While
+`TD_BUILDER_LIVE_LOCAL_ONLY` is set it listens on `127.0.0.1`, whatever Local Address says.
+
 ## Feedback records (D4 — opt-in, local-only)
 A diagnostic aid for your own debugging and for filing issue reports. **Off by default**;
 set `TD_FEEDBACK_ENABLED=true` (env, `.env`, or `search_config.json → "feedback_enabled"`)
@@ -123,7 +133,10 @@ to turn it on. When enabled, each **offline** tool call appends one redacted JSO
   stored. Off is a byte-for-byte no-op — tool output is unchanged whether on or off.
 - **Knobs:** `TD_FEEDBACK_DIR` (records dir), `TD_FEEDBACK_RETENTION_DAYS` (default 14),
   `TD_FEEDBACK_MAX_BYTES` (rotate over 8 MB).
-- **Export a bundle for an issue:** `py -3.11 scripts/export_feedback.py [--since YYYY-MM-DD]
+- **Switch it on in one line**, in the release root: `Add-Content .env "TD_FEEDBACK_ENABLED=true"`, then
+  restart your AI app. If you copied the template to `.env`, change its `TD_FEEDBACK_ENABLED=false`
+  there instead: the first line with a name counts.
+- **Export a bundle for an issue:** `.\.venv\Scripts\python.exe scripts\export_feedback.py [--since YYYY-MM-DD]
   [--last N] [--out PATH]` — writes a redacted `REPORT.md` + `records.jsonl` `.zip` to the
   current dir. Review it before attaching; nothing is uploaded.
 

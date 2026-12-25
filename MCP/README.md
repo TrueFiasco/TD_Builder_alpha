@@ -20,7 +20,8 @@ Both servers are plain stdio servers launched with a Python interpreter. Registe
 always, and **`td-builder-live`** only when you'll have TouchDesigner open (its 24 live tools
 take room in every session).
 
-Use `claude_desktop_config.json` (template below — replace `<RELEASE_ROOT>` with this folder's path):
+Use `claude_desktop_config.json` (template below — replace `<RELEASE_ROOT>` with the path of the
+folder above this one, the one that holds `README.md` and `.venv`):
 
 ```jsonc
 {
@@ -39,6 +40,10 @@ Use `claude_desktop_config.json` (template below — replace `<RELEASE_ROOT>` wi
 }
 ```
 
+- **Write the path with `/`**, also on Windows: `C:/TD_Builder_alpha/.venv/Scripts/python.exe`. A path
+  pasted from Explorer has `\`, which JSON reads as the start of a special character: the whole file is
+  refused, or the path is changed without a word (`\t` becomes a tab). `\\` in place of each `\`
+  works too.
 - **`command` must be the venv's interpreter** — the one the quick start installed the deps into:
   `<RELEASE_ROOT>\.venv\Scripts\python.exe` (Windows) / `<RELEASE_ROOT>/.venv/bin/python`
   (macOS/Linux). A bare `"python"` is the system interpreter: no deps installed there, so the
@@ -52,6 +57,9 @@ Use `claude_desktop_config.json` (template below — replace `<RELEASE_ROOT>` wi
   `TD_API_URL`) and reads the token from `~/.td_builder/api_token` itself. To let only this machine
   reach the port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment (not in
   the client config) and restart TouchDesigner: see [COMM_LAYER.md](COMM_LAYER.md), "Local-only lock".
+  The lock needs TouchDesigner 2025.33070 or newer: with it on, the live tools get no answer on
+  2025.32820. If TouchDesigner was started as administrator, or under another account, the live
+  server may need `TD_BUILDER_LIVE_ANY_ACCOUNT=1` in the client config.
 - See `docs/SETUP/` for Claude Code (`claude mcp add`), ChatGPT-desktop and Cursor variants.
 
 ## What each server exposes

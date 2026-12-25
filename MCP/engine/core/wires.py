@@ -583,12 +583,21 @@ def two_wires(target: str, which: str, wires: List[dict], loaded: bool = False) 
                    "(0 = the first input), or remove one.")
 
 
+def one_to_name(names: List[str], families: Optional[dict] = None,
+                family: Optional[str] = None) -> str:
+    """The In op an advice names: the first of the family the wire carries, else the first.
+    ``families``: {In op: its family}. By the letter alone a TOP was sent to a CHOP In op
+    (ticket 267)."""
+    return next((n for n in names if family and (families or {}).get(n) == family), names[0])
+
+
 def component_input(comp: str, tox: str, in_names: List[str], index_authority: bool,
-                    n: int, named: Optional[str], lbl: str,
-                    written: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
+                    n: int, named: Optional[str], lbl: str, written: Optional[str] = None,
+                    families: Optional[dict] = None, family: Optional[str] = None,
+                    ) -> Tuple[Optional[str], Optional[str]]:
     """The In op input ``n`` of a component is -> (In op name, None) or (None, problem).
     ``comp`` is the component as the sentence names it (its path), ``written`` as a wire
-    beside it does, when that is another."""
+    beside it does, when that is another. ``families``, ``family``: ``one_to_name``'s."""
     written = written or comp
     what = f"'{comp}' ({tox})" if tox else f"'{comp}'"
     if not in_names:
@@ -599,13 +608,13 @@ def component_input(comp: str, tox: str, in_names: List[str], index_authority: b
         return None, (f"Connection {lbl} asks for input {n} of component {what}, which has "
                       f"{len(in_names)} input(s): {_some(in_names)}, numbered from 0 in that order, "
                       f"one wire each. Use a number below {len(in_names)} or name the In op, "
-                      f"e.g. \"to\": \"{written}/{in_names[0]}\"; when wires outnumber its In "
-                      f"ops, {_combine(bool(tox))}.")
+                      f"e.g. \"to\": \"{written}/{one_to_name(in_names, families, family)}\"; "
+                      f"when wires outnumber its In ops, {_combine(bool(tox))}.")
     if not index_authority and len(in_names) > 1:
         return None, (f"Connection {lbl} asks for input {n} of component {what}, but the "
                       f"order of its In ops {_some(in_names)} is not known before TouchDesigner "
                       f"loads it. Name the In op instead, e.g. \"to\": "
-                      f"\"{written}/{in_names[0]}\".")
+                      f"\"{written}/{one_to_name(in_names, families, family)}\".")
     name = in_names[n]
     if named and named != name:
         return None, (f"Connection {lbl} names In op '{named}' but asks for input {n}, "
@@ -615,7 +624,8 @@ def component_input(comp: str, tox: str, in_names: List[str], index_authority: b
 
 
 def into_loaded(comp: str, tox: str, in_names: List[str], index_authority: bool,
-                wires: List[dict], written: Optional[str] = None):
+                wires: List[dict], written: Optional[str] = None,
+                families: Optional[dict] = None):
     """How the wires INTO a palette or external_tox component are bound to its In ops: the
     one rule the build writes them by and td_validate judges them by. Each wire is a dict
     with ``"in_op"`` (the In op it names, or None) and ``"source"``. Returns
@@ -627,8 +637,12 @@ def into_loaded(comp: str, tox: str, in_names: List[str], index_authority: bool,
     where the In ops' order is known (index authority), else the only one. One wire
     written twice is one wire: a source that names an In op in another wire, or that
     comes again when no In op is left for it, is not counted a second time.
-    ``written``: the component as the wire names it, for the advice."""
+    ``written``: the component as the wire names it, for the advice; ``families``
+    ({In op: family}) with a wire's own ``"family"``: ``one_to_name``'s."""
     say = written or comp
+
+    def fits(w, names=None):
+        return one_to_name(names or in_names, families, w.get("family"))
     if not in_names:
         first = next((w for w in wires if w["in_op"] is None), wires[0])
         return {}, [("no_inputs", f"Cannot wire '{first['source']}' into component '{comp}': "
@@ -644,7 +658,7 @@ def into_loaded(comp: str, tox: str, in_names: List[str], index_authority: bool,
             unknown.add(w["in_op"])
             refused.append(("unknown", f"Connection targets '{comp}/{w['in_op']}', but '{comp}' "
                             f"({tox}) has no in op named '{w['in_op']}'. Its in ops: {in_names}. "
-                            f"Use \"to\": \"{say}/{in_names[0]}\".", w, in_names[0]))
+                            f"Use \"to\": \"{say}/{fits(w)}\".", w, fits(w)))
     named = {w["source"] for w in wires if w["in_op"] is not None}
     bare = [w for w in wires if w["in_op"] is None and w["source"] not in named]
     free = [n for n in in_names if not bound[n]]
@@ -660,15 +674,15 @@ def into_loaded(comp: str, tox: str, in_names: List[str], index_authority: bool,
         refused.append(("too_many", f"Cannot wire {len(bare)} bare input(s) into component "
                         f"'{comp}': '{comp}' ({tox}) has {len(free)} unclaimed in op(s) {free} "
                         f"of {in_names}, one wire each. Name the In op of each wire "
-                        f"explicitly, e.g. \"to\": \"{say}/{(free or in_names)[0]}\"; when "
+                        f"explicitly, e.g. \"to\": \"{say}/{fits(bare[0], free)}\"; when "
                         f"wires outnumber its In ops, {_combine(True)}.", bare[0], None))
     elif len(in_names) == 1 and len(bare) == 1 and not named:
         bound[in_names[0]].append(bare[0])
     else:
         refused.append(("ambiguous", f"Cannot wire '{bare[0]['source']}' into component '{comp}': "
                         f"'{comp}' ({tox}) has {len(in_names)} in ops: {in_names}. Name the "
-                        f"target explicitly, e.g. \"to\": \"{say}/{in_names[0]}\".",
-                        bare[0], in_names[0]))
+                        f"target explicitly, e.g. \"to\": \"{say}/{fits(bare[0])}\".",
+                        bare[0], fits(bare[0])))
     return bound, refused
 
 
@@ -735,10 +749,12 @@ def out_suffix(segment) -> bool:
 # top level) and ``written`` is that component as the wire wrote it: the example is then
 # right for the list the wire stands in.
 
-def which_in_op(comp: str, in_names: List[str], lbl: str,
-                written: Optional[str] = None, wires: int = 1) -> str:
+def which_in_op(comp: str, in_names: List[str], lbl: str, written: Optional[str] = None,
+                wires: int = 1, families: Optional[dict] = None,
+                family: Optional[str] = None) -> str:
     """A wire that names no In op, into a component where it does not have the only In op
-    to itself. ``wires``: how many come into the component."""
+    to itself. ``wires``: how many come into the component. ``families``, ``family``:
+    ``one_to_name``'s."""
     if len(in_names) == 1 and wires > 1:
         return (f"Cannot wire {lbl} into component '{comp}': '{comp}' has one In op, "
                 f"'{in_names[0]}', so it takes one wire, and {wires} come. Wire one of them "
@@ -746,7 +762,7 @@ def which_in_op(comp: str, in_names: List[str], lbl: str,
                 f"{_combine()}.")
     return (f"Cannot wire {lbl} into component '{comp}': '{comp}' has {len(in_names)} In "
             f"ops: {_some(in_names)}. Name the target explicitly, e.g. \"to\": "
-            f"\"{written or comp}/{in_names[0]}\".")
+            f"\"{written or comp}/{one_to_name(in_names, families, family)}\".")
 
 
 def _stem(name) -> str:
@@ -1330,6 +1346,7 @@ def design_wire_problems(design: dict,
     ``design`` is the design as it is built (``Design.network``): a node that names a
     ``"parent"`` is inside it, and so are its wires."""
     problems: List[str] = []
+    not_read: Dict[int, dict] = {}  # external_tox node -> what ``unchecked`` says of it
     not_seen: Dict[Tuple[str, str], List[str]] = {}   # (component, what fills it) -> its wires
     turned_down: set = set()    # (its component, its label) of a wire in misfits or missing
     if not isinstance(design, dict):
@@ -1470,10 +1487,18 @@ def design_wire_problems(design: dict,
             return family, f"'{shown}' (Out op '{outs[0]}' is {family})" if outs else \
                 f"'{shown}' ({family})"
 
+        def carries(w):
+            """The family of a wire's source, or None when it is not known."""
+            return (out_end(w) or (None,))[0]
+
+        def in_families(name):
+            """{In op: its family} of a component a wire goes into."""
+            known = None if name in defined else connectors_of(name)
+            return known[4] if known else {e["name"]: e["family"] for e in ends_of(name)[0]}
+
         def in_end(name, in_op):
             """``out_end`` for an In op of the component a wire goes into."""
-            family = connectors_of(name)[4].get(in_op) if name not in defined else next(
-                (e["family"] for e in ends_of(name)[0] if e["name"] == in_op), "")
+            family = in_families(name).get(in_op, None if name not in defined else "")
             return family, f"'{path_of(name)}' (In op '{in_op}' is {family})"
 
         def judge_families(w, target, lim=None, filled=("", "")):
@@ -1505,6 +1530,20 @@ def design_wire_problems(design: dict,
                 return False
             return bool(own) and (out_end(w) or ("",))[0] == own
 
+        def touches(w, end, node, comp):
+            """Keep the wire ``w`` when its ``end`` is a component loaded from a file whose In
+            and Out ops nobody knows here: td_validate reads no file, and a build may not
+            find it (ticket 267)."""
+            if not is_reference(node) or node.get("palette") or component_inputs is None \
+                    or component_inputs(node) is not None:
+                return
+            kept = not_read.setdefault(id(node), {
+                "component": comp, "nested": "/" in comp, "node": node, "labels": [],
+                "wire": {"entry": w.get("entry"), "nested": w.get("nested", False),
+                         "end": end}, "sentence": None})
+            if w["label"] not in kept["labels"]:
+                kept["labels"].append(w["label"])
+
         def sets_a_parameter(w, lim):
             """Whether the build sets a conversion operator's source parameter from this
             wire, its first, whose source lies above: then the wire itself may be dropped.
@@ -1532,6 +1571,8 @@ def design_wire_problems(design: dict,
                                         target, say)[1]
                 if problem:
                     problems.append(with_place(problem, w.get("entry"), "from"))
+            if inner:
+                touches(w, "from", node or {}, comp)
             by = inner and node and s[up] not in made and not is_reference(node) \
                 and filled_by(node, listed.get(id(node)))
             if by:
@@ -1737,6 +1778,9 @@ def design_wire_problems(design: dict,
                 continue
             gives.add(s[0])
             takes.add(d[0])
+            for end, parts in (("from", s), ("to", d)):
+                if parts[0] in nodes:       # "..", a helper DAT, a name nobody has
+                    touches(w, end, nodes[parts[0]], path_of(parts[0]))
             if d[0] == "..":
                 problems.append(with_place(to_above(w["label"], scope_label),
                                            w.get("entry"), "to"))
@@ -1815,7 +1859,8 @@ def design_wire_problems(design: dict,
                     if comp_io is not None:
                         named, problem = component_input(
                             path_of(d[0]), comp_io[2], comp_io[0], comp_io[1], n,
-                            "/".join(d[1:]) or None, w["label"], written(w, d[0]))
+                            "/".join(d[1:]) or None, w["label"], written(w, d[0]),
+                            in_families(d[0]), carries(dict(w, source=s)))
                         if problem:
                             problems.append(problem)
                             continue
@@ -1839,7 +1884,8 @@ def design_wire_problems(design: dict,
                 w = dict(w, source=s[0] if plain else "/".join(s), path=s)
                 if connectors_of(d[0]) is not None:
                     into.setdefault(d[0], []).append(
-                        dict(w, in_op=named or "/".join(d[1:]) or None))
+                        dict(w, in_op=named or "/".join(d[1:]) or None,
+                             family=carries(dict(w, source=s))))
                 if named:  # an In op takes one wire
                     ws = claims.setdefault((d[0], named), [])
                     # Written twice, one wire is two to the build, except into a palette
@@ -1970,7 +2016,8 @@ def design_wire_problems(design: dict,
             if len(ins) != 1 or len(ws) != 1 or claims.get((comp, ins[0])):
                 problems.append(which_in_op(
                     path_of(comp), ins, ws[0]["label"], written(ws[0], comp),
-                    len(ws) + (len(claims.get((comp, ins[0]), ())) if len(ins) == 1 else 0)))
+                    len(ws) + (len(claims.get((comp, ins[0]), ())) if len(ins) == 1 else 0),
+                    in_families(comp), carries(dict(ws[0], source=ws[0]["path"]))))
             else:
                 judge_families(dict(ws[0], source=ws[0]["path"]), in_end(comp, ins[0]))
         for comp, got in by_name.items():
@@ -1981,7 +2028,7 @@ def design_wire_problems(design: dict,
         for comp, ws in into.items():
             comp_io = connectors_of(comp)
             bound, refused = into_loaded(path_of(comp), comp_io[2], comp_io[0], comp_io[1], ws,
-                                         written(ws[0], comp))
+                                         written(ws[0], comp), in_families(comp))
             for _kind, problem, w, _in_op in () if top else refused:
                 problems.append(with_place(problem, w.get("entry"), "to"))
             for in_op, w in ((name, w) for name, taken in bound.items() for w in taken):
@@ -2001,10 +2048,17 @@ def design_wire_problems(design: dict,
          design.get("containers") or [], True, [])
     if notes is not None:
         notes.extend(hint for name, hint in short if name not in uncounted)
-    for (comp, by), labels in not_seen.items() if unchecked is not None else ():
-        labels = [label for label in dict.fromkeys(labels)
-                  if (comp.rpartition("/")[0], label) not in turned_down]
-        if labels:      # "the build writes them as given" is not said of a refused one
-            unchecked.append({"component": comp, "nested": "/" in comp,
-                              "sentence": not_checked(comp, by, labels)})
+    if unchecked is not None:       # "the build writes them as given" is not said of a refused one
+        def left(comp, labels):
+            return [label for label in dict.fromkeys(labels)
+                    if (comp.rpartition("/")[0], label) not in turned_down]
+        for kept in not_read.values():
+            kept["labels"] = left(kept["component"], kept["labels"])
+            if kept["labels"]:
+                unchecked.append(kept)
+        for (comp, by), labels in not_seen.items():
+            labels = left(comp, labels)
+            if labels:
+                unchecked.append({"component": comp, "nested": "/" in comp, "node": None,
+                                  "sentence": not_checked(comp, by, labels)})
     return list(dict.fromkeys(problems))  # one wire written twice is one sentence

@@ -2,7 +2,7 @@
 
 The builder writes most parameters one way: it reads the value, finds the name the
 parameter is written under and sends the value through its menu step
-(``resolve_menu_value``, which turns a word like ``multiply`` into ``mult``). Some never
+(``resolve_menu_value``, which turns a word like ``sine`` into ``sin``). Some never
 get there: a ``resolution`` given as a list, a vector (``t: [1, 2, 3]``), a numbered list
 (``fromrange: [0, 1]``) and a name that is no parameter name at all leave before it.
 
@@ -33,11 +33,13 @@ from typing import Any, Iterator, List, NamedTuple, Optional
 from . import custom_pars as _custom_pars
 from . import design_parts as _parts
 from . import item_lists as _item_lists
+from . import loaded_component as _loaded
 from . import menu_index as _menu_index
 from . import op_paths as _op_paths
 from . import param_groups as _groups
 from . import param_names as _names
 from . import param_values as _values
+from . import parm_text as _parm_text
 
 # The ways a parameter goes (``Entry.kind``).
 STEP = "step"                # through the name step, then the menu step
@@ -429,6 +431,10 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
     design gives it, ``owner`` its name (for the message of a value that is no value).
     ``resolve`` stands in for ``param_names.resolve_param_name``.
 
+    A component loaded from a file (``loaded_component.LOADED`` as ``op_type``) has
+    parameters of its own that no list here knows: each keeps the name the design gives it,
+    and a list for one is not taken apart (ticket 264).
+
     The writer reads strictly: a value no build can write raises ``ValueError`` when the
     walk gets to it (``param_values.value_and_expr``). With ``strict`` off such a
     parameter is passed over, and so is a name that is not text."""
@@ -451,6 +457,13 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             if strict:
                 raise
             continue
+        if op_type == _loaded.LOADED and _loaded.is_own(param_name):
+            if promote and isinstance(param_value, str) \
+                    and _values.is_expression(param_value, param_name):
+                inline_expression, param_value = param_value, 0
+            yield Entry(RAW if raw else STEP, param_name, str(param_name), param_value,
+                        inline_expression)
+            continue
         split = split_list(param_name, param_value, td_type)
         if split is not None:
             yield Entry(split[0], param_name, "", param_value, inline_expression, split[1])
@@ -458,7 +471,8 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
 
         # The name it is written under: the KB-derived resolver, then the sibling rule
         # (core/param_names.py).
-        td_param_name = _names.written_name(op_type, td_type, param_name, fed_codes_lower,
+        td_param_name = _names.written_name(td_type if op_type == _loaded.LOADED else op_type,
+                                            td_type, param_name, fed_codes_lower,
                                             resolve)
 
         if re.search(r"\s", str(td_param_name)):
@@ -593,6 +607,47 @@ def _short(value, most: int = 60) -> str:
     return text if len(text) <= most else text[:most - 3] + "..."
 
 
+def in_a_files_form(design, most: int = 8) -> Optional[str]:
+    """One sentence that names the values of ``design`` (``design.read``) that look like a
+    field of a .parm file ('"Play Sound"', '""'), or None. They are written letter for
+    letter; before ticket 260 the build took their quotation marks for the file's own, and
+    the answers of this project showed values in that form. td_validate and both builders
+    say it. Not looked at: ``{"raw": X}``, a palette component (its parameters are not
+    written)."""
+    found = []
+    for node in design.walk():
+        # The parameters of one that some "parent" names are written. Ticket 97 takes that
+        # form out of the reader, and the field with it.
+        if node.is_palette and not getattr(node, "parent_form", False):
+            continue
+        for pname, value in (node.params_or_none() or {}).items():
+            for one in value if isinstance(value, (list, tuple)) else [value]:
+                if _values.is_raw(one):
+                    continue
+                given, is_code = _values.text_of(node.name, pname, one)
+                text = _parm_text.stands_for(given or "")
+                # "Hello" and 'C:\\media' are good Python: an expression counts when its
+                # double quotes go and an expression is left.
+                if text is None or (is_code and not ('"' in given
+                                                     and _values.is_expression(text))):
+                    continue
+                found.append((f"{node.name}.{pname} {_short(given)}", _short(text), given))
+    if not found:
+        return None
+    several = len(found) > 1
+    shown = [f.replace(_parm_text.MARK, "\\ufeff") for f, _text, _given in found[:most]]
+    if len(found) > most:
+        shown.append(f"and {len(found) - most} more")
+    texts = list(dict.fromkeys(text for _f, text, _given in found))[:most]
+    signs = [what for sign, what in (('"', "quotation marks"), ("\\", "backslashes"),
+                                     (_parm_text.MARK, "byte order mark \\ufeff"))
+             if any(sign in given for _f, _text, given in found)]
+    return (f"{'These values are' if several else 'This value is'} written letter for letter, "
+            f"{'their' if several else 'its'} {' and '.join(signs)} too: "
+            f"{', '.join(shown)}. If {'they were' if several else 'it was'} copied from a file, "
+            f"give the {'texts themselves' if several else 'text itself'}: {', '.join(texts)}.")
+
+
 def written_unchecked(parts, *, resolve=None) -> List[str]:
     """Every parameter the design gives as ``{"raw": X}`` and a build writes, as
     ``operator.parameter`` with the name the design gives it, in the design's order. A list
@@ -649,6 +704,8 @@ def design_type(node):
     or what its writer takes when the design gives none."""
     if node.is_container:
         return node.raw.get("type", "container")
+    if node.is_external:
+        return _loaded.LOADED
     return node.raw.get("type", "null")
 
 

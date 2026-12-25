@@ -437,8 +437,9 @@ Example: If plan matched `audio_reactive_visuals`, create:
 ## Output Format
 
 ```yaml
+project_name: "{{design_name}}"  # beside the design in the call: it names the file
+
 design:
-  name: "{{design_name}}"
   goal: "{{user_intent}}"
   pattern: "{{matched_pattern}}"
   created_by: "td_designer"
@@ -1205,7 +1206,7 @@ Grouped by page instead: `"customPages": [{"name": "Controls", "parameters": [ .
 - **Numbers** (`float`, `int`, and the multi-value types): `default`, `min`, `max` (slider range), optional `clampMin`/`clampMax` (`true` holds the value at `min`/`max`; never the limit itself), `normMin`/`normMax` when the slider range differs from min/max.
 - **Menus**: `menuNames` (the tokens, what expressions read) or `menuItems` (the same list), with `menuLabels` for the words shown, always with `"type": "menu"`. `default` and values are a **name**, never an index.
 - **Values** go in the COMP's `parameters` by name (`{"Mode": "hard"}`, `{"Speed": {"expr": "absTime.seconds"}}`), in the forms a built-in parameter takes. A multi-value parameter takes a list (`{"Tint": [1, 0, 0]}`) or one component by its own name (`Tintr`).
-- Text values may not contain a backslash: use forward slashes in paths. An expression may.
+- **Text** is written as you give it, quotation marks and backslashes included. A line break is allowed in a value under `parameters`, not in a label, help text or default.
 - Only a COMP gets them this way. A Script operator makes its own in `onSetupParameters(scriptOp)`, in its `callbacks` text, beside the `onCook(scriptOp)` it needs in any case: without one the operator has an error. A loaded Script CHOP had its controls at once; where they are not there, press Setup Parameters (`op('script1').par.setuppars.pulse()`).
 
 ### Supported Parameter Types
@@ -1332,8 +1333,8 @@ Who makes the two calls depends on the size of the design:
 Even this 1-operator design MUST be validated and built:
 
 ```yaml
+project_name: "simple_noise"
 design:
-  name: "simple_noise"
   operators:
     - name: "noise1"
       type: "noise"
@@ -1341,7 +1342,8 @@ design:
   connections: []
 ```
 
-This produces: `/output/simple_noise.tox` via td_validate → td_build_project.
+This produces `simple_noise.tox` in `output_dir`: td_validate → td_build_project with this
+`design` and `project_name`. A name inside the design is not read.
 
 ### Complexity-Based Routing (CLIFF-APPROVED)
 

@@ -7,6 +7,8 @@ chunks, and stages the rebuilt KB under ``New KB build/Output/KB``:
   operators.json              — identity/hydration registry (name-integrity GT)
   operators.base.json.xz      — the registry this build started from, for the next build
   knowledge_graph_enhanced.gpickle — reused shipped graph (adapter load only)
+  models/, param_lane/        — the re-score model; what a search without torch reads
+                                (build_search_files.py)
   manifest.json               — model, counts, chunk_type/store histograms
   sources.lock.json           — pinned inputs (sha256 + size) + TD build
 
@@ -22,6 +24,7 @@ import argparse
 import hashlib
 import importlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -302,13 +305,39 @@ def write_sources_lock(inputs: list[Path], out_dir: Path, td_build: str):
     (out_dir / "sources.lock.json").write_text(json.dumps(lock, indent=2), encoding="utf-8")
 
 
+def release_header(version: Optional[str]) -> dict:
+    """The manifest's first fields for a KB that is to be published as ``version``; {}
+    without one. The server compares ``version`` with its own (compat.py)."""
+    if version is None:
+        return {}
+    if not re.fullmatch(r"\d{1,4}\.\d{1,4}\.\d{1,4}", version):
+        raise ValueError(f"--version takes three plain numbers, such as 0.3.0, not {version!r}")
+    return {
+        "name": "td-builder-mega-kb",
+        "version": version,
+        "release": {
+            "tag": f"kb-v{version}",
+            "asset": f"td_builder_kb_v{version}.zip",
+            "note": "Large artifacts are fetched into KB/ by scripts/fetch_vector_db.py (sha256-pinned in "
+                    "scripts/vector_db_release.json). Small files that DO ship in git: README.md, "
+                    "manifest.json, wiki_supplemental/, docked_dats.json.",
+        },
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sections", default="all", help="comma list, or 'all' implemented")
     ap.add_argument("--out", default=str(C.OUT))
     ap.add_argument("--no-vectordb", action="store_true", help="assemble rows + report only (no embed)")
     ap.add_argument("--no-models", action="store_true", help="skip the one-time cross-encoder fetch/bundle")
+    ap.add_argument("--version", help="the number it is to be published under, such as 0.3.0: "
+                                      "the manifest then gets its version and release")
     args = ap.parse_args()
+    try:
+        header = release_header(args.version)
+    except ValueError as e:
+        ap.error(str(e))
 
     # Before ANYTHING under --out is created, overwritten or deleted.
     problems = preflight(C.GT_CENSUS, C.operator_types_path())
@@ -397,6 +426,10 @@ def main():
     # runtime get_parameter_detail resolves tuplet codes (lag1=0.2) and the staged
     # registry matches the chunks. Classes are preserved; the concept (page)
     # records were read again above (wiki_pages.refresh).
+    # An earlier build's search files belong to the registry this one replaces, and a build
+    # with --no-models or --no-vectordb makes none.
+    import build_search_files
+    build_search_files.clear(out_dir)
     stage_registry(idn, out_dir, td_build, page_stats)
     print(f"[operators] registry source={idn.source_path.name}  "
           f"operators={len(idn.operators)}  tuplet components injected={idn.tuplets_injected}  "
@@ -412,6 +445,7 @@ def main():
     if gp.exists():
         print(f"[graph] rebuilt gpickle: {stage_graph(idn, out_dir)}")
 
+    search_files, incomplete = None, ""
     if not args.no_vectordb:
         print("\n[embed] building vector_db (MiniLM, single-thread)...")
         count = C.build_vector_db(rows, out_dir)
@@ -431,12 +465,23 @@ def main():
                 print(f"[models] cross-encoder {mr['status']}: {mr['path']}")
             except Exception as e:
                 print(f"[models] SKIPPED ({e}) — bundle the reranker before enabling rerank")
+        if args.no_models:
+            print("[search files] skipped (--no-models)")
+        else:
+            # The build goes on without them: they can be made afterwards, the rest takes
+            # twenty minutes. But it does not end as if nothing were missing.
+            try:
+                search_files = build_search_files.build(out_dir)
+            except Exception as e:
+                incomplete = (f"the four search files are missing ({type(e).__name__}: {e}). Make them with "
+                              f"py -3.11 kb_build/build_search_files.py --kb <this folder>")
     else:
         count = 0
 
     lex_pkl = out_dir / "lexical_index" / "bm25.pkl"
     ce_dir = out_dir / "models" / "ms-marco-MiniLM-L-6-v2"
     manifest = {
+        **header,
         "phase": "2-retrieval-stack",
         "generated": datetime.now(timezone.utc).isoformat(),
         "td_build": td_build,
@@ -455,6 +500,8 @@ def main():
             "pipeline": "dense + BM25 -> RRF(k=60) -> operator-aware router -> cross-encoder rerank "
                         "-> score-floor(calibrated) + dedup",
         },
+        # Hashes, shape and embedding model of the four files 0.3.1 searches with.
+        "search_files": search_files,
         "source_pipeline": "kb_build (v0.2 condensed pointer chunks + Phase-2 retrieval artifacts)",
         "notes": "Condensed pointer chunks hydrate from operators.json + Resources via MCP tools. "
                  "graph (gpickle) rebuilt (canonical identity, readMe-clean). lexical_index/ + models/ "
@@ -468,6 +515,11 @@ def main():
     C.write_kb_receipt(out_dir, "kb_build")
     print(f"\n[staged] {out_dir}")
     print(f"  manifest.json  sources.lock.json  operators.json  vector_db/  knowledge_graph_enhanced.gpickle")
+    if not header:
+        print("  The manifest has no version: a KB to be published is built with --version X.Y.Z")
+    if incomplete:
+        print(f"\n[build] NOT COMPLETE: {incomplete}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

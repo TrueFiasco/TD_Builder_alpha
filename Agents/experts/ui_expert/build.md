@@ -28,6 +28,7 @@ operators:
     parameters:
       w: 1200
       h: 400
+      align: "verttb"     # needed with two or more widgets, see step 2
       bgcolorr: 0.08
       bgcolorg: 0.08
       bgcolorb: 0.1
@@ -42,6 +43,7 @@ Derivative widget from the user's TD install on open, with its designed custom p
 pages. Find one with `hybrid_search("palette <what it does>")`, for example "palette vertical
 slider", and use the component name it gives (listed in `KB/palette_components.json`). A
 slider, button, knob or number widget has one output, `valueOut`, a CHOP; a text field's is a DAT.
+A drop-down menu has four: its number is at `out_menu0Index`, and its `valueOut` is a DAT.
 
 TD's native panel gadget COMPs (`sliderCOMP`, `buttonCOMP`) are for what the palette does not
 have. TouchDesigner fills one itself when it makes one (a knob, a label, an output `out1`), but
@@ -76,6 +78,15 @@ operators:
           clickthrough: true
 ```
 
+**Give the panel `align` when it holds two or more widgets.** A build can neither place nor size
+a palette widget: `position` is its place in the network, and in a panel all of them stand at 0, 0.
+Without `align` they lie on one another and the panel shows one; nothing reports it.
+- `align: "verttb"` puts them one under the other, in alphabetical order of their names. Each is
+  450 wide, a `sliderVert` 150 high, a button 26 (`default_size` in the widget catalogue): make
+  the panel large enough, because what is past its edge does not show.
+- `align: "horizlr"` puts them side by side at the same 450. To make them share the panel's width,
+  set `hmode` to `fill` on each widget after the build; in a design it is dropped.
+
 **Reading Widget Values**: wire from a palette widget's output, `"from": "brightness/valueOut"`.
 A native gadget is read with a Panel CHOP beside it (`component: "fx1"`, `select: "u"`; `"v"` for
 a vertical slider, `"u v"` for an XY pad, `"state"` for a button), or in an expression with
@@ -87,7 +98,7 @@ Standard chain to combine the widgets' values, one channel each, inside the pane
 
 ```yaml
 operators:
-  # A palette widget gives its value at `valueOut`; name the channel
+  # A palette widget gives its value at `valueOut`, in a channel `Value`; rename it
   - name: "brightness"
     palette: "sliderVert"
     position: [50, 50]
@@ -174,8 +185,9 @@ parameter-driven, not implied by the type name.
 ## Output Format
 
 ```yaml
+project_name: "{{ui_name}}"  # beside the design in the call: it names the file
+
 design:
-  name: "{{ui_name}}"
   goal: "{{user_intent}}"
   pattern: "ui_control_panel"
   created_by: "ui_expert"
@@ -189,6 +201,7 @@ design:
       parameters:
         w: 800
         h: 600
+        align: "verttb"     # else the two sliders lie on one another
         bgcolorr: 0.1
         bgcolorg: 0.1
         bgcolorb: 0.12
@@ -299,7 +312,8 @@ Before outputting design:
 
 - [ ] Every widget is either a `palette` name verified in `KB/palette_components.json` or a verified native operator type
 - [ ] All widgets are listed in the container's own `operators`
-- [ ] All positions specified for layout
+- [ ] All positions specified (the place in the network, not in the panel)
+- [ ] A panel with two or more widgets sets `align`
 - [ ] Wiring chain complete (widget → merge → out)
 - [ ] output_channels list matches widget outputs
 - [ ] validation_summary section complete

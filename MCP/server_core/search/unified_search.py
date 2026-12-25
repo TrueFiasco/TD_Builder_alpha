@@ -33,7 +33,8 @@ class UnifiedSearchAdapter:
                  vectordb_path: Optional[str] = None,
                  graph_path: Optional[str] = None,
                  use_legacy: bool = False,
-                 user_search: bool = False):
+                 user_search: bool = False,
+                 operators: Optional[List[dict]] = None):
         """
         Initialize search adapter.
 
@@ -46,6 +47,9 @@ class UnifiedSearchAdapter:
                 MCP server, explicitly False for every eval/gate adapter so
                 machine state can never leak into a measurement (W7). A no-op
                 when no user store exists yet.
+            operators: The "operators" list of operators.json if the caller has
+                already parsed it; the retrieval stack then does not read the
+                file again.
         """
         print("[INIT] Initializing Unified Search Adapter...")
 
@@ -54,6 +58,7 @@ class UnifiedSearchAdapter:
         self.graph_path = graph_path or str(SearchConfig.GRAPH_DATA_PATH)
         self.use_legacy = use_legacy
         self.user_search = bool(user_search)
+        self.operators = operators
 
         print(f"  Embedding provider: {SearchConfig.EMBEDDING_PROVIDER}")
         print(f"  Embedding model: {SearchConfig.EMBEDDING_MODEL}")
@@ -152,6 +157,7 @@ class UnifiedSearchAdapter:
                 vector_search=self.vector_search,
                 knowledge_graph=self.knowledge_graph,
                 user_store=user_store,
+                operators=self.operators,
             )
             print("  Retrieval stack ready (Phase 2 hybrid)")
         except Exception as e:

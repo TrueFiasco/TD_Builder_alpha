@@ -629,8 +629,12 @@ EXTERNALS = {"operators": [
 @pytest.mark.requires_kb
 def test_the_tools_build_external_components_with_their_custom_parameters(server, tmp_path):
     """The builder writes the declaration and the value beside the path. td_validate said
-    "custom parameters have no effect here"."""
-    assert not [w for w in validate(server, EXTERNALS)["warnings"] if "no effect" in w["message"]]
+    "custom parameters have no effect here" of the declaration. What it says now is that the
+    values saved in the file replace these (read in TouchDesigner, ticket 267)."""
+    said = [w["message"] for w in validate(server, EXTERNALS)["warnings"]]
+    assert not [s for s in said if "custom parameters have no effect here" in s]
+    lost = [s for s in said if "['Speed'] have no effect" in s]
+    assert [s.split(" ")[0] for s in lost] == ["'e1'", "'e2'"], said
     for mode, top in built(server, tmp_path, EXTERNALS).items():
         for e in ("e1", "e2"):
             lines = parm(top / f"{e}.parm")

@@ -15,11 +15,11 @@ self-hosted** (pre-CLA public-PR RCE risk).
 | Job | Trigger | Runner | Deps | KB | Runs | Gate |
 |---|---|---|---|---|---|---|
 | `docs-lint` | PR + push | ubuntu | none (stdlib) | – | `python scripts/docs_lint.py`, then `python scripts/skill_lint.py` (rules and known faults: `scripts/skill_lint_rules.json`) | exit code of each |
-| `hermetic` | PR + push | ubuntu **+** windows | `.github/requirements-light.txt` | **absent** (guard step enforces) | `pytest tests/engine tests/unit -m "not requires_kb" -q --every-file-runs`, then the agent-eval harness tests `pytest eval/agent_eval/tests -q` (no KB, no model, no TouchDesigner) | 0 failures + collection floor + no test file that ran nothing (see [Floors](#floors-silent-shrink-guards)); harness tests: 0 failures + pass floor **281** (`EVAL_TESTS_FLOOR`) |
+| `hermetic` | PR + push | ubuntu **+** windows | `.github/requirements-light.txt` | **absent** (guard step enforces) | `pytest tests/engine tests/unit -m "not requires_kb" -q --every-file-runs`, then the agent-eval harness tests `pytest eval/agent_eval/tests -q` (no KB, no model, no TouchDesigner) | 0 failures + collection floor + no test file that ran nothing (see [Floors](#floors-silent-shrink-guards)); harness tests: 0 failures + pass floor **282** (`EVAL_TESTS_FLOOR`) |
 | `engine-kb` | PR + push | windows | same light list | cached release fetch | `pytest tests/engine tests/unit -q --every-file-runs` | 0 failures + collection floor + no test file that ran nothing (see [Floors](#floors-silent-shrink-guards)) |
 | `kb-full` | nightly + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard (`tests/engine/test_chroma_guard.py`), then acceptance+measure, then `tests/retrieval_user`, then retrieval eval vs committed baseline, then the agent-eval scorer tests (`pytest eval/agent_eval/tests`), then agent-eval Lane R `--compare` | 0 failures + pass floors **6** (chroma guard) / **22** (acceptance) / **12** (retrieval_user); a clean tree after the eval (`git status --porcelain`); `scripts/ci_compare_eval.py` exit code; scorer tests exit code; Lane R exit code (see [Lane R](#agent-eval-lane-r-kb-full)) |
 | `fresh-install` | **weekly** (Mon 04:41 UTC) + dispatch (optional `ref`, e.g. a release tag) | windows | the README quick start in a venv, **no pip cache** | **no cache**: real `fetch_vector_db.py` download over public HTTPS + first-run HF download | clean-machine guard, `check_deps.py`, acceptance+measure | fetch must print `SHA256 verified` without the `gh` fallback; acceptance pass floor **22** — see [Fresh install](#fresh-install-weekly) |
-| `retrieval-pr` | PR, **path-filtered** + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard, then `tests/retrieval_user` | 0 failures + pass floors **6** (chroma guard) / **12** (retrieval_user) — see [retrieval-pr](#retrieval-pr-path-filtered) |
+| `retrieval-pr` | PR, **path-filtered** + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard, the whole-index test (`tests/unit/test_kb_index_saved_whole.py`), then `tests/retrieval_user` | 0 failures + pass floors **6** (chroma guard) / **12** (retrieval_user) — see [retrieval-pr](#retrieval-pr-path-filtered) |
 
 **A pull request that changes what is tested updates
 [`WHAT_IS_TESTED.md`](WHAT_IS_TESTED.md) in the same pull request**: a CI lane, runner operating
@@ -88,7 +88,7 @@ Re-measured 2026-07-17 (test-hardening catch-up, incl. the
 | kb-full acceptance passes | ≥ 22 | W1 rehearsal with TD down: **22 passed, 4 skipped, 0 failed** (26/26 locally with live TD **and `TD_ACCEPT_LIVE=1`** — since 2026-07-17 P19's live-CRUD branch is explicit opt-in and runs in a throwaway sandbox container) | live tests may skip; offline coverage may not shrink |
 | kb-full retrieval_user passes | ≥ 12 | 2026-07-17 wiring: 13 tests, minus `test_t1b_save_to_palette_flow`'s TD-binary self-skip on hosted runners | the W7 server round-trip suite can't silently skip-storm (an empty vector_db now skips the whole `test_user_store` module — the floor catches it) |
 | kb-full chroma guard passes | ≥ 6 | W3 Census Lock, 2026-07-18: `tests/engine/test_chroma_guard.py` ran in **no lane at all** until the floor reconciliation exposed it. Its module-level `importorskip("chromadb")` means ci.yml's two lanes skip it at collection (chromadb is excluded by design from `requirements-light.txt`), and kb-full — the only full-deps job — did not run `tests/engine`. | the KF1 create-on-open guard, behind three historical `vector_db` losses, actually executes somewhere |
-| hermetic agent-eval harness passes | ≥ 281, equal to the harness tests collected without `requires_toecollapse` | Ticket 67 (2026-12-23): 232 on both runners. 245 after the review follow-up. 249 with ticket 80's four. 252 with ticket 98's three. 262 with ticket 116's ten. **281** with ticket 136's nineteen: 286 tests in `eval/agent_eval/tests`, minus the five `requires_toecollapse` artifact-collapse tests that skip without TouchDesigner. Read from pytest's summary line | a lost test file or a skip-storm goes red. `tests/unit/test_ci_eval_steps.py` fails unless `EVAL_TESTS_FLOOR` in `ci.yml` equals the harness tests collected without `requires_toecollapse`, so a pull request that adds or removes a harness test changes the floor in the same pull request |
+| hermetic agent-eval harness passes | ≥ 282, equal to the harness tests collected without `requires_toecollapse` | Ticket 67 (2026-12-23): 232 on both runners. 245 after the review follow-up. 249 with ticket 80's four. 252 with ticket 98's three. 262 with ticket 116's ten. 281 with ticket 136's nineteen. **282** with ticket 307's one: 287 tests in `eval/agent_eval/tests`, minus the five `requires_toecollapse` artifact-collapse tests that skip without TouchDesigner. Read from pytest's summary line | a lost test file or a skip-storm goes red. `tests/unit/test_ci_eval_steps.py` fails unless `EVAL_TESTS_FLOOR` in `ci.yml` equals the harness tests collected without `requires_toecollapse`, so a pull request that adds or removes a harness test changes the floor in the same pull request |
 
 **A test file that runs nothing fails its lane.** A collection floor does not see a lost
 file, so `hermetic` and `engine-kb` run with `--every-file-runs`: a test file of which no test
@@ -168,6 +168,7 @@ retrieval eval (~80 min) and acceptance stay nightly-only.
   `MCP/server.py`, `paths.py`, `kb_build/**`, `KB/**` (tracked registry
   files), `scripts/fetch_vector_db.py`, `scripts/vector_db_release.json`,
   `tests/retrieval_user/**`, `tests/engine/test_chroma_guard.py`,
+  `tests/unit/test_kb_index_saved_whole.py`,
   `tests/fixtures/user_components/**`, the `probe` fixture's files
   (`tests/conftest.py`, `tests/measure/_server.py`, `tests/measure/probe.py`),
   `pyproject.toml`, and the workflow file itself. If a regression on this
@@ -258,6 +259,15 @@ belt-and-braces rather than load-bearing. The lane therefore:
    `parameter_late`) is printed as `NEW` and not gated: the query count and
    the aggregate are then compared over the committed categories only, until
    a re-bless (`run_eval.py --write-baseline`) puts it into the baseline.
+   **The floor of `build_instruction` is looser since ticket 324 (25 Dec
+   2026):** seven build questions accept one more answer (the converter's own
+   page), and the committed baseline was recorded with the old answers. Until
+   the baseline is recorded anew at the publish of knowledge base 0.3.0, about
+   three build questions could be lost with this step still green; scores of
+   that category before and after are not comparable. See "Build questions:
+   the accepted answers grew" in [`eval/README.md`](../eval/README.md).
+   Categories that start with `advisory_` are never gated, and
+   `eval/advisory_queries.jsonl` is never the file of this step.
 
 ## Build-gate disposition (owner-approved 2026-07-04): local pre-merge invariant
 

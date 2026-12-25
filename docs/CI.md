@@ -259,6 +259,15 @@ belt-and-braces rather than load-bearing. The lane therefore:
    `parameter_late`) is printed as `NEW` and not gated: the query count and
    the aggregate are then compared over the committed categories only, until
    a re-bless (`run_eval.py --write-baseline`) puts it into the baseline.
+   **The floor of `build_instruction` is looser since ticket 324 (25 Dec
+   2026):** seven build questions accept one more answer (the converter's own
+   page), and the committed baseline was recorded with the old answers. Until
+   the baseline is recorded anew at the publish of knowledge base 0.3.0, about
+   three build questions could be lost with this step still green; scores of
+   that category before and after are not comparable. See "Build questions:
+   the accepted answers grew" in [`eval/README.md`](../eval/README.md).
+   Categories that start with `advisory_` are never gated, and
+   `eval/advisory_queries.jsonl` is never the file of this step.
 
 ## Build-gate disposition (owner-approved 2026-07-04): local pre-merge invariant
 

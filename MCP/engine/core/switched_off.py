@@ -137,7 +137,7 @@ def _same(record: dict, value, other) -> bool:
 def _by_code(node, token: str, op_type: str, asked: dict, resolve) -> Dict[str, Given]:
     """{the name a parameter is written under: what the design gives for it}. What a build
     sets by itself (``design_parts.writer_params``) is no switch of the reading but for the
-    size of a TOP, so nobody asks for it here."""
+    size of a TOP and the ``mode`` of a GLSL TOP, which ``findings`` adds."""
     out: Dict[str, Given] = {}
     for entry in _menus.entries(asked, token, op_type, node.name, resolve=resolve, strict=False):
         if entry.kind in (_menus.STEP, _menus.RAW):
@@ -212,6 +212,8 @@ def findings(design, wired, *, resolve=None) -> List[str]:
         if not off or not asked or not isinstance(op_type, str) \
                 or _wires.filled_elsewhere(node.raw, node.listed):
             continue
+        if _parts.compute_alone(node, design):      # the build switches it on (ticket 276)
+            asked["mode"] = "compute"
         records = _kb_records()
         if records is None:
             return said

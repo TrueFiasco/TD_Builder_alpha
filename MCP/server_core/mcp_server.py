@@ -71,6 +71,7 @@ from output_budget import _cap as _budget_cap, sized as _sized  # noqa: E402
 from stdio_input import take_stdin  # noqa: E402
 import guide_pages  # noqa: E402  (ticket 56: the KB's wiki pages, by name; pure)
 import python_classes  # noqa: E402  (ticket 224: the KB's Python class records, by name; pure)
+import skill_pages  # noqa: E402  (ticket 307: the how-to skill's files, by name; pure)
 from core import repeating_blocks  # noqa: E402  (ticket 224: block N of a repeating block; pure)
 
 # One budget for a DEFAULT answer a session must be able to read in full
@@ -179,6 +180,11 @@ from paths import KB_ROOT as _KB_ROOT, REPO_ROOT as _RELEASE_ROOT  # noqa: E402
 
 # Expert prompts for td_designer, network_builder, etc.
 EXPERTS_DIR = _RELEASE_ROOT / "Agents" / "experts"
+
+# The how-to skill's folder: the files scripts/install_skills.py copies to a client
+# that loads skills, and get_expert_prompt(skill_file=...) sends to one that cannot
+# (ticket 307). Read at call time; the server keeps no copy.
+HOWTO_SKILL_DIR = _RELEASE_ROOT / "Agents" / skill_pages.SKILL
 
 AVAILABLE_EXPERTS = {
     "td_designer": {
@@ -355,6 +361,35 @@ def _pack_parts(entries, cost, room) -> list:
     return parts
 
 
+def _text_part(text: str, label: str, call: str, noun: str, part=1, index=None) -> str:
+    """One answer of a text get_expert_prompt returns (answer budget, ticket 11).
+
+    A text under the budget is returned unchanged. Over it, the text is split
+    into parts; each answer is one header line + that part's text, and the
+    parts joined give back the whole text, byte for byte. The header says which
+    part this is and the call that returns the next. ``label`` names the text in
+    the header, ``call`` holds the arguments that ask for it again, ``noun`` is
+    what the header calls it, and ``index(parts)`` adds words to part 1's header.
+    """
+    total = len(text.encode("utf-8"))
+    if total < ANSWER_MAX_BYTES and part in (1, None, "1"):
+        return text
+    parts = _split_text(text, ANSWER_MAX_BYTES - _ENVELOPE_MARGIN - 512)
+    k = _part_number(part)
+    n = len(parts)
+    if not 1 <= k <= n:
+        return (f"ERROR: part {part!r} out of range: {label} comes in "
+                f"part 1 of {n} to part {n} of {n}.")
+    nxt = (f"Next: get_expert_prompt({call}, part={k + 1})." if k < n
+           else "This is the last part.")
+    head = (f"[get_expert_prompt {label}: part {k} of {n}. The {noun} is "
+            f"{total} bytes, over the {ANSWER_MAX_BYTES}-byte answer budget, so it comes "
+            f"in parts; read them all. {nxt}")
+    if k == 1 and index is not None:
+        head += index(parts)
+    return head + "]\n" + parts[k - 1]
+
+
 def _expert_prompt_part(text: str, expert_name: str, phase: str, part=1) -> str:
     """One readable answer of an expert prompt (answer budget, ticket 11).
 
@@ -364,28 +399,51 @@ def _expert_prompt_part(text: str, expert_name: str, phase: str, part=1) -> str:
     curated expertise must still reach the expert). The header says which
     part this is, how to get the next, and where each expertise file starts.
     """
-    total = len(text.encode("utf-8"))
-    if total < ANSWER_MAX_BYTES and part in (1, None, "1"):
-        return text
-    parts = _split_text(text, ANSWER_MAX_BYTES - _ENVELOPE_MARGIN - 512)
-    k = _part_number(part)
-    n = len(parts)
-    if not 1 <= k <= n:
-        return (f"ERROR: part {part!r} out of range: {expert_name}/{phase} comes in "
-                f"part 1 of {n} to part {n} of {n}.")
-    nxt = (f"Next: get_expert_prompt(expert_name='{expert_name}', phase='{phase}', "
-           f"part={k + 1})." if k < n else "This is the last part.")
-    head = (f"[get_expert_prompt {expert_name}/{phase}: part {k} of {n}. The prompt is "
-            f"{total} bytes, over the {ANSWER_MAX_BYTES}-byte answer budget, so it comes "
-            f"in parts; read them all. {nxt}")
-    if k == 1:
+    def expertise_starts(parts) -> str:
         starts = []
         for i, body in enumerate(parts, 1):
             for m in re.finditer(r"^### (\S+\.ya?ml)\b", body, re.M):
                 starts.append(f"{m.group(1)} (part {i})")
-        if starts:
-            head += " Curated expertise: " + ", ".join(starts) + "."
-    return head + "]\n" + parts[k - 1]
+        return " Curated expertise: " + ", ".join(starts) + "." if starts else ""
+
+    return _text_part(text, f"{expert_name}/{phase}",
+                      f"expert_name='{expert_name}', phase='{phase}'", "prompt", part,
+                      expertise_starts)
+
+
+def _skill_file_answer(name, part=1) -> str:
+    """One answer of get_expert_prompt(skill_file=...) (ticket 307): a file of the
+    how-to skill for a client that cannot load skills, or, for ``'list'``, the names.
+
+    The names are the installer's list and the text is the file in the skill's
+    folder as it is now (skill_pages.py). A file or a list over the answer budget
+    comes in parts, as an expert prompt does. A name that is not in the list is
+    answered with the list, and no file is opened for it."""
+    skill = skill_pages.SKILL
+    ask = "get_expert_prompt(skill_file='<name>')"
+    try:
+        names = skill_pages.names(HOWTO_SKILL_DIR)
+        if name == skill_pages.LIST:
+            listing = (f'Files of the "{skill}" skill, for a client that cannot load '
+                       "skills. Read SKILL.md first: it says which other file a task "
+                       f"needs. One file per call: {ask}.\n" + "\n".join(names))
+            return _text_part(listing, f"skill_file={skill_pages.LIST}",
+                              f"skill_file={skill_pages.LIST!r}", "list", part)
+        if not isinstance(name, str) or name not in names:
+            shown = repr(name)
+            if len(shown) > 200:
+                shown = shown[:200] + "..."
+            error = (f'ERROR: {shown} is not a file of the "{skill}" skill. Its files: '
+                     + ", ".join(names) + f". Ask for one with {ask}.")
+            if len(error.encode("utf-8")) < ANSWER_MAX_BYTES - _ENVELOPE_MARGIN:
+                return error
+            return (f'ERROR: {shown} is not a file of the "{skill}" skill, which has '
+                    f"{len(names)} files; get_expert_prompt(skill_file="
+                    f"{skill_pages.LIST!r}) names them.")
+        return _text_part(skill_pages.text(HOWTO_SKILL_DIR, name), f"skill_file={name}",
+                          f"skill_file={name!r}", "file", part)
+    except skill_pages.SkillFilesUnavailable as e:
+        return f"ERROR: {e}."
 
 
 def _emitted_bytes(obj) -> int:
@@ -1034,13 +1092,14 @@ except Exception as e:
 # KB identity for get_server_info: SERVER_VERSION is a code constant decoupled
 # from the installed KB, and that decoupling has already caused version
 # confusion (server reported one version while the KB was another). Surface the
-# KB manifest's own version next to it. (_KB_ROOT comes from `paths` above.)
+# version of the KB whose files are there next to it (compat.installed_kb: the manifest
+# comes with the code, the files with the download). (_KB_ROOT comes from `paths` above.)
 _KB_MANIFEST_VERSION = None
 _KB_TD_BUILD = None  # informational (the KB's TouchDesigner build pin); never compared
 try:
     _kb_manifest = json.loads((_KB_ROOT / "manifest.json").read_text(encoding="utf-8"))
-    _KB_MANIFEST_VERSION = _kb_manifest.get("version")
-    _KB_TD_BUILD = _kb_manifest.get("td_build")
+    from compat import installed_kb as _installed_kb  # noqa: E402
+    _KB_MANIFEST_VERSION, _KB_TD_BUILD = _installed_kb(_KB_ROOT, _kb_manifest)
 except Exception as _e:
     print(f"WARNING: KB manifest unreadable at {_KB_ROOT / 'manifest.json'} ({_e}); "
           f"get_server_info will report kb_version=null", file=sys.stderr)
@@ -1430,9 +1489,8 @@ SERVER_VERSION = "0.2.1"
 from compat import compat_status as _compat_status  # noqa: E402
 _COMPAT = _compat_status(SERVER_VERSION, _KB_MANIFEST_VERSION, _KB_TD_BUILD)
 if _COMPAT["compatible"] is False:
-    print(f"WARNING: KB/server version mismatch - server {SERVER_VERSION} vs "
-          f"KB {_KB_MANIFEST_VERSION}. Running degraded; rebuild or refetch a matching KB "
-          f"(get_server_info.compat has details).", file=sys.stderr)
+    print(f"WARNING: KB/server version mismatch, running degraded. {_COMPAT['what_to_do']} "
+          f"(get_server_info.compat has details)", file=sys.stderr)
 
 # Tools that need the heavy knowledge graph / vector search. Only these
 # trigger the one-time _ensure_kb() lazy load; everything else (get_server_info,
@@ -2585,14 +2643,18 @@ async def list_tools() -> list[Tool]:
                 "manifest-parsed at build time when it exists — a bare `{\"from\": \"comp\"}` "
                 "wire auto-resolves only when the component has exactly one inner out/in op; "
                 "otherwise name the inner op explicitly (`\"comp/<outOp>\"` / "
-                "`\"comp/<inOp>\"`) — a component is never itself a data source. Wired comps "
-                "with a missing/unreadable .tox fail the build with the reason; wrapper-style "
-                ".toxes need `parameters.subcompname`.\n"
+                "`\"comp/<inOp>\"`) — a component is never itself a data source. Every wire "
+                "is checked against the component TouchDesigner loads (the one "
+                "`parameters.subcompname` names, else the file's root); a wrapper-style .tox "
+                "needs `subcompname`. With a missing/unreadable .tox only wires out of a named "
+                "Out op are written, with a warning. Values set on it are lost: the .tox's "
+                "saved ones win.\n"
                 "4. Shader/script text: every build, .toe or .tox, is standalone by default "
                 "(text embedded in its DATs, no files linked); design-level "
                 "`\"standalone\": false` links files by relative path instead, and the "
                 "answer's `files_needed` lists them. GLSL ops take the shader in "
-                "`shader`/`pixel_shader`, `compute_shader`, a GLSL MAT `vertex_shader` (unknown names "
+                "`shader`/`pixel_shader`, `compute_shader` (a GLSL TOP runs it with `mode` "
+                "`compute`, set when it has no pixel shader), a GLSL MAT `vertex_shader` (unknown names "
                 "get the stub shader). Custom parameters of a COMP go in `customPars`. A Text, Table or Execute DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true` "
                 "(linked only with `\"standalone\": false`, else its text is embedded). The path "
                 "is relative to the output folder; with no text in the design the file has to be "
@@ -2730,7 +2792,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             annotations=READ_ONLY,
             name="get_expert_prompt",
-            description="Get the full prompt/instructions for a specialized TD expert. Use this before complex builds to get the expert's complete knowledge. Available experts: td_designer (network specs), network_builder (file generation), td_glsl_expert (shaders), td_python_expert (scripts), ui_expert (control panels), critic (review).",
+            description="Get the full prompt/instructions for a specialized TD expert. Use this before complex builds to get the expert's complete knowledge. Or, for a client that cannot load skills, get a file of the \"td-builder-howto\" skill: skill_file='list' names the files, skill_file='SKILL.md' is its core (skill_file goes without expert_name). Available experts: td_designer (network specs), network_builder (file generation), td_glsl_expert (shaders), td_python_expert (scripts), ui_expert (control panels), critic (review).",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -2745,17 +2807,25 @@ async def list_tools() -> list[Tool]:
                         "default": "build",
                         "description": "Which phase prompt to load (build is most common)"
                     },
+                    "skill_file": {
+                        "type": "string",
+                        "description": (
+                            "Instead of expert_name: a file of the \"td-builder-howto\" skill, "
+                            "for a client that cannot load skills. 'list' names the files; "
+                            "'SKILL.md' is the core and says which other file a task needs."
+                        )
+                    },
                     "part": {
                         "type": "integer",
                         "minimum": 1,
                         "default": 1,
                         "description": (
-                            "Prompts over the ~24 KB answer budget come in parts; the first "
-                            "line of each answer says 'part k of N' and how to get the next."
+                            "A prompt or skill file over the ~24 KB answer budget comes in "
+                            "parts; the first line of each answer says 'part k of N' and "
+                            "how to get the next."
                         )
                     }
-                },
-                "required": ["expert_name"]
+                }
             }
         ),
         Tool(
@@ -2862,7 +2932,8 @@ async def list_tools() -> list[Tool]:
                 "to YOUR component). Editing summary/use_cases/parameter descriptions "
                 "in user_components.json afterwards requires a re-commit (or engine "
                 "reindex_all) to reach search — the store flags stale entries loudly "
-                "until then. On installs without the reranker bundle, user hits rank "
+                "until then. Commit again after changing the .tox too: a build wires by the "
+                "registered In/Out ops and warns when the file has changed or is gone. On installs without the reranker bundle, user hits rank "
                 "by scaled dense score (score_kind 'dense_fallback'). For large "
                 "directories, batch ~10–20 comps per call — a 100-comp prepare "
                 "payload plus 100 authored summaries risks context exhaustion."
@@ -4486,12 +4557,27 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 }))]
 
         elif name == "get_expert_prompt":
-            expert_name = arguments["expert_name"]
-            phase = arguments.get("phase", "build")
-            prompt_content = load_expert_prompt(expert_name, phase)
-            if not prompt_content.startswith("ERROR"):
-                prompt_content = _expert_prompt_part(
-                    prompt_content, expert_name, phase, arguments.get("part", 1))
+            # An argument sent empty counts as not sent: some clients send every one.
+            expert_name = arguments.get("expert_name") or None
+            skill_file = arguments.get("skill_file")
+            if skill_file is None or skill_file == "":
+                skill_file = None
+            if expert_name is not None and skill_file is not None:
+                prompt_content = ("ERROR: give expert_name or skill_file, not both: an "
+                                  "expert's prompt and a skill file are separate answers.")
+            elif skill_file is not None:
+                prompt_content = _skill_file_answer(skill_file, arguments.get("part", 1))
+            elif expert_name is None:
+                prompt_content = (
+                    "ERROR: give expert_name (" + ", ".join(AVAILABLE_EXPERTS) + ") or "
+                    f'skill_file (a file of the "{skill_pages.SKILL}" skill; '
+                    f"skill_file={skill_pages.LIST!r} names them).")
+            else:
+                phase = arguments.get("phase", "build")
+                prompt_content = load_expert_prompt(expert_name, phase)
+                if not prompt_content.startswith("ERROR"):
+                    prompt_content = _expert_prompt_part(
+                        prompt_content, expert_name, phase, arguments.get("part", 1))
             return [TextContent(
                 type="text",
                 text=prompt_content

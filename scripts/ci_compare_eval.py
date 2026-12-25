@@ -43,7 +43,9 @@ on it is gated like the others.
 A category whose name starts with `advisory_` (eval/advisory_queries.jsonl, ticket
 324) is never a floor, in the committed baseline or not: it is printed as ADV and
 left out of the query count and the aggregate. A candidate that holds advisory
-categories and nothing else is reported and passes; nothing is gated then.
+categories and nothing else is reported and passes; nothing is gated then. So
+eval/advisory_queries.jsonl is never the file of a gate step (a test holds that
+no workflow names it).
 
 Usage:
     python scripts/ci_compare_eval.py <committed_baseline.json> <candidate.json>

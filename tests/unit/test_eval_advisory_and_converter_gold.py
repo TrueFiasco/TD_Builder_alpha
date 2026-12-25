@@ -251,3 +251,50 @@ def test_no_other_question_has_an_overview_clause(file):
             for clause in r.get("relevant_predicate", {}).get("clauses", [])
             if "operator_overview" in clause.get("type_any", [])}
     assert have == {qid for f, qid, _ in CONVERTER_ROWS if f == file}
+
+
+# ---------------------------------------------------------------------------
+# the advisory set keeps the same rules
+# ---------------------------------------------------------------------------
+ADVISORY_CONVERTERS = {"adv-ob-01": ["TOP to CHOP"], "adv-ob-02": ["DAT to SOP"],
+                       "adv-ob-03": ["CHOP to SOP", "CHOP to POP"], "adv-ob-04": ["POP to SOP"]}
+
+
+@pytest.mark.parametrize("qid, names", sorted(ADVISORY_CONVERTERS.items()))
+def test_an_advisory_x_to_y_question_accepts_the_converters_own_page(qid, names):
+    predicate = _row(ADVISORY, qid)["relevant_predicate"]
+    for name in names:
+        assert P.is_relevant(_chunk("operator_overview", name), predicate)
+        assert P.is_relevant(_chunk("build_instruction", name), predicate)
+    assert not P.is_relevant(_chunk("operator_overview", "Noise TOP"), predicate)
+
+
+def test_targets_and_clauses_of_an_advisory_question_name_the_same_parameters():
+    for r in _rows(ADVISORY):
+        if "targets" in r:
+            accepted = {(pyclass, code) for clause in r["relevant_predicate"]["clauses"]
+                        for pyclass in clause.get("python_class_any", [])
+                        for code in clause.get("param_code_any", [])}
+            assert accepted == {tuple(pair) for pair in r["targets"]}, r["id"]
+
+
+@pytest.mark.parametrize("qid, operators", [
+    ("adv-pk-01", 4), ("adv-pk-02", 2), ("adv-pk-03", 22), ("adv-pk-05", 2), ("adv-pk-08", 4),
+    ("adv-pu-01", 4), ("adv-pu-07", 3)])
+def test_a_question_that_names_no_operator_accepts_every_operator_with_that_parameter(qid, operators):
+    """Counted in `operators.json` of the fourth build of 0.3.0: the operators with the same
+    parameter code and label (22 have "Pre-Multiply RGB by Alpha"). With one of them
+    accepted alone, a right answer on any other was counted as wrong."""
+    assert len({pyclass for pyclass, _ in _row(ADVISORY, qid)["targets"]}) == operators
+
+
+def test_reading_a_parameter_does_not_accept_the_entry_on_setting_one():
+    clauses = _row(ADVISORY, "adv-oy-01")["relevant_predicate"]["clauses"]
+    assert [n for clause in clauses for n in clause.get("meta_name_any", [])] == ["get_parameter"]
+
+
+def test_no_workflow_runs_the_advisory_file():
+    """A run of that file alone passes the comparison with nothing gated, so it is never
+    the file of a gate step."""
+    for path in (REPO / ".github" / "workflows").glob("*.yml"):
+        assert "advisory_queries" not in path.read_text(encoding="utf-8"), path.name

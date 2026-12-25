@@ -67,6 +67,38 @@ have been measured with it (owner's decision, 25 Dec 2026). `targets` (operator 
 code) is for a later version of the search; the scorer does not read it. Every id starts with `adv-`,
 so none meets an id of another question file.
 
+A run of this file alone passes `ci_compare_eval.py` with nothing gated, so the file is never the
+file of a gate step (a test holds that no workflow names it). A question that names no operator
+accepts every operator with that parameter code and label; a question "X to Y" accepts the
+converter's own page, as the gate's build questions do.
+
+### Build questions: the accepted answers grew (ticket 324, 25 Dec 2026)
+
+Seven build questions of the gate (`bi-01`, `-02`, `-03`, `-07`, `-08`, `-09`, `-10`) and the same
+seven of the held-out file (`…-h`) accept one more answer: the overview page of the operator named
+"X to Y". Before, only the short build chunk counted, and the page of the very operator that does
+the job was scored as a miss.
+
+- **This loosens the floor of `build_instruction`.** A score of that category from before this
+  change and one from after it are not comparable. On the fourth build of 0.3.0, with the same
+  search, recall@5 reads 0.5833 with the old answers and 0.9167 with the new ones (held-out 0.5000
+  and 0.6667). That rise is not a better search.
+- **`baseline.json` was recorded with the old answers.** It is recorded anew once, when knowledge
+  base 0.3.0 is published. Until then the nightly scores new answers against the old 0.6667, so
+  about three build questions could be lost with the job still green.
+- **Judge a new build against the build before it, scored with the same question files:**
+
+  ```bash
+  py -3.11 eval/run_eval.py --backend enhanced --repeats 3 --kb "<the build before>" --gt-types <…> --gt-operators <…> --out <folder>/before.json --stage-dir <folder>
+  py -3.11 eval/run_eval.py --backend enhanced --repeats 3 --kb "<the new build>" --gt-types <…> --gt-operators <…> --out <folder>/new.json --stage-dir <folder>
+  py -3.11 scripts/ci_compare_eval.py <folder>/before.json <folder>/new.json
+  ```
+
+- **nDCG's ideal grows with the accepted answers.** The ideal is counted over the right chunks in
+  the knowledge base (at most n), so a question with more accepted answers, or a build with more
+  right chunks, has a larger ideal: nDCG@10 can fall though no result got worse. Read recall@5 and
+  MRR first.
+
 ### Reproducibility (`--repeats`)
 
 Embeddings, DB content, and the on-disk HNSW index are all verified byte-stable, but

@@ -2691,9 +2691,11 @@
     `"expressions": {"t": "absTime.seconds"}`, or `{"expr": ..., "value": [1, 2, 3]}`) wrote
     three constants and lost the expression, silently (ticket 245). Where the list goes to
     several fields, both tools refuse it now, and say to put the expression in the list in
-    the place of its field. A list of expressions beside the list (`"expressions": {"t":
-    ["absTime.seconds", "0", "0"]}`) is refused in its own words, with each expression put
-    in its field's place (`[{"expr": "absTime.seconds"}, {"expr": "0"}, {"expr": "0"}]`).
+    the place of its field. On a parameter of one field, and on an operator with one angle,
+    the expression is written with the value, and no sentence says it is lost. A loaded
+    component's file replaces the value, so nothing is refused there. A list of expressions
+    beside the list (`"expressions": {"t": ["absTime.seconds", "0", "0"]}`) is an expression
+    that is no text: refused in ticket 253's sentence.
 - **A search finds the same at every start** (ticket 06). The build left the last part of the
   vector index unsaved (782 of 7,949 chunks in the last build), and Chroma built that part anew
   at each start, a little differently: about 4 % of the questions got other candidates. The

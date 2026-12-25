@@ -147,9 +147,11 @@ def _checked(design, mode):
 
 
 def _placed(said, place):
-    """A name's sentence begins with the operator's place below the root."""
+    """A sentence begins with the operator's place below the root: a list's, as every warning
+    of a list does since tickets 254 and 245, and a name's."""
     at = "c/t1" if place == "in a component" else "t1"
-    return [s if s.startswith("'") else f"'{at}': {s}" for s in said]
+    return [f"'{at}': {s[len(chr(39) + 't1' + chr(39) + ': '):]}" if s.startswith("'t1': ")
+            else f"'{at}': {s}" for s in said]
 
 
 # ---------------------------------------------------------------------------

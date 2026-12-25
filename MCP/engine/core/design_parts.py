@@ -96,7 +96,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import design as _design
 from . import loaded_component as _loaded
 from . import node_layout as _layout
-from . import one_plane as _one_plane
 from . import op_names as _op_names
 from . import op_paths as _op_paths
 from . import op_types as _op_types
@@ -1183,14 +1182,6 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
             unread = _values.object_warning(node.name, pname, given, block)
             if unread:
                 left_over.append(unread)
-            names = None if unlisted else menu_values.component_names(pname, value, token)
-            # the list is split, and its expression fits no part of it; on an operator with
-            # one angle the list is that angle, and the expression is written with it (ticket 291)
-            if expr and names and not loaded and _one_plane.turn(token, pname, value) is None:
-                left_over.append(
-                    f"'{node.name}': parameter '{pname}' has a list of values and one expression, "
-                    f"{str(expr)[:60]!r}: only the values are written. Give the expression to the "
-                    f"field it is for: {', '.join(names)}.")
             if not isinstance(value, (list, tuple)):
                 one = None if _values.is_raw(given) or unlisted \
                     else menu_values.size_in_one(pname, token)
@@ -1198,8 +1189,12 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                     said.append(f"'{node.name}': parameter '{pname}' is {str(given)[:80]}. {one}")
                 continue
             split = None if unlisted else menu_values.split_list(pname, value, token)
-            if expr and split is not None and (split.kind != menu_values.ONE
-                                               or not isinstance(expr, str)):
+            # A list and one expression: a list for several fields is refused, by both tools
+            # (ticket 245), and one for one field, or the one angle of an operator that turns in
+            # one plane (ticket 291), gets the expression with its value (menu_values._walk). A
+            # loaded component's file replaces the value: nothing is judged there. (An
+            # expression that is no text is refused before, ticket 253.)
+            if expr and split is not None and not loaded and split.kind != menu_values.ONE:
                 said.append(f"'{node.name}': parameter '{pname}' "
                             + menu_values.beside_one_expression(pname, value, expr))
                 continue

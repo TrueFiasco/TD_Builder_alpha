@@ -473,16 +473,8 @@ def beside_one_expression(param_name, value, expression) -> str:
     same name in ``expressions``): the build split the list and lost the expression, silently
     (ticket 245). Both tools refuse it where the list goes to several fields
     (``design_parts``). For a parameter of one field the expression is that field's
-    (``_walk``), as the build wrote it before. A list of expressions beside the list, one for
-    each field, is refused wherever it stands: the advice puts each in its field's place."""
-    if isinstance(expression, (list, tuple)):
-        example = [{"expr": e} if isinstance(e, str) and e.strip() else v
-                   for v, e in zip(value, list(expression) + [None] * len(value))]
-        return (f"is a list, {_short(list(value), 80)}, with a list of expressions beside it, "
-                f"{json.dumps(list(expression), ensure_ascii=False, default=str)[:120]}, and no "
-                f"build writes both. Put each expression in the list in the place of its "
-                f"field, as in {json.dumps(example, ensure_ascii=False, default=str)}, or leave "
-                f"out one of the two.")
+    (``_walk``), as the build wrote it before. (A list of expressions beside the list is an
+    expression that is no text, refused before: ``param_values``, ticket 253.)"""
     shown = json.dumps(str(expression), ensure_ascii=False)
     example = [{"expr": str(expression)}, *list(value)[1:3]] + (["..."] if len(value) > 3 else [])
     return (f"is a list, {_short(list(value), 80)}, with one expression for all of it, {shown}, "

@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -173,8 +174,9 @@ def _converted(design):
 
 
 def _about_lists(messages):
-    """What a tool says of a list: that it was written as a text, or has values left over."""
-    return [m for m in messages if "list" in m]
+    """What a tool says of a list: that it was written as a text, or has values left over
+    (not "a parameter the knowledge base does not list": ticket 247's last look)."""
+    return [m for m in messages if re.search(r"\b(a|the) list\b", m)]
 
 
 # ---------------------------------------------------------------------------------------
@@ -419,22 +421,17 @@ def test_a_list_beside_one_expression_is_refused(tmp_path, fake_kb, mode, deep, 
 
 
 # A list of expressions beside the list, one for each field: (parameters, expressions, said)
+# A list of expressions beside a list is an expression that is no text: refused in ticket 253's
+# sentence (param_values), before any rule of lists. (parameters, expressions, the sentence)
+_NO_TEXT = ("An expression is one line of Python, {\"expr\": \"absTime.seconds\"}; for a list, give "
+            "each component its own: [{\"expr\": \"me.digits\"}, 0, 0].")
 EXPRESSIONS_BESIDE = [
     ({"t": [1, 2, 3]}, {"t": ["absTime.seconds", "0", "0"]},
-     "'n1': parameter 't' is a list, [1, 2, 3], with a list of expressions beside it, "
-     "[\"absTime.seconds\", \"0\", \"0\"], and no build writes both. Put each expression in "
-     "the list in the place of its field, as in [{\"expr\": \"absTime.seconds\"}, {\"expr\": "
-     "\"0\"}, {\"expr\": \"0\"}], or leave out one of the two."),
+     "'n1': parameter 't' has an expression that is no text: "),
     ({"t": [1, 2, 3]}, {"t": ["absTime.seconds", None, ""]},
-     "'n1': parameter 't' is a list, [1, 2, 3], with a list of expressions beside it, "
-     "[\"absTime.seconds\", null, \"\"], and no build writes both. Put each expression in "
-     "the list in the place of its field, as in [{\"expr\": \"absTime.seconds\"}, 2, 3], or "
-     "leave out one of the two."),
+     "'n1': parameter 't' has an expression that is no text: "),
     ({"period": [1, 2]}, {"period": ["absTime.seconds", "0"]},
-     "'n1': parameter 'period' is a list, [1, 2], with a list of expressions beside it, "
-     "[\"absTime.seconds\", \"0\"], and no build writes both. Put each expression in the "
-     "list in the place of its field, as in [{\"expr\": \"absTime.seconds\"}, {\"expr\": "
-     "\"0\"}], or leave out one of the two."),
+     "'n1': parameter 'period' has an expression that is no text: "),
 ]
 
 
@@ -443,14 +440,16 @@ EXPRESSIONS_BESIDE = [
                          ids=["three", "one and two empty", "one field"])
 def test_a_list_of_expressions_beside_a_list_is_refused(tmp_path, fake_kb, mode, params, exprs,
                                                         said):
-    """It was built with the constants and no expression, silently."""
+    """It was built with the constants and no expression, silently. Both tools refuse it, in
+    the one sentence of ticket 253, whose advice builds (the test below)."""
     design = _design(_op("n1", "TOP", "noise", parameters=params, expressions=exprs))
     with pytest.raises(DesignError) as refused:
         _converted(design)
-    assert said in refused.value.problems
+    found = [s for s in refused.value.problems if s.startswith(said)]
+    assert len(found) == 1 and found[0].endswith(_NO_TEXT), refused.value.problems
     with pytest.raises(ValueError) as stopped:
         _build(tmp_path, design, mode)
-    assert said in str(stopped.value)
+    assert found[0] in str(stopped.value)
 
 
 @both

@@ -44,6 +44,7 @@ _FUNCTION_ARGUMENTS = frozenset(
 # What is behind these names is the project's own code, whatever its methods are called.
 _PROJECT_CODE = frozenset(("ext", "extensions", "iop", "mod", "module"))
 # What a new list, text or number comes from.
+MOST_LINES = 1000    # of a script that is read; one look takes 0.1 to 0.3 ms a line
 _NEW = (ast.Constant, ast.JoinedStr, ast.List, ast.Dict, ast.Set, ast.Tuple, ast.ListComp,
 		ast.DictComp, ast.SetComp, ast.GeneratorExp, ast.BinOp)
 _MAKES_NEW = frozenset(
@@ -189,9 +190,15 @@ class Reader:
 				and node.func.id in self._bound)
 
 
-def only_reads(tree: ast.AST) -> bool:
+def is_long(tree: ast.Module) -> bool:
+	"""Whether the script has more than ``MOST_LINES`` lines. Then it is not read: it counts
+	as one that changes something, from its first line on."""
+	return bool(tree.body) and tree.body[-1].end_lineno > MOST_LINES
+
+
+def only_reads(tree: ast.Module) -> bool:
 	"""Whether nothing in the script may change anything."""
-	return Reader(tree).first_change() is None
+	return not is_long(tree) and Reader(tree).first_change() is None
 
 
 def mark_changes(tree: ast.AST, reader: Reader, is_save: Callable[[ast.AST], bool],

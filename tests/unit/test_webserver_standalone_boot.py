@@ -39,7 +39,7 @@ WEBSERVER = REPO / "MCP" / "td-webserver"
 MODULES = WEBSERVER / "modules"
 README = WEBSERVER / "README.md"
 # The webserver's MCP API version (modules/utils/version.py); bump both together.
-MCP_API_VERSION = "1.26.0"
+MCP_API_VERSION = "1.27.0"
 
 
 def _load(name: str, path: Path):
@@ -71,11 +71,33 @@ _PRELUDE = textwrap.dedent(
 	import build_standalone_tox as gen
 	ROOTS = ("bootstrap_mcp", "mcp", "utils")
 	EMBEDDED_ROOT = os.path.join(os.getcwd(), "modules [embedded in .tox]")
+	import types
+
+	class Par:
+		def __init__(self, value=""):
+			self.val = value
+		def eval(self):
+			return self.val
+
+	class Dat:
+		# Stand-in for the Web Server DAT: its parameters and its storage.
+		def __init__(self, address=""):
+			self.par = types.SimpleNamespace(localaddress=Par(address), port=Par(9981))
+			self.storage = {}
+		def store(self, key, value):
+			self.storage[key] = value
+		def fetch(self, key, default=None, search=True, storeDefault=False):
+			return self.storage.get(key, default)
+		def unstore(self, *keys):
+			for key in keys:
+				self.storage.pop(key, None)
+
+	OWN = Dat("127.0.0.1")      # a server that listens on this computer's own address
 
 	def request(controller, path="/api/td/nodes", method="GET"):
 		req = {"method": method, "uri": path, "pars": {}, "data": "",
 			   "clientAddress": "127.0.0.1:53548"}
-		resp = controller.onHTTPRequest(None, req, {})
+		resp = controller.onHTTPRequest(OWN, req, {})
 		return resp.get("statusCode"), json.loads(resp.get("data") or "null")
 
 	def ours(result):
@@ -448,25 +470,6 @@ _LOCK_HELPERS = textwrap.dedent(
 	# What TouchDesigner 2025.33070 hands the callback: "ip:port".
 	LOCAL, NETWORK = "127.0.0.1:53548", "192.168.1.20:53549"
 
-	class Par:
-		def __init__(self, value=""):
-			self.val = value
-		def eval(self):
-			return self.val
-
-	class Dat:
-		# Stand-in for the Web Server DAT: its parameters and its storage.
-		def __init__(self, address=""):
-			self.par = types.SimpleNamespace(localaddress=Par(address), port=Par(9981))
-			self.storage = {}
-		def store(self, key, value):
-			self.storage[key] = value
-		def fetch(self, key, default=None, search=True, storeDefault=False):
-			return self.storage.get(key, default)
-		def unstore(self, *keys):
-			for key in keys:
-				self.storage.pop(key, None)
-
 	def call(c, client, headers=None, path="/api/td/server/td", dat=None):
 		req = {"method": "GET", "uri": path, "pars": {}, "data": ""}
 		if client is not None:
@@ -529,14 +532,14 @@ def test_without_the_lock_a_network_caller_is_treated_as_before(out):
 		c = boot_embedded()["controller"]
 		os.environ[LOCK] = "1"
 		print(json.dumps({
-			"network_token": call(c, NETWORK, TOKEN),
-			"network_health": call(c, NETWORK),
-			"network_exec": call(c, NETWORK, TOKEN, path="/api/td/server/exec"),
-			"no_address": call(c, None, TOKEN),
-			"local_origin": call(c, LOCAL, {**TOKEN, "Origin": "http://evil.example"}),
-			"local_other_host": call(c, LOCAL, {**TOKEN, "Host": "evil.example:9981"}),
-			"local_token": call(c, LOCAL, {**TOKEN, "Host": "127.0.0.1:9981"}),
-			"local_no_token": call(c, LOCAL, path="/api/td/nodes"),
+			"network_token": call(c, NETWORK, TOKEN, dat=OWN),
+			"network_health": call(c, NETWORK, dat=OWN),
+			"network_exec": call(c, NETWORK, TOKEN, path="/api/td/server/exec", dat=OWN),
+			"no_address": call(c, None, TOKEN, dat=OWN),
+			"local_origin": call(c, LOCAL, {**TOKEN, "Origin": "http://evil.example"}, dat=OWN),
+			"local_other_host": call(c, LOCAL, {**TOKEN, "Host": "evil.example:9981"}, dat=OWN),
+			"local_token": call(c, LOCAL, {**TOKEN, "Host": "127.0.0.1:9981"}, dat=OWN),
+			"local_no_token": call(c, LOCAL, path="/api/td/nodes", dat=OWN),
 		}))
 		""", before=_LOCK_HELPERS)
 def test_the_lock_refuses_a_network_caller_whatever_token_it_sends(out):
@@ -550,6 +553,40 @@ def test_the_lock_refuses_a_network_caller_whatever_token_it_sends(out):
 	assert "192.168.1.20:53549" in out["network_token"][1]
 	assert out["local_token"][0] == 200
 	assert out["local_no_token"][0] == 401  # on this machine the token is still needed
+
+
+@boots(
+		"""
+		c = boot_embedded()["controller"]
+		class Driven(Par):
+			# An expression gives the value: what is written into the parameter changes nothing.
+			def __init__(self, value):
+				self.given, self.val = value, ""
+				self.mode = types.SimpleNamespace(name="EXPRESSION")
+			def eval(self):
+				return self.given
+		def driven(address):
+			dat = Dat()
+			dat.par.localaddress = Driven(address)
+			return dat
+		without = Dat()
+		del without.par.localaddress
+		os.environ[LOCK] = "1"
+		servers = {"another address": driven("192.168.1.20"), "every interface": driven(""),
+				   "no such parameter": without, "no DAT": None}
+		print(json.dumps({
+			"refused": {name: [call(c, LOCAL, TOKEN, dat=dat), call(c, LOCAL, dat=dat),
+							   call(c, LOCAL, TOKEN, path="/api/td/nodes", dat=dat)]
+						for name, dat in servers.items()},
+			"answered": call(c, LOCAL, TOKEN, dat=driven("127.0.0.1"))}))
+		""", before=_LOCK_HELPERS)
+def test_with_the_lock_on_the_bridge_answers_only_while_it_listens_on_this_computers_own_address(out):
+	for name, calls in out["refused"].items():
+		for status, error, hint in calls:
+			assert status == 403, name
+			assert "TD_BUILDER_LIVE_LOCAL_ONLY" in error and "Local Address" in error, name
+			assert "remove the variable" in hint and "SSH tunnel" not in hint, name
+	assert out["answered"][0] == 200
 
 
 @boots(
@@ -592,16 +629,27 @@ def test_a_request_over_the_size_limit_is_refused_before_any_script_runs(out):
 		c = boot_embedded()["controller"]
 		os.environ[LOCK] = "1"
 		old, new = Dat(), Dat()
+		clock = [100.0]
+		sys.modules["mcp.controllers.api_controller"].time = types.SimpleNamespace(
+			monotonic=lambda: clock[0])
 		first = call(c, LOCAL, TOKEN, dat=old)
 		after_first = old.par.localaddress.val
+		clock[0] += 0.5
+		beside = call(c, LOCAL, TOKEN, dat=old)        # half a second later
+		clock[0] += 0.6
+		later = call(c, LOCAL, TOKEN, dat=old)
 		old.par.localaddress.val = ""
 		call(c, LOCAL, TOKEN, dat=old)                 # only the first request sets it
 		said_locked = c.onServerStart(new)
+		at_start = call(c, LOCAL, TOKEN, dat=new)
+		c.onServerStart(new)                           # the server started again
+		started = call(c, LOCAL, TOKEN, dat=new)
 		locked = [new.par.localaddress.val, dict(new.storage)]
 		del os.environ[LOCK]
 		said_open = c.onServerStart(new)
 		print(json.dumps({
 			"first": first, "after_first": after_first, "after_second": old.par.localaddress.val,
+			"beside": beside, "later": later, "at_start": at_start, "started": started,
 			"said_locked": said_locked, "locked": locked,
 			"said_open": said_open, "opened": [new.par.localaddress.val, dict(new.storage)],
 		}))
@@ -609,8 +657,12 @@ def test_a_request_over_the_size_limit_is_refused_before_any_script_runs(out):
 def test_the_lock_moves_the_listen_address_at_server_start_and_on_the_first_request(out):
 	"""A new callbacks DAT calls the controller's onServerStart. A component that
 	still has the old callbacks DAT, running new code from disk, is covered by the
-	first request it serves."""
-	assert out["first"][0] == 200
+	first request it serves. While the server moves nobody is answered: until it has
+	started again, or for a second."""
+	for leg in ("first", "beside", "at_start"):
+		status, error, hint = out[leg]
+		assert status == 403 and "moving to 127.0.0.1" in error and "again" in hint, leg
+	assert out["later"][0] == out["started"][0] == 200
 	assert out["after_first"] == "127.0.0.1" and out["after_second"] == ""
 	assert out["locked"][0] == "127.0.0.1" and len(out["locked"][1]) == 1
 	assert out["said_locked"].startswith("local only") and "127.0.0.1" in out["said_locked"]
@@ -791,7 +843,7 @@ def test_the_old_entry_script_answers_where_touchdesigner_reads(monkeypatch):
 			module = im
 		ns = {{"op": lambda name: _Op if name == "import_modules" else None}}
 		exec(open({str(WEBSERVER / "webserver_callbacks.py")!r}, encoding="utf-8").read(), ns)
-		resp = ns["onHTTPRequest"](None, {{"method": "GET", "uri": "/api/td/nodes", "pars": {{}}, "data": "", "clientAddress": "127.0.0.1:53548"}}, {{}})
+		resp = ns["onHTTPRequest"](OWN, {{"method": "GET", "uri": "/api/td/nodes", "pars": {{}}, "data": "", "clientAddress": "127.0.0.1:53548"}}, {{}})
 		print(json.dumps({{"status": resp["statusCode"], "body": json.loads(resp["data"]),
 		                  "mcp_loaded": "mcp" in sys.modules}}))
 		""")
@@ -816,11 +868,11 @@ _WITHOUT_THE_TOKEN = _LOCK_HELPERS + textwrap.dedent(
 	td.project = types.SimpleNamespace(name="madeupshow.3.toe", folder=HOME + "/shows", cookRate=60)
 	OPEN_ROUTE = "/api/td/server/td"
 
-	def answer(c, path=OPEN_ROUTE, headers=None, client=NETWORK, data="", method="GET"):
+	def answer(c, path=OPEN_ROUTE, headers=None, client=NETWORK, data="", method="GET", dat=None):
 		# [status, the whole answer as sent]
 		req = {"method": method, "uri": path, "pars": {}, "data": data,
 			   "clientAddress": client, **(headers or {})}
-		resp = c.onHTTPRequest(None, req, {})
+		resp = c.onHTTPRequest(dat, req, {})
 		return [resp["statusCode"], resp["data"]]
 	"""
 )
@@ -938,8 +990,8 @@ def test_without_the_token_the_body_is_not_touched_whatever_its_size(out):
 		def lines(**request):
 			real, sys.stdout = sys.stdout, io.StringIO()
 			try:
-				c.onHTTPRequest(None, {"method": "GET", "uri": "/api/nodes", "pars": {}, "data": "",
-									   "clientAddress": NETWORK, **request}, {})
+				c.onHTTPRequest(OWN, {"method": "GET", "uri": "/api/nodes", "pars": {}, "data": "",
+									  "clientAddress": NETWORK, **request}, {})
 				return sys.stdout.getvalue().splitlines()
 			finally:
 				sys.stdout = real
@@ -975,23 +1027,35 @@ def test_a_refused_request_is_one_line_on_the_textport(out):
 			"a web page": dict(client=LOCAL, headers={"Origin": "http://page.example"}),
 			"another host name": dict(client=LOCAL, headers={"host": "page.example:9981"}),
 			"with some token": dict(client=NETWORK, headers=TOKEN)}
-		open_port = {name: answer(c, **asked) for name, asked in callers.items()}
+		def all_of_them(dat):
+			return {name: answer(c, dat=dat, **asked) for name, asked in callers.items()}
+		said = {"open": all_of_them(OWN), "elsewhere": all_of_them(Dat()),
+				"no bare address": all_of_them(Dat("127.0.0.1:9981"))}
 		os.environ[LOCK] = "1"
-		print(json.dumps({"open": open_port, "result": ours(r), "locked": {
-			name: answer(c, **asked) for name, asked in callers.items()}}))
+		said.update(locked=all_of_them(OWN), locked_elsewhere=all_of_them(Dat("192.168.1.20")))
+		print(json.dumps({**said, "result": ours(r)}))
 		""", before=_WITHOUT_THE_TOKEN)
 def test_after_a_failed_start_only_this_computer_gets_the_folders(out):
+	"""The folders go out only while the server listens on this computer's own address. On
+	another one a program here still gets the reason and what to do."""
 	here = {"this computer", "by its name", "IPv6"}
 	for name, (status, text) in out["open"].items():
 		assert status == 503 and json.loads(text)["success"] is False
 		assert ("madeupname" in text) is (name in here), (name, text)
 		if name not in here:
 			assert "see the textport" in json.loads(text)["error"]
+	for name, (status, text) in [*out["elsewhere"].items(), *out["no bare address"].items()]:
+		error = json.loads(text)["error"]
+		assert status == 503 and "madeupname" not in text and "textport" in error, (name, text)
+		assert ("modules folder not found. Fix: put the 'modules' folder" in error) is (name in here)
 	for name, (status, text) in out["locked"].items():
 		assert ("madeupname" in text) is (name in here), (name, text)
 		assert status == (503 if name in here else 403)
 		if name not in here:
 			assert "TD_BUILDER_LIVE_LOCAL_ONLY" in text and "start" not in text
+	for name, (status, text) in out["locked_elsewhere"].items():
+		assert status == 403 and "madeupname" not in text and "failed" not in text, (name, text)
+		assert "TD_BUILDER_LIVE_LOCAL_ONLY" in text and "Local Address" in text
 
 
 # --------------------------------------------------------------------------------
@@ -1219,6 +1283,48 @@ def test_a_reload_leaves_the_components_own_parameters_as_they_were_set(composed
 	assert "reloadcustom 0 off" in tox_files[f"{gen.COMP}.parm"].decode().splitlines()
 
 
+# What the Web Server DAT inside listens on: the component's own Local Address, and this
+# computer's own address while the local-only lock is on.
+
+def _listens_on(tox_files, typed):
+	"""The value of the DAT's Local Address, with ``typed`` in the component's parameter."""
+	lines = tox_files[f"{gen.COMP}/mpc_webserver.parm"].decode().splitlines()
+	(expression,) = [m.group(1) for m in (
+		re.fullmatch(r'localaddress 49 "" "([^"]*)"', line) for line in lines) if m]
+	own = types.SimpleNamespace(par=types.SimpleNamespace(
+		Localaddress=types.SimpleNamespace(eval=lambda: typed)))
+	return eval(expression, {"parent": lambda: own})
+
+
+@pytest.mark.parametrize("typed", ["", "192.168.1.20"])
+def test_the_server_listens_where_the_components_own_parameter_says(composed, monkeypatch, typed):
+	policy = _load("td_net_policy_for_the_tox", MODULES / "utils" / "net_policy.py")
+	for off in (None, "", "0", "no", "off"):
+		if off is None:
+			monkeypatch.delenv(policy.LOCAL_ONLY_ENV, raising=False)
+		else:
+			monkeypatch.setenv(policy.LOCAL_ONLY_ENV, off)
+		assert not policy.local_only_enabled()
+		assert _listens_on(composed[1], typed) == typed
+	for on in ("1", "true", " YES ", "On"):
+		monkeypatch.setenv(policy.LOCAL_ONLY_ENV, on)
+		assert policy.local_only_enabled()
+		assert _listens_on(composed[1], typed) == "127.0.0.1"
+
+
+def test_the_component_has_a_local_address_that_is_empty(composed):
+	sys.path.insert(0, str(REPO))
+	try:
+		from kb_build import user_components
+	finally:
+		sys.path.remove(str(REPO))
+	_, pars, warnings = user_components.parse_cparm(composed[1][f"{gen.COMP}.cparm"].decode())
+	assert not warnings
+	(own,) = [p for p in pars if p["name"] == "Localaddress"]
+	assert own["label"] == "Local Address" and own["default"] == ""
+	assert "Localaddress" not in composed[1][f"{gen.COMP}.parm"].decode()
+
+
 def test_toc_lists_each_file_once_parents_first(composed):
 	_, tox_files, toc = composed
 	assert sorted(toc) == sorted(tox_files) and len(toc) == len(set(toc))
@@ -1311,13 +1417,28 @@ def test_content_hashes_count_crlf_and_lf_as_equal():
 	lf = gen.content_hashes({"a.py": "x = 1\ny = 2\n"}, "boot\n", "cb\n")
 	crlf = gen.content_hashes({"a.py": "x = 1\r\ny = 2\r\n"}, "boot\r\n", "cb\r\n")
 	assert lf == crlf
-	assert set(lf) == {"modules/a.py", "import_modules.py", "webserver_callbacks.py"}
+	assert set(lf) - set(gen.OWN_FILES) == {
+		"modules/a.py", "import_modules.py", "webserver_callbacks.py"}
 	assert "live_tool_risk.json" in gen.content_hashes({"live_tool_risk.json": "{}"}, "", "")
 	assert lf != gen.content_hashes({"a.py": "x = 2\n"}, "boot\n", "cb\n")
 
 
+@pytest.mark.parametrize("name", [
+	"mcp_webserver_base.parm", "mcp_webserver_base.cparm", "mcp_webserver_base/mpc_webserver.parm"])
+def test_the_hashes_cover_the_parameters_the_build_writes(monkeypatch, name):
+	"""So the test below sees a committed .tox whose Web Server DAT or custom parameters are
+	older than the build script."""
+	before = gen.content_hashes({}, "", "")
+	assert gen.OWN_FILES[name] == gen.compose_tox_dir({}, "", "", "x")[0][name].decode("utf-8")
+	monkeypatch.setitem(gen.OWN_FILES, name, gen.OWN_FILES[name].replace("9981", "9980") + "\n")
+	changed = gen.content_hashes({}, "", "")
+	assert [k for k in before if before[k] != changed[k]] == [name]
+	assert gen.OWN_FILES[name] == gen.compose_tox_dir({}, "", "", "x")[0][name].decode("utf-8")
+
+
 def test_committed_tox_embeds_the_files_on_disk():
-	"""The shipped .tox carries a copy of modules/, the bootstrap and the callbacks.
+	"""The shipped .tox carries a copy of modules/, the bootstrap and the callbacks, and the
+	parameters the build script writes.
 	Reading a .tox needs TouchDesigner's toeexpand, so the build writes a manifest of
 	content hashes beside it. Check that the manifest belongs to the committed .tox
 	and that every embedded file still matches the file on disk."""

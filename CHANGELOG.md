@@ -2835,6 +2835,36 @@
   `~/.td_builder/api_token`, and after a failed start only a program on the same computer gets the
   reason. The token is checked before the size of a request and before its body is read, and a
   refused request is one line on the textport. With the token nothing changes.
+- **With the local-only lock on, the bridge answers only while it listens on this computer's own
+  address** (ticket 321; MCP API 1.27.0, rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner
+  yet). The Web Server DAT has that address when its server starts. On any other one, and while the
+  server moves to it, every request gets 403 with what to do. **A TouchDesigner build whose Web Server DAT has no Local Address
+  parameter answers nobody with the lock on:** 2025.33070 has the parameter, the 2025.32820
+  parameter capture does not. After a failed start the reason names folders only while the server
+  listens on this computer's own address; otherwise it gives the repair without them.
+- **The component has a Local Address of its own** (tickets 218 and 321; MCP API 1.27.0). Empty, as
+  it comes, is every network interface, as before. A reload leaves it as it was set, like Port,
+  Active and Follow Agent. If you had set an address on the Web Server DAT inside an older
+  component, type it into the new parameter when you swap or reload the component.
+- **Before a call goes out with the token, the live client looks who is on the port** (ticket 321;
+  the client alone, any component version). On Windows, with TouchDesigner on the same computer,
+  every program that listens on the port has to run under the client's account; if one does not,
+  the call is not sent and the answer names the program. `TD_BUILDER_LIVE_ANY_ACCOUNT=1` in the
+  client's environment leaves that out, for a TouchDesigner under another account or started as
+  administrator, or a port that Windows forwards. On every system the first call, and the first one after a failed connection,
+  asks the open route without the token, and the webserver component has to answer it. Where Windows
+  does not say who listens, and where the address is not known as this computer's, the call goes out
+  and `get_td_info` says that this was not checked.
+- **A script that loads another project over unsaved work waits for a save** (ticket 326; MCP API
+  1.27.0). With `unsaved_work_is_lost=true` it ran, the answer said success, and then TouchDesigner
+  asked in a window that blocks every later call. Now the argument covers `project.quit` only: a load
+  is held back, and the answer says how to save and load. The answer of a load that runs says that
+  TouchDesigner closes and starts again after it, also when the script failed after the load. The
+  client does not send a load with the argument to 1.26.0.
+- **A script of more than 1,000 lines is not read for what it changes** (the rest of ticket 195; MCP
+  API 1.27.0). Reading takes TouchDesigner's main thread 0.1 to 0.3 ms a line. Such a script counts
+  as one that changes something, so one that also closes the project is held back once, as over
+  unsaved work.
 - **Requests and files the component cannot use are named** (ticket 201, findings 13, 22, 23 and
   25; MCP API 1.22.0). A `.DS_Store` or `Thumbs.db` in the `modules` folder stopped the component with a decoding
   error; only `.py` and `.yaml` files are read now, and one that is not UTF-8 is named. `args`

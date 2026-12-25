@@ -24,6 +24,7 @@ from unittest import mock
 
 import httpx
 import pytest
+from live_fakes import neighbours_of_the_handlers
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MODULES_DIR = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules")
@@ -219,6 +220,7 @@ def _load_handlers(file_name):
         stub = types.ModuleType("mcp.services.api_service")
         stub.api_service = mock.MagicMock(name="api_service")
         sys.modules["mcp.services.api_service"] = stub
+    neighbours_of_the_handlers()
     spec = importlib.util.spec_from_file_location(
         "td_webserver_late_scripts_" + file_name[:-3], os.path.join(_CONTROLLERS, file_name))
     module = importlib.util.module_from_spec(spec)
@@ -231,10 +233,12 @@ def test_the_script_handler_passes_the_id_from_the_body():
     with mock.patch.object(handlers, "api_service") as fake:
         fake.exec_python_script.return_value = {"success": True, "data": {}}
         handlers.exec_python_script(body=json.dumps({"script": "result = 1", "script_id": "abc12345"}))
-        fake.exec_python_script.assert_called_once_with("result = 1", script_id="abc12345")
+        fake.exec_python_script.assert_called_once_with(
+            "result = 1", script_id="abc12345", unsaved_work_is_lost=None)
         fake.exec_python_script.reset_mock()
         handlers.exec_python_script(body=json.dumps({"script": "result = 1"}))
-        fake.exec_python_script.assert_called_once_with("result = 1", script_id=None)
+        fake.exec_python_script.assert_called_once_with(
+            "result = 1", script_id=None, unsaved_work_is_lost=None)
 
 
 def test_the_status_handler_passes_the_id_from_the_query():

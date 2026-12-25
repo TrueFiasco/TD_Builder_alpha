@@ -34,6 +34,7 @@ from . import custom_pars as _custom_pars
 from . import design_parts as _parts
 from . import item_lists as _item_lists
 from . import menu_index as _menu_index
+from . import op_paths as _op_paths
 from . import param_groups as _groups
 from . import param_names as _names
 from . import param_values as _values
@@ -273,6 +274,30 @@ def split_list(param_name, value, token: str) -> Optional[tuple]:
     return None
 
 
+# The last letter of a parameter that is one field of several (tx, colorr, fromrange1).
+_FIELD_ENDS = frozenset("xyzwrgbauv1234")
+
+
+def list_left_as_text(owner: str, given, token: str, code: str, text) -> str:
+    """The build's warning for a list it writes as one text (``split_list`` has no form for
+    it, and it is no list of operators for a parameter that takes them): it names the
+    fields to set when the KB lists them, and says that the parameter takes one value when
+    the KB knows it as one, or one operator (a Select TOP's "top"; ticket 251)."""
+    index = _menu_index.installed()
+    codes = index.codes(token)
+    fields = [c for c in codes if len(c) == len(code) + 1 and c.startswith(code)
+              and c[-1] in _FIELD_ENDS]
+    head = (f"'{owner}': '{given}' was given a list, which the builder cannot split for this "
+            f"parameter; it was written as the text {str(text)[:60]!r}.")
+    if fields:
+        return f"{head} Set each component by its own name: {', '.join(fields)}."
+    if _op_paths.takes_an_operator(index, token, code):
+        return f"{head} '{code}' takes one operator: give it one name."
+    if code in codes:
+        return f"{head} '{code}' takes one value: give it one."
+    return f"{head} Set each component by its own name."
+
+
 def component_names(param_name, value, token: str) -> Optional[tuple]:
     """The name each component of a list is written under, or None (``split_list``). A
     vector has as many as TouchDesigner gives it: a list with more is refused
@@ -345,13 +370,29 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             yield Entry(NO_LABEL, param_name, td_param_name, param_value, inline_expression)
             continue
 
+        # Several operators for a parameter that takes them: one text, as TouchDesigner
+        # writes it (core/op_paths.py, ticket 251).
+        if inline_expression is None:
+            joined = _op_paths.names_as_text(td_type, td_param_name, param_value)
+            if joined is not None:
+                yield Entry(STEP, param_name, td_param_name, joined, None)
+                continue
+
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):
-            # Auto-detect expression strings containing TD Python patterns; both the
-            # raw and resolved names are asked for, so a constant file path (externaltox)
-            # and a component's extension (ext0object, ticket 246) are never promoted.
-            if _values.is_expression(param_value, param_name, td_param_name):
-                inline_expression = param_value
+            # A plain text that Python reads whole, or on a number one that uses a name
+            # TouchDesigner gives or is numbers and operators
+            # (ticket 259); both the raw and resolved names are asked for, so a constant
+            # file path (externaltox) and a component's extension (ext0object, ticket 246)
+            # are never promoted. Whether it is a number is asked of the field the text
+            # goes to: a counter's text is no number of blocks (ticket 248, "merge"), and a
+            # group's is the number of its first part ("radius" -> radx).
+            where = _groups.place(td_type, td_param_name, param_value)
+            under = where.names[0] if where is not None and where.names else td_param_name
+            expression = text_expression(param_value, td_type, param_name, td_param_name,
+                                         under)
+            if expression is not None:
+                inline_expression = expression
                 param_value = 0  # Default value for expression parameters
 
         # A name that stands for several parameters: a group's or a counter's (ticket 248).
@@ -380,12 +421,11 @@ def given_twice(design, *, resolve=None) -> List[str]:
     base no name can be read, and nothing is said."""
     said = []
     for node in design.walk():
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         op_type, own = design_type(node), _custom_pars.declared_names(node.raw)
         given = {k: v for k, v in (node.params_or_none() or {}).items()
                  if k not in own and not _item_lists.is_item(token, str(k))}
-        if (node.is_palette and not node.parent_form) or len(given) < 2 \
-                or not isinstance(op_type, str):
+        if node.is_palette or len(given) < 2 or not isinstance(op_type, str):
             continue
         by_name: dict = {}          # {name written: the names given for it, in order}
         try:
@@ -430,7 +470,7 @@ def stands_for_several(parts, *, resolve=None) -> List[str]:
     ``adjusted`` lines, as a name written another way is."""
     said = []
     for node in parts.design.walk():
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         op_type = design_type(node)
         if not token or not isinstance(op_type, str):
             continue
@@ -458,14 +498,14 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
     is no parameter, and a value given again further on."""
     names = []
     for node in parts.design.walk():
-        if node.is_palette and not node.parent_form:
+        if node.is_palette:
             continue
         params = node.params_or_none() or {}
         asked = [k for k, v in params.items()
                  if any(_values.is_raw(x) for x in (v if isinstance(v, (list, tuple)) else [v]))]
         if not asked:
             continue
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         out = set()
         if token.startswith("DAT:") and _names.take_file_link(dict(params), node.raw.get("file"), token):
             out = {k for k in asked if str(k).lower() in _names.DAT_FILE_LINK_PARAMS}
@@ -504,8 +544,6 @@ class Step(NamedTuple):
 def design_type(node):
     """The type the name step is asked with for ``node``: the design's own word for it,
     or what its writer takes when the design gives none."""
-    if node.parent_form:
-        return node.raw.get("type", "base")
     if node.is_container:
         return node.raw.get("type", "container")
     return node.raw.get("type", "null")
@@ -520,7 +558,7 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     the build writes no parameter for, or whose type cannot be read, yields nothing; a
     value no build can write is passed over (the build refuses the design on it), and so is
     ``{"raw": X}``, which never gets there."""
-    token = node.token if node.parent_form else _parts.written_token(node)
+    token = _parts.written_token(node)
     op_type = design_type(node)
     if not token or not isinstance(op_type, str):
         return
@@ -728,3 +766,118 @@ def size_findings(design, wired) -> List[str]:
                         f"For a size of its own, set {SIZE_MENU} to \"{CUSTOM}\" and give both "
                         f"numbers.")))
     return _the_same_once(said)
+
+
+# --- plain texts and expressions (ticket 259) -------------------------------------------
+# A plain text is written as an expression when Python reads it whole, and on a parameter
+# the knowledge base calls a number also when it is no number but Python and more than a
+# word (core/param_values.text_kind). The builder asks ``text_expression`` for every plain
+# text it writes, in a list too; ``text_findings`` says, in the words of both tools, what it
+# decided where the design may have meant something else.
+NUMBER_TYPES = ("float", "int")
+
+
+def takes_number(token, code) -> bool:
+    """Whether the KB calls parameter ``code`` of a node whose ``.n`` file starts with
+    ``token`` a number. False without a KB, for a parameter it does not know or gives no
+    type, and for anything no lookup can read: nothing raises. A field of a later block of
+    a sequence (``vec1valuex``, ``const5value``) is asked as block 0's, which is all the KB
+    lists (``param_groups.block_zero``)."""
+    try:
+        index = _menu_index.installed()
+        found = index.find(str(token or ""), str(code or ""))
+        if not found:
+            zero = _groups.block_zero(str(token or ""), str(code or ""))
+            found = index.find(str(token or ""), zero) if zero else found
+    except Exception:  # noqa: BLE001 -- no KB, or a node no lookup can read
+        return False
+    return bool(found) and found.menu.get("type") in NUMBER_TYPES
+
+
+def text_expression(text: str, token, *names, number: Optional[bool] = None) -> Optional[str]:
+    """The expression a plain text given for a parameter (``names``: as given, then as
+    written) of a node whose ``.n`` file starts with ``token`` is written as, or None for a
+    text written as it is. ``number``: whether the parameter takes a number, where the
+    caller knows it (an item of a list operator); else the KB is asked of ``names[-1]``."""
+    if number is None:
+        number = takes_number(token, names[-1]) if names else False
+    if not _values.is_expression(text, *names, number=number):
+        return None
+    return _values.without_equals(text)
+
+
+def _text_said(owner, pname, value, token, *names, number: Optional[bool] = None
+               ) -> Optional[str]:
+    """The sentence for one value the build writes (``value_and_expr`` reads it), or None.
+    ``number`` as for ``text_expression``."""
+    try:
+        text, expr, promote = _values.value_and_expr(owner, pname, value)
+    except ValueError:
+        return None                 # a value no build writes: the build refuses it
+    if expr is not None:
+        given = value.get("expr") or value.get("expression") or value.get("value")
+        if isinstance(given, str) and given != expr and _values.without_equals(given) == expr:
+            return _values.text_sentence(owner, pname, given, _values.EQUALS)
+        return None
+    if not promote or not isinstance(text, str) or _values.never_expression(*names):
+        return None
+    if number is None:
+        number = takes_number(token, names[-1])
+    return _values.text_sentence(owner, pname, text, _values.text_kind(text, number))
+
+
+def _elsewhere_said(node, token) -> List[str]:
+    """The sentences for the values the build writes apart from the parameter writer: the
+    items of a list operator (``design_parts.writer_items``) and the expressions of a
+    component's own parameters, whose plain text is never one."""
+    said = []
+    items, params = _parts.writer_items(node, token)
+    for code, value in items:
+        one = _text_said(node.name, code, value, token, code,
+                         number=_item_lists.takes_number(token, params, code))
+        said += [one] if one else []
+    for code, value in _parts.custom_values(node, token):
+        if isinstance(value, dict):
+            one = _text_said(node.name, code, value, token, code, number=False)
+            said += [one] if one else []
+    return said
+
+
+def text_findings(parts, *, resolve=None) -> List[str]:
+    """One sentence for each value of the design (``parts``, ``design_parts.settle``) that a
+    build writes as a text although it holds a word of an expression or is given for a number,
+    or as an expression without the "=" in front of it (``param_values.text_sentence``).
+    td_validate and both builders say it in these words (ticket 259). A palette component's
+    parameters are not written, and nothing is said of them; a node no lookup can read
+    hides no sentence of another."""
+    said = []
+    for node in parts.design.walk():
+        try:
+            # a node of the "parent" form, where the reader still keeps that form apart
+            form = getattr(node, "parent_form", False)
+            token = node.token if form else _parts.written_token(node)
+            op_type = design_type(node)
+            if (node.is_palette and not form) or not token or not isinstance(op_type, str):
+                continue
+            params = _parts.writer_params(node, parts)
+            for entry in entries(params, token, op_type, node.name, resolve=resolve,
+                                 strict=False):
+                if entry.kind == STEP:
+                    one = _text_said(node.name, entry.given, params[entry.given], token,
+                                     entry.given, entry.written)
+                    said += [one] if one else []
+                elif entry.kind == PARTS and not entry.raw:     # once, under its name
+                    one = _text_said(node.name, entry.given, params[entry.given], token,
+                                     entry.given, entry.written, *entry.names[:1])
+                    said += [one] if one else []
+                elif entry.kind in (RESOLUTION, VECTOR, INDEXED):
+                    for code, value in zip(component_names(entry.given, entry.value, token)
+                                           or (), entry.value):
+                        one = _text_said(node.name, code, value, token, code)
+                        said += [one] if one else []
+            said += _elsewhere_said(node, token)
+        except OSError:
+            return said
+        except Exception:  # noqa: BLE001 -- a node no lookup can read; the others are said
+            continue
+    return said

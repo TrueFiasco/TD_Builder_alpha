@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
+import types
 from unittest import mock
 
 import httpx
@@ -33,6 +34,17 @@ def load_webserver_module(path, name, monkeypatch=None, td_stub=None):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def neighbours_of_the_handlers():
+    """``generated_handlers.py`` imports ``mcp.controllers.tier_policy`` beside it. In the
+    tests the name ``mcp`` belongs to the MCP SDK, so the file is put there by path."""
+    name = "mcp.controllers.tier_policy"
+    if name not in sys.modules:
+        module = load_webserver_module(
+            os.path.join(MODULES_DIR, "mcp", "controllers", "tier_policy.py"), name)
+        sys.modules.setdefault("mcp.controllers", types.ModuleType("mcp.controllers"))
+        sys.modules[name] = module
 
 
 class GetClient:

@@ -1072,6 +1072,76 @@ def test_very_many_with_one_text_are_not_compared_one_by_one(td, monkeypatch):
     assert "Of the old problems, 60 were not compared one by one." in text
 
 
+_IN_BASE = "/project1/comp/base1/glsl1"
+
+
+@pytest.mark.parametrize("was,now,said,says", [
+    (_IN_BASE, _GLSL, "Cannot read base1/glsl1.", "Cannot read glsl1."),
+    (_IN_BASE, _GLSL, "Cannot read comp/base1/glsl1 here", "Cannot read comp/glsl1 here"),
+    (_IN_BASE, _GLSL, "No 'base1/glsl1_pixel'", "No 'glsl1_pixel'"),
+    (_IN_BASE, "/project1/glsl1", "in comp/base1/glsl1: bad", "in glsl1: bad"),
+    (_IN_BASE, _GLSL, "Cannot find ../noise1", "Cannot find noise1"),
+    (_IN_BASE, "/project1/glsl1", "Cannot find ../../noise1", "Cannot find noise1"),
+    (_IN_BASE, _GLSL, "Bad path ../..", "Bad path .."),
+    (_IN_BASE, "/project1/other/glsl1", "Cannot find ../base1/x", "Cannot find ../other/x"),
+], ids=["its component in front", "two components in front", "a docked DAT", "two levels", "the way up",
+        "two levels up", "only dots", "up and down"])
+@pytest.mark.parametrize("way", ["up", "down"])
+def test_a_relative_path_is_known_again_on_another_level(td, was, now, said, says, way):
+    """A path that does not begin with / changes with the operator's level as well."""
+    if way == "down":
+        was, now, said, says = now, was, says, said
+    td.problems.append(_problem(was, said))
+
+    def edit(_request):
+        td.problems = [_problem(now, says)]
+    td.edit = edit
+    text = _whole_project()
+    assert "1 new problem" in text and f"- error in {now}: " in text
+    assert "Gone" not in text and _left_out(text) == 0
+
+
+@pytest.mark.parametrize("said,says", [
+    ("Cannot read base1/glsl1.", "Cannot read base1/glsl2."),
+    ("Cannot find ../noise1", "Cannot find ../noise2")])
+def test_another_relative_path_is_another_problem(td, said, says):
+    td.problems.append(_problem(_IN_BASE, said))
+
+    def edit(_request):
+        td.problems = [_problem(_GLSL, says)]
+    td.edit = edit
+    assert "Gone since this edit: error in /project1/comp/base1/glsl1" in _whole_project()
+
+
+@pytest.mark.parametrize("old,new", [(300, 1), (2, 1), (5, 3), (3, 3), (3, 5)])
+def test_those_that_are_as_near_as_one_that_moved_are_counted(td, old, new):
+    """Each new problem may be one of the old ones; which, nobody can tell. The others are
+    gone, and that many are counted."""
+    td.problems = [_problem(f"/project1/comp/n{n}", "no input") for n in range(old)]
+
+    def edit(_request):
+        td.problems = [_problem(f"/project1/comp/m{n}", "no input") for n in range(new)]
+    td.edit = edit
+    text = _whole_project()
+    assert f"{new} new problem" in text and "Gone" not in text
+    assert _left_out(text) == max(old - new, 0)
+    if old > new:
+        were = "was" if old - new == 1 else "were"
+        assert f"Of the old problems, {old - new} {were} not told from one that moved." in text
+
+
+def test_an_operator_with_a_new_problem_is_not_counted_there(td):
+    """a has another problem now, so nothing is said of its old one. That one may be the one
+    that moved to c, so b and d both count."""
+    td.problems = [_problem(f"/project1/comp/{name}", "no input") for name in "abd"]
+
+    def edit(_request):
+        td.problems = [_problem("/project1/comp/a", "other"), _problem("/project1/comp/c", "no input")]
+    td.edit = edit
+    text = _whole_project()
+    assert "2 new problems" in text and "Gone" not in text and _left_out(text) == 2
+
+
 def _pairs(monkeypatch):
     """The pairs of an old and a new problem that are compared from now on."""
     pairs, real = [], live._names_changed

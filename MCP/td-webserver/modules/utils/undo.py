@@ -103,6 +103,11 @@ def _stack(undo: Any) -> Optional[list]:
 	return None
 
 
+def names(ui: Any) -> Optional[list]:
+	"""What the Undo menu holds, newest first, whoever made it; None when it cannot be read."""
+	return _stack(getattr(ui, "undo", None))
+
+
 def _new_entry(before: Optional[list], after: Optional[list]) -> Optional[str]:
 	"""The name of the entry the block left on top of the stack, "" when it left
 	none, None when either read failed. A new entry makes the stack longer, or, on

@@ -14,6 +14,7 @@ from mcp.controllers.generated_handlers import *
 from mcp.controllers.openapi_router import OpenAPIRouter
 from mcp.controllers.tier_policy import (
 	load_tier_map,
+	missing_list,
 	read_only_denial,
 	read_only_enabled,
 )
@@ -27,6 +28,8 @@ from utils.types import LogLevel, Result
 # (no node/project/exec capability) so "is TD up + what version" stays graceful
 # for a tokenless client. Every other route requires the Bearer token.
 PUBLIC_ROUTES = {("GET", "/api/td/server/td")}
+# What a caller without the token is told when that route fails.
+_SEE_THE_TEXTPORT = "TouchDesigner could not answer; see the textport."
 
 
 # Keys of a failed result passed through to the client beside the error text:
@@ -41,6 +44,14 @@ _ERROR_DETAIL_KEYS = (
 	"sourceFamily", "targetFamily", "inputs", "undo",
 	"failed", "filter", "menuRule",
 )
+
+
+def _one_line(text: Any, most: int = 200) -> str:
+	"""What a request says of itself (method, path, address), for one line on the textport: a
+	line break in it could write lines of its own there."""
+	text = str(text)
+	shown = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text[:most])
+	return shown + ("..." if len(text) > most else "")
 
 
 class ApiServiceProtocol(Protocol):
@@ -147,6 +158,14 @@ class RequestProcessor:
 			log_message(traceback.format_exc(), LogLevel.DEBUG)
 
 		return method, path, query_params, body
+
+	@staticmethod
+	def method_and_path(request: dict[str, Any]) -> tuple[str, str]:
+		"""Method and path of a request; its body and its query are not looked at."""
+		return (
+			RequestProcessor._extract_method(request),
+			RequestProcessor._extract_path_and_query(request)[0],
+		)
 
 	@staticmethod
 	def _extract_method(request: dict[str, Any]) -> str:
@@ -269,12 +288,12 @@ class APIControllerOpenAPI(IController):
 		# no-op (today's behavior). An empty map means the risk file is missing
 		# (partial install) OR malformed — the load error says which (R4), so
 		# read-only mode's fail-closed isn't a silent mystery.
-		self._tier_map, tier_map_error = load_tier_map()
+		self._tier_map, self._tier_map_error = load_tier_map(
+			getattr(mcp, "live_tool_risk_text", None))
 		if not self._tier_map:
-			reason = tier_map_error or "file loaded but contains no operations"
+			self._tier_map_error = self._tier_map_error or "file loaded but contains no operations"
 			log_message(
-				f"Live tool-risk map is empty — {reason}; read-only mode (if "
-				f"enabled) will fail closed. Default-permissive mode is unaffected.",
+				f"{missing_list(self._tier_map_error)} With the mode off nothing changes.",
 				LogLevel.WARNING,
 			)
 
@@ -330,7 +349,7 @@ class APIControllerOpenAPI(IController):
 			if denial is not None:
 				client = request.get("clientAddress", "?") if isinstance(request, dict) else "?"
 				log_message(
-					f"403 local-only lock refused a request from {client}",
+					f"403 local-only lock refused a request from {_one_line(client)}",
 					LogLevel.WARNING,
 				)
 				response["statusCode"] = 403
@@ -346,43 +365,10 @@ class APIControllerOpenAPI(IController):
 				)
 				return response
 
-		# Size limit (ticket 36, utils/request_limit.py): a body over the limit is
-		# refused before it is decoded, parsed, authenticated or routed, so no script
-		# runs. TouchDesigner has already read it; its main thread does nothing more.
-		too_big = request_limit.refusal(request)
-		if too_big is not None:
-			log_message(
-				f"413 refused a {request_limit.request_bytes(request)}-byte request",
-				LogLevel.WARNING,
-			)
-			response["statusCode"] = 413
-			response["statusReason"] = "Payload Too Large"
-			response["data"] = json.dumps(
-				{
-					"success": False,
-					"data": None,
-					"error": too_big,
-					"limitBytes": request_limit.max_request_bytes(),
-					"errorCategory": str(ErrorCategory.VALIDATION),
-				}
-			)
-			return response
-
+		authorized = False
 		try:
-			method, path, query_params, body = self._normalize_request(request)
-		except Exception as e:
-			response["statusCode"] = 500
-			response["statusReason"] = "Internal Server Error"
-			response["data"] = json.dumps(
-				{
-					"success": False,
-					"error": f"Request normalization error: {str(e)}",
-					"errorCategory": str(ErrorCategory.INTERNAL),
-				}
-			)
-			return response
-
-		try:
+			# Who asks, and for what: the body waits until the token is checked (ticket 200).
+			method, path = RequestProcessor.method_and_path(request)
 			if method == "OPTIONS":
 				response["statusCode"] = 200
 				response["statusReason"] = "OK"
@@ -401,10 +387,9 @@ class APIControllerOpenAPI(IController):
 			except Exception:  # noqa: BLE001 - fail closed; the public route still answers
 				authorized = False
 			if (method, path) not in PUBLIC_ROUTES and not authorized:
-				token_path = auth.default_token_path()
 				log_message(
-					f"401 unauthorized {method} {path} from "
-					f"{request.get('clientAddress', '?')}",
+					f"401 unauthorized {_one_line(method)} {_one_line(path)} from "
+					f"{_one_line(request.get('clientAddress', '?'))}",
 					LogLevel.WARNING,
 				)
 				response["statusCode"] = 401
@@ -416,8 +401,8 @@ class APIControllerOpenAPI(IController):
 						"error": "Unauthorized: missing or invalid "
 						"'Authorization: Bearer <token>' header.",
 						"hint": (
-							f"The MCP client and TouchDesigner share a secret at "
-							f"{token_path}. On the same machine the client reads it "
+							f"The MCP client and TouchDesigner share a secret in "
+							f"{auth.token_place()}. On the same machine the client reads it "
 							f"automatically (restart the client if it started before "
 							f"TouchDesigner). For a remote client, copy that file's "
 							f"value and set the {auth.TOKEN_ENV} env var in the MCP "
@@ -428,15 +413,37 @@ class APIControllerOpenAPI(IController):
 				)
 				return response
 
+			# Size limit (ticket 36, utils/request_limit.py): a body over the limit is
+			# refused before it is decoded, parsed or routed, so no script runs.
+			# TouchDesigner has already read it; its main thread does nothing more.
+			too_big = request_limit.refusal(request)
+			if too_big is not None:
+				log_message(
+					f"413 refused a {request_limit.request_bytes(request)}-byte request",
+					LogLevel.WARNING,
+				)
+				response["statusCode"] = 413
+				response["statusReason"] = "Payload Too Large"
+				response["data"] = json.dumps(
+					{
+						"success": False,
+						"data": None,
+						"error": too_big,
+						"limitBytes": request_limit.max_request_bytes(),
+						"errorCategory": str(ErrorCategory.VALIDATION),
+					}
+				)
+				return response
+
 			# D3 authorization tiering (opt-in). Runs AFTER auth and BEFORE routing;
 			# default (flag unset) is a no-op — byte-identical to today. An EARLY
 			# RETURN is the only way to emit a real 4xx here (the success/error paths
 			# below both coerce to HTTP 200).
-			readonly_denial = self._read_only_denial(method, path)
+			readonly_denial = self._read_only_denial(method, path, authorized)
 			if readonly_denial is not None:
 				log_message(
-					f"403 read-only mode blocked {method} {path} from "
-					f"{request.get('clientAddress', '?')}",
+					f"403 read-only mode blocked {_one_line(method)} {_one_line(path)} from "
+					f"{_one_line(request.get('clientAddress', '?'))}",
 					LogLevel.WARNING,
 				)
 				response["statusCode"] = 403
@@ -451,14 +458,16 @@ class APIControllerOpenAPI(IController):
 				)
 				return response
 
+			method, path, query_params, body = self._normalize_request(request)
 			result = self.router.route_request(method, path, query_params, body)
 			if not authorized:
-				self._withhold_project(result)
+				self._withhold(result)
 
 			# Surface a failed schema load instead of a silent 404 (no-op on a
 			# healthy boot; only relevant once the Section-3 .tox rebuild ships).
 			if (
-				not result.get("success")
+				authorized
+				and not result.get("success")
 				and result.get("errorCategory") == ErrorCategory.NOT_FOUND
 				and getattr(mcp, "schema_load_error", None)
 			):
@@ -502,7 +511,8 @@ class APIControllerOpenAPI(IController):
 			response["data"] = json.dumps(
 				{
 					"success": False,
-					"error": f"Internal server error: {exception_words(e)}",
+					"error": f"Internal server error: {exception_words(e)}" if authorized
+					else _SEE_THE_TEXTPORT,
 					"errorCategory": str(ErrorCategory.INTERNAL),
 				}
 			)
@@ -554,20 +564,32 @@ class APIControllerOpenAPI(IController):
 			)
 
 	@staticmethod
-	def _withhold_project(result) -> None:
-		"""The public route answers "is TouchDesigner up, which version" to anyone;
-		which project file is open (name, folder) and its timeline are for a caller
-		with the token."""
-		data = result.get("data") if isinstance(result, dict) else None
+	def _withhold(result) -> None:
+		"""The public route answers "is TouchDesigner up, which version" to anyone. Which
+		project file is open, its timeline, where its restore copy lies (the path names the
+		user's folder; ticket 200) and what went wrong are for a caller with the token."""
+		if not isinstance(result, dict):
+			return
+		if not result.get("success"):
+			log_message(f"Without the token: {_one_line(result.get('error'), 1000)}",
+						LogLevel.WARNING)
+			result["error"] = _SEE_THE_TEXTPORT
+			for key in _ERROR_DETAIL_KEYS:
+				result.pop(key, None)
+			return
+		data = result.get("data")
 		if not isinstance(data, dict):
 			return
 		if "project" in data:
 			data["project"] = {"withheld": "send the token to see the open project"}
 		data.pop("timeline", None)
+		if isinstance(data.get("restorePoint"), dict):
+			data["restorePoint"] = {"status": data["restorePoint"].get("status")}
 
-	def _read_only_denial(self, method: str, path: str) -> Optional[str]:
+	def _read_only_denial(self, method: str, path: str, authorized: bool = True) -> Optional[str]:
 		"""Read-only policy checkpoint (D3). Returns a denial reason string when the
-		route is blocked, else None (allowed).
+		route is blocked, else None (allowed). Where the list of what only reads is missing,
+		the reason names a file: only a caller with the token gets it (ticket 200).
 
 		- Flag unset -> ALWAYS None (no-op; zero new friction).
 		- Read-only mode (TD_BUILDER_LIVE_READONLY truthy) -> allow ONLY READ_ONLY;
@@ -581,7 +603,8 @@ class APIControllerOpenAPI(IController):
 			return None
 		match = self.router.match(method, path)
 		op_id = match.route.operation_id if match else None
-		return read_only_denial(self._tier_map, op_id)
+		return read_only_denial(
+			self._tier_map, op_id, self._tier_map_error if authorized else None)
 
 	def _get_status_code_for_error(self, error_category) -> int:
 		"""

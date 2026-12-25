@@ -33,6 +33,15 @@ build_rules:
     CHOP_to_TOP: choptoTOP
     CHOP_to_SOP: choptoSOP
     SOP_to_CHOP: soptoCHOP
+    CHOP_to_POP: choptoPOP
+    SOP_to_POP: soptoPOP
+    TOP_to_POP: toptoPOP
+    DAT_to_POP: dattoPOP
+    DAT_to_SOP: dattoSOP
+    POP_to_CHOP: poptoCHOP
+    POP_to_SOP: poptoSOP
+    POP_to_TOP: poptoTOP
+    POP_to_DAT: poptoDAT
     TOP_to_SOP: Not direct - use texture in material
     SOP_to_TOP: Render
 
@@ -40,7 +49,7 @@ build_rules:
   confidence: 1.0
   source: Claude Desktop testing 2025-12-20
   validated: true
-  critical_note: "In TouchDesigner a wire alone does NOT configure a conversion operator. The builder sets the source parameter below from the wire when the design leaves it unset or empty and the wire comes from the family that parameter reads. A SOP into a chopto SOP or a CHOP into a topto CHOP is that operator's own input, not its source: set the parameter too"
+  critical_note: "In TouchDesigner a wire alone does NOT configure a conversion operator. The builder sets the source parameter below from the wire when the design leaves it unset or empty and the wire comes from the family that parameter reads. A SOP into a chopto or datto SOP or a CHOP into a topto CHOP is that operator's own input, not its source: set the parameter too. DAT to POP, DAT to SOP and TOP to POP read several sources: the wire sets the first, name the others in their parameters without a wire"
   conversion_operator_params:
     soptoCHOP:
       td_type: "CHOP:sopto"
@@ -68,12 +77,12 @@ build_rules:
           requires_explicit_request: true
         "P uv":
           description: "Position and UV coordinates"
-          output_channels: ["tx", "ty", "tz", "u", "v"]
+          output_channels: ["tx", "ty", "tz", "u", "v", "w"]  # uv has three values
           use_when: "Texture coordinate manipulation"
           requires_explicit_request: true
         "P Cd":
           description: "Position and vertex Color"
-          output_channels: ["tx", "ty", "tz", "Cdr", "Cdg", "Cdb"]
+          output_channels: ["tx", "ty", "tz", "Cdr", "Cdg", "Cdb", "Cda"]  # Cd has four values
           use_when: "Color attribute transfer"
           requires_explicit_request: true
         custom:
@@ -87,6 +96,9 @@ build_rules:
         - mistake: "Setting attribscope without custom: on"
           problem: "TouchDesigner does not read it: the position alone comes out (tx ty tz), whatever attribscope says"
           fix: "custom: on, position: off, attribscope, and renamescope with one name for each value"
+        - mistake: "Fewer names in renamescope than the attributes have values, such as tx ty tz u v for P uv"
+          problem: "The operator fails and gives no channel at all"
+          fix: "Write output_channels above as renamescope: tx ty tz u v w"
         - mistake: "Using position: 1 parameter instead of attribscope"
           problem: "Legacy parameter, less control"
           fix: "Use custom: on + attribscope: 'P'"
@@ -144,6 +156,39 @@ build_rules:
       required_param: "sop"
       description: "Path to SOP operator to convert"
       example: '"sop": "grid1"'
+    choptoPOP:
+      td_type: "POP:chopto"
+      required_param: "chop"
+      description: "CHOP to convert, one point per sample"
+    soptoPOP:
+      td_type: "POP:sopto"
+      required_param: "sop"
+    toptoPOP:
+      td_type: "POP:topto"
+      required_param: "input0top"
+      description: "First TOP to convert, one point per pixel"
+      example: '"input0top": "noise1", "rgba": "pos"'
+    dattoPOP:
+      td_type: "POP:datto"
+      required_param: "pointsdat"
+      description: "DAT with the points; primitivesdat, verticesdat, detailsdat and dimensionsdat name others"
+    dattoSOP:
+      td_type: "SOP:datto"
+      required_param: "pointsdat"
+      description: "DAT with the points. Name the primitives in primsdat or set build (all, pts3 ...), or it is empty; verticesdat and detaildat name others"
+    poptoCHOP:
+      td_type: "CHOP:popto"
+      required_param: "pop"
+    poptoSOP:
+      td_type: "SOP:popto"
+      required_param: "pop"
+    poptoTOP:
+      td_type: "TOP:popto"
+      required_param: "pop"
+      description: "POP to convert, one pixel per point"
+    poptoDAT:
+      td_type: "DAT:popto"
+      required_param: "pop"
 default_overrides: {}
 naming_conventions:
   patterns:
@@ -174,11 +219,7 @@ connection_rules:
     TOP_to_TOP: true
     SOP_to_SOP: true
     DAT_to_DAT: true
-  requires_conversion:
-    TOP_to_CHOP: toptoCHOP
-    CHOP_to_TOP: choptoTOP
-    CHOP_to_SOP: choptoSOP
-    SOP_to_CHOP: soptoCHOP
+  requires_conversion: "Every pair in the conversions list of build_rules above"
   invalid_connections:
     MAT_to_CHOP: Materials cannot connect to CHOPs
     MAT_to_COMP: Name the material in the Geometry COMP's material parameter instead

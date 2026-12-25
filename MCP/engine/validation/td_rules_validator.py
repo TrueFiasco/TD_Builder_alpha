@@ -12,7 +12,7 @@ from core.models import ValidationError, StageReport, TDNetwork, OperatorFamily
 from core.operator_registry import OperatorRegistry
 from core.glsl_uniforms import design_uniform_findings
 from core.custom_pars import design_custom_par_findings
-from core import op_names
+from core import built_empty, op_names
 
 
 class TDRulesValidator:
@@ -142,6 +142,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="INPUTS_NOT_ALL_WIRED", stage="td_rules", severity="warning",
                     message=note, location="connections", suggestion=None))
+            # A component TouchDesigner fills when it makes one, and a build leaves empty
+            # (core/built_empty.py, ticket 249), in the words of the build's own warning.
+            for note in getattr(network_json, "empty_findings", None) or []:
+                warnings.append(ValidationError(
+                    code=built_empty.CODE, stage="td_rules", severity="warning",
+                    message=note, location="operators", suggestion=None))
             # Numbered wires that reach another In op of a component than its list has in that
             # place (core/wires.py, ticket 277): the build writes them so, and says so too.
             for found in getattr(network_json, "counted_findings", None) or []:
@@ -173,6 +179,11 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="TEXT_WHERE_A_DAT_IS_NAMED", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # A text on an Art-Net DAT (core/design_parts.py, ticket 296): written, and said.
+            for note in getattr(network_json, "unread_text_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="TEXT_MAY_BE_LOST", stage="td_rules", severity="warning",
+                    message=note, location="content", suggestion=None))
             # A value under a name that stands for several parameters, with no place there
             # (core/param_groups.py, ticket 248): the build leaves it out.
             for note in getattr(network_json, "several_findings", None) or []:
@@ -198,6 +209,13 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="VALUES_LEFT_OVER", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # A plain text the build writes as a text though it holds a word of an
+            # expression or stands on a number, and an expression written without its "="
+            # (core/menu_values.py, ticket 259): written as said, never refused.
+            for note in getattr(network_json, "text_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="TEXT_OR_EXPRESSION", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
             # Nodes that would sit on top of each other once built, docked helper DATs
             # counted (core/node_layout.py, ticket 17): advice, never an error; none at
             # all when nothing overlaps.
@@ -205,6 +223,18 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="NODES_OVERLAP", stage="td_rules", severity="warning",
                     message=note, location="position", suggestion=None))
+            # A position that is not [x, y] (core/node_layout.py, ticket 251): the build
+            # places the node itself and warns in these words.
+            for note in getattr(network_json, "position_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="POSITION_NOT_READ", stage="td_rules", severity="warning",
+                    message=note, location="position", suggestion=None))
+            # A "parent" that is not where the node is built, or that the design does not
+            # describe (core/parent_form.py).
+            for note in getattr(network_json, "parent_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="PARENT_FORM", stage="td_rules", severity="warning",
+                    message=note, location="parent", suggestion=None))
             # A TOP's size that TouchDesigner does not use (core/menu_values.py, ticket 214).
             for note in getattr(network_json, "size_findings", None) or []:
                 warnings.append(ValidationError(

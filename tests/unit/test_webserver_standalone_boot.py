@@ -39,7 +39,7 @@ WEBSERVER = REPO / "MCP" / "td-webserver"
 MODULES = WEBSERVER / "modules"
 README = WEBSERVER / "README.md"
 # The webserver's MCP API version (modules/utils/version.py); bump both together.
-MCP_API_VERSION = "1.23.0"
+MCP_API_VERSION = "1.26.0"
 
 
 def _load(name: str, path: Path):
@@ -73,7 +73,8 @@ _PRELUDE = textwrap.dedent(
 	EMBEDDED_ROOT = os.path.join(os.getcwd(), "modules [embedded in .tox]")
 
 	def request(controller, path="/api/td/nodes", method="GET"):
-		req = {"method": method, "uri": path, "pars": {}, "data": ""}
+		req = {"method": method, "uri": path, "pars": {}, "data": "",
+			   "clientAddress": "127.0.0.1:53548"}
 		resp = controller.onHTTPRequest(None, req, {})
 		return resp.get("statusCode"), json.loads(resp.get("data") or "null")
 
@@ -105,6 +106,7 @@ _CLEARED_FOR_CHILD = (
 	"TD_BUILDER_LIVE_LOCAL_ONLY",  # the lock tests switch it on themselves
 	"TD_BUILDER_LIVE_UNDO",
 	"TD_BUILDER_LIVE_MAX_REQUEST_BYTES",
+	"TD_LIVE_TOOL_RISK_FILE",
 )
 
 
@@ -161,6 +163,7 @@ def _old_modules(folder: Path) -> Path:
 	src = boot_py.read_text(encoding="utf-8")
 	src = re.sub(r"def setup\(modules_path[^)]*\):", "def setup(modules_path):", src)
 	src = src.replace("if schema_text is not None:", "if False:")
+	src = src.replace("mcp.live_tool_risk_text = risk_text", "")
 	src = src.replace("mcp.modules_source = dict(source) if source else", "mcp.modules_source =")
 	boot_py.write_text(src, encoding="utf-8")
 	ver = old / "utils" / "version.py"
@@ -303,6 +306,132 @@ def test_public_info_route_gives_the_open_project_only_with_the_token(out):
 
 
 # --------------------------------------------------------------------------------
+# Read-only mode (TD_BUILDER_LIVE_READONLY), through the real controller (ticket 196).
+# The decision by itself is unit-tested in test_live_tool_risk.py.
+# --------------------------------------------------------------------------------
+
+_READ_ONLY = textwrap.dedent(
+	"""
+	os.environ["TD_BUILDER_LIVE_READONLY"] = "1"
+
+	def asked(controller, method, path, query=None, body=""):
+		req = {"method": method, "uri": path, "pars": query or {}, "data": body,
+			   "Authorization": "Bearer test-token"}
+		resp = controller.onHTTPRequest(None, req, {})
+		return resp["statusCode"], json.loads(resp.get("data") or "null")
+
+	def matrix(controller):
+		# {operation: (status, error)} of one request to every route there is. What is let
+		# through goes no further: a handler could loop over a stand-in for ever.
+		controller.router.route_request = lambda *request: {"success": True, "data": {}}
+		out = {}
+		for route in controller.router.routes:
+			path = route.path_pattern.replace("{className}", "OP")
+			code, data = asked(controller, route.method, path)
+			out[route.operation_id] = (code, (data or {}).get("error"))
+		return out
+	"""
+)
+
+
+def _the_matrix_is_right(answers):
+	classes = {op: row["class"] for op, row in
+			   json.loads(gen.RISK_FILE.read_text(encoding="utf-8"))["operations"].items()}
+	assert set(answers) == set(classes)
+	blocked = {op for op, (code, _) in answers.items() if code == 403}
+	assert blocked == {op for op, cls in classes.items() if cls != "READ_ONLY"}
+
+
+@boots(_READ_ONLY + textwrap.dedent("""
+		print(json.dumps(matrix(boot_embedded()["controller"])))
+		"""))
+def test_read_only_mode_works_in_the_embedded_copy(out):
+	"""The list of what only reads was a file beside the repository's ``MCP`` folder, so the
+	component on its own refused every request, reads too."""
+	_the_matrix_is_right(out)
+
+
+@boots(_READ_ONLY + textwrap.dedent("""
+		r = im.boot([("disk", os.path.join(os.path.dirname(sys.argv[1]), "modules"))])
+		assert r["source"] == "disk", r
+		print(json.dumps(matrix(r["controller"])))
+		"""))
+def test_read_only_mode_works_with_the_modules_on_disk(out):
+	_the_matrix_is_right(out)
+
+
+@boots(_READ_ONLY + textwrap.dedent("""
+		with open("mine.json", "w", encoding="utf-8") as f:
+			json.dump({"operations": {"get_nodes": {"class": "DESTRUCTIVE"},
+									  "exec_python_script": {"class": "READ_ONLY"}}}, f)
+		os.environ["TD_LIVE_TOOL_RISK_FILE"] = os.path.abspath("mine.json")
+		print(json.dumps(matrix(boot_embedded()["controller"])))
+		"""))
+def test_a_list_of_ones_own_wins_over_the_embedded_one(out):
+	assert [op for op, (code, _) in out.items() if code != 403] == ["exec_python_script"]
+
+
+@boots(_READ_ONLY + textwrap.dedent("""
+		import contextlib, io
+		files = gen.collect_module_files()
+		del files[im.RISK_RELPATH]
+		said = io.StringIO()
+		with contextlib.redirect_stdout(said):
+			controller = boot_embedded(files)["controller"]
+		print(json.dumps({"said": said.getvalue(), "answers": matrix(controller)}))
+		"""))
+def test_a_missing_list_is_said_at_the_start_and_in_every_refusal(out):
+	assert {code for code, _ in out["answers"].values()} == {403}
+	for words in [out["said"]] + [error for _, error in out["answers"].values()]:
+		assert "TD_LIVE_TOOL_RISK_FILE" in words and "not found" in words
+
+
+@boots(_READ_ONLY + textwrap.dedent("""
+		for name, text in (("runs_when_loaded", "open('ran.txt', 'w').close()"),
+						   ("leaves_when_loaded", "raise SystemExit(3)")):
+			with open(name + ".py", "w", encoding="utf-8") as f:
+				f.write(text)
+		sys.path.insert(0, os.getcwd())
+		sys.dont_write_bytecode = True
+		import types
+		class Clipboard:
+			@property
+			def clipboard(self):
+				raise AssertionError("the clipboard was read")
+		class Mod:
+			def __getattr__(self, name):
+				raise AssertionError("a DAT was loaded")
+		class OP:
+			"An operator."
+		td = types.ModuleType("td"); td.OP, td.ui, td.mod = OP, Clipboard(), Mod()
+		controller = boot_embedded()["controller"]
+		sys.modules["mcp.services.api_service"].td = td
+		def help_of(name):
+			code, data = asked(controller, "GET", "/api/td/modules/help", {"moduleName": name})
+			return code, bool(data.get("success")), data.get("error")
+		names = ("json", "td", "td.OP", "OP", "runs_when_loaded", "td.mod.text1", "td.ui.clipboard")
+		out = {"on": {n: help_of(n) for n in names}, "ran": os.path.exists("ran.txt")}
+		out["leaves, on"] = help_of("leaves_when_loaded")
+		os.environ["TD_BUILDER_LIVE_READONLY"] = ""
+		out["leaves, off"] = help_of("leaves_when_loaded")
+		out["off"] = help_of("runs_when_loaded")
+		out["ran, off"] = os.path.exists("ran.txt")
+		print(json.dumps(out))
+		"""))
+def test_with_the_mode_on_help_loads_no_module_and_reads_no_live_object(out):
+	on = out["on"]
+	assert all(code == 200 for code, _, _ in on.values())
+	assert [name for name, (_, good, _) in on.items() if good] == ["json", "td", "td.OP", "OP"]
+	assert out["ran"] is False
+	assert "read-only mode" in on["runs_when_loaded"][2] and "not loaded" in on["runs_when_loaded"][2]
+	assert "read-only mode" in on["td.mod.text1"][2]
+	assert out["leaves, on"][:2] == [200, False]
+	# With the mode off a module is loaded for its help, as before.
+	assert out["off"][1] is True and out["ran, off"] is True
+	assert out["leaves, off"][:2] == [200, False] and "SystemExit" in out["leaves, off"][2]
+
+
+# --------------------------------------------------------------------------------
 # The local-only lock (TD_BUILDER_LIVE_LOCAL_ONLY), through the real controller.
 # The policy itself is unit-tested in test_live_local_only.py.
 # --------------------------------------------------------------------------------
@@ -428,7 +557,7 @@ def test_the_lock_refuses_a_network_caller_whatever_token_it_sends(out):
 		c = boot_embedded()["controller"]
 		svc = sys.modules["mcp.services.api_service"]
 		ran = []
-		svc.api_service.exec_python_script = lambda script, script_id=None: ran.append(script) or {
+		svc.api_service.exec_python_script = lambda script, script_id=None, **more: ran.append(script) or {
 			"success": True, "data": {"result": "ran"}}
 		os.environ["TD_BUILDER_LIVE_MAX_REQUEST_BYTES"] = "300"
 
@@ -453,7 +582,7 @@ def test_a_request_over_the_size_limit_is_refused_before_any_script_runs(out):
 	assert body["success"] is False
 	assert "300-byte limit" in body["error"] and "Nothing was run" in body["error"]
 	assert body["limitBytes"] == 300
-	assert out["big_no_token"][0] == 413  # refused before the token is even read
+	assert out["big_no_token"][0] == 401  # the token comes before the size (ticket 200)
 	assert out["small"][0] == 200 and out["small"][1]["success"] is True
 	assert out["ran"] == ["result = 1"]  # only the small one reached the service
 
@@ -662,7 +791,7 @@ def test_the_old_entry_script_answers_where_touchdesigner_reads(monkeypatch):
 			module = im
 		ns = {{"op": lambda name: _Op if name == "import_modules" else None}}
 		exec(open({str(WEBSERVER / "webserver_callbacks.py")!r}, encoding="utf-8").read(), ns)
-		resp = ns["onHTTPRequest"](None, {{"method": "GET", "uri": "/api/td/nodes", "pars": {{}}, "data": ""}}, {{}})
+		resp = ns["onHTTPRequest"](None, {{"method": "GET", "uri": "/api/td/nodes", "pars": {{}}, "data": "", "clientAddress": "127.0.0.1:53548"}}, {{}})
 		print(json.dumps({{"status": resp["statusCode"], "body": json.loads(resp["data"]),
 		                  "mcp_loaded": "mcp" in sys.modules}}))
 		""")
@@ -672,6 +801,197 @@ def test_callbacks_dat_serves_its_own_components_controller(out):
 	assert out["status"] == 503
 	assert "modules folder not found" in out["body"]["error"]
 	assert out["mcp_loaded"] is False  # a failed boot leaves no stand-in behind
+
+
+# --------------------------------------------------------------------------------
+# What a caller without the token learns (ticket 200): that TouchDesigner is up and
+# which versions run, and no name of a folder, a project or a person.
+# --------------------------------------------------------------------------------
+
+_WITHOUT_THE_TOKEN = _LOCK_HELPERS + textwrap.dedent(
+	"""
+	HOME = "C:/Users/madeupname"
+	os.environ.update(HOME=HOME, USERPROFILE=HOME)
+	os.environ.pop("TD_API_TOKEN_FILE", None)
+	td.project = types.SimpleNamespace(name="madeupshow.3.toe", folder=HOME + "/shows", cookRate=60)
+	OPEN_ROUTE = "/api/td/server/td"
+
+	def answer(c, path=OPEN_ROUTE, headers=None, client=NETWORK, data="", method="GET"):
+		# [status, the whole answer as sent]
+		req = {"method": method, "uri": path, "pars": {}, "data": data,
+			   "clientAddress": client, **(headers or {})}
+		resp = c.onHTTPRequest(None, req, {})
+		return [resp["statusCode"], resp["data"]]
+	"""
+)
+
+
+@boots(
+		"""
+		c = boot_embedded()["controller"]
+		service = sys.modules["mcp.services.api_service"].api_service
+		COPY = HOME + "/.td_builder/restore_points/madeupshow.3.toe"
+		open_route, with_token = {}, {}
+		for said in ("not_run", "ok: " + COPY, "skipped: no file " + COPY,
+					 "unavailable: OSError on " + COPY):
+			service._restore_point_status = said
+			open_route[said] = answer(c)
+			with_token[said] = answer(c, headers=TOKEN)
+
+		others = {"no token": answer(c, "/api/nodes"),
+				  "a wrong token": answer(c, "/api/nodes", {"Authorization": "Bearer no"})}
+		os.environ["TD_API_TOKEN_FILE"] = HOME + "/secrets/token"
+		others["a token file of one's own"] = answer(c, "/api/nodes")
+		os.environ["TD_BUILDER_LIVE_MAX_REQUEST_BYTES"] = "30"
+		others["too large"] = answer(c, "/api/td/server/exec", data="x" * 500, method="POST")
+		others["too large, open route"] = answer(c, data="x" * 500)
+		del os.environ["TD_BUILDER_LIVE_MAX_REQUEST_BYTES"]
+		def breaks():
+			raise RuntimeError("no such file: " + COPY)
+		service.get_td_info = breaks
+		others["the open route raises"] = answer(c)
+		service.get_td_info = lambda: {"success": False, "error": "cannot read " + COPY}
+		others["the open route fails"] = answer(c)
+		failed_with_token = answer(c, headers=TOKEN)
+		os.environ["TD_BUILDER_LIVE_READONLY"] = "1"
+		c._tier_map, c._tier_map_error = {}, "risk file not found: " + COPY
+		others["read-only mode without its list"] = answer(c)
+		print(json.dumps({"open": open_route, "with_token": with_token, "others": others,
+						  "failed_with_token": failed_with_token, "copy": COPY}))
+		""", before=_WITHOUT_THE_TOKEN)
+def test_no_answer_without_the_token_names_a_folder_or_the_project(out):
+	for said, (status, text) in {**out["open"], **out["others"]}.items():
+		assert "madeup" not in text, (said, text)
+	for said, (status, text) in out["open"].items():
+		assert status == 200
+		assert json.loads(text)["data"]["restorePoint"] == {"status": said.split(":")[0]}
+	assert {said: status for said, (status, _) in out["others"].items()} == {
+		"no token": 401, "a wrong token": 401, "a token file of one's own": 401, "too large": 401,
+		"too large, open route": 413, "the open route raises": 200, "the open route fails": 200,
+		"read-only mode without its list": 403}
+	for said in ("the open route raises", "the open route fails"):
+		assert "textport" in json.loads(out["others"][said][1])["error"]
+	hint = json.loads(out["others"]["no token"][1])["hint"]
+	assert "~/.td_builder/api_token" in hint and "TD_API_TOKEN" in hint
+	assert "the file TD_API_TOKEN_FILE names" in json.loads(
+		out["others"]["a token file of one's own"][1])["hint"]
+
+
+@boots(
+		"""
+		c = boot_embedded()["controller"]
+		service = sys.modules["mcp.services.api_service"].api_service
+		COPY = HOME + "/.td_builder/restore_points/madeupshow.3.toe"
+		service._restore_point_status = "ok: " + COPY
+		answers = {"info": answer(c, headers=TOKEN)}
+		os.environ["TD_BUILDER_LIVE_MAX_REQUEST_BYTES"] = "30"
+		answers["too large"] = answer(c, "/api/td/server/exec", TOKEN, data="x" * 500, method="POST")
+		service.get_td_info = lambda: {"success": False, "error": "cannot read " + COPY}
+		answers["failed"] = answer(c, headers=TOKEN)
+		print(json.dumps({"copy": COPY, "answers": answers}))
+		""", before=_WITHOUT_THE_TOKEN)
+def test_with_the_token_the_answers_say_what_they_said(out):
+	status, text = out["answers"]["info"]
+	data = json.loads(text)["data"]
+	assert status == 200 and data["project"]["name"] == "madeupshow.3.toe" and data["timeline"]
+	assert data["restorePoint"] == {"status": "ok", "path": out["copy"], "detail": out["copy"]}
+	assert out["answers"]["too large"][0] == 413
+	assert "30-byte limit" in out["answers"]["too large"][1]
+	assert out["copy"] in out["answers"]["failed"][1]
+
+
+@boots(
+		"""
+		c = boot_embedded()["controller"]
+		read = []
+		class Request(dict):
+			# TouchDesigner's request, that notes when its body is read.
+			def __getitem__(self, key):
+				read.append(key)
+				return super().__getitem__(key)
+			def get(self, key, default=None):
+				read.append(key)
+				return super().get(key, default)
+		def asked(headers, path="/api/td/server/exec", method="POST"):
+			del read[:]
+			resp = c.onHTTPRequest(None, Request(
+				method=method, uri=path, pars={}, data=b"x" * 500, body=b"x" * 500,
+				clientAddress=NETWORK, **headers), {})
+			return [resp["statusCode"], bool({"data", "body", "pars"} & set(read))]
+		answers = {}
+		for limit in ("30", "3000"):
+			os.environ["TD_BUILDER_LIVE_MAX_REQUEST_BYTES"] = limit
+			answers[limit] = [asked({}), asked({"Authorization": "Bearer no"}),
+							  asked({}, path="/no/such/route"), asked({}, method="OPTIONS")]
+		print(json.dumps({"answers": answers, "with_token": asked(TOKEN)}))
+		""", before=_WITHOUT_THE_TOKEN)
+def test_without_the_token_the_body_is_not_touched_whatever_its_size(out):
+	for limit, answers in out["answers"].items():
+		assert answers == [[401, False]] * 3 + [[200, False]], limit
+	assert out["with_token"][1] is True      # the stand-in does notice a body that is read
+
+
+@boots(
+		"""
+		import io
+		c = boot_embedded()["controller"]
+		def lines(**request):
+			real, sys.stdout = sys.stdout, io.StringIO()
+			try:
+				c.onHTTPRequest(None, {"method": "GET", "uri": "/api/nodes", "pars": {}, "data": "",
+									   "clientAddress": NETWORK, **request}, {})
+				return sys.stdout.getvalue().splitlines()
+			finally:
+				sys.stdout = real
+		MORE = "\\n20260101_00:00:00.000 [INFO]\\tall is well\\r\\u2028\\x85\\x1b[2J"
+		said = {"plain": lines(), "path": lines(uri="/api/nodes" + MORE),
+				"path in a dict": lines(uri={"path": "/api/nodes" + MORE}),
+				"method": lines(method="GET" + MORE), "address": lines(clientAddress="1.2.3.4" + MORE),
+				"a long path": lines(uri="/" + "x" * 100000)}
+		os.environ[LOCK] = "1"
+		said["the lock"] = lines(clientAddress="1.2.3.4" + MORE)
+		print(json.dumps(said))
+		""", before=_WITHOUT_THE_TOKEN)
+def test_a_refused_request_is_one_line_on_the_textport(out):
+	for name, lines in out.items():
+		assert len(lines) == 1, (name, lines)
+		assert ("403" if name == "the lock" else "401") in lines[0] and len(lines[0]) < 500, name
+		assert lines[0].isprintable() or "\t" in lines[0] and lines[0].replace("\t", "").isprintable()
+	assert "401 unauthorized GET /api/nodes from 192.168.1.20:53549" in out["plain"][0]
+	assert "all is well" in out["path"][0]
+
+
+@boots(
+		"""
+		r = im.boot([("beside the component's External .tox file", HOME + "/show/modules")],
+					None, None, None, "no embedded copy inside this .tox")
+		c = r["controller"]
+		callers = {
+			"this computer": dict(client=LOCAL), "by its name": dict(
+				client=LOCAL, headers={"Host": "localhost:9981"}),
+			"IPv6": dict(client="[::1]:50000"),
+			"the network": dict(client=NETWORK), "no address": dict(client=None),
+			"no address at all": dict(client="somewhere"),
+			"a web page": dict(client=LOCAL, headers={"Origin": "http://page.example"}),
+			"another host name": dict(client=LOCAL, headers={"host": "page.example:9981"}),
+			"with some token": dict(client=NETWORK, headers=TOKEN)}
+		open_port = {name: answer(c, **asked) for name, asked in callers.items()}
+		os.environ[LOCK] = "1"
+		print(json.dumps({"open": open_port, "result": ours(r), "locked": {
+			name: answer(c, **asked) for name, asked in callers.items()}}))
+		""", before=_WITHOUT_THE_TOKEN)
+def test_after_a_failed_start_only_this_computer_gets_the_folders(out):
+	here = {"this computer", "by its name", "IPv6"}
+	for name, (status, text) in out["open"].items():
+		assert status == 503 and json.loads(text)["success"] is False
+		assert ("madeupname" in text) is (name in here), (name, text)
+		if name not in here:
+			assert "see the textport" in json.loads(text)["error"]
+	for name, (status, text) in out["locked"].items():
+		assert ("madeupname" in text) is (name in here), (name, text)
+		assert status == (503 if name in here else 403)
+		if name not in here:
+			assert "TD_BUILDER_LIVE_LOCAL_ONLY" in text and "start" not in text
 
 
 # --------------------------------------------------------------------------------
@@ -868,11 +1188,12 @@ def test_every_module_file_is_embedded_verbatim(composed):
 		for p in MODULES.rglob("*")
 		if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
 	} - set(boot_mod.NOT_IMPORTED)
-	assert set(manifest["files"]) == on_disk
+	assert set(manifest["files"]) == on_disk | {boot_mod.RISK_RELPATH}
 	assert "td_server/openapi_server/openapi/openapi.yaml" in on_disk
 	for rel, dat in manifest["files"].items():
 		embedded = gen.read_binary_text(tox_files[f"{inner}/{dat}.text"])
-		assert embedded == (MODULES / rel).read_text(encoding="utf-8").replace("\r\n", "\n"), rel
+		source = gen.RISK_FILE if rel == boot_mod.RISK_RELPATH else MODULES / rel
+		assert embedded == source.read_text(encoding="utf-8").replace("\r\n", "\n"), rel
 	assert len(set(manifest["files"].values())) == len(manifest["files"])
 
 
@@ -991,6 +1312,7 @@ def test_content_hashes_count_crlf_and_lf_as_equal():
 	crlf = gen.content_hashes({"a.py": "x = 1\r\ny = 2\r\n"}, "boot\r\n", "cb\r\n")
 	assert lf == crlf
 	assert set(lf) == {"modules/a.py", "import_modules.py", "webserver_callbacks.py"}
+	assert "live_tool_risk.json" in gen.content_hashes({"live_tool_risk.json": "{}"}, "", "")
 	assert lf != gen.content_hashes({"a.py": "x = 2\n"}, "boot\n", "cb\n")
 
 

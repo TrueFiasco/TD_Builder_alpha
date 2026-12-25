@@ -480,11 +480,13 @@ def test_a_wire_between_two_stated_families_says_no_guess(kb):
 
 def test_an_operator_that_lists_an_inside_says_its_family_is_a_guess(kb):
     """One with children inside it is not decided here: the parts check refuses it, as
-    before, and says its family is a guess."""
+    before, in the sentence of pull request 258, which names the type the family was
+    guessed for."""
     problems = parts.settle({"operators": [_base(_null(operators=[
         {"name": "cam1", "type": "camera"}]))]}).problems
-    assert any("'null1' is a CHOP:null (a guess: it names no family), not a component" in p
-               for p in problems), problems
+    assert any("'null1' gives \"type\": \"null\" and no \"family\", which is read as "
+               "CHOP:null, not a component, so what it lists inside it would not be built: "
+               "'cam1'" in p for p in problems), problems
 
 
 # ---------------------------------------------------------------------------
@@ -563,17 +565,18 @@ def test_an_entry_joined_with_an_operator_keeps_the_operators_type(kb):
 
 
 def test_an_entry_whose_word_no_component_has_is_built_as_before_and_said(kb):
-    """``noise`` is no component: the entry is the Noise TOP it was, and both tools say so
-    with what it lists inside it."""
+    """``noise`` is no component. With nothing inside it the entry is the Noise TOP it was,
+    and both tools say so. With something inside it, it is refused (pull request 258): a
+    Noise TOP has no inside to hold it."""
     settled = parts.settle({"containers": [_rig("noise")]})
-    assert settled.problems == []
-    assert settled.guesses == [parts.no_component(
-        "containers[0] ('rig')", "noise", ("CHOP", "TOP"), "'cam1'", "TOP:noise")]
-    assert settled.guesses[0] == (
-        "containers[0] ('rig'): 'noise' is no component (it is a CHOP or TOP), and a "
-        "containers entry is one: it is built as TOP:noise, with 'cam1' inside it. Give it a "
-        "component's type, e.g. \"type\": \"base\" (or no \"type\" for a Container COMP).")
+    assert settled.guesses == []
+    assert settled.problems == [
+        "'rig' gives \"type\": \"noise\" and no \"family\", which is read as TOP:noise, not a "
+        "component, so what it lists inside it would not be built: 'cam1'. Make 'rig' a "
+        "component (e.g. \"type\": \"base\", \"family\": \"COMP\") or list them beside it."]
     alone = parts.settle({"containers": [{"name": "rig", "type": "noise"}]})
+    assert alone.guesses == [parts.no_component(
+        "containers[0] ('rig')", "noise", ("CHOP", "TOP"), "", "TOP:noise")]
     assert alone.problems == [] and len(alone.guesses) == 1
     assert alone.guesses[0].endswith('or list it among the operators with its family, e.g. '
                                      '"type": "TOP:noise".'), alone.guesses
@@ -660,14 +663,20 @@ def test_both_builders_write_an_entry_with_nothing_inside_as_before(kb, tmp_path
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
 def test_both_builders_write_an_entry_no_component_has_as_before(kb, tmp_path, tox):
+    """With nothing inside it, as before; with something inside it, refused before a file
+    is written (pull request 258)."""
     b = _builder(tmp_path, tox)
-    design = {"containers": [_rig("noise")]}
+    design = {"containers": [{"name": "rig", "type": "noise"}]}
     b.build_tox(copy.deepcopy(design), "p") if tox else b.build_from_design(
         copy.deepcopy(design), "p")
     assert any("'noise' is no component" in w for w in b.build_warnings), b.build_warnings
     written = [f.read_text(encoding="utf-8").split()[0]
                for f in Path(b.project_dir).rglob("rig.n")]
     assert written == ["TOP:noise"]
+    inside = _builder(tmp_path / "inside", tox)
+    with pytest.raises(ValueError, match="what it lists inside it would not be built: 'cam1'"):
+        (inside.build_tox if tox else inside.build_from_design)(
+            copy.deepcopy({"containers": [_rig("noise")]}), "p")
 
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])

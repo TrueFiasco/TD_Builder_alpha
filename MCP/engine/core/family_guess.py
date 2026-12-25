@@ -37,8 +37,7 @@ component"); a ``containers`` entry (``core/design.entry_family``); a word one f
 """
 from __future__ import annotations
 
-import copy
-from typing import Dict, List, NamedTuple, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from . import design as _design
 from . import input_limits as _input_limits
@@ -124,25 +123,25 @@ def why_no_input(token: str, most: int, slot: int) -> str:
 # ---------------------------------------------------------------------------
 # Deciding
 # ---------------------------------------------------------------------------
-def decide(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
-           roots=None) -> Tuple[object, List[Guess]]:
-    """(the design both tools read and build from, one ``Guess`` per operator whose family
-    was guessed, in design order). The design is a copy, out of its ``network_design``
-    wrapper, with each family taken written in and each wire that cannot be kept left out
-    when anything changes, else the one given: the design passed in is never written to.
-    Should deciding fail, the design is given back as it is and each guess is said as the
-    builder's own; a design no reader can walk gives no guess: the other checks name what
-    is wrong."""
+def adapt(tree, guesses: list) -> list:
+    """For ``design.read`` (its ``adapt``, core/design_parts.py ``settle``): [(an object of
+    the design as read, the object read in its place)]: each operator decided, with the
+    family taken written in, and each node or level a wire that family cannot keep is
+    written in, with that wire left out. ``guesses`` receives one ``Guess`` per operator
+    whose family was guessed, in design order. Should deciding fail, nothing is changed and
+    each guess is said as the builder's own; a design no reader can walk gives no guess: the
+    other checks name what is wrong."""
     try:
-        return _decide(design, as_tox, root, roots)
+        pairs, found = _decide(tree)
     except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
-        pass
-    try:
-        tree = _design.read(design, as_tox=as_tox, root=root, roots=roots)
-        return design, [_builders(tree, node) for node in _candidates(tree)
-                        if _op_types.is_operator(node.token or "")]
-    except Exception:  # noqa: BLE001
-        return design, []
+        pairs = []
+        try:
+            found = [_builders(tree, node) for node in _candidates(tree)
+                     if _op_types.is_operator(node.token or "")]
+        except Exception:  # noqa: BLE001
+            found = []
+    guesses.extend(found)
+    return pairs
 
 
 def _label(tree, node) -> str:
@@ -159,13 +158,13 @@ def _builders(tree, node) -> "Guess":
 
 def _candidates(tree) -> List:
     """The nodes this rule decides, in design order."""
-    listed = tree.network.get("operators")
-    top = {id(op) for op in listed} if isinstance(listed, list) else set()
+    listed = tree.listed_as.get("operators")
+    top = {id(tree.own(op)) for op in listed} if isinstance(listed, list) else set()
     out = []
     for node in tree.in_design_order():
         raw = node.raw
         kind = raw.get("type")
-        if node.kind != "operator" or node.parent_form or id(raw) in top \
+        if node.kind != "operator" or id(node.given) in top \
                 or node.is_palette or node.is_external or node.holds \
                 or _design.is_comp_with_children(raw) or not isinstance(kind, str) \
                 or not (raw.get("family") is None or isinstance(raw.get("family"), str)):
@@ -182,37 +181,23 @@ def _limits(node, scope_name):
     return _input_limits.limits_for_node(node, scope_name)
 
 
-def _wires_of(network, as_tox) -> Tuple[List[dict], List[dict]]:
+def _wires_of(network, listed) -> Tuple[List[dict], List[dict]]:
     """(every wire whose families are judged, every wire on an input its target lacks), each
-    in the order the design lists them (``core/wires.py``, ``seen`` and ``over_wires``)."""
+    in the order the design lists them (``core/wires.py``, ``seen`` and ``over_wires``), of
+    ``network`` as both tools read it (``Design.network``)."""
     seen: List[dict] = []
     over: List[dict] = []
-    _wires.design_wire_problems(network, None, _limits, misfits=[], seen=seen,
-                                over_wires=over, as_tox=as_tox)
+    _wires.design_wire_problems(network, None, _limits, None, listed, misfits=[], seen=seen,
+                                over_wires=over)
     return seen, over
 
 
-def _decide(design, as_tox, root, roots):
-    network = _design.network_of(design)
-    if not isinstance(network, dict):
-        return design, []
-    if not _candidates(_design.read(network, as_tox=as_tox, root=root, roots=roots)):
-        return design, []
-    # A copy to write in. The ``inputs`` lists of the top-level nodes stay the caller's: a
-    # wire written there is named by its list (core/wires.py ``inputs_at``).
-    memo = {}
-    for key in ("operators", "containers"):
-        for node in network.get(key) or [] if isinstance(network.get(key), list) else []:
-            if isinstance(node, dict) and isinstance(node.get("inputs"), list):
-                memo[id(node["inputs"])] = node["inputs"]
-    shared = set(memo)
-    work = copy.deepcopy(network, memo)
-    tree = _design.read(work, as_tox=as_tox, root=root, roots=roots)
+def _decide(tree):
     nodes = _candidates(tree)
-    reachable = _reachable(work)
-    deciding = {id(n.raw): n for n in nodes if id(n.raw) in reachable}
-
-    seen = _wires_of(work, as_tox)[0]
+    if not nodes:
+        return [], []
+    deciding = {id(n.raw): n for n in nodes}
+    seen = _wires_of(tree.network, tree.listed)[0]
     # {id(an object): [(the object at the other end of one of its wires, the family that end
     # takes there, it feeds that end)]}, in the order the wire check reads the wires
     ends: Dict[int, List[Tuple[dict, str, bool]]] = {}
@@ -261,7 +246,7 @@ def _decide(design, as_tox, root, roots):
     # One at a time, the strongest reason first: an operator with a wire to an end whose
     # family is known; else one whose operator before it is known; else the first left,
     # as the builder took it. Each one decided is known to the next round.
-    waiting = [n for n in nodes if id(n.raw) in deciding]
+    waiting = list(nodes)
     while waiting:
         for rule in (by_wire, by_before, by_builder):
             node, choice = next(((n, c) for n in waiting for c in (rule(n),) if c),
@@ -271,25 +256,30 @@ def _decide(design, as_tox, root, roots):
         decided[id(node.raw)] = choice[0]
         basis[id(node.raw)] = choice[1:]
         waiting.remove(node)
-    for node in nodes:
-        basis.setdefault(id(node.raw), (BUILDER, "", False))
 
-    changed = False
+    # The objects read in place of the operators whose family is written in now
+    new: Dict[int, dict] = {}
     for node in nodes:
-        key = id(node.raw)
-        if key in deciding and decided[key] != (node.token or "").partition(":")[0]:
-            node.raw["family"] = decided[key]
-            changed = True
+        if decided[id(node.raw)] != (node.token or "").partition(":")[0]:
+            new[id(node.raw)] = dict(node.raw, family=decided[id(node.raw)])
+    back = {id(one): deciding[key].raw for key, one in new.items()}
+
+    def own(raw):
+        """An object of the trial reading below, as ``tree`` has it."""
+        return back.get(id(raw), raw) if raw else raw
 
     # The wires as both tools now read them: those the guess cannot keep are left out.
-    seen, over = _wires_of(work, as_tox)
+    trial = _design.replaced(tree.network, new, {}) if new else tree.network
+    seen, over = _wires_of(trial, tree.listed)
     connected: Dict[int, List[str]] = {}
     unconnected: Dict[int, List[Tuple[str, str]]] = {}
     drop = []
     for wire in seen:
-        pair = [(wire["source"], wire["target"], wire["reads"] or wire["families"][1]),
-                (wire["target"], wire["source"], wire["families"][0])]
-        ours = [(mine, other, of) for mine, other, of in pair if id(mine) in deciding and other]
+        source, target = own(wire["source"]), own(wire["target"])
+        pair = [(source, target, wire["reads"] or wire["families"][1]),
+                (target, source, wire["families"][0])]
+        ours = [(mine, other, of) for mine, other, of in pair if mine and id(mine) in deciding
+                and other]
         if not ours:
             continue
         sf, tf = wire["families"]
@@ -305,39 +295,41 @@ def _decide(design, as_tox, root, roots):
         if not kept:
             drop.append(wire)
     for wire in over:
-        if id(wire["target"]) in deciding:
-            token = _token(tree.node_of(wire["target"]))
-            source = _path(tree, wire["source"]) if wire["source"] else "?"
-            unconnected.setdefault(id(wire["target"]), []).append(
+        target = own(wire["target"])
+        if target and id(target) in deciding:
+            token = _token(deciding[id(target)], decided)
+            source = _path(tree, own(wire["source"])) if wire["source"] else "?"
+            unconnected.setdefault(id(target), []).append(
                 (source, why_no_input(token, wire["most"], wire["slot"])))
             drop.append(wire)
-    changed |= _leave_out(work, drop, shared)
+    new.update(_left_out(tree, drop, new))
 
     guesses = []
     for node in nodes:
         key = id(node.raw)
         word, families = words[key]
-        token = _token(node) if key in deciding else (node.token or "")
+        token = _token(node, decided)
         if not _op_types.is_operator(token):
             continue        # built as no operator: the type check says so, as before
         how, by, feeds = basis[key]
         guesses.append(Guess(_label(tree, node), word, families, token, how, by, feeds,
                              tuple(dict.fromkeys(connected.get(key, ()))),
                              tuple(dict.fromkeys(unconnected.get(key, ())))))
-    return (work if changed else design), guesses
+    raws = {id(n.raw): n.raw for n in tree.walk()}
+    raws[id(tree.network)] = tree.network
+    return [(raws[key], one) for key, one in new.items() if key in raws], guesses
 
 
-def _token(node) -> str:
-    """The token both tools build a node as, with the family written in now."""
-    if node is None:
-        return ""
+def _token(node, decided: Dict[int, str]) -> str:
+    """The token both tools build a node as, with the family decided for it."""
     raw = node.raw
-    return _op_types.resolve(raw.get("type"), node.container_path, raw.get("family"))
+    return _op_types.resolve(raw.get("type"), node.container_path,
+                             decided.get(id(raw)) or raw.get("family"))
 
 
 def _path(tree, raw) -> str:
-    node = tree.node_of(raw)
-    return node.rel_path if node is not None else str(raw.get("name") or "?")
+    node = tree.node_of(raw) if raw else None
+    return node.rel_path if node is not None else str((raw or {}).get("name") or "?")
 
 
 def _listed_before(tree) -> Dict[int, object]:
@@ -349,62 +341,54 @@ def _listed_before(tree) -> Dict[int, object]:
     return out
 
 
-def _reachable(network) -> set:
-    """The ids of every object and list in ``network``: what a write here changes."""
-    out, stack = set(), [network]
-    while stack:
-        item = stack.pop()
-        if id(item) in out:
-            continue
-        out.add(id(item))
-        if isinstance(item, dict):
-            stack.extend(v for v in item.values() if isinstance(v, (dict, list)))
-        elif isinstance(item, list):
-            stack.extend(v for v in item if isinstance(v, (dict, list)))
-    return out
-
-
-def _leave_out(network, wires: List[dict], shared: set) -> bool:
-    """Leave the wires out of the lists they are written in: a ``connections`` entry is
-    taken out, an entry of an ``inputs`` list becomes null, an empty input, so the wires
-    after it keep their inputs. A list the caller still holds (``shared``) is replaced in
-    its node by a copy first. Whether anything was left out."""
-    by_list: Dict[int, Tuple[list, set, str]] = {}
+def _left_out(tree, wires: List[dict], new: Dict[int, dict]) -> Dict[int, dict]:
+    """{id of an object of ``tree.network``: the object read in its place}, with the wires
+    left out of the lists they are written in: a ``connections`` entry is taken out, an entry
+    of an ``inputs`` list becomes null, an empty input, so the wires after it keep their
+    inputs. The object of a node is its own, with what ``new`` writes in already; the top
+    level is ``tree.network``. Nothing is written to: each list changed is a copy."""
+    places: Dict[int, Tuple[list, set, str]] = {}
     for wire in wires:
         own = wire.get("own")
         if own and isinstance(own[0], list):
-            by_list.setdefault(id(own[0]), (own[0], set(), own[2]))[1].add(own[1])
-    if not by_list:
-        return False
-    holders = _holders(network)
-    for key, (lst, places, kind) in by_list.items():
-        target = lst
-        if key in shared and key in holders:
-            holder, field = holders[key]
-            target = holder[field] = list(lst)
-        for place in sorted(places, reverse=True):
-            if 0 <= place < len(target):
+            places.setdefault(id(own[0]), (own[0], set(), own[2]))[1].add(own[1])
+    if not places:
+        return {}
+    holders = _holders(tree)
+    out: Dict[int, dict] = {}
+    for key, (lst, at, kind) in places.items():
+        if key not in holders:
+            continue        # a list no node holds: the wire check refuses, as before
+        holder, path = holders[key]
+        one = out.get(id(holder)) or new.get(id(holder)) or holder
+        one = dict(one)
+        inner = one
+        for field in path[:-1]:
+            inner[field] = dict(inner[field])
+            inner = inner[field]
+        kept = list(lst)
+        for place in sorted(at, reverse=True):
+            if 0 <= place < len(kept):
                 if kind == "inputs":
-                    target[place] = None
+                    kept[place] = None
                 else:
-                    del target[place]
-    return True
+                    del kept[place]
+        inner[path[-1]] = kept
+        out[id(holder)] = one
+    return out
 
 
-def _holders(network) -> Dict[int, Tuple[dict, str]]:
-    """{id(a list): (the object holding it, its field)} of every list in ``network``."""
-    out, stack, done = {}, [network], set()
-    while stack:
-        item = stack.pop()
-        if id(item) in done:
+def _holders(tree) -> Dict[int, Tuple[dict, tuple]]:
+    """{id(a list of wires): (the object of the node it is written in, or ``tree.network``
+    for the top level's, the fields that lead to it)}."""
+    out: Dict[int, Tuple[dict, tuple]] = {}
+    for holder in [tree.network, *(n.raw for n in tree.walk())]:
+        if not isinstance(holder, dict):
             continue
-        done.add(id(item))
-        if isinstance(item, dict):
-            for field, value in item.items():
-                if isinstance(value, list):
-                    out.setdefault(id(value), (item, field))
-                if isinstance(value, (dict, list)):
-                    stack.append(value)
-        elif isinstance(item, list):
-            stack.extend(v for v in item if isinstance(v, (dict, list)))
+        for path in (("inputs",), ("connections",), ("network", "connections")):
+            at = holder
+            for field in path:
+                at = at.get(field) if isinstance(at, dict) else None
+            if isinstance(at, list):
+                out.setdefault(id(at), (holder, path))
     return out

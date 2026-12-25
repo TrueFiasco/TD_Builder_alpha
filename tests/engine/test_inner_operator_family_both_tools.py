@@ -306,12 +306,22 @@ def test_an_entry_with_nothing_inside_is_built_as_before_and_said(server, tmp_pa
 def test_an_entry_whose_word_no_component_has_is_built_as_before_and_said(server, tmp_path,
                                                                           inside):
     """``"type": "noise"`` in ``containers`` is the Noise TOP ``main`` builds, and both tools
-    say that an entry is meant to be a component."""
+    say that an entry is meant to be a component. With something inside it both refuse it
+    (pull request 258): a Noise TOP has no inside to hold it."""
     entry = {"name": "rig", "type": "noise"}
     if inside:
         entry["operators"] = [{"name": "cam1", "type": "camera", "family": "COMP"}]
+        refused = ("what it lists inside it would not be built: 'cam1'")
+        verdict = _validate(server, {"containers": [entry]})
+        assert verdict["valid"] is False and any(refused in e for e in _errors(verdict)), \
+            _errors(verdict)
+        for mode in MODES:     # the answer shortens the sentence in its middle
+            answer, _tokens = _build(server, tmp_path, {"containers": [entry]}, mode)
+            assert answer.get("status") != "SUCCESS" and str(answer.get("message", "")).startswith(
+                "'rig' gives \"type\": \"noise\" and no \"family\""), (mode, answer)
+        return
     said = parts.no_component("containers[0] ('rig')", "noise", ("CHOP", "TOP", "SOP", "POP"),
-                              "'cam1'" if inside else "", "TOP:noise")
+                              "", "TOP:noise")
     verdict = _validate(server, {"containers": [entry]})
     assert verdict["valid"] is True, _errors(verdict)
     assert [w["message"] for w in verdict["warnings"] if "no component" in w["message"]] == [said]

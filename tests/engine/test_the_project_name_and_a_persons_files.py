@@ -786,6 +786,22 @@ def test_one_file_named_twice_stops_only_a_build_that_writes_it(server, tmp_path
     assert verdict["valid"] is embeds, verdict
 
 
+@pytest.mark.parametrize("given, embeds", [(None, True), ("yes", True), (False, False), ("no", False)])
+def test_what_is_said_of_a_dats_file_fits_the_build(server, given, embeds):
+    """Embedded, a table does not come out of its .dat, and no DAT writes the file of another."""
+    def said(*operators):
+        verdict = json.loads(asyncio.run(server.call_tool("td_validate", {
+            "network": {"standalone": given, "operators": list(operators)}}))[0].text)
+        assert verdict["valid"] is True, verdict
+        return json.dumps(verdict["warnings"])
+
+    table = {"name": "t1", "type": "table", "family": "DAT", "text": "a\tb", "file": "t1.dat"}
+    assert ("only in the form it writes itself" in said(table)) is not embeds
+    first = {"name": "t1", "type": "text", "family": "DAT", "text": "x = 1", "file": "t.py"}
+    second = {"name": "t2", "type": "text", "family": "DAT", "file": "t.py"}
+    assert ("'t2': the design gives it no text" in said(first, second)) is embeds
+
+
 @KINDS
 @ROUTES
 @pytest.mark.parametrize("given", NEITHER, ids=repr)

@@ -46,8 +46,7 @@ class _Reranker:
 
 def _stack(monkeypatch, reranker=None, rerank=True):
     for k in ("RS_USE_ROUTER", "RS_USE_RERANK", "RS_USE_FLOOR", "RS_USE_DEDUP",
-              "RS_USE_GRAPH", "RS_USE_BM25", "RS_RRF_PRIOR", "RS_DEBUG",
-              "RS_CONCEPT_DEMOTE", "RS_OP_PARAM_BOOST", "RS_USE_COPY_DEDUP"):
+              "RS_USE_GRAPH", "RS_USE_BM25", "RS_RRF_PRIOR", "RS_DEBUG"):
         monkeypatch.delenv(k, raising=False)
     st = rs.RetrievalStack.__new__(rs.RetrievalStack)
     st.cfg = rs.RetrievalConfig()
@@ -104,15 +103,15 @@ def test_a_palette_entry_ranks_under_an_equal_concept_entry(monkeypatch, route_n
     assert order.index("plain") < order.index("lower")
 
 
-def test_the_sizes_of_the_two_steps(monkeypatch):
-    """The measured sizes: 5.0 for a concept entry, another 3.0 for a `Palette:` one."""
+def test_the_two_steps_are_type_demote_each(monkeypatch):
+    """The measured sizes: 3.0 for a concept entry, another 3.0 for a `Palette:` one."""
     st = _stack(monkeypatch)
     route = _route("none")
     base = st._boost_logit(1.0, {"type": "recipe"}, route)
     assert base == 1.0                                   # no type takes a step on this route
-    assert st._boost_logit(1.0, {"type": "concept", "term": "Cook"}, route) == 1.0 - 5.0
+    assert st._boost_logit(1.0, {"type": "concept", "term": "Cook"}, route) == 1.0 - rs.TYPE_DEMOTE
     assert st._boost_logit(1.0, {"type": "concept", "term": "Palette:lister"}, route) == \
-        1.0 - 5.0 - 3.0
+        1.0 - 2 * rs.TYPE_DEMOTE
     # only a concept entry: a palette block or a recipe of that name keeps its place
     assert st._boost_logit(1.0, {"type": "block_overview", "term": "Palette:lister"}, route) == 1.0
 

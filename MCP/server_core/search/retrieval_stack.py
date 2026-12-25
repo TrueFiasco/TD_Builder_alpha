@@ -34,7 +34,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 
 def _kb_integrity():
@@ -183,8 +183,10 @@ _OPERATOR_WORDS_RE = re.compile(r"\(\w+ operator\)")
 
 
 def _copy_key(content: Optional[str], meta: dict) -> Optional[str]:
-    """The text of a parameter page without the operator it belongs to, or None for any
-    other chunk type. Two operators that share a page ("Common") get the same key."""
+    """The text of a parameter page without the operator it belongs to, with the page's
+    parameter codes, or None for any other chunk type. Two operators that share a page
+    ("Common") get the same key. Two pages that read alike and differ in a code do not:
+    the Layout page of Parameter COMP has two codes more than Container COMP's."""
     if meta.get("type") != "parameter_group":
         return None
     text = content or ""
@@ -194,7 +196,12 @@ def _copy_key(content: Optional[str], meta: dict) -> Optional[str]:
                        key=lambda n: (-len(n), n)):
         text = text.replace(name, "\0")
     text = _OPERATOR_WORDS_RE.sub("(\0 operator)", text)
-    return re.sub(r"\s+", " ", text).strip().lower()
+    key = re.sub(r"\s+", " ", text).strip().lower()
+    codes = meta.get("parameters")
+    if key and codes and isinstance(codes, str):
+        # the set, not the order: two builds of one page may list the codes differently
+        key += "\0" + "|".join(sorted(set(codes.split("|"))))
+    return key
 
 
 def _sigmoid(x: float) -> float:
@@ -283,30 +290,30 @@ INTENT_TYPES = {
     "operator_lookup_strict": ((), ("block_overview", "block_usecase", "block_io")),
 }
 
-# A concept entry (a page's stub, or a term's definition) ranks CONCEPT_DEMOTE lower on
-# every question, and one whose term starts with "Palette:" another
-# PALETTE_CONCEPT_DEMOTE lower (ticket 86). A rebuilt KB gives 652 such entries a written
-# stub and the call that reads the page, and they filled the lists: python questions (nDCG@10 0.6366 on build two
+# A concept entry (a page's stub, or a term's definition) ranks TYPE_DEMOTE lower on
+# every question, and one whose term starts with "Palette:" another TYPE_DEMOTE lower
+# (ticket 86). A rebuilt KB gives 652 such entries a written stub and the call that reads
+# the page, and they filled the lists: python questions (nDCG@10 0.6366 on build two
 # against a floor of 0.6548), and `Palette:` entries in the top 5 of questions not about
 # the palette (24, against 1 in build one). Measured on build two with the nightly
 # command: python 0.6731; `Palette:` entries in all top-10 lists 76 -> 21, in those top
-# 5 24 -> 0. Those runs had 3.0 for both. The palette's own blocks
+# 5 24 -> 0. The sizes are the existing demote, not tuned. The palette's own blocks
 # (block_*) answer palette questions; a page stays reachable by name through
 # get_operator_info(operator_name='guide:<page>').
-# CONCEPT_DEMOTE went from 3 to 5 in ticket 324. It was measured by a re-score over stored
-# candidates on the gate, the held-out set and 81 everyday questions. Held-out palette
-# rises 0.792 -> 0.833 and held-out operator by 0.008. No question falls. Every value from
-# 4 to 8 moves the same questions. RS_CONCEPT_DEMOTE sets another value for a gate run.
-CONCEPT_DEMOTE = 5.0
-PALETTE_CONCEPT_DEMOTE = 3.0
+# Ticket 324: RS_CONCEPT_DEMOTE sets another size for the first step. 5 is tried on the
+# gate of the next knowledge base: a re-score over stored candidates (gate, held-out set,
+# 81 everyday questions) gave held-out palette 0.792 -> 0.833 and held-out operator
+# +0.008 with no question lower. The constant stays 3 until that gate confirms it.
+CONCEPT_DEMOTE = TYPE_DEMOTE
+PALETTE_CONCEPT_DEMOTE = TYPE_DEMOTE
 
 # The one decisive, justified DATA lever (Phase-1 finding): a NAMED operator being
 # configured -> strongly prefer THAT operator's parameter_group; a python query that
 # names an operator -> its class_method (e.g. AudiofileinCHOP_Class.metadata).
-# OP_PARAM_BOOST went from 3 to 5 in ticket 324, measured by the same re-score. The gate's
-# parameter first-place score rises 0.958 -> 1.000. No question falls. Every value from 4
-# to 8 moves the same questions. RS_OP_PARAM_BOOST sets another value for a gate run.
-OP_PARAM_BOOST = 5.0
+# Ticket 324: RS_OP_PARAM_BOOST sets another size. 5 is tried on the gate of the next
+# knowledge base (the same re-score: the gate's parameter first-place score 0.958 ->
+# 1.000, no question lower). The constant stays 3 until that gate confirms it.
+OP_PARAM_BOOST = 3.0
 OP_METHOD_BOOST = 2.0
 
 # Implied operator family from the query ("channel(s)"->CHOP, "texture/image/pixel"
@@ -333,8 +340,8 @@ SCORE_SHIFT = 1.5
 
 
 class RetrievalStack:
-    # copy key -> number of operators with that page; made at the first need
-    _copy_counts: Optional[Dict[str, int]] = None
+    # copy key -> the names of the operators with that page; made at the first need
+    _copy_names: Optional[Dict[str, List[str]]] = None
 
     def __init__(self, kb_root, vector_search, knowledge_graph=None, config: Optional[RetrievalConfig] = None,
                  user_store: Optional[Path] = None, *,
@@ -986,22 +993,29 @@ class RetrievalStack:
         return out
 
     # -- dedup ---------------------------------------------------------------
-    def _operators_per_page(self) -> Dict[str, int]:
-        """copy key -> number of distinct operators with that page in the whole knowledge
-        base. Empty when the BM25 rows are not loaded."""
-        if self._copy_counts is None:
+    @staticmethod
+    def _operator_of(meta: dict) -> Tuple[Optional[str], str]:
+        """(what makes an operator one operator, the name shown for it)."""
+        ident = meta.get("python_class") or meta.get("name")
+        return ident, str(meta.get("name") or meta.get("operator_name") or ident or "")
+
+    def _operators_per_page(self) -> Dict[str, List[str]]:
+        """copy key -> the names of the distinct operators with that page in the whole
+        knowledge base, by name. Empty when the BM25 rows are not loaded."""
+        if self._copy_names is None:
             metas = getattr(self, "_bm25_metas", None)
             if not metas:
                 return {}
-            ops: Dict[str, set] = {}
+            ops: Dict[str, Dict[Optional[str], str]] = {}
             for text, meta in zip(self._bm25_texts, metas):
                 meta = meta or {}
                 key = _copy_key(text, meta)
                 if key:
-                    ops.setdefault(key, set()).add(meta.get("python_class") or meta.get("name"))
+                    ident, shown = self._operator_of(meta)
+                    ops.setdefault(key, {}).setdefault(ident, shown)
             # one assignment of the finished map: searches may run in several threads
-            self._copy_counts = {key: len(names) for key, names in ops.items()}
-        return self._copy_counts
+            self._copy_names = {key: sorted(names.values()) for key, names in ops.items()}
+        return self._copy_names
 
     def _dedup(self, cands: List[dict], n_results: int) -> List[dict]:
         """Collapse exact-duplicate ids / near-identical text. Results are NEVER dropped
@@ -1009,11 +1023,13 @@ class RetrievalStack:
         so a vague-but-valid query keeps its results (the dense baseline's behavior).
 
         A parameter page that repeats on several operators is kept once, the best ranked;
-        its metadata says on how many others it stands (``also_on_operators``)."""
+        its metadata says on how many others it stands (``also_on_operators``) and names
+        up to three of them (``also_on``), those this question had among its candidates
+        first. RS_USE_DEDUP=0 turns off this too; RS_USE_COPY_DEDUP=0 this alone."""
         out: List[dict] = []
         seen_ids = set()
         seen_text = set()
-        copies: Dict[str, list] = {}             # copy key -> [place in out, copies skipped]
+        copies: Dict[str, list] = {}             # copy key -> [place in out, names skipped]
         for c in cands:
             cid = c["id"]
             if cid in seen_ids:
@@ -1023,13 +1039,13 @@ class RetrievalStack:
                 if tkey and tkey in seen_text:
                     continue
                 seen_text.add(tkey)
-            if self.cfg.use_copy_dedup:
+            if self.cfg.use_dedup and self.cfg.use_copy_dedup:
                 ckey = _copy_key(c["content"], c["metadata"])
                 if ckey:
                     if ckey in copies:
-                        copies[ckey][1] += 1
+                        copies[ckey][1].append(self._operator_of(c["metadata"])[1])
                         continue
-                    copies[ckey] = [len(out), 0]
+                    copies[ckey] = [len(out), []]
             seen_ids.add(cid)
             out.append(c)
             if len(out) >= n_results:
@@ -1037,12 +1053,17 @@ class RetrievalStack:
         if copies:
             per_page = self._operators_per_page()
             for ckey, (place, skipped) in copies.items():
-                others = per_page[ckey] - 1 if ckey in per_page else skipped
-                if others >= 1:
+                hit = out[place]
+                own = self._operator_of(hit["metadata"])[1]
+                others: List[str] = []
+                for name in skipped + per_page.get(ckey, []):
+                    if name and name != own and name not in others:
+                        others.append(name)
+                if others:
                     # a copy: the candidate's own metadata may be shared
-                    hit = out[place]
                     out[place] = {**hit, "metadata": {**hit["metadata"],
-                                                      "also_on_operators": others}}
+                                                      "also_on_operators": len(others),
+                                                      "also_on": ", ".join(others[:3])}}
         return out
 
     # -- public --------------------------------------------------------------

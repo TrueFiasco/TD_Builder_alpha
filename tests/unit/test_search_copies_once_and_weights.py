@@ -34,15 +34,15 @@ def make_stack(monkeypatch):
     return make
 
 
-def _page(name, family, page="Common", ctype="parameter_group"):
+def _page(name, family, page="Common", ctype="parameter_group", codes="one"):
     """A chunk in the words of kb_build/ingest_operators.py."""
-    pyc = name.split()[0].lower() + family
+    pyc = name.replace(" ", "").lower()[:-len(family)] + family
     return {"id": f"param:{pyc}:{page}",
             "content": f"{name} ({family} operator) '{page}' parameters: One (one). "
                        f"Codes & defaults: one (One). class {pyc}. "
                        f"Hydrate: get_parameter_detail('{name}', <code>).",
             "metadata": {"type": ctype, "name": name, "operator_name": name,
-                         "python_class": pyc, "family": family}}
+                         "python_class": pyc, "family": family, "parameters": codes}}
 
 
 NOISE, BLUR, LEVEL = (_page(n, "TOP") for n in ("Noise TOP", "Blur TOP", "Level TOP"))
@@ -56,6 +56,10 @@ def _ids(hits):
 
 def _notes(hits):
     return [h["metadata"].get("also_on_operators") for h in hits]
+
+
+def _names(hits):
+    return [h["metadata"].get("also_on") for h in hits]
 
 
 # -- the copy key -----------------------------------------------------------------
@@ -78,6 +82,32 @@ def test_the_key_needs_no_names_and_no_text():
     assert rs._copy_key(None, {"type": "parameter_group"}) == ""
 
 
+def test_pages_with_other_parameter_codes_are_not_one_page():
+    """The Layout pages of Container COMP and Parameter COMP read alike, and Parameter COMP
+    has two codes more (seen on the installed knowledge base). "Also on 1 other operator"
+    would lead a caller to a parameter that the other operator lacks."""
+    shared = "x|y|w|h|fixedaspect|aspect|depth"
+    container = _page("Container COMP", "COMP", "Layout", codes=shared)
+    parameter = _page("Parameter COMP", "COMP", "Layout", codes=shared + "|compress|sizefromwindow")
+    button = _page("Button COMP", "COMP", "Layout", codes=shared)
+    keys = [rs._copy_key(c["content"], c["metadata"]) for c in (container, parameter, button)]
+    assert keys[0] == keys[2] != keys[1]
+
+
+def test_the_order_of_the_codes_does_not_matter():
+    a = _page("Noise TOP", "TOP", codes="one|two|three")
+    b = _page("Blur TOP", "TOP", codes="three|one|two")
+    assert rs._copy_key(a["content"], a["metadata"]) == rs._copy_key(b["content"], b["metadata"])
+
+
+def test_two_such_pages_stay_two_results(make_stack):
+    container = _page("Container COMP", "COMP", "Layout", codes="x|y")
+    parameter = _page("Parameter COMP", "COMP", "Layout", codes="x|y|compress")
+    out = make_stack([container, parameter])._dedup([container, parameter], 10)
+    assert _ids(out) == _ids([container, parameter])
+    assert _notes(out) == [None, None]
+
+
 # -- the results ------------------------------------------------------------------
 
 def test_a_repeated_page_is_shown_once_and_the_first_is_kept(make_stack):
@@ -86,7 +116,9 @@ def test_a_repeated_page_is_shown_once_and_the_first_is_kept(make_stack):
     out = make_stack()._dedup(cands, 10)
     assert _ids(out) == _ids([BLUR, OTHER])
     assert _notes(out) == [1, None]
+    assert _names(out) == ["Noise TOP", None]
     assert "also_on_operators" not in out[1]["metadata"]
+    assert "also_on" not in out[1]["metadata"]
     assert cands == before
 
 
@@ -97,6 +129,16 @@ def test_the_number_comes_from_the_whole_index(make_stack):
     assert _notes(st._dedup([NOISE, BLUR, OTHER], 10)) == [3, None]
     # also when no copy was among the candidates, and on a second search
     assert _notes(st._dedup([NOISE], 10)) == [3]
+
+
+def test_three_of_the_other_operators_are_named_the_skipped_ones_first(make_stack):
+    more = [_page(n, "TOP") for n in ("Add TOP", "Edge TOP", "Ramp TOP")]
+    st = make_stack([NOISE, BLUR, LEVEL, WAVE, *more])
+    # Wave CHOP was a candidate of this question, so it is named before the others by name
+    out = st._dedup([NOISE, WAVE], 10)
+    assert _notes(out) == [6]
+    assert _names(out) == ["Wave CHOP, Add TOP, Blur TOP"]
+    assert _names(st._dedup([BLUR], 10)) == ["Add TOP, Edge TOP, Level TOP"]
 
 
 def test_an_operator_without_a_class_is_counted_by_its_name(make_stack):
@@ -129,6 +171,11 @@ def test_switched_off_nothing_changes(make_stack):
     assert all("also_on_operators" not in h["metadata"] for h in out)
 
 
+def test_the_old_switch_turns_off_every_removal_of_duplicates(make_stack):
+    cands = [NOISE, BLUR, copy.deepcopy(NOISE) | {"id": "other-id"}]
+    assert make_stack(RS_USE_DEDUP="0")._dedup(cands, 10) == cands
+
+
 def test_the_list_is_filled_after_skipping(make_stack):
     out = make_stack()._dedup([NOISE, BLUR, OTHER, OTHER2], 2)
     assert _ids(out) == _ids([NOISE, OTHER])
@@ -137,10 +184,12 @@ def test_the_list_is_filled_after_skipping(make_stack):
 # -- the weights ------------------------------------------------------------------
 
 @pytest.mark.parametrize("env, boost, concept, palette", [
-    ({}, 5.0, 5.0, 8.0),
-    ({"RS_OP_PARAM_BOOST": "3", "RS_CONCEPT_DEMOTE": "3"}, 3.0, 3.0, 6.0),
-], ids=["new", "as_before"])
+    ({}, 3.0, 3.0, 6.0),
+    ({"RS_OP_PARAM_BOOST": "5", "RS_CONCEPT_DEMOTE": "5"}, 5.0, 5.0, 8.0),
+], ids=["as_shipped", "tried_on_the_next_build"])
 def test_the_two_weights(make_stack, env, boost, concept, palette):
+    """Both stay at 3 until the gate of the next knowledge base confirms 5 (owner's
+    condition); the two variables let that gate try 5 without a code change."""
     st = make_stack(**env)
     # no intent in the route: the type steps stay out of the sums
     route = {"named_op": {"name": "Noise TOP", "python_class": "noiseTOP"},

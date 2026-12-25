@@ -3814,13 +3814,14 @@
   every answer and every file.
 - **A `"parent"` written from the root of the file finds its component, and one that goes up is
   refused with advice a build can follow** (ticket 97, after the last read of its pull request).
-  - *`"parent": "/main/geo1"`* is the `geo1` of the file `main`. The first name of a path from
-    `/` is the root's, unless a component of the top level has it. A component `main` inside
-    another one (`v/main`) was taken for the root: `geo1` at the top level was refused ("not in
-    'main'"), a `geo1` that gave its own path as its `"parent"` was moved into `v/main`, and a
-    component nobody describes was made up in there. With a `geo1` at the top level and one in
-    `v/main` the path can mean either. It is refused with the paths of both; the operator went
-    into the inner one without a word.
+  - *`"parent": "/main/geo1"`* is the `geo1` of the file `main` also when a node inside a
+    component has the file's name (`v/main`): `geo1` at the top level was refused ("not in
+    'main'"). Where the top level has no component at that place, the path goes through
+    `v/main`, as it did. With a component at both places it can mean either, and is refused
+    with the paths of both; the operator went into the inner one without a word.
+  - *A path that goes on below a name two components have* (`"/main/k"`, a `main` in `v` and one
+    in `w`) is refused with the whole path to give, `"v/main/k"`. The sentence gave `"v/main"`,
+    and the design that followed it lost the `k`.
   - *`"parent": "../geo1"`* is refused with the place where `geo1` stands. The sentence went on
     to say that `..` should be added to `"operators"`, which no build takes. A path that goes
     up and finds nothing (`"../x"`, `".."`) says that nothing is above the top level; `".."`

@@ -51,6 +51,7 @@ NULL = _op("n", "COMP:null")
 A_TO_B, C_TO_D = [{"from": "a", "to": "b"}], {"from": "c", "to": "d"}
 A_TO_B_IN_G = [{"from": "g/a", "to": "g/b"}]
 M, IN_OUT = _op("m", "COMP:base"), [_op("in1", "TOP:in"), _op("out1", "TOP:out", inputs=["in1"])]
+P, Q, V = _op("p", "COMP:base"), _op("q", "COMP:base"), _op("v", "COMP:base")
 
 # label: (the design that names a "parent", the design that lists the nodes inside)
 PAIRS = {
@@ -68,6 +69,18 @@ PAIRS = {
     "a path from a root that has the name of an operator": (       # (which is no component)
         {"operators": [BASE, *_in("/a/g", A, {**B, "inputs": ["a"]})]},
         {"operators": [{**BASE, "operators": [A, {**B, "inputs": ["a"]}]}]}),
+    "a path from a root that has the name of a component inside another": (
+        {"operators": [BASE, {**V, "operators": [P]}, *_in("/p/g", A)]},
+        {"operators": [{**BASE, "operators": [A]}, {**V, "operators": [P]}]}),
+    "the same, the other one in its place by a parent": (
+        {"operators": [*_in("v", P), BASE, V, *_in("/p/g", A)]},
+        {"operators": [{**BASE, "operators": [A]}, {**V, "operators": [P]}]}),
+    "the same beside an operator of that name": (
+        {"operators": [BASE, _op("p", "TOP:noise"), {**V, "operators": [P]}, *_in("/p/g", A)]},
+        {"operators": [{**BASE, "operators": [A]}, _op("p", "TOP:noise"), {**V, "operators": [P]}]}),
+    "a path from a root to a component of its name": (
+        {"operators": [{**V, "operators": [P]}, *_in("/p/v/p", A)]},
+        {"operators": [{**V, "operators": [{**P, "operators": [A]}]}]}),
     "a path that begins further down": (
         {"operators": [{**_op("outer", "COMP:base"), "operators": [
             {**_op("viz", "COMP:base"), "operators": [BASE]}]},
@@ -736,6 +749,12 @@ REFUSED = {
          "containers": _in("r", {"name": "g", "operators": [{**A, "name": "A"}]})},
         ["'A' and 'a' inside 'r/g' differ only in upper and lower case", "'g' is described twice",
          "read as one component, in 'r'"]),
+    "a path from the root through an operator, the component further down": (
+        {"operators": [C, {**V, "operators": [BASE]}, *_in("/c/g", A)]},
+        ["'c' is a TOP:noise, not a component", "'a', which names a component inside it"]),
+    "a path from the root that two components can have": (       # "/p" is the file, or "v/p"
+        {"operators": [BASE, {**V, "operators": [{**P, "operators": [{**BASE}]}]}, *_in("/p/g", A)]},
+        ["('a') names the parent '/p/g'", "2 components of that name: 'g', 'v/p/g'."]),
     "an entry with no name, its parent a name two components have": (
         {"operators": [{**_op("p", "COMP:base"), "operators": [BASE]},
                        {**_op("q", "COMP:base"), "operators": [BASE]}],
@@ -755,7 +774,6 @@ def test_it_is_refused_before_a_file_is_written_in_both_modes(tmp_path, case):
     assert all(word in said for word in words), said
 
 
-P, Q, V = _op("p", "COMP:base"), _op("q", "COMP:base"), _op("v", "COMP:base")
 # A path names the component that stands at it. label: (what is beside "a", the "parent" of
 # "a", where the component stands, what is said of the names in front)
 CUT = {
@@ -830,10 +848,58 @@ def test_a_path_is_followed_or_refused_and_both_ways_out_are_right(tmp_path, cas
     assert not [w for w in b.build_warnings if "parent" in w], b.build_warnings
 
 
+@BOTH
+def test_each_component_a_path_from_the_root_can_mean_is_reached_by_its_path(tmp_path, tox):
+    design = REFUSED["a path from the root that two components can have"][0]
+    said = refusal(tmp_path / "refused", design, tox)
+    for path in re.search(r"2 components of that name: '(.*?)'\. Give the path", said)[1].split("', '"):
+        top, _ = run(tmp_path / path.replace("/", "_"),
+                     {"operators": [*design["operators"][:-1], *_in(path, A)]}, tox)
+        assert [p for p in tree_of(top) if p.split("/")[-1] == "a"] == [f"{path}/a"], said
+
+
+# A path that goes up. label: (what is beside "a", the "parent" of "a", where the component stands)
+UP = {
+    "to the component beside it": ([BASE], "../g", "g"),
+    "twice": ([BASE], "../../g", "g"),
+    "to one in a component nobody describes": ([BASE], "../v/g", "g"),
+    "to one that is not in the component given": ([V, BASE], "../v/g", "g"),
+    "to one in another component": ([{**V, "operators": [BASE]}], "../v/g", "v/g"),
+    "out of a component": ([V, BASE], "v/../g", "g"),
+}
+
+
+@BOTH
+@pytest.mark.parametrize("case", list(UP))
+def test_a_path_that_goes_up_is_told_where_the_component_stands_and_nothing_else(tmp_path, case, tox):
+    """(the last read of pull request 258: ``"../g"`` was told to add ``..`` to "operators",
+    which no build takes)"""
+    beside, parent, stands = UP[case]
+    said = refusal(tmp_path / "refused", {"operators": [*beside, *_in(parent, A)]}, tox)
+    assert f"'a': the design has no component '{parent}' (\"parent\": \"{parent}\"). Its '" in said
+    assert said.endswith(f"at the top level. Write \"parent\": \"{stands}\" if that one is meant."), said
+    top, _ = run(tmp_path / "as it stands", {"operators": [*beside, *_in(stands, A)]}, tox)
+    assert tree_of(top)[f"{stands}/a"] == "TOP:noise"
+
+
+@BOTH
+@pytest.mark.parametrize("parent", ["..", "../..", "g/..", "../zz", "../zz/g2"])
+def test_a_path_that_goes_up_to_nothing_is_not_called_the_name_of_an_operator(tmp_path, parent, tox):
+    """(``".."`` was answered with "Operator name '..' cannot contain '.'. ... Name it '__'")"""
+    said = refusal(tmp_path / "refused", {"operators": [BASE, *_in(parent, A)]}, tox)
+    assert f"'a': the design describes no component '{parent}' (\"parent\": \"{parent}\")" in said, said
+    assert "'__'" not in said and "to \"operators\"" not in said, said
+    # both ways out: the path without "..", and no "parent"
+    assert "without '..'" in said and "take \"parent\" out" in said, said
+    top, _ = run(tmp_path / "at the top", {"operators": [BASE, A]}, tox)
+    assert tree_of(top)["a"] == "TOP:noise"
+
+
 BELOW = {       # label: (what stands beside "a", the "parent" of "a", what is said, once)
     "two inside each other": (
         [*_in("q", P), *_in("p", Q)], "p/q", "'p' and 'q' are inside each other"),
     "one in a path nobody describes": ([*_in("v/w", BASE)], "v/w/g", "no component 'v/w'"),
+    "one in a path that goes up": ([*_in("..", BASE)], "g", "no component '..' "),
     "one that could be in two": (
         [{**P, "operators": [{**V}]}, {**Q, "operators": [{**V}]}, *_in("v", BASE)], "p/v/g",
         "2 components of that name"),
@@ -1122,6 +1188,17 @@ REMARKED = {
         "viz/g/a", ["'g' gives its own name", "'viz/g'", "built in 'viz'"]),
     "an operator that gives its own name": (
         {"operators": _in("/project1/a", A)}, "a", ["'a' gives its own name", "top level"]),
+    # ("/p" is the root: the one component of that name is inside another)
+    "a component that gives its own path from the root": (
+        {"operators": [{**V, "operators": [P]}, *_in("/p/g", {**BASE, "operators": [A]})]},
+        "g/a", ["'g' gives its own name", "'/p/g'", "built at the top level"]),
+    "an operator and an entry that gives its own path from the root": (
+        {"operators": [{**V, "operators": [P]}, BASE],
+         "containers": _in("/p/g", {"name": "g", "operators": [A]})},
+        "g/a", ["'g' gives its own name", "'/p/g'", "built at the top level"]),
+    "a component nobody describes, by its path from the root": (
+        {"operators": [{**V, "operators": [P]}, *_in("/p/w", A)]},
+        "w/a", ["'a': the design describes no component 'w'", "a Base COMP is made for it"]),
     "an entry with a parent and no name": (
         {"operators": [BASE], "containers": _in("g", {"operators": [A]})},
         "g/a", ["containers[0]", "'g'", 'no "name"', "in 'g' itself"]),

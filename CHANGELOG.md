@@ -3716,6 +3716,19 @@
   error (50 did), and no SUCCESS holds a table written wrong (5 did). The 669 operator test
   designs, and the 68 recorded from trials, evaluations and the builds of two tickets, keep
   every answer and every file.
+- **A `"parent"` written from the root of the file finds its component, and one that goes up is
+  refused with advice a build can follow** (ticket 97, after the last read of its pull request).
+  - *`"parent": "/main/geo1"`* is the `geo1` of the file `main`. The first name of a path from
+    `/` is the root's, unless a component of the top level has it. A component `main` inside
+    another one (`v/main`) was taken for the root: `geo1` at the top level was refused ("not in
+    'main'"), a `geo1` that gave its own path as its `"parent"` was moved into `v/main`, and a
+    component nobody describes was made up in there. With a `geo1` at the top level and one in
+    `v/main` the path can mean either. It is refused with the paths of both; the operator went
+    into the inner one without a word.
+  - *`"parent": "../geo1"`* is refused with the place where `geo1` stands. The sentence went on
+    to say that `..` should be added to `"operators"`, which no build takes. A path that goes
+    up and finds nothing (`"../x"`, `".."`) says that nothing is above the top level; `".."`
+    alone was "Operator name '..' cannot contain '.'".
 - **`td_validate` and the build give one answer for a component's wires, a conversion
   operator's first wire, the operator count and `table_data`** (ticket 88). Five places
   where the two tools still answered differently:

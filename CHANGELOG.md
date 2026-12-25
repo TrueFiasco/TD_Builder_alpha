@@ -323,6 +323,35 @@
   - Written once, in `MCP/engine/core/param_values.py` (`is_extension`, which `is_expression`
     asks); the sentence is `extension_findings` in `menu_values.py`. `python.md` says in one
     line how a design gives an extension.
+- **A shader gets the text and the numbers its design gives** (tickets 268, 272 and 276;
+  behaviour change). Three rules, each in one place that `td_validate` and both builders ask:
+  - *One set of uniforms* (`core/glsl_uniforms.settle`). `uniforms`, the parameters
+    `vec0name`, `vec0valuex` ... and `expressions` describe the same thing. An expression or a
+    value given under a uniform's name reached no uniform: a line `uTime` that TouchDesigner
+    drops. It now stands in that uniform's block, named under `adjusted`. A uniform took block
+    0 also when the design's own `vec0name` was there and wrote over it; it takes the block
+    that has its name, else the first without one. A value given beside `uniforms` counts, and
+    a warning names both places when another one is lost. A real parameter of the operator
+    (`npasses`) stays that parameter.
+  - *A text in the wrong place is refused with the right one* (`core/design_parts.py`). A
+    compute shader in `shader` of a GLSL TOP went into the pixel DAT, and an example ran; the
+    name of a file (`"shader": "shaders/a.frag"`) became the shader. `"uniforms"` under
+    `"parameters"` is sent beside `"name"`.
+  - *A GLSL TOP with nothing but a compute shader runs it* (`compute_alone`): the build writes
+    `mode` as `compute` and says so under `adjusted`. A design that sets `mode`, or brings a
+    pixel or a vertex shader, stays as it is. A `pixeldat` that only says the helper's own
+    name (`g1_pixel`), with no such DAT in the design, brings none.
+  - With a `type`, one number fills a uniform's vector, as `vec3(1.0)` does in GLSL; two of
+    three numbers, or one expression for three, are refused like four. A `null` in a list of
+    expressions is a component that stays a number, also at the end of the list.
+  - `pixeldat` given as a plain `op('frag')` beside `uniforms` is an expression, as it already
+    was without them.
+  - The advice fits what was given: the name of a TOP goes to a wire (GLSL TOP) or to
+    `sampler0name` (GLSL POP), not to `expr`; for a CHOP there is an expression for its first
+    channel; an operator without uniforms is told so. One
+    expression for a list (`"t": [1, 2, 3]` beside `"expressions": {"t": ...}`) is no longer
+    lost without a word, and a layer's `lay0opacity` is no longer called unknown to
+    TouchDesigner: the build does not know its name.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -2856,11 +2885,12 @@
   `from time import sleep as x` gives it.
 - **With two TouchDesigners open, `get_td_info` says which project answers** (ticket 318; the live
   client only, no new component). Two projects with the component both start on port 9981 without an
-  error, and the first gets every call, whichever window is in front; the client said so only with the
+  error, and only one gets the calls, whichever window is in front; the client said so only with the
   answer to an edit that was made already. `get_td_info` now says when a second TouchDesigner, or
   another program, listens on the port, names the project that answers, and tells the way out. It asks
   Windows; on another system, or for a TouchDesigner on another computer, nothing is said. The set-up
-  pages say how to work in two projects: another **Port** and a second live server entry.
+  pages say how to work in two projects: another **Port**, which counts at once, and a second live
+  server entry.
 - **"Unsaved changes" of a live project is no longer always "yes"** (ticket 195). TouchDesigner's list
   of changed components has 92 names in an untouched project, and a save does not empty it. It is now
   compared with the list right after the last save. `get_td_info` says yes, no or not known, and a

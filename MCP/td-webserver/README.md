@@ -1157,10 +1157,12 @@ component only with the statement below, and says why it did not.
   it did since a save that worked is not saved. A script stopped there has done what stands above that
   line, and the answer says so.
 - **Not seen, and so taken for "nothing unsaved":** any change made outside these tools that leaves no
-  step in the Undo menu and adds no component to TouchDesigner's list. Likely, and not read in
-  TouchDesigner: a control on a panel, a value a callback or an extension sets, a text typed into a
-  DAT. Also one step undone and another of the same name made. After such a change a load is not held
-  back, and TouchDesigner's window can open.
+  step in the Undo menu and adds no component to TouchDesigner's list. Read in 2025.33550 for a text
+  and an operator that the project makes by itself (a callback, an extension, a delayed script):
+  TouchDesigner does not count them as unsaved either, so a load runs at once, no window opens, and
+  the change is gone. A quit asks the same look. **Save right before a load or a quit when the project
+  changes itself.** Not read: a control on a panel, and a change by hand that leaves no Undo step. Also
+  not seen is one step undone and another of the same name made.
 - **Not held back:** a closing or a load that the script's text does not show as one:
   `getattr(project, 'quit')`, `type(project).load(...)`, `operator.methodcaller('load', ...)`, a text
   handed to `exec`, `eval` or `run()`, and a callback or an extension that closes the project itself.

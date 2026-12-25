@@ -379,22 +379,14 @@ def test_the_root_tiles_are_written_as_before(tmp_path):
 # A value that starts and ends with a double quote
 # ---------------------------------------------------------------------------
 def test_a_value_of_two_quoted_parts_is_written_as_one_token():
-    from meta_agentic.execution.toe_builder_bridge import _parm_line, _td_quote_token
+    from meta_agentic.execution.toe_builder_bridge import _parm_line, _td_emit_token
     # TouchDesigner's own form, from a saved file:
     #   clone 49 "" "\"\" if parent().par.Extend==None else parent().par.Extend"
-    assert _td_quote_token('"a" + "b"') == r'"\"a\" + \"b\""'
+    assert _td_emit_token('"a" + "b"') == r'"\"a\" + \"b\""'
     line = _parm_line("text", 0, '"a" + "b"')
     assert shlex.split(line) == ["text", "0", '"a" + "b"']
     line = _parm_line("text", 49, 0, '"a"+"b"')
     assert shlex.split(line) == ["text", "49", "0", '"a"+"b"']
-
-
-def test_one_quoted_token_is_still_left_as_it_is():
-    from meta_agentic.execution.toe_builder_bridge import _td_quote_token
-    for token in ('"tx ty tz"', '""', '"a"', r'"say \"hi\" twice"'):
-        assert _td_quote_token(token) == token
-    assert _td_quote_token("tx ty tz") == '"tx ty tz"'
-    assert _td_quote_token("plain") == "plain"
 
 
 @pytest.mark.requires_kb          # the build writes a parameter

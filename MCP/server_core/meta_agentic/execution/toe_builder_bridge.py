@@ -276,6 +276,8 @@ _ITEM_LISTS = _import_engine_core("item_lists", "take")
 _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 # What a build of a design has to write, and the check that it did (ticket 78).
 _PARTS = _import_engine_core("design_parts", "settle")
+# How a text stands in a saved file: its quotes, backslashes and foreign letters (ticket 260).
+_TEXT = _import_engine_core("parm_text", "written")
 # The components TouchDesigner fills and a build leaves empty (ticket 249).
 _BUILT_EMPTY = _import_engine_core("built_empty", "findings")
 # The names TouchDesigner takes for an operator (ticket 209).
@@ -510,84 +512,34 @@ MENU_VALUE_MAP = {
 # NOTE: CONVERSION_OP_REQUIRED_PARAMS is loaded from expertise at module init (see top of file)
 
 
-def _td_quote_token(token: str) -> str:
-    """Quote a .parm value/expression token the way TouchDesigner does.
-
-    TD's .parm parser is whitespace-delimited, so any value or expression that
-    contains a space must be wrapped in double quotes. Two failures result from an
-    unquoted space, verified live against TD 2025.32820:
-      1. self-truncation -- ``[3, 2, 7][me.chanIndex]`` becomes ``[3,`` ("'[' was
-         never closed"); ``tx ty tz`` becomes ``tx``;
-      2. parser DESYNC -- the leftover tokens (``2, 7]...`` / ``ty tz``) knock the
-         line parser out of sync, so the *following* params in the same .parm are
-         dropped and silently revert to their defaults. This is what actually
-         inverted ``specifypos``/``closed`` in the knot session -- they sit right
-         after an unquoted ``chanscope 0 tx ty tz`` line.
-    Tokens that are already quoted are returned untouched so we never double-quote
-    a pre-quoted value. Verified against TD's own output:
-    ``numcycles 49 3 "[3, 2, 7][me.chanIndex]"`` and ``chanscope 0 "tx ty tz"``.
-
-    "Already quoted" means ONE quoted token (``_is_one_quoted_token``). A value that only
-    starts and ends with a quote, such as the expression ``"a" + "b"``, is several: written
-    as it is, it ends at its second quote and the rest desyncs the line as above. It is
-    wrapped and its quotes escaped, the way TouchDesigner saves one:
-    ``clone 49 "" "\\"\\" if parent().par.Extend==None else parent().par.Extend"``.
-    """
-    s = str(token)
-    if _is_one_quoted_token(s):
-        return s  # already quoted
-    if s == '' or any(ch.isspace() for ch in s) or (s[0] == '"' and s[-1] == '"'):
-        return '"' + s.replace('"', '\\"') + '"'
-    return s
-
-
-def _is_one_quoted_token(s: str) -> bool:
-    """``s`` is a single double-quoted token: it opens with a quote, closes with one, and
-    every quote between them is escaped (``"say \\"hi\\" twice"``)."""
-    if len(s) < 2 or s[0] != '"' or s[-1] != '"':
-        return False
-    i, end = 1, len(s) - 1
-    while i < end:
-        if s[i] == "\\":
-            i += 2              # an escaped character, whatever it is
-        elif s[i] == '"':
-            return False        # a quote that closes the token before its end
-        else:
-            i += 1
-    return i == end             # else the last quote is itself escaped
-
-
 def _td_emit_token(value: Any) -> str:
-    """Normalize a constant .parm value token to TouchDesigner's on-disk form.
-
-    Python booleans become TD's canonical toggle literals (``True`` -> ``on``,
-    ``False`` -> ``off``) to match what TD itself writes. (TD's loader also
-    accepts ``True``/``False``/``1``/``0`` for toggles, so this is output hygiene,
-    not a correctness fix -- the real corruption is unquoted whitespace, see
-    :func:`_td_quote_token`.) All other values are whitespace-quoted.
-    """
+    """A constant of a .parm line. ``True`` is ``on`` and ``False`` is ``off``, as
+    TouchDesigner writes them (it reads ``True``/``False``/``1``/``0`` too); every other value
+    is a text, written as core/parm_text.py says."""
     if isinstance(value, bool):
         return 'on' if value else 'off'
-    return _td_quote_token(str(value))
+    return _TEXT.written(value)
 
 
 def _parm_line(code: str, mode, value, expr=None) -> str:
     """Serialize ONE .parm body line -- the only way the bridge emits one (W2b).
 
-    ``'{code} {mode} {token}'`` for constants, ``'{code} {mode} {token} {expr}'``
+    ``'{code} {mode} {value}'`` for constants, ``'{code} {mode} {value} {expr}'``
     for expression modes (the caller supplies the mode; this function never picks
-    one). The constant token goes through :func:`_td_emit_token` (bool -> on/off,
-    whitespace/empty -> double-quoted, pre-quoted untouched) and the expression
-    through :func:`_td_quote_token`, so no value can truncate itself or desync the
-    whitespace-delimited .parm parser (see _td_quote_token for the failure mode).
+    one). Both are texts, written by core/parm_text.py alone: a value is never taken for
+    one that is written already, so the quotes and backslashes of a design's text are its
+    own (ticket 260). One field too many or too few on a line costs more than its own
+    value: TouchDesigner then drops the parameters behind it, which fall back to their
+    defaults without a word (read live in 2025.32820 and 2025.33550).
+
     Every .parm emission site must route through here -- including the paths that
     deliberately bypass _param_lines' validation/auto-promotion (GLSL uniforms,
     externaltox, docked-DAT links): "raw" means no KB name resolution and no
-    expression auto-detection, never unquoted serialization.
+    expression auto-detection, never another way of writing a text.
     """
     token = _td_emit_token(value)
     if expr is not None:
-        return f"{code} {mode} {token} {_td_quote_token(str(expr))}"
+        return f"{code} {mode} {token} {_TEXT.written(expr)}"
     return f"{code} {mode} {token}"
 
 
@@ -600,10 +552,12 @@ def _last_of_each(lines: list) -> list:
 
 def _twice_warning(name: str, code: str, dropped: list, kept) -> str:
     """The warning for a parameter the builder sets itself (a uniform, a link) and the
-    design gives as well. What a design gives twice: core/menu_values.given_twice."""
-    shown = ", ".join(str(v)[:40] for v in dropped + [kept])
-    return (f"'{name}': the parameter {code} is given more than once ({shown}); only the "
-            f"last, {str(kept)[:40]}, was written.")
+    design gives as well: what stands in the lines, shown as texts. What a design gives
+    twice: core/menu_values.given_twice."""
+    shown = [(" ".join(text for text, *_where in _TEXT.fields(v)) or '""')[:40]
+             for v in [*dropped, kept]]
+    return (f"'{name}': the parameter {code} is given more than once ({', '.join(shown)}); "
+            f"only the last, {shown[-1]}, was written.")
 
 
 def _reads_as_off(constant: str) -> bool:
@@ -625,10 +579,11 @@ def _component_files(td_type: str, lines: list) -> list:
     said = {}
     for line in lines:
         if line != "?":
-            code, mode, value = line.split(" ", 2)
+            code, mode, value = [text for text, *_where in _TEXT.fields(line)][:3]
             said[code] = value if mode == "0" else None
     codes = ["file"] if td_type == "COMP:engine" else []
-    if not _reads_as_off(said.get("enableexternaltox") or "on"):
+    switch = said.get("enableexternaltox")
+    if switch is None or not _reads_as_off(switch):
         codes.append("externaltox")
     found = [_FILES.named("File", said.get(code)) for code in codes]
     return [path for path, _absolute in filter(None, found)]
@@ -636,15 +591,12 @@ def _component_files(td_type: str, lines: list) -> list:
 
 def _py_str_literal(s: str) -> str:
     """A single-quoted Python string literal for `s`, safe to embed in a TD parameter
-    EXPRESSION that _parm_line then double-quotes for the .parm line (G6).
+    EXPRESSION (G6).
 
     The externaltox expression for user/derivative sources is
     `app.userPaletteFolder + '<seg>'`; a raw f-string breaks on an apostrophe in the
-    path ("/my's/comp.tox" -> unbalanced quotes -> TD load error). _td_quote_token
-    wraps the whole expression in double quotes and escapes only `"`, so the inner
-    literal must stay single-quoted and escape backslash + single quote for the Python
-    layer. For an apostrophe-free path this is byte-identical to the old `'/{seg}'`
-    form, so pinned tests are unaffected."""
+    path ("/my's/comp.tox" -> unbalanced quotes -> TD load error). Only the Python layer
+    is done here: _parm_line writes the whole expression as the file needs it."""
     return "'" + str(s).replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
@@ -1089,6 +1041,7 @@ class ToeBuilderBridge:
         self._raise_on_unwritten_wires()
         self._say_what_is_given_twice()
         self._say_which_extension_is_lost()
+        self._say_what_is_in_a_files_form()
         self._say_what_is_left_empty()
         self._say_what_is_unchecked()
         self._say_which_size_is_lost()
@@ -3065,6 +3018,14 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         td_validate's words (core/menu_values.py, ticket 246)."""
         parts = getattr(self, "_parts", None)
         for said in _MENU.extension_findings(parts, resolve=resolve_param_name) if parts else []:
+            self._warn(said)
+
+    def _say_what_is_in_a_files_form(self):
+        """One warning that names the values that stand as a .parm file has them, in
+        td_validate's words (core/menu_values.py, ticket 260)."""
+        parts = getattr(self, "_parts", None)
+        said = parts and _MENU.in_a_files_form(parts.design)
+        if said:
             self._warn(said)
 
     def _say_what_is_left_empty(self):

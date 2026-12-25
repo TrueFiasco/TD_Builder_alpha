@@ -39,6 +39,7 @@ What ``settle`` refuses:
       The build wrote it as ``op0``, a name no wire of the design can know. A
       ``containers`` entry that leaves the name out is named ``container``.
   a number, true or an object where a text belongs (ticket 242)
+  a text with half a letter in it, which no file can hold (``half_letters.py``, ticket 260)
   a text with no DAT to hold it
       a text field on a node that has no DAT for it, one text or one table given in two
       places with two contents, rows in ``table_data`` for a name no Table DAT has, rows
@@ -97,6 +98,7 @@ from . import op_types as _op_types
 from . import operator_flags as _operator_flags
 from . import param_names as _param_names
 from . import param_values as _values
+from . import parm_text as _parm_text
 from . import project_name as _project_name
 
 # The seven families in the order the sentences name them.
@@ -1059,6 +1061,9 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend(_value_problems(tree, parts.left_over))
         helpers = _settle_texts(parts, specs)
         parts.problems.extend(_same_name_problems(tree, helpers))
+        from . import half_letters                   # it reads this module
+        half = half_letters.problem(parts)
+        parts.problems.extend([half] if half else [])
         dat_files.cut_as_their_files(parts)
         linked = not _design.standalone(tree.network)
         if linked or place:
@@ -1760,15 +1765,15 @@ def _cells_of(value) -> List[List[str]]:
     return _trimmed(rows)
 
 
-_FILE_LINE = re.compile(r'^file 0 (?:"((?:[^"\\]|\\.)*)"|(\S+))\s*$', re.M)
-
-
 def _linked_file(parm: Path) -> Optional[str]:
     """The file a DAT's ``.parm`` names as a constant, or None."""
-    found = _FILE_LINE.search(parm.read_text(encoding="utf-8")) if parm.is_file() else None
-    if not found:
+    if not parm.is_file():
         return None
-    return found.group(2) if found.group(1) is None else re.sub(r"\\(.)", r"\1", found.group(1))
+    for line in _parm_text.lines(parm.read_bytes().decode("utf-8")):
+        texts = [text for text, *_where in _parm_text.fields(line)]
+        if texts[:2] == ["file", "0"] and len(texts) == 3:
+            return texts[2] or None
+    return None
 
 
 def _holds(text: Text, folder: Path, linked: dict) -> bool:

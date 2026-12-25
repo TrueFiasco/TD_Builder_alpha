@@ -38,6 +38,7 @@ from . import op_paths as _op_paths
 from . import param_groups as _groups
 from . import param_names as _names
 from . import param_values as _values
+from . import parm_text as _parm_text
 
 # The ways a parameter goes (``Entry.kind``).
 STEP = "step"                # through the name step, then the menu step
@@ -591,6 +592,47 @@ def _short(value, most: int = 60) -> str:
     """A value as the design writes it, cut to ``most`` letters."""
     text = json.dumps(value, ensure_ascii=False, default=str)
     return text if len(text) <= most else text[:most - 3] + "..."
+
+
+def in_a_files_form(design, most: int = 8) -> Optional[str]:
+    """One sentence that names the values of ``design`` (``design.read``) that look like a
+    field of a .parm file ('"Play Sound"', '""'), or None. They are written letter for
+    letter; before ticket 260 the build took their quotation marks for the file's own, and
+    the answers of this project showed values in that form. td_validate and both builders
+    say it. Not looked at: ``{"raw": X}``, a palette component (its parameters are not
+    written)."""
+    found = []
+    for node in design.walk():
+        # The parameters of one that some "parent" names are written. Ticket 97 takes that
+        # form out of the reader, and the field with it.
+        if node.is_palette and not getattr(node, "parent_form", False):
+            continue
+        for pname, value in (node.params_or_none() or {}).items():
+            for one in value if isinstance(value, (list, tuple)) else [value]:
+                if _values.is_raw(one):
+                    continue
+                given, is_code = _values.text_of(node.name, pname, one)
+                text = _parm_text.stands_for(given or "")
+                # "Hello" and 'C:\\media' are good Python: an expression counts when its
+                # double quotes go and an expression is left.
+                if text is None or (is_code and not ('"' in given
+                                                     and _values.is_expression(text))):
+                    continue
+                found.append((f"{node.name}.{pname} {_short(given)}", _short(text), given))
+    if not found:
+        return None
+    several = len(found) > 1
+    shown = [f.replace(_parm_text.MARK, "\\ufeff") for f, _text, _given in found[:most]]
+    if len(found) > most:
+        shown.append(f"and {len(found) - most} more")
+    texts = list(dict.fromkeys(text for _f, text, _given in found))[:most]
+    signs = [what for sign, what in (('"', "quotation marks"), ("\\", "backslashes"),
+                                     (_parm_text.MARK, "byte order mark \\ufeff"))
+             if any(sign in given for _f, _text, given in found)]
+    return (f"{'These values are' if several else 'This value is'} written letter for letter, "
+            f"{'their' if several else 'its'} {' and '.join(signs)} too: "
+            f"{', '.join(shown)}. If {'they were' if several else 'it was'} copied from a file, "
+            f"give the {'texts themselves' if several else 'text itself'}: {', '.join(texts)}.")
 
 
 def written_unchecked(parts, *, resolve=None) -> List[str]:

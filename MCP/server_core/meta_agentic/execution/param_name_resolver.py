@@ -284,7 +284,7 @@ def resolve_menu_value(param_name: str, value) -> str:
     # "off". TD's loader actually accepts "on"/"off", "1"/"0" and even
     # "True"/"False" interchangeably for toggles, so this is output hygiene (match
     # what TD itself writes), NOT a correctness fix -- the real .parm corruption is
-    # unquoted whitespace (see _td_quote_token), not the bool spelling. Handled
+    # unquoted whitespace (core/parm_text.py), not the bool spelling. Handled
     # before the menu lookup so a bool never accidentally matches an int menu key
     # (False == 0, True == 1).
     if isinstance(value, bool):

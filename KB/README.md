@@ -6,14 +6,14 @@ fetched on install, which keeps the repo lean.
 
 ## Populate it (one command)
 
-```
-python scripts/fetch_vector_db.py
+```powershell
+.\.venv\Scripts\python.exe scripts\fetch_vector_db.py
 ```
 
 Downloads `td_builder_kb_v0.2.2.zip` over public HTTPS (no API key, no `gh`, no GitHub account),
 verifies its sha256, and extracts the runtime artifacts below into this folder. Re-running does
 nothing while that release is in place, and updates a KB fetched from an older one (the old files
-move to `previous-<date>/` here). `python scripts/check_deps.py` confirms the result.
+move to `previous-<date>/` here). `.\.venv\Scripts\python.exe scripts\check_deps.py` confirms the result.
 
 **When updating, close your AI app first** (Claude, Cursor, ChatGPT): its running TD Builder server
 keeps these files in use, and the script then stops without changing anything. Open the app again

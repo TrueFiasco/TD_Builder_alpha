@@ -720,9 +720,18 @@ def main():
     if args.retrieve is None:
         args.retrieve = max(args.k, args.ndcg_k)
 
+    args.queries = str(Path(args.queries).resolve())
+    queries = [json.loads(ln) for ln in Path(args.queries).read_text(encoding="utf-8").splitlines() if ln.strip()]
+    # Advisory questions (eval/advisory_queries.jsonl) are reported and never a floor
+    # (scripts/ci_compare_eval.py), so their numbers stay out of the committed baseline.
+    onto_baseline = args.write_baseline or (
+        args.out and Path(args.out).resolve() == (EVAL_DIR / "baseline.json").resolve())
+    if onto_baseline and any(q["category"].startswith("advisory_") for q in queries):
+        raise SystemExit("advisory questions are not a floor: they are not written into eval/baseline.json. "
+                         "Pass --out with another path.")
+
     kb_root = resolve_kb_root(args.kb, require_full=True,
                               allow_partial=args.allow_partial_kb).resolve()
-    args.queries = str(Path(args.queries).resolve())
     if args.compare:  # resolve now — adapter construction chdir's to server_core later
         args.compare = str(Path(args.compare).resolve())
     # Ground truth is resolved INDEPENDENTLY of --kb (flags override) so the gate stays
@@ -731,7 +740,6 @@ def main():
     # registry but falls back to the main tree.
     gt_ops, gt_types = resolve_gt_paths(args.gt_operators, args.gt_types, kb_root)
     gt = GroundTruth(operators_json=gt_ops, operator_types_json=gt_types)
-    queries = [json.loads(ln) for ln in Path(args.queries).read_text(encoding="utf-8").splitlines() if ln.strip()]
 
     # --- subprocess trial mode: run ONE in-process trial, emit JSON, exit ------
     # (identity stamp / [kb] report skipped here — only the PARENT stamps the

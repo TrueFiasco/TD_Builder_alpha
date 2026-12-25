@@ -277,8 +277,11 @@ def test_an_expression_that_gives_the_text_is_left_alone(stack):
 def test_every_extension_is_named_and_nothing_else(stack):
     comp = _comp(ext0object={"expr": CALL}, extension2={"expr": MOD}, ext1object=CALL,
                  externaltox={"expr": "me.name"}, ext0name={"expr": "me.name"})
-    said = _said(_validate(stack, _top(comp))[1])
-    assert len(said) == 2
+    # that the file it loads replaces these values is said as well (ticket 264)
+    lost, said = [], []
+    for sentence in _said(_validate(stack, _top(comp))[1]):
+        (lost if "have no effect" in sentence else said).append(sentence)
+    assert len(lost) == 1 and len(said) == 2
     assert "'ext0object'" in said[0] and "'extension2'" in said[1]
 
 

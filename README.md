@@ -70,6 +70,8 @@ Step 5 for your client: [Claude Code](docs/SETUP/claude-code.md) ·
 > needs the token the component writes to `~/.td_builder/api_token`, which the live server reads by
 > itself. To let only this machine in, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own
 > environment and restart TouchDesigner: see [MCP/COMM_LAYER.md](MCP/COMM_LAYER.md), "Local-only lock".
+> The lock needs TouchDesigner 2025.33070 or newer: with it on, the live tools get no answer on
+> 2025.32820.
 
 ## Modes
 

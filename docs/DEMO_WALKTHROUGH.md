@@ -62,7 +62,8 @@ code is 0 when the file is built, 1 when it is not.
    live server calls it at `http://127.0.0.1:9981`. For a demo on a shared
    network, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own
    environment before starting it, so only this machine can reach the port
-   (see `MCP/COMM_LAYER.md`, "Local-only lock").
+   (see `MCP/COMM_LAYER.md`, "Local-only lock"). The lock needs TouchDesigner
+   2025.33070 or newer: with it on, the live tools get no answer on 2025.32820.
 2. Now the live tools activate. Ask the model to:
    - `get_td_nodes` — list nodes in the live project.
    - `create_td_node` / `update_td_node_parameters` — edit the live network.

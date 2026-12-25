@@ -152,9 +152,11 @@ def _other_text(url: str, seen, response: httpx.Response, explain) -> str:
                 "Close it, or give the webserver component another Port and set TD_API_URL of this "
                 "client to it.")
     if code == 401:
-        return ("TD Error (401): the port refuses even the question for the version, which needs no "
-                "token. TouchDesigner answers so while cooking is switched off. The call was not "
-                "sent. Switch cooking on in TouchDesigner and try again.")
+        return (f"TD Error (401): port {port} refuses even the question for the version, which needs "
+                "no token. The call was not sent. TouchDesigner 2025.32820 was seen to answer so "
+                "while cooking was switched off: look at the power button. If cooking is on, another "
+                "program or another Web Server DAT has the port: close it, or give the webserver "
+                "component another Port and set TD_API_URL of this client to it.")
     if code == 404 and touchdesigner:
         return f"{explain(response)} The call was not sent."
     return (f"What answers on port {port} is not TD Builder's webserver component (HTTP {code} to the "

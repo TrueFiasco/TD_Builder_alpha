@@ -482,10 +482,10 @@ def _status_message(response: httpx.Response) -> str:
                 + fault + (f" Body: {body}" if body else ""))
     if code == 401:
         return (
-            "TD Error (401): TouchDesigner refused the request as unauthorized. Either the "
-            "token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one "
-            "TouchDesigner holds) or cooking is switched off in TouchDesigner, which "
-            "presents as a failed login."
+            "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most "
+            "likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one "
+            "TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while "
+            "cooking was switched off (the power button)."
             + (f" Body: {body}" if body else "")
         )
     if code == 413:
@@ -2125,7 +2125,8 @@ def _project_rows(project) -> str:
     if modified is None:
         unsaved = "not known (TouchDesigner does not say what was changed by hand)"
     else:
-        unsaved = "yes" if modified else "no"
+        # TouchDesigner does not mark such a change either (read in 2025.33550, component 1.27.0).
+        unsaved = "yes" if modified else "no (a change the project makes by itself does not show here)"
     rows += f"| Unsaved changes | {unsaved} |\n"
     if project.get("api_dirty_since_snapshot"):
         rows += "| Edits through these tools since save_td_project | yes |\n"

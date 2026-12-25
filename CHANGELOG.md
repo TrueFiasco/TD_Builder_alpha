@@ -2881,6 +2881,18 @@
   is held back, and the answer says how to save and load. The answer of a load that runs says that
   TouchDesigner closes and starts again after it, also when the script failed after the load. The
   client does not send a load with the argument to 1.26.0.
+- **`get_td_info` says what its "no" to unsaved changes leaves out** (tickets 321 and 326; client and
+  pages, any component): "no (a change the project makes by itself does not show here)". Read in
+  2025.33550 with component 1.27.0: a text and an operator the project had made by itself after a save
+  showed nowhere, not in TouchDesigner either; the load that followed ran at once, without a window, and
+  they were gone. The component's README said that a window can open then. So save right before a load.
+  - The two sentences for a 401 no longer give cooking switched off as its usual reason: 2025.33070 and
+    2025.33550 give no answer then, and the time-out names the power button. The 401 was seen in
+    2025.32820.
+  - A component before 1.26.0 is not sent a script with `project.load(...)`; the sentence now also says
+    that TouchDesigner can ask in a window.
+  - `README.md`, `MCP/README.md` and `docs/DEMO_WALKTHROUGH.md` say that the local-only lock needs
+    TouchDesigner 2025.33070 or newer.
 - **A script of more than 1,000 lines is not read for what it changes** (the rest of ticket 195; MCP
   API 1.27.0). Reading takes TouchDesigner's main thread 0.1 to 0.3 ms a line. Such a script counts
   as one that changes something, so one that also closes the project is held back once, as over

@@ -25,7 +25,7 @@ at `TD_API_URL` (default `http://127.0.0.1:9981`). The token the component write
 `~/.td_builder/api_token` is read by the live server itself. To let only this machine reach the
 port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and restart it (see
 [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock"). It needs TouchDesigner
-2025.33070 or newer: on 2025.32820 the live tools get no answer with the lock on.
+2025.33070 or newer: with the lock on, the live tools get no answer on 2025.32820.
 
 **On a network you do not control** (a venue, a shared office, public Wi-Fi), switch the lock on: the connection is plain HTTP, so the token crosses the network readable. A client on another machine then reaches TouchDesigner through an SSH tunnel or a VPN.
 

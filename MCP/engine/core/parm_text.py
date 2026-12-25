@@ -9,9 +9,11 @@ its palette and 1,837 of single operators. ``written`` gives back each of their 
 - A field that is empty or holds white space stands in double quotes; a line break in it is
   a line break. A single quote is a letter like any other: every field of those files that
   begins with one is code ('left').
-- None of them shows a field without white space whose text begins with a double quote.
-  ``written`` puts it in quotes too: TouchDesigner ends a field that begins with one at the
-  next (from "clip"+str(7) of an older build it took clip, read in 2025.33550).
+- A text without white space that begins with a double quote is the one form in which
+  ``written`` differs: it puts quotes around it, TouchDesigner saves \\"Hello\\" bare. (So it
+  does with a non-breaking blank.) TouchDesigner reads the form with quotes as the text it
+  stands for, read in 2025.33550 with 130 other texts from a file of this builder, and
+  ``read`` takes both.
 - A field with a letter outside ASCII has the mark before it, before its opening quote too.
   Without the mark TouchDesigner takes each of its bytes for a letter of the computer's own
   code page: "10 °C" came out garbled. Saved files have it since 2022 at the latest.
@@ -42,7 +44,7 @@ def _escaped(text: str) -> str:
 
 
 def written(text) -> str:
-    """The field TouchDesigner saves for a text."""
+    """The field a file has for a text."""
     s = str(text)
     field = _escaped(s)
     if not s or s[0] == '"' or any(c.isspace() for c in s):

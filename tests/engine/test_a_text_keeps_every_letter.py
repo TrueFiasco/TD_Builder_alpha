@@ -92,13 +92,28 @@ def test_quotes_and_backslashes_without_white_space_need_no_quotes_around_them()
 
 
 def test_a_text_that_begins_with_a_double_quote_stands_in_quotes():
-    """No saved file shows one without white space. TouchDesigner ends a field that begins
-    with a double quote at the next one: from an older build's "clip"+str(7) it took clip
-    and lost the parameter behind it (read in 2025.33550). In quotes, its own escaped, such
-    a field is read whole, as the title "Hello World" in SAVED."""
+    """TouchDesigner ends a field that begins with a double quote at the next one: from an
+    older build's "clip"+str(7) it took clip and lost the parameter behind it. In quotes, its
+    own escaped, it read each of these whole. (2025.33550.)"""
     assert parm_text.written('"clip"+str(7)') == r'"\"clip\"+str(7)"'
     assert parm_text.written('"Hello"') == r'"\"Hello\""'
     assert parm_text.written('"Größe"') == M + r'"\"Größe\""'
+
+
+@pytest.mark.parametrize("line, text", [
+    (r'text 49 0 \"clip\"+str(7)', '"clip"+str(7)'),
+    (r'text 0 \"Hello\"', '"Hello"'),
+    (r'T1 67108928 \"\"', '""'),
+    (r'T2 67108928 \"', '"'),
+    (M.join(["T3 67108928 ", r'\"Größe\"']), '"Größe"'),
+    (M.join(["T4 67108928 ", "a\u00a0b"]), "a\u00a0b"),
+    (M.join(["T5 67108928 ", "a\u3000b"]), "a\u3000b"),
+])
+def test_a_field_touchdesigner_saves_without_quotes_is_the_same_text(line, text):
+    """The lines TouchDesigner wrote when it saved a component of this builder again. It
+    leaves the quotes out where this builder puts them; both are read as one text."""
+    assert parm_text.fields(line)[-1][0] == text
+    assert parm_text.read(parm_text.written(text)) == text
 
 
 def test_an_older_built_file_is_read_as_touchdesigner_reads_it():

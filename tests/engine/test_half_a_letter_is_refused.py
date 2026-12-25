@@ -167,6 +167,31 @@ def test_what_no_build_writes_may_hold_one(server, tmp_path):
     assert built["status"] == "SUCCESS", built
 
 
+@pytest.mark.parametrize("design", [
+    {"operators": [_op(customPars=[{"name": "Title", "type": "str", "default": CUT}])]},
+    {"operators": [_op(customPages=[{"name": CUT, "parameters": []}])]},
+    {"operators": [], "containers": [{"name": "box", "external_tox": CUT,
+                                      "operators": [_op()]}]},
+    {"operators": [_comp(external_tox="a.tox", params={"externaltox": CUT})]},
+], ids=["custom parameters off a COMP", "their page", "external_tox of a containers entry",
+        "a parameter the file's name replaces"])
+@pytest.mark.requires_kb
+def test_a_known_key_that_is_not_written_there_may_hold_one(server, tmp_path, design):
+    assert _ask(server, "td_validate", network=design)["valid"] is True
+    built = _ask(server, "td_build_project", design=design, project_name="p",
+                 output_dir=str(tmp_path), mode="tox")
+    assert built["status"] == "SUCCESS", built
+
+
+@pytest.mark.requires_kb
+def test_a_list_loses_the_half_in_a_file_too(server, tmp_path):
+    """A list in a parameter came out as Python writes one, the half as the six signs
+    \\ud83d: not the text the design gave. Refused like the text by itself."""
+    design = {"operators": [_op(params={"text": [CUT, "b"]})]}
+    said = _ask(server, "td_validate", network=design)["errors"]
+    assert len(said) == 1 and "'t': parameter 'text' \"Hello \\ud83d\"" in said[0]["message"]
+
+
 def test_one_sentence_names_every_place_and_counts_the_rest():
     ops = [_op(f"t{i}", params={"text": f"{'a' * 50}{HALF}\n{'b' * 50}"}) for i in range(11)]
     said, = design_parts.settle({"operators": ops}).problems

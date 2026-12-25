@@ -9,8 +9,8 @@ error, "'utf-8' codec can't encode character".
 ``problem(parts)``  one sentence that names the texts with half a letter among all a build of
                     the design writes, for ``design_parts.settle``, which both tools ask.
                     What no build writes may hold one: a remark, a key nobody reads, the
-                    parameters of a palette component. A name of an operator has its own rule
-                    (core/op_names.py).
+                    parameters of a palette component, custom parameters off a COMP. A
+                    name of an operator has its own rule (core/op_names.py).
 """
 from __future__ import annotations
 
@@ -56,10 +56,17 @@ def _shown(text: str, beside: int = 20) -> str:
     return ("..." if start else "") + near + ("..." if end < len(text) else "")
 
 
+def _external(node) -> bool:
+    """Is the file in its "external_tox" written? An entry of ``containers`` has none."""
+    return node.is_external and node.kind != "container"
+
+
 def _parameters(node, linked: bool) -> Iterator[Tuple[str, Any]]:
     """The parameters of ``node`` a build writes, with every text of each value."""
     params = dict(node.params_or_none() or {})
     token = _parts.written_token(node)
+    if _external(node):                 # the line of its file comes after it and wins
+        params = {n: v for n, v in params.items() if str(n).lower() != "externaltox"}
     if token.startswith("DAT:"):        # the file it has its text from is read, not written
         file = _names.text_file(params, node.raw.get("file"), token)
         _names.take_file_link(params, node.raw.get("file"), token)
@@ -82,16 +89,18 @@ def _written(node, texts, linked: bool) -> Iterator[Tuple[str, Any]]:
     if node.is_palette and not getattr(node, "parent_form", False):
         return                          # loaded as it was saved
     yield from _parameters(node, linked)
-    pars, pages, _problems = _custom_pars.check_custom_pars(raw, node.name)
-    for par in pars:
-        yield f"custom parameter '{par['name']}'", par
-    yield "a page of custom parameters", [p for p in pages if p not in {x["page"] for x in pars}]
+    if _parts.written_token(node).startswith("COMP:"):          # no other operator has them
+        pars, pages, _problems = _custom_pars.check_custom_pars(raw, node.name)
+        for par in pars:
+            yield f"custom parameter '{par['name']}'", par
+        used = {par["page"] for par in pars}
+        yield "a page of custom parameters", [page for page in pages if page not in used]
     if _uniforms.uniform_host(node.token):
         for uniform in _uniforms.check_uniforms(raw.get("uniforms"), node.name)[0]:
             yield f"uniform '{uniform['name']}'", uniform
     for text in texts:
         yield f"\"{text.field}\"", text.value
-    if node.is_external:
+    if _external(node):
         yield "\"external_tox\"", raw.get("external_tox") or raw.get("externaltox")
 
 

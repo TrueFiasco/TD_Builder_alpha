@@ -278,6 +278,46 @@ def _in_a_row():
     return {"operators": [fx]}
 
 
+TEXT_FAMILIES = ("TOP", "DAT", "COMP")      # those the made-up KB has
+
+
+def _text_after_a_top(**text):
+    return {"operators": [_base({"name": "noise1", "type": "noise", "family": "TOP"},
+                                {"name": "notes", "type": "text", **text})]}
+
+
+@pytest.mark.parametrize("field", ["content", "text", "script"])
+def test_a_dat_s_own_text_makes_it_the_dat_before_the_one_listed_before_it(kb, field):
+    """(0) first: a ``text`` listed after a Noise TOP, given its text, is the Text DAT it was
+    on ``main``. The operator before it made it a Text TOP, which holds no text, and both
+    tools refused the design (the corpus comparison of 25 December: 8 such designs)."""
+    settled = parts.settle(_text_after_a_top(**{field: "hello"}))
+    assert settled.problems == []
+    assert settled.guesses == [fg.said("operators[0].operators[1] ('notes')", "text",
+                                       TEXT_FAMILIES, "DAT:text", fg.OWN, field)]
+    assert settled.families_guessed == [("c/notes", "DAT:text")]
+
+
+def test_a_dat_s_own_text_comes_before_its_wire_which_is_left_out(kb):
+    design = _text_after_a_top(content="hello")
+    design["operators"][0]["connections"] = [{"from": "noise1", "to": "notes"}]
+    settled = parts.settle(design)
+    assert settled.problems == []
+    assert settled.guesses == [fg.said(
+        "operators[0].operators[1] ('notes')", "text", TEXT_FAMILIES, "DAT:text", fg.OWN,
+        "content", unconnected=(("c/noise1", "that is a TOP, and a wire joins operators of "
+                                             "one family"),))]
+
+
+def test_without_a_text_the_one_listed_before_it_decides(kb):
+    settled = parts.settle(_text_after_a_top())
+    assert settled.problems == [] and settled.families_guessed == [("c/notes", "TOP:text")]
+    assert "the one family whose operator holds" not in settled.guesses[0]
+    assert fg.said("x", "text", TEXT_FAMILIES, "DAT:text", fg.OWN, "content").startswith(
+        "x: 'text' names no family, and there is a TOP, DAT or COMP of that name: it is built "
+        "as DAT:text, the one family whose operator holds the text it gives in \"content\".")
+
+
 def test_the_repair_is_the_exact_form_of_what_is_built_and_an_entry_s_a_component():
     """The owner: the warning names the exact form to write for each guessed operator, the
     family it is built as; for a containers entry it gives a component's instead."""

@@ -2491,10 +2491,12 @@
     Timer CHOP; `speed`, `abletonlink`, `interpolate` the same; `button`, `slider`, `window`
     the COMPs. Never a type TouchDesigner retired (ticket 278). `core/op_types.py`
     (`stated_family`, `families_of`, `families_to_choose`, `is_operator`).
-  - A word several families have (`null`, `noise`, `text`, `in`) is built as (a) the family
-    of the operator at the other end of one of its wires, else (b) of the operator listed
-    just before it in the same list, else (c) the builder's guess as before, where the
-    component's name still decides (`audio` in it makes a CHOP). One operator is decided at
+  - A word several families have (`null`, `noise`, `text`, `in`) is built as a DAT when its
+    word has one and the design gives it a DAT's own text or rows (`content`, `text`,
+    `script`: no other family holds them), else as (a) the family of the operator at the
+    other end of one of its wires, else (b) of the operator listed just before it in the
+    same list, else (c) the builder's guess as before, where the component's name still
+    decides (`audio` in it makes a CHOP). One operator is decided at
     a time, the strongest reason first, and each one decided counts for the next: in
     `noise`, `null`, `out` the first is the builder's TOP and the two after it take it
     through their wires, all three wired. The rule is `core/family_guess.py`, a step of the

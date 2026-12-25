@@ -331,6 +331,17 @@ def test_an_entry_whose_word_no_component_has_is_built_as_before_and_said(server
         assert tokens["rig"] == "TOP:noise", (mode, tokens)
 
 
+def test_a_text_with_its_content_after_a_top_is_the_text_dat_it_was(server, tmp_path):
+    """The corpus comparison of 25 December: the operator listed before it made such a
+    ``text`` a Text TOP, which holds no text, and both tools refused a design ``main``
+    builds. Its own text decides first."""
+    design = {"operators": [_base({"name": "noise1", "type": "noise", "family": "TOP"},
+                                  {"name": "notes", "type": "text", "content": "hello"})]}
+    _both_say(server, tmp_path, design, [
+        _guess("operators[0].operators[1] ('notes')", "text", "DAT:text", fg.OWN, "content")],
+        {"fx/notes": "DAT:text"})
+
+
 def test_both_tools_list_every_guessed_operator_with_the_family_taken(server, tmp_path):
     """The owner's addition: one list beside the warnings, the same in td_validate's answer
     and in both builds'; none when no family was guessed."""

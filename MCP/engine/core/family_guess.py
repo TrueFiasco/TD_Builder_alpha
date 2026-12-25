@@ -4,6 +4,10 @@ one sentence both tools say of it (ticket 257, the owner's ruling of 24 December
 An operator below the top level whose type names no family and is the name of operators of
 more than one (``core/op_types.families_to_choose``: ``null`` names seven) is built as:
 
+  0. a DAT, when its word has one and the design gives it a DAT's own text or rows
+     (``content``, ``text``, ``script``, ``rows``: ``design_parts.TABLE_FIELDS``): no other
+     family holds them, and a build refused the design where the guess took another
+     (``text`` listed after a Noise TOP, with ``"content"``: the Text DAT it was);
   1. the family of the operator at the other end of one of its wires: the first of its
      wires, in the order the wire check reads them, whose other end has a family known and
      its word has that family (the family a conversion operator reads, for a wire into
@@ -14,7 +18,7 @@ more than one (``core/op_types.families_to_choose``: ``null`` names seven) is bu
      the component's name: ``audio`` in it makes a CHOP, else a TOP).
 
 One operator is decided at a time, the strongest reason first: of those left, the first in
-the order the design lists them that (1) decides; when none, the first (2) decides; when
+the order the design lists them that (0) decides; when none, (1); when none, (2); when
 none, the first left by (3). Each one decided is known to the next, so an end that is
 itself such an operator counts once it is decided: in a row ``noise``, ``null``, ``out``
 the first is decided by (3) and the two after it take its family through their wires; in
@@ -44,7 +48,7 @@ from . import input_limits as _input_limits
 from . import op_types as _op_types
 from . import wires as _wires
 
-WIRE, BEFORE, BUILDER = "wire", "before", "builder"
+OWN, WIRE, BEFORE, BUILDER = "own", "wire", "before", "builder"
 
 
 class Guess(NamedTuple):
@@ -53,8 +57,9 @@ class Guess(NamedTuple):
     word: str               # "null"
     families: tuple         # ("CHOP", "TOP", ...): those its word has
     token: str              # the token both tools build it as
-    basis: str              # WIRE, BEFORE or BUILDER
-    by: str                 # the operator the family came from ("fx/noise1"), "" for BUILDER
+    basis: str              # OWN, WIRE, BEFORE or BUILDER
+    by: str                 # the operator the family came from ("fx/noise1"); for OWN the
+                            # field it holds ("content"); "" for BUILDER
     feeds: bool             # WIRE: it feeds that operator (else that one feeds it)
     connected: tuple        # the operators it is connected to, by their path below the root
     unconnected: tuple      # (operator, why) of each it could not be connected to
@@ -85,7 +90,9 @@ def said(label: str, word: str, families, token: str, basis: str = BUILDER, by: 
     family. ``rather``: the family the example gives instead of the one built, when the word
     has it (COMP for a ``containers`` entry)."""
     taken = token.partition(":")[0]
-    if basis == WIRE:
+    if basis == OWN:
+        why = f", the one family whose operator holds the text it gives in \"{by}\""
+    elif basis == WIRE:
         why = f", the family of '{by}', " + ("which it feeds" if feeds else "which feeds it")
     elif basis == BEFORE:
         why = f", the family of '{by}', listed just before it"
@@ -221,6 +228,7 @@ def _wires_of(network, listed) -> Tuple[List[dict], List[dict]]:
 
 
 def _decide(tree):
+    from . import design_parts as _parts     # it imports this module: asked when deciding
     nodes = _candidates(tree)
     if not nodes:
         return [], []
@@ -247,6 +255,14 @@ def _decide(tree):
         if id(raw) in deciding:
             return decided.get(id(raw), "")
         return given or ""
+
+    def by_own(node):
+        raw = node.raw
+        if "DAT" in words[id(raw)][1]:
+            held = next((f for f in _parts.TABLE_FIELDS if _parts.is_text(raw.get(f))), None)
+            if held:
+                return "DAT", OWN, held, False
+        return None
 
     def by_wire(node):
         families = words[id(node.raw)][1]
@@ -276,7 +292,7 @@ def _decide(tree):
     # as the builder took it. Each one decided is known to the next round.
     waiting = list(nodes)
     while waiting:
-        for rule in (by_wire, by_before, by_builder):
+        for rule in (by_own, by_wire, by_before, by_builder):
             node, choice = next(((n, c) for n in waiting for c in (rule(n),) if c),
                                 (None, None))
             if node is not None:

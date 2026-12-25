@@ -470,8 +470,8 @@ def test_a_palette_component_is_never_told_to_get_more_in_ops(server, tmp_path, 
 
 
 def test_a_slash_name_beside_children_of_the_parent_form_takes_that_form(server, tmp_path):
-    """The "parent" form puts an operator into a component of the top level (the .tox
-    build reads it); a list inside the component beside it is refused ("Use one form")."""
+    """The "parent" form puts an operator into a component of the top level: the advice keeps
+    to the form the design uses. (Beside a list inside the component both are read, ticket 97.)"""
     geo = _op("geo1", "geometry", "COMP")
     design = {"operators": [geo, _op("null1", "null", "SOP", parent="geo1"),
                             _op("geo1/sphere1", "sphere", "SOP")]}

@@ -35,8 +35,9 @@ def _build(server, out: Path, mode: str, **extra):
 
 def test_default_toe_answer_says_self_contained(server, tmp_path):
     r = _build(server, tmp_path, "toe")
-    assert r["files_needed"] == ("none: clock.toe is self-contained (shader, script and "
-                                 "table text embedded, no file linked)"), r
+    assert r["files_needed"] == ("none: clock.toe is self-contained as far as its plain values "
+                                 "say (shader, script and table text embedded, no file "
+                                 "linked)"), r
     assert "warnings" not in r, r
     assert Path(r["output_file"]).name == "clock.toe"
     assert not (tmp_path / "shaders").exists()

@@ -113,12 +113,10 @@ FITS = {
 }
 # A list the build splits into names the knowledge base does not list for the operator: the
 # operator, the parameter, the list, the names written, and what the warning says to do. Only
-# the table splits so since ticket 254: for a name the KB has no record of on the operator,
-# and for the Transform TOP's rotate (ticket 291).
+# the table splits so since ticket 254: for a name the KB has no record of on the operator.
+# (The Transform TOP's rotate is its one angle since ticket 291: tests/engine/test_one_plane.py.)
 OWN_NAME = "Give each value under its own name: "
 NOT_LISTED = {
-    "one field, two of three": ("TOP:transform", "rotate", [0, 45], "rx, ry",
-                                "Its one field is rotate: give it one value, not a list."),
     "a name it knows nothing of": ("TOP:null", "t", [1, 2, 3], "tx, ty, tz",
                                    "get_operator_info names the parameters it has."),
 }

@@ -23,6 +23,7 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
+from core import design as design_reader  # noqa: E402
 from core import wires  # noqa: E402
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
@@ -61,9 +62,9 @@ def _at(path, ops, conns):
 
 
 def _rules(design, as_tox=False):
-    """What the shared rules say about the wires."""
-    misfits = []
-    return wires.design_wire_problems(design, docked={}, as_tox=as_tox, misfits=misfits) + [
+    """What the shared rules say about the wires of the design as both builds read it."""
+    misfits, built = [], design_reader.read(design, as_tox=as_tox).network
+    return wires.design_wire_problems(built, docked={}, misfits=misfits) + [
         m["sentence"] for m in misfits]
 
 

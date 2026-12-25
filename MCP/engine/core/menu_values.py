@@ -2,7 +2,7 @@
 
 The builder writes most parameters one way: it reads the value, finds the name the
 parameter is written under and sends the value through its menu step
-(``resolve_menu_value``, which turns a word like ``multiply`` into ``mult``). Some never
+(``resolve_menu_value``, which turns a word like ``sine`` into ``sin``). Some never
 get there: a ``resolution`` given as a list, a vector (``t: [1, 2, 3]``), a numbered list
 (``fromrange: [0, 1]``) and a name that is no parameter name at all leave before it.
 
@@ -42,11 +42,14 @@ from typing import Any, Iterator, List, NamedTuple, Optional
 from . import custom_pars as _custom_pars
 from . import design_parts as _parts
 from . import item_lists as _item_lists
+from . import loaded_component as _loaded
 from . import menu_index as _menu_index
+from . import one_plane as _one_plane
 from . import op_paths as _op_paths
 from . import param_groups as _groups
 from . import param_names as _names
 from . import param_values as _values
+from . import parm_text as _parm_text
 
 # The ways a parameter goes (``Entry.kind``).
 STEP = "step"                # through the name step, then the menu step
@@ -92,10 +95,9 @@ INDEXED_PARAMS = {
     'torange': 'torange',
 }
 BLOCKS = "blocks"            # ``const: [{"name": "a"}]`` -> const0name ... (``split_list``)
-ONE = "one"                  # ``period: [2]``: the one field, written as if given alone
-# A name whose list is split as before, by the table: a Transform TOP's ``rotate`` has one
-# field and is ticket 291's.
-_BY_THE_TABLE = frozenset((("TOP:transform", "rotate"),))
+# ``period: [2]``: the one field, written as if given alone; ``rotate: [0, 0, 45]`` on an
+# operator with one angle (core/one_plane.py, ticket 291): the one value that list gives.
+ONE = "one"
 
 
 class Entry(NamedTuple):
@@ -151,8 +153,12 @@ def list_needs(param_name, value, token: str = "") -> Optional[str]:
     Transform TOP has two fields, and a colour may leave its alpha out. With fewer the build
     would write the list as text under a name that is no parameter (ticket 213). The fields
     named are the operator's ``token`` where the KB lists them (``split_list``); a list of one
-    value for a parameter of one field there is no fault."""
+    value for a parameter of one field there is no fault. An operator (``token``) with one angle
+    takes a list of one for it (ticket 291)."""
     lower = str(param_name).lower()
+    unusable = _one_plane.unusable(token, param_name, value)
+    if unusable or _one_plane.turn(token, param_name, value):
+        return unusable
     split = split_list(param_name, value, token) if value else None
     if split is not None and split.kind in (ONE, BLOCKS, _groups.NO_PLACE):
         return None
@@ -198,6 +204,8 @@ def _fields_here(param_name, names, token: str) -> tuple:
     ``size`` for ``size`` of a Blur TOP. Both empty where the KB does not say, or lists
     only a later one of the names (``v`` of the Point SOP). Asked only for a list the table
     splits (``split_list``)."""
+    if str(param_name).lower() in _one_plane.LISTS and _one_plane.code_of(token):
+        return (), (_one_plane.code_of(token),)
     try:
         listed, its_own = _names.codes_of(token), _names.fields_of(token)
     except (OSError, ValueError):
@@ -218,7 +226,11 @@ def left_over(param_name, value, token: str) -> Optional[tuple]:
     that fits but is written under names the KB does not list for the operator
     (``_not_listed``). The sentence names the fields this operator has, or says how the build
     splits the list where the KB does not know them. A list under the name of a sequence has
-    no fields to count (``split_list``)."""
+    no fields to count (``split_list``). A list for a turn on an operator with one angle has
+    a sentence of its own (``core/one_plane.py``, ticket 291): a warning."""
+    turn = _one_plane.turn(token, param_name, value)
+    if turn is not None:
+        return (_one_plane.list_sentence(token, turn), False) if turn.left else None
     split = split_list(param_name, value, token)
     if split is None or split.kind in (BLOCKS, _groups.NO_PLACE):
         return None
@@ -362,7 +374,8 @@ class Split(NamedTuple):
     """How the build splits a list (``split_list``).
 
     ``kind``    ``RESOLUTION``, ``VECTOR`` or ``INDEXED`` (as ``Entry.kind``); ``ONE``: a
-                parameter of one field, which gets the first value; ``BLOCKS``: a list of
+                parameter of one field, which gets the first value, or the one angle of an
+                operator that turns in one plane (ticket 291); ``BLOCKS``: a list of
                 blocks; ``NO_PLACE``: a list under the name of a sequence that is no list of
                 blocks, left out (``param_groups.place`` says why)
     ``names``   as ``Entry.names`` has them; ``BLOCKS``: each block's names in turn, one for
@@ -424,7 +437,12 @@ def split_list(param_name, value, token: str) -> Optional[Split]:
     if not isinstance(value, (list, tuple)):
         return None
     lower = str(param_name).lower()
-    found = None if (token, lower) in _BY_THE_TABLE else _groups.fields(token, param_name)
+    # an operator with one angle first: its list is that angle (core/one_plane.py, ticket
+    # 291), or a Circle TOP's [0, 0, 45] would get the first value, 0
+    turn = _one_plane.turn(token, param_name, value)
+    if turn is not None:
+        return Split(ONE, (turn.code,), turn.code)
+    found = _groups.fields(token, param_name)
     if found is not None and found.kind == _groups.COUNTER:
         pairs = block_values(found.code, found.names, value)
         if pairs is None:
@@ -477,11 +495,18 @@ def beside_one_expression(param_name, value, expression) -> str:
 _FIELD_ENDS = frozenset("xyzwrgbauv1234")
 
 
-def list_left_as_text(owner: str, given, token: str, code: str, text) -> str:
+def list_left_as_text(owner: str, given, token: str, code: str, text) -> Optional[str]:
     """The build's warning for a list it writes as one text (``split_list`` has no form for
     it, and it is no list of operators for a parameter that takes them): it names the
     fields to set when the KB lists them, and says that the parameter takes one value when
-    the KB knows it as one, or one operator (a Select TOP's "top"; ticket 251)."""
+    the KB knows it as one, or one operator (a Select TOP's "top"; ticket 251). None for a
+    parameter of one menu word or of operator names: both tools say ``list_for_one`` of it
+    (ticket 253)."""
+    try:
+        if _one_of(token, code)[0] is not None:
+            return None
+    except Exception:  # noqa: BLE001 -- no KB: the sentence below stands
+        pass
     index = _menu_index.installed()
     codes = index.codes(token)
     fields = [c for c in codes if len(c) == len(code) + 1 and c.startswith(code)
@@ -505,7 +530,98 @@ def component_names(param_name, value, token: str) -> Optional[tuple]:
     if split is None or split.kind == _groups.NO_PLACE:
         return None
     kind, names, _code = split
+    if kind == ONE and _one_plane.turn(token, param_name, value) is not None:
+        return names * len(value)      # every value of the list is the one angle's
     return tuple(f"{names[0]}{i + 1}" for i in range(len(value))) if kind == INDEXED else names
+
+
+def block_fields(token: str, param_name) -> tuple:
+    """The fields of the block whose number ends ``param_name`` ("const0" -> const0name,
+    const0value), as the KB lists them for the operator ``token``; () for a name that numbers
+    no block, that is a parameter itself, and without a KB (ticket 253). A vector's own name
+    is left out where the KB lists its fields too (``vec0value`` beside ``vec0valuex``): a
+    file holds the fields. A later block (``vec1``) has block 0's fields, renumbered."""
+    name = str(param_name).lower()
+    if not name[-1:].isdigit():
+        return ()
+    try:
+        listed = _names.codes_of(token)
+    except Exception:  # noqa: BLE001 -- no KB, or none to read: the plain sentence stands
+        return ()
+    if name in listed:
+        return ()
+    fields = _fields_under(listed, name)
+    head = re.sub(r"\d+$", "", name)
+    if not fields and head and head + "0" != name:
+        # the KB lists block 0 only: a later block's fields are block 0's, renumbered,
+        # where the KB's sequence says so (param_groups.block_zero)
+        number = str(param_name)[len(head):]
+        fields = [str(param_name)[:len(head)] + number + code[len(head) + 1:]
+                  for code in _fields_under(listed, head + "0")]
+        fields = [f for f in fields if _groups.block_zero(token, f)]
+    return tuple(code for code in fields if not any(
+        len(other) == len(code) + 1 and other.lower().startswith(code.lower())
+        for other in fields))
+
+
+def _fields_under(listed, name: str) -> list:
+    return [code for codes in listed.values() for code in codes
+            if code.lower().startswith(name) and code[len(name):].isalpha()]
+
+
+def _one_of(token: str, written) -> tuple:
+    """-> (the KB record of parameter ``written`` when it takes one word of a menu or one
+    text of operator names, else None; whether it takes several operators). Raises without
+    a KB, and for a node no lookup can read."""
+    index = _menu_index.installed()
+    found = index.find(token, written)
+    if not found or found.menu.get("type") not in ("menu", "op"):
+        return None, False
+    return found, index.takes_several(token, written)
+
+
+def list_for_one(param_name, value, token: str, op_type: str, given_lower, *,
+                 written: bool = True) -> Optional[str]:
+    """The end of the warning for a list given for a parameter that takes one word of a menu
+    or one text of operator names, as the KB says, or None (ticket 253). Such a list is
+    written as the Python text ``['a', 'b']``, which is no word of the menu and names no
+    operator; names the build writes as one text (``op_paths.names_as_text``) are left
+    alone. The build goes ahead, and td_validate and the build say this
+    sentence (the owner's ruling, 24 Dec); the builder's own ``list_left_as_text`` is then
+    silent. ``given_lower``: all names the design gives the operator, in lower case
+    (``param_names.written_name``). Nothing is said without a KB, or for a parameter it
+    does not know, and nothing raises: it runs inside ``design_parts.settle``, where an
+    error would hide every later sentence. ``written`` False: the list holds null or an
+    object, which no build writes (a refusal, as on main); the sentence then gives only the
+    form the parameter takes."""
+    if split_list(param_name, value, token) is not None:
+        return None
+    try:
+        code = _names.written_name(str(op_type or ""), token, param_name, given_lower)
+        found, several = _one_of(token, code)
+        joined = found is not None and found.menu.get("type") == "op" \
+            and _op_paths.names_as_text(token, code, value) is not None
+    except Exception:  # noqa: BLE001 -- no KB, or a node no lookup can read (type null)
+        return None
+    if found is None or joined:     # names the build writes as one text (ticket 251)
+        return None
+    words = [one for one in value if isinstance(one, str)]
+    head = f"It is written as the text {json.dumps(str(list(value)))}, which "
+    menu = found.menu.get("type") == "menu"
+    lead = ("" if not written else f"{head}is no word of the menu. " if menu
+            else f"{head}names no operator. ")
+    if menu:
+        word = (words[0] if words else
+                str(found.menu.get("default") or (found.menu.get("menuNames") or ("word",))[0]))
+        return (f"{lead}A menu takes one of its words, not a list: "
+                f"{{\"{param_name}\": {json.dumps(word)}}}.")
+    if several:
+        names = " ".join(words) if words and len(words) == len(value) else "a b"
+        return (f"{lead}It takes one text, not a list: the name of an operator, or several "
+                f"with a space between them, {{\"{param_name}\": {json.dumps(names)}}}.")
+    name = words[0] if words else "a"           # one operator: ticket 251's reading
+    return (f"{lead}'{code}' takes one operator: give it one name. "
+            f"Write {{\"{param_name}\": {json.dumps(name)}}}.")
 
 
 def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
@@ -532,6 +648,10 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
     design gives it, ``owner`` its name (for the message of a value that is no value).
     ``resolve`` stands in for ``param_names.resolve_param_name``.
 
+    A component loaded from a file (``loaded_component.LOADED`` as ``op_type``) has
+    parameters of its own that no list here knows: each keeps the name the design gives it,
+    and a list for one is not taken apart (ticket 264).
+
     The writer reads strictly: a value no build can write raises ``ValueError`` when the
     walk gets to it (``param_values.value_and_expr``). With ``strict`` off such a
     parameter is passed over, and so is a name that is not text.
@@ -557,12 +677,22 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             if strict:
                 raise
             continue
+        if op_type == _loaded.LOADED and _loaded.is_own(param_name):
+            if promote and isinstance(param_value, str) \
+                    and _values.is_expression(param_value, param_name):
+                inline_expression, param_value = param_value, 0
+            yield Entry(RAW if raw else STEP, param_name, str(param_name), param_value,
+                        inline_expression)
+            continue
         split = split_list(param_name, param_value, td_type)
         if split is not None and split.kind == ONE:
-            # a parameter of one field: the first value, as if given alone (the rest is
-            # named by left_over). One expression for the list is the one field's, and the
-            # first value is the constant beside it.
-            first, beside = param_value[0], inline_expression
+            # a parameter of one field: the first value, as if given alone; on an operator
+            # with one angle the angle the list gives (core/one_plane.py, ticket 291). The
+            # rest is named by left_over. One expression for the list is the one field's,
+            # and that value is the constant beside it.
+            turn = _one_plane.turn(td_type, param_name, param_value)
+            first = turn.value if turn is not None else param_value[0]
+            beside = inline_expression
             raw = _values.is_raw(first) and not isinstance(beside, str)
             try:
                 param_value, inline_expression, promote = _values.value_and_expr(
@@ -587,9 +717,16 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             continue
 
         # The name it is written under: the KB-derived resolver, then the sibling rule
-        # (core/param_names.py).
-        td_param_name = _names.written_name(op_type, td_type, param_name, fed_codes_lower,
-                                            resolve)
+        # (core/param_names.py). A turn on an operator with one angle needs neither, so it has
+        # its place without a KB too (ticket 291).
+        if split is not None:
+            td_param_name = split[1][0]
+        elif _one_plane.axis(td_type, param_name):
+            td_param_name = param_name
+        else:
+            td_param_name = _names.written_name(
+                td_type if op_type == _loaded.LOADED else op_type, td_type, param_name,
+                fed_codes_lower, resolve)
 
         if re.search(r"\s", str(td_param_name)):
             # no parameter of TouchDesigner has a space in its name: the line would be junk
@@ -607,11 +744,19 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
 
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):
-            # Auto-detect expression strings containing TD Python patterns; both the
-            # raw and resolved names are asked for, so a constant file path (externaltox)
-            # and a component's extension (ext0object, ticket 246) are never promoted.
-            if _values.is_expression(param_value, param_name, td_param_name):
-                inline_expression = param_value
+            # A plain text that Python reads whole, or on a number one that uses a name
+            # TouchDesigner gives or is numbers and operators
+            # (ticket 259); both the raw and resolved names are asked for, so a constant
+            # file path (externaltox) and a component's extension (ext0object, ticket 246)
+            # are never promoted. Whether it is a number is asked of the field the text
+            # goes to: a counter's text is no number of blocks (ticket 248, "merge"), and a
+            # group's is the number of its first part ("radius" -> radx).
+            where = _groups.place(td_type, td_param_name, param_value)
+            under = where.names[0] if where is not None and where.names else td_param_name
+            expression = text_expression(param_value, td_type, param_name, td_param_name,
+                                         under)
+            if expression is not None:
+                inline_expression = expression
                 param_value = 0  # Default value for expression parameters
 
         # A name that stands for several parameters: a group's or a counter's (ticket 248).
@@ -635,19 +780,22 @@ def given_twice(design, *, resolve=None) -> List[str]:
     ``tx``): every name with its value, and the last, which is the one a build writes.
     td_validate and both builders say it in these words (ticket 211).
 
-    Not looked at: a palette component (its parameters are not written), the custom
-    parameters a component declares (``Speed`` beside a built-in ``speed`` is another one)
-    and the items of a list operator (given twice they are refused). Without a knowledge
-    base no name can be read, and nothing is said."""
+    The custom parameters a component declares are counted among themselves (``Speed`` beside
+    a built-in ``speed`` is another one; ``custom_pars.meant``). Not looked at: a palette
+    component (its parameters are not written) and the items of a list operator (given twice
+    they are refused). Without a knowledge base no name can be read, and nothing is said."""
     said = []
     for node in design.walk():
-        token = node.token if node.parent_form else _parts.written_token(node)
-        op_type, own = design_type(node), _custom_pars.declared_names(node.raw)
-        given = {k: v for k, v in (node.params_or_none() or {}).items()
-                 if k not in own and not _item_lists.is_item(token, str(k))}
-        if (node.is_palette and not node.parent_form) or len(given) < 2 \
-                or not isinstance(op_type, str):
+        token = _parts.written_token(node)
+        op_type, given = design_type(node), node.params_or_none() or {}
+        if node.is_palette or len(given) < 2 or not isinstance(op_type, str):
             continue
+        own = _custom_pars.declared_names(node.raw, given, token)
+        for code, names in _custom_pars.given_for(node.raw, given, token).items():
+            if len(names) > 1:
+                said.append(_twice_sentence(node, given, names, [code]))
+        given = {k: v for k, v in given.items()
+                 if k not in own and not _item_lists.is_item(token, str(k))}
         by_name: dict = {}          # {name written: the names given for it, in order}
         try:
             for entry in entries(given, token, op_type, node.name, resolve=resolve, strict=False):
@@ -664,12 +812,15 @@ def given_twice(design, *, resolve=None) -> List[str]:
         for name, names in by_name.items():
             if len(names) > 1:
                 together.setdefault(tuple(names), []).append(name)
-        for names, codes in together.items():
-            shown = ", ".join(f'"{n}": {_short(given[n])}' for n in names)
-            said.append(f"'{node.rel_path}': the parameter{'s' if len(codes) > 1 else ''} "
-                        f"{', '.join(codes)} {'are' if len(codes) > 1 else 'is'} given more "
-                        f"than once: {shown}. Only the last, \"{names[-1]}\", counts.")
+        said += [_twice_sentence(node, given, names, codes) for names, codes in together.items()]
     return said
+
+
+def _twice_sentence(node, given: dict, names, codes) -> str:
+    shown = ", ".join(f'"{n}": {_short(given[n])}' for n in names)
+    return (f"'{node.rel_path}': the parameter{'s' if len(codes) > 1 else ''} "
+            f"{', '.join(codes)} {'are' if len(codes) > 1 else 'is'} given more "
+            f"than once: {shown}. Only the last, \"{names[-1]}\", counts.")
 
 
 def left_out_sentence(owner: str, td_type: str, entry: Entry) -> str:
@@ -692,7 +843,7 @@ def stands_for_several(parts, *, resolve=None) -> List[str]:
     ``adjusted`` lines, as a name written another way is."""
     said = []
     for node in parts.design.walk():
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         op_type = design_type(node)
         if not token or not isinstance(op_type, str):
             continue
@@ -712,6 +863,47 @@ def _short(value, most: int = 60) -> str:
     return text if len(text) <= most else text[:most - 3] + "..."
 
 
+def in_a_files_form(design, most: int = 8) -> Optional[str]:
+    """One sentence that names the values of ``design`` (``design.read``) that look like a
+    field of a .parm file ('"Play Sound"', '""'), or None. They are written letter for
+    letter; before ticket 260 the build took their quotation marks for the file's own, and
+    the answers of this project showed values in that form. td_validate and both builders
+    say it. Not looked at: ``{"raw": X}``, a palette component (its parameters are not
+    written)."""
+    found = []
+    for node in design.walk():
+        # The parameters of one that some "parent" names are written. Ticket 97 takes that
+        # form out of the reader, and the field with it.
+        if node.is_palette and not getattr(node, "parent_form", False):
+            continue
+        for pname, value in (node.params_or_none() or {}).items():
+            for one in value if isinstance(value, (list, tuple)) else [value]:
+                if _values.is_raw(one):
+                    continue
+                given, is_code = _values.text_of(node.name, pname, one)
+                text = _parm_text.stands_for(given or "")
+                # "Hello" and 'C:\\media' are good Python: an expression counts when its
+                # double quotes go and an expression is left.
+                if text is None or (is_code and not ('"' in given
+                                                     and _values.is_expression(text))):
+                    continue
+                found.append((f"{node.name}.{pname} {_short(given)}", _short(text), given))
+    if not found:
+        return None
+    several = len(found) > 1
+    shown = [f.replace(_parm_text.MARK, "\\ufeff") for f, _text, _given in found[:most]]
+    if len(found) > most:
+        shown.append(f"and {len(found) - most} more")
+    texts = list(dict.fromkeys(text for _f, text, _given in found))[:most]
+    signs = [what for sign, what in (('"', "quotation marks"), ("\\", "backslashes"),
+                                     (_parm_text.MARK, "byte order mark \\ufeff"))
+             if any(sign in given for _f, _text, given in found)]
+    return (f"{'These values are' if several else 'This value is'} written letter for letter, "
+            f"{'their' if several else 'its'} {' and '.join(signs)} too: "
+            f"{', '.join(shown)}. If {'they were' if several else 'it was'} copied from a file, "
+            f"give the {'texts themselves' if several else 'text itself'}: {', '.join(texts)}.")
+
+
 def written_unchecked(parts, *, resolve=None) -> List[str]:
     """Every parameter the design gives as ``{"raw": X}`` and a build writes, as
     ``operator.parameter`` with the name the design gives it, in the design's order. A list
@@ -720,7 +912,7 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
     is no parameter, and a value given again further on."""
     names = []
     for node in parts.design.walk():
-        if node.is_palette and not node.parent_form:
+        if node.is_palette:
             continue
         params = node.params_or_none() or {}
         asked = [k for k, v in params.items()
@@ -728,7 +920,7 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
                         for x in (v if isinstance(v, (list, tuple)) else [v]))]
         if not asked:
             continue
-        token = node.token if node.parent_form else _parts.written_token(node)
+        token = _parts.written_token(node)
         out = set()
         if token.startswith("DAT:") and _names.take_file_link(dict(params), node.raw.get("file"), token):
             out = {k for k in asked if str(k).lower() in _names.DAT_FILE_LINK_PARAMS}
@@ -774,10 +966,10 @@ class Step(NamedTuple):
 def design_type(node):
     """The type the name step is asked with for ``node``: the design's own word for it,
     or what its writer takes when the design gives none."""
-    if node.parent_form:
-        return node.raw.get("type", "base")
     if node.is_container:
         return node.raw.get("type", "container")
+    if node.is_external:
+        return _loaded.LOADED
     return node.raw.get("type", "null")
 
 
@@ -790,7 +982,7 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     the build writes no parameter for, or whose type cannot be read, yields nothing; a
     value no build can write is passed over (the build refuses the design on it), and so is
     ``{"raw": X}``, which never gets there."""
-    token = node.token if node.parent_form else _parts.written_token(node)
+    token = _parts.written_token(node)
     op_type = design_type(node)
     if not token or not isinstance(op_type, str):
         return
@@ -998,3 +1190,117 @@ def size_findings(design, wired) -> List[str]:
                         f"For a size of its own, set {SIZE_MENU} to \"{CUSTOM}\" and give both "
                         f"numbers.")))
     return _the_same_once(said)
+
+
+# --- plain texts and expressions (ticket 259) -------------------------------------------
+# A plain text is written as an expression when Python reads it whole, and on a parameter
+# the knowledge base calls a number also when it is no number but Python and more than a
+# word (core/param_values.text_kind). The builder asks ``text_expression`` for every plain
+# text it writes, in a list too; ``text_findings`` says, in the words of both tools, what it
+# decided where the design may have meant something else.
+NUMBER_TYPES = ("float", "int")
+
+
+def takes_number(token, code) -> bool:
+    """Whether the KB calls parameter ``code`` of a node whose ``.n`` file starts with
+    ``token`` a number. False without a KB, for a parameter it does not know or gives no
+    type, and for anything no lookup can read: nothing raises. A field of a later block of
+    a sequence (``vec1valuex``, ``const5value``) is asked as block 0's, which is all the KB
+    lists (``param_groups.block_zero``)."""
+    try:
+        index = _menu_index.installed()
+        found = index.find(str(token or ""), str(code or ""))
+        if not found:
+            zero = _groups.block_zero(str(token or ""), str(code or ""))
+            found = index.find(str(token or ""), zero) if zero else found
+    except Exception:  # noqa: BLE001 -- no KB, or a node no lookup can read
+        return False
+    return bool(found) and found.menu.get("type") in NUMBER_TYPES
+
+
+def text_expression(text: str, token, *names, number: Optional[bool] = None) -> Optional[str]:
+    """The expression a plain text given for a parameter (``names``: as given, then as
+    written) of a node whose ``.n`` file starts with ``token`` is written as, or None for a
+    text written as it is. ``number``: whether the parameter takes a number, where the
+    caller knows it (an item of a list operator); else the KB is asked of ``names[-1]``."""
+    if number is None:
+        number = takes_number(token, names[-1]) if names else False
+    if not _values.is_expression(text, *names, number=number):
+        return None
+    return _values.without_equals(text)
+
+
+def _text_said(owner, pname, value, token, *names, number: Optional[bool] = None
+               ) -> Optional[str]:
+    """The sentence for one value the build writes (``value_and_expr`` reads it), or None.
+    ``number`` as for ``text_expression``."""
+    try:
+        text, expr, promote = _values.value_and_expr(owner, pname, value)
+    except ValueError:
+        return None                 # a value no build writes: the build refuses it
+    if expr is not None:
+        given = value.get("expr") or value.get("expression") or value.get("value")
+        if isinstance(given, str) and given != expr and _values.without_equals(given) == expr:
+            return _values.text_sentence(owner, pname, given, _values.EQUALS)
+        return None
+    if not promote or not isinstance(text, str) or _values.never_expression(*names):
+        return None
+    if number is None:
+        number = takes_number(token, names[-1])
+    return _values.text_sentence(owner, pname, text, _values.text_kind(text, number))
+
+
+def _elsewhere_said(node, token) -> List[str]:
+    """The sentences for the values the build writes apart from the parameter writer: the
+    items of a list operator (``design_parts.writer_items``) and the values of a component's
+    own parameters that may be an expression (``custom_pars.expressions_given``)."""
+    said = []
+    items, params = _parts.writer_items(node, token)
+    for code, value in items:
+        one = _text_said(node.name, code, value, token, code,
+                         number=_item_lists.takes_number(token, params, code))
+        said += [one] if one else []
+    for code, value in _parts.custom_values(node, token):
+        one = _text_said(node.name, code, value, token, code, number=False)
+        said += [one] if one else []
+    return said
+
+
+def text_findings(parts, *, resolve=None) -> List[str]:
+    """One sentence for each value of the design (``parts``, ``design_parts.settle``) that a
+    build writes as a text although it holds a word of an expression or is given for a number,
+    or as an expression without the "=" in front of it (``param_values.text_sentence``).
+    td_validate and both builders say it in these words (ticket 259). A palette component's
+    parameters are not written, and nothing is said of them; a node no lookup can read
+    hides no sentence of another."""
+    said = []
+    for node in parts.design.walk():
+        try:
+            # a node of the "parent" form, where the reader still keeps that form apart
+            form = getattr(node, "parent_form", False)
+            token = node.token if form else _parts.written_token(node)
+            op_type = design_type(node)
+            if (node.is_palette and not form) or not token or not isinstance(op_type, str):
+                continue
+            params = _parts.writer_params(node, parts)
+            for entry in entries(params, token, op_type, node.name, resolve=resolve,
+                                 strict=False):
+                if entry.kind == STEP:
+                    one = _text_said(node.name, entry.given, params[entry.given], token,
+                                     entry.given, entry.written)
+                    said += [one] if one else []
+                elif entry.kind == PARTS and not entry.raw:     # once, under its name
+                    one = _text_said(node.name, entry.given, params[entry.given], token,
+                                     entry.given, entry.written, *entry.names[:1])
+                    said += [one] if one else []
+                elif entry.kind in (RESOLUTION, VECTOR, INDEXED):
+                    for code, value in zip(component_names(entry.given, entry.value, token)
+                                           or (), entry.value):
+                        one = _text_said(node.name, code, value, token, code)
+                        said += [one] if one else []
+            said += _elsewhere_said(node, token)
+        except OSError:
+            return said
+        except Exception:  # noqa: BLE001 -- a node no lookup can read; the others are said
+            continue
+    return said

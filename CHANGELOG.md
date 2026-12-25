@@ -1817,6 +1817,13 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **A KB build makes the files for a search without torch** (ticket 324). Both search models
+  as ONNX (`models/<model>/model.onnx`), and `param_lane/`: every parameter of the registry,
+  one entry for each distinct code, label and description, with its vector. Loading torch
+  and sentence-transformers is most of a server's start today. Nothing in this version reads
+  the files: they are in the KB so that the code that does needs no second download. The
+  step checks itself against torch before it writes (`kb_build/build_search_files.py`). A KB
+  to be published is built with `--version X.Y.Z`: its manifest then names version and release.
 - **A client that cannot load skills gets the how-to skill's files from the offline server**
   (ticket 307). `get_expert_prompt` takes `skill_file`: `skill_file="list"` names the files of
   `Agents/td-builder-howto/`, and `skill_file="<name>"` returns one of them, `SKILL.md` or a

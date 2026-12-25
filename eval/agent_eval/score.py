@@ -1222,8 +1222,10 @@ def guidance_uptake(run: NormalizedRun, skills_root: Path | None = None) -> dict
                         that returned content books ERROR instead)
     expert_fetches      every get_expert_prompt call: expert, phase, part (the
                         tool's defaults filled in), turn, ok, and parts when the
-                        answer says "part k of N"
-    experts_fetched     distinct expert/phase pairs fetched successfully
+                        answer says "part k of N". A call for a file of the how-to
+                        skill has expert None and skill_file in place of phase
+    experts_fetched     distinct expert/phase pairs fetched successfully (a skill
+                        file is not one)
     first_build_turn    turn of the first td_build_project call, to tell
                         guidance read before building from guidance read after
     """
@@ -1252,8 +1254,13 @@ def guidance_uptake(run: NormalizedRun, skills_root: Path | None = None) -> dict
         if tc.name != EXPERT_TOOL:
             continue
         args = tc.args or {}
-        fetch = {"expert": args.get("expert_name"), "phase": args.get("phase") or "build",
+        fetch = {"expert": args.get("expert_name") or None,
+                 "phase": args.get("phase") or "build",
                  "part": _as_int(args.get("part"), 1), "turn": tc.turn, "ok": tc.ok}
+        if fetch["expert"] is None and args.get("skill_file"):
+            # A file of the how-to skill, not an expert (ticket 307): no phase.
+            fetch = {"expert": None, "skill_file": args["skill_file"],
+                     **{k: fetch[k] for k in ("part", "turn", "ok")}}
         m = _EXPERT_PART_RE.search((tc.result_text or "").split("\n", 1)[0])
         if m:
             fetch["parts"] = int(m.group(2))
@@ -1267,7 +1274,8 @@ def guidance_uptake(run: NormalizedRun, skills_root: Path | None = None) -> dict
         "skill_file_reads": reads,
         "other_reads": other_reads,
         "expert_fetches": experts,
-        "experts_fetched": sorted({f"{e['expert']}/{e['phase']}" for e in experts if e["ok"]}),
+        "experts_fetched": sorted({f"{e['expert']}/{e['phase']}" for e in experts
+                                   if e["ok"] and "skill_file" not in e}),
         "first_build_turn": next((tc.turn for tc in run.tool_calls
                                   if tc.name == "td_build_project"), None),
     }

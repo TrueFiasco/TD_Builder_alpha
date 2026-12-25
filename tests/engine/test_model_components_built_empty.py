@@ -83,7 +83,15 @@ PLACES = {
 
 @pytest.mark.parametrize("place", PLACES)
 @pytest.mark.parametrize("kind", TYPES)
-def test_both_tools_say_that_it_will_be_empty(tmp_path, kind, place):
+def test_the_rule_says_that_it_will_be_empty(kind, place):
+    put, path = PLACES[place]
+    assert _by_the_rule(put(_model(kind))) == [_says(kind, f"'{path}'")]
+
+
+@pytest.mark.requires_kb        # a build asks the KB for the name of each parameter it writes
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("kind", TYPES)
+def test_both_builds_say_it_in_the_same_words(tmp_path, kind, place):
     put, path = PLACES[place]
     design = put(_model(kind))
     said = [_says(kind, f"'{path}'")]
@@ -119,27 +127,33 @@ def test_however_the_file_is_given(file):
     assert _by_the_rule({"operators": [_model("fbx", file=file)]}) == [_says("fbx")]
 
 
-def test_under_params_as_well(tmp_path):
-    design = {"operators": [{"name": "m", "type": "COMP:usd", "params": {"file": "a.usd"}}]}
-    assert _by_the_rule(design) == [_says("usd")]
-    assert _by_build(_build(tmp_path, design)[0]) == [_says("usd")]
+UNDER_PARAMS = {"operators": [{"name": "m", "type": "COMP:usd", "params": {"file": "a.usd"}}]}
+SEVERAL = {"operators": [_in("scene", *[_model("gltfin", f"g{i}") for i in range(3)],
+                             _model("fbx", "car"))]}
+BESIDE_A_SLIDER = {"operators": [_model("fbx"), {"name": "s", "type": "COMP:slider"}]}
 
 
-def test_one_sentence_per_type_however_many_there_are(tmp_path):
-    design = {"operators": [_in("scene", *[_model("gltfin", f"g{i}") for i in range(3)],
-                                _model("fbx", "car"))]}
-    said = _by_the_rule(design)
-    assert said == [_says("gltfin", "'scene/g0', 'scene/g1', 'scene/g2'"),     # operator_flags._listed
-                    _says("fbx", "'scene/car'")]
-    assert _by_build(_build(tmp_path, design)[0]) == said
+def test_under_params_as_well():
+    assert _by_the_rule(UNDER_PARAMS) == [_says("usd")]
 
 
-def test_beside_an_empty_slider_each_is_said_once(tmp_path):
-    design = {"operators": [_model("fbx"), {"name": "s", "type": "COMP:slider"}]}
-    said = _by_the_rule(design)
+def test_one_sentence_per_type_however_many_there_are():
+    assert _by_the_rule(SEVERAL) == [
+        _says("gltfin", "'scene/g0', 'scene/g1', 'scene/g2'"),     # operator_flags._listed
+        _says("fbx", "'scene/car'")]
+
+
+def test_beside_an_empty_slider_each_is_said_once():
+    said = _by_the_rule(BESIDE_A_SLIDER)
     assert len(said) == 2 and said[0] == _says("fbx")
     assert said[1].startswith("'s' (Slider COMP) will be empty: ")
-    assert _by_build(_build(tmp_path, design)[0]) == said
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("design", [UNDER_PARAMS, SEVERAL, BESIDE_A_SLIDER],
+                         ids=["under params", "several", "beside a slider"])
+def test_the_build_says_what_the_rule_says(tmp_path, design):
+    assert _by_build(_build(tmp_path, design)[0]) == _by_the_rule(design)
 
 
 SILENT = {
@@ -166,6 +180,7 @@ def test_nothing_is_said_when_it_is_filled_or_has_no_model(case):
     assert _by_the_rule(SILENT[case]) == []
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("kind", TYPES)
 def test_the_file_is_still_one_the_project_needs(tmp_path, kind):
     builder, _root = _build(tmp_path, {"operators": [_model(kind)]})

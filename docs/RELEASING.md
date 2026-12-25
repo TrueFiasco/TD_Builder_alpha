@@ -69,9 +69,9 @@ nothing where the last column says so.
 
 | Place | What changes | What notices a miss |
 |---|---|---|
-| `scripts/vector_db_release.json` | `tag`, `asset`, `sha256`, `size_mb`, both `artifact_sha256` pins, and `contents` (add `operators.base.json.xz`, and `param_lane/` when the build made it: pull request 416; step 5 makes this edit first) | `fetch_vector_db.py` refuses a wrong hash, a wrong size and a zip that lacks a listed file. `tests/unit/test_kb_build_base_registry.py` fails when a release after `kb-v0.2.2` does not list `operators.base.json.xz`. `tests/unit/test_compat.py` (`test_the_numbers_this_repository_ships_belong_together`) fails when its `tag` and `asset` are not those of `KB/manifest.json`, or its release does not fit the server version |
-| `KB/manifest.json` (tracked) | `version` to `0.3.0`, `release.tag`, `release.asset`, and the counts, `generated` and `td_build` of the built manifest | For a knowledge base built on the computer, the server reads `version` from this file. For a fetched one it reads the release named in the download's receipt (`KB/kb_receipt.json`), so a manifest that is ahead of the files is noticed. `get_server_info` shows it as `kb_version`. The build writes no `name`. A build with `--version` (step 3, pull request 416) writes `version` and `release`; without it they are set by hand. The test of the row above compares them |
-| `.github/workflows/ci.yml`, `kb-full.yml`, `retrieval-pr.yml` | Add `KB/operators.base.json.xz` to the three cache path lists | Nothing fails. Without it a restored cache is an incomplete copy and each run downloads the knowledge base again |
+| `scripts/vector_db_release.json` | `tag`, `asset`, `sha256`, `size_mb`, both `artifact_sha256` pins, and `contents` (add `operators.base.json.xz` and `param_lane/`; step 5 makes this edit first. `param_lane/` comes with pull request 416: until that is on `main` the build makes none, and it is not added) | `fetch_vector_db.py` refuses a wrong hash, a wrong size and a zip that lacks a listed file. `tests/unit/test_kb_build_base_registry.py` fails when a release after `kb-v0.2.2` does not list `operators.base.json.xz`. `tests/unit/test_compat.py` (`test_the_numbers_this_repository_ships_belong_together`) fails when its `tag` and `asset` are not those of `KB/manifest.json`, or its release does not fit the server version |
+| `KB/manifest.json` (tracked) | `version` to `0.3.0`, `release.tag`, `release.asset`, and the counts, `generated` and `td_build` of the built manifest | For a knowledge base built on the computer, the server reads `version` from this file. For a fetched one it reads the release named in the download's receipt (`KB/kb_receipt.json`), so a manifest that is ahead of the files is noticed. `get_server_info` shows it as `kb_version`. A build with `--version` (step 3, pull request 416) writes `name`, `version` and `release`; a build without it writes none of the three, and they are set by hand. The test of the row above compares them |
+| `.github/workflows/ci.yml`, `kb-full.yml`, `retrieval-pr.yml` | Add `KB/operators.base.json.xz` to the three cache path lists, and `KB/param_lane` when `contents` lists `param_lane/` | Nothing fails. Without them a restored cache is an incomplete copy and each run downloads the knowledge base again |
 | `scripts/docs_lint_rules.json`, section `operator_counts`, and the pages its `claim_files` name | The numbers of knowledge base entries and of operators covered, when the build changed them | `python scripts/docs_lint.py` |
 | `README.md`, `KB/README.md`, `docs/KB_CONTENTS.md`, `docs/CI.md` | The file name, its size, the chunk and entry counts | Nothing |
 | `docs/WHAT_IS_TESTED.md` | Which TouchDesigner build the published knowledge base follows, and the date at the top | Nothing (the page's own rule, "When this page changes") |
@@ -175,9 +175,12 @@ the tag. The tag changes no file.
   `KB/manifest.json` needs them. It comes with pull request 416: until that is on `main`, leave
   it out, and step 6 sets those keys by hand.
 
-- **Worked when:** the last lines read `[staged] <folder>`. That folder is the built knowledge
-  base: `<built KB>` below. No line reads `REFUSED`, `[bm25] SKIPPED` or `[models] SKIPPED`
-  (the build goes on after the last two, and the knowledge base is then incomplete).
+- **Worked when:** the exit code is 0 and no line reads `NOT COMPLETE`. The last lines read
+  `[staged] <folder>`. That folder is the built knowledge base: `<built KB>` below. No line
+  reads `REFUSED`, `[bm25] SKIPPED` or `[models] SKIPPED` (the build goes on after the last
+  two, and the knowledge base is then incomplete). `[staged]` alone is no proof: with pull
+  request 416 a failed search-file step still prints it, then `[build] NOT COMPLETE`, and
+  exits 1. With 416 on `main`, `<built KB>` holds `param_lane/`.
 
 ### 4. Gate checks on the built folder
 
@@ -211,8 +214,9 @@ the tag. The tag changes no file.
      - `--measured` names a file that `scripts/measure_td_parameters.py` wrote for the
        TouchDesigner build, and may be given more than once. Those files hold the values the
        computer had when it was measured (an address changes, a device is unplugged). They are
-       kept outside the repository. Without them the scan still runs, and says what it then
-       does not look for.
+       kept outside the repository. **For the release it is required:** at least one, written
+       for the census build on this computer. Without one the scan still runs and says what it
+       then does not look for, and that is no pass for a release.
      - It needs the TouchDesigner build of the census installed: it looks a word it found up in
        TouchDesigner's own help. Without it the exit code is 2.
      - It takes four to five minutes on a full knowledge base.
@@ -243,6 +247,27 @@ the tag. The tag changes no file.
      past a limit is not settled by recording the floors again in step 8: lowering a floor
      needs the review `docs/CI.md` asks for ("Floors"), with the numbers in the pull request.
      Such a drop stops the release until the owner has accepted that named drop in writing.
+
+     **The two search weights** (pull request 412; until it is on `main` this trial cannot run,
+     and the weights stay at 3). `OP_PARAM_BOOST` and `CONCEPT_DEMOTE` ship at 3. The owner
+     takes 5 only if it is confirmed on this build's own gate run. Run the gate, and the
+     held-out questions, as shipped and with `RS_OP_PARAM_BOOST=5` and `RS_CONCEPT_DEMOTE=5`.
+     No rebuild is needed: the weights are search code only. These are trial runs: never with
+     `--write-baseline`. In PowerShell, after the two commands above:
+
+     ```powershell
+     py -3.11 eval/run_eval.py --backend enhanced --repeats 3 --kb <built KB> --gt-types eval/ground_truth/operator_types.json --queries eval/heldout_queries.jsonl --out <temp folder>/heldout.json --stage-dir <temp folder>/stage-heldout
+     $env:RS_OP_PARAM_BOOST = "5"; $env:RS_CONCEPT_DEMOTE = "5"
+     py -3.11 eval/run_eval.py --backend enhanced --repeats 3 --kb <built KB> --gt-types eval/ground_truth/operator_types.json --out <temp folder>/at5.json --stage-dir <temp folder>/stage-at5 --compare <temp folder>/candidate.json
+     py -3.11 eval/run_eval.py --backend enhanced --repeats 3 --kb <built KB> --gt-types eval/ground_truth/operator_types.json --queries eval/heldout_queries.jsonl --out <temp folder>/heldout-at5.json --stage-dir <temp folder>/stage-heldout-at5 --compare <temp folder>/heldout.json
+     Remove-Item Env:RS_OP_PARAM_BOOST, Env:RS_CONCEPT_DEMOTE
+     python scripts/ci_compare_eval.py eval/baseline.json <temp folder>/at5.json
+     ```
+
+     5 is confirmed when the last command exits 0 and no `DELTA` line of the two runs at 5 is
+     below zero. Then the pull request that raises the constants merges, and check 5 is
+     repeated on that commit, before step 5 starts its branch. If a line falls, the weights stay
+     at 3, and the owner is told which line.
   6. **The build gate.** The offline track, the live track in a running TouchDesigner and the
      merge, as `eval/build_gate/README.md` lists them under "Run". The verdict in
      `BUILD_GATE.md` passes its three thresholds (token-exact 0.97, offline 0.90, live 0.95).
@@ -255,7 +280,7 @@ the tag. The tag changes no file.
 
 ### 5. Make the release file and upload it
 
-- **Before:** step 4.
+- **Before:** step 4, with check 5 repeated after a raise of the two search weights.
 - **What the code fixes:**
   - The zip holds, at its top level, each entry of `contents` in
     `scripts/vector_db_release.json`, and nothing else. So that list gets this knowledge
@@ -269,9 +294,10 @@ the tag. The tag changes no file.
     public, without a login.
 - **Do:**
   1. Make the branch of step 6, a new branch from `main`, and begin it with one edit: add to
-     `contents` in `scripts/vector_db_release.json` the entries this knowledge base brings,
-     `operators.base.json.xz`, and `param_lane/` when `<built KB>` holds it (pull request
-     416). The zip is made from that list.
+     `contents` in `scripts/vector_db_release.json` the entries this knowledge base brings:
+     `operators.base.json.xz` and `param_lane/` (pull request 416; until that is on `main`,
+     only the first). The zip is made from that list, and refuses when `<built KB>` lacks an
+     entry: a built folder without `param_lane/` is a failed build (step 3).
   2. Make the zip, in the checkout's folder, in PowerShell. It writes nothing when an entry is
      missing from `<built KB>`, and it does not overwrite a zip that exists:
 

@@ -13,6 +13,9 @@
 
 Where Windows does not answer, or answers in part, and where the address is not known as this
 computer's, the call goes out, and ``get_td_info`` says what was not done (``not_done``).
+
+The same look tells ``get_td_info`` that TouchDesigner is not alone on its port (``shared``,
+ticket 318): one look, so that the two cannot disagree.
 Standard library and httpx only; ``td_live_client`` loads it by path.
 """
 from __future__ import annotations
@@ -31,7 +34,8 @@ MOST_SECONDS = 20.0                     # the longest wait for its answer
 
 # {address: the processes that listened there when the component answered; None: not known}
 _ANSWERED: Dict[str, Optional[frozenset]] = {}
-_NOT_DONE: Dict[str, str] = {}          # {address: what the last look could not tell}
+# {address: what the last look saw; None: no look is possible (not Windows)}
+_LOOKED: Dict[str, Optional[td_stall_probe.Listeners]] = {}
 
 
 class NotSent(Exception):
@@ -45,7 +49,38 @@ def forget(url: str) -> None:
 
 def not_done(url: str) -> str:
     """What the look before the last call could not tell; empty when nothing is missing."""
-    return _NOT_DONE.get(url, "")
+    seen = _LOOKED.get(url)
+    return seen.not_done if seen is not None else ""
+
+
+def shared(url: str, project: Optional[str]) -> str:
+    """What ``get_td_info`` says when TouchDesigner answered and is not alone on its port;
+    empty when it is, or when that is not known. ``project``: the file of the project that
+    answered, where it is known.
+
+    Two projects with the component start on one port without an error. The first one gets
+    every call, and the second one when the first closes (read in TouchDesigner 2025.33550,
+    Windows)."""
+    seen = _LOOKED.get(url)
+    names = list(seen.names) if seen is not None else []
+    others = [name for name in names if not td_stall_probe.is_touchdesigner(name)]
+    projects = len(names) - len(others)
+    if len(names) < 2 or not projects:
+        return ""
+    rest = " Windows did not name every program on the port." if seen.not_done else ""
+    if projects == 1:
+        who = _named(others)
+        return (f"⚠️ {who} listen{'' if ' and ' in who else 's'} on port {seen.port} too. "
+                "TouchDesigner gave this answer; if a later call is not answered as expected, "
+                "give the webserver component another Port and set TD_API_URL of this client to it."
+                + rest)
+    which = f"the one with `{project}` open" if project else "the one that gave this answer"
+    return (f"⚠️ **{projects} TouchDesigners listen on port {seen.port}, and only one gets the "
+            f"calls: {which}.** Every tool here works in that project, whichever window is in "
+            "front; when it closes, the calls go to another one. If the user means another project, "
+            "edit nothing yet: that project's webserver component needs another Port, and a second "
+            "live server entry with its TD_API_URL (docs/SETUP, \"Two projects at once\"). Or the "
+            "user closes the project that is not meant." + rest)
 
 
 async def check(url: str, wait: float, *, verify, explain: Callable[[httpx.Response], str]) -> None:
@@ -53,10 +88,9 @@ async def check(url: str, wait: float, *, verify, explain: Callable[[httpx.Respo
     seconds. ``explain(response)``: the sentence for an answer the component itself gives.
     Raises ``NotSent``, or httpx's error of the question with ``waited`` set to its limit."""
     try:
-        seen = td_stall_probe.who_listens(url)
-        _NOT_DONE[url] = seen.not_done if seen is not None else ""
+        seen = _LOOKED[url] = td_stall_probe.who_listens(url)
     except Exception:  # noqa: BLE001 - a look that fails is no look
-        seen, _NOT_DONE[url] = None, td_stall_probe.NOT_SAID
+        seen, _LOOKED[url] = None, td_stall_probe.Listeners(0, td_stall_probe.NOT_SAID)
     if seen is not None and seen.strangers and not _any_account():
         raise NotSent(_strangers_text(seen))
     pids = seen.pids if seen is not None else None

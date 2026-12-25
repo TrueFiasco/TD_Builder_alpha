@@ -5,6 +5,9 @@ run under the account of this client. On every system the first call of a proces
 one after the connection was refused, asks the open route without the token: what answers has to
 be the webserver component. ``MCP/live_client/port_check.py``.
 
+The same look lets ``get_td_info`` say, before anything is edited, that a second TouchDesigner
+listens on the port, and which project answers (ticket 318).
+
 The calls go through ``call_live_tool``; httpx's MockTransport stands in for the port, and Windows
 for itself by ``_Windows`` below. The last test asks the real Windows about this test's own port.
 """
@@ -15,6 +18,7 @@ import functools
 import importlib.util
 import os
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -333,8 +337,102 @@ def test_without_a_token_nothing_is_asked_first(port, monkeypatch):
 
 
 # --------------------------------------------------------------------------
+# TouchDesigner is not alone on its port (ticket 318)
+# --------------------------------------------------------------------------
+
+TD = ("TouchDesigner.exe", True)
+
+
+def info(port, project=None):
+    data = {"server": "TouchDesigner", "mcpApiVersion": "1.27.0", "project": project}
+    port.answer = lambda request: httpx.Response(200, json={"success": True, "data": data})
+    failed, said = call("get_td_info", {})
+    assert not failed, said
+    return said
+
+
+def test_with_two_touchdesigners_get_td_info_names_the_project_that_answers(port, windows):
+    project = {"folder": "D:/work/show", "name": "show.12.toe"}
+    windows({7: TD})
+    alone = info(port, project)
+    assert "9981" not in alone
+    windows({7: TD, 9: TD})
+    said = info(port, project)
+    assert said.startswith(alone)                       # what it says otherwise stays
+    note = said[len(alone):]
+    assert "2 TouchDesigners listen on port 9981" in note
+    assert "only one gets the calls: the one with `D:/work/show/show.12.toe` open" in note
+    assert "TD_API_URL" in note and "Two projects at once" in note and len(note) < 700
+
+
+@pytest.mark.parametrize("project", [
+    {"folder": None, "name": None}, {"withheld": "no token"}, None],
+    ids=["never saved", "withheld", "an older component"])
+def test_a_project_without_a_name_is_the_one_that_gave_the_answer(port, windows, project):
+    windows({7: TD, 9: TD})
+    assert "the one that gave this answer" in info(port, project)
+
+
+@pytest.mark.parametrize("others, said", [
+    ([("python.exe", True)], "python.exe listens on port 9981 too"),
+    ([("a.exe", True), ("b.exe", True)], "a.exe and b.exe listen on port 9981 too"),
+    ([(None, True)], "a program that Windows does not name listens on port 9981 too"),
+])
+def test_another_program_beside_touchdesigner_is_named(port, windows, others, said):
+    windows(dict(enumerate([*others, TD])))
+    answer = info(port)
+    assert said in answer and "TouchDesigners" not in answer
+
+
+def test_what_is_said_of_the_port_never_disagrees(port, windows):
+    """Windows gives one list of its two, and two TouchDesigners are in it: "Windows did not say
+    which programs listen on the port" beside "2 TouchDesigners listen" would be one too many."""
+    windows({7: TD, 9: TD}, whole=False)
+    said = info(port)
+    assert "2 TouchDesigners listen on port 9981" in said
+    assert "Windows did not name every program on the port" in said and "Port check" not in said
+
+
+def test_the_port_is_looked_at_once_for_an_answer(port, windows, monkeypatch):
+    windows({7: TD, 9: TD})
+    looks, look = [], probe.who_listens
+    monkeypatch.setattr(probe, "who_listens", lambda url: looks.append(url) or look(url))
+    assert "2 TouchDesigners" in info(port) and len(looks) == 1
+
+
+@pytest.mark.parametrize("url", ["http://192.0.2.7:9981", "http://td.example:9981"])
+def test_nothing_is_said_of_two_on_another_computer(port, windows, monkeypatch, url):
+    windows({7: TD, 9: TD})
+    monkeypatch.setattr(live, "TD_API_URL", url)
+    assert "TouchDesigners" not in info(port)
+
+
+# --------------------------------------------------------------------------
 # The real Windows
 # --------------------------------------------------------------------------
+
+@pytest.mark.skipif(sys.platform != "win32", reason="asks Windows")
+def test_windows_names_two_programs_on_one_port_number():
+    """This program on 127.0.0.1 and another one on ::1: two owners of one port number."""
+    system = _REAL_SYSTEM()
+    with socket.create_server(("127.0.0.1", 0)) as mine:
+        number = mine.getsockname()[1]
+        url = f"http://127.0.0.1:{number}"
+        other = subprocess.Popen(
+            [sys.executable, "-c",
+             "import socket, sys\n"
+             f"s = socket.create_server(('::1', {number}), family=socket.AF_INET6)\n"
+             "print('ready', flush=True)\nsys.stdin.read()"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            if other.stdout.readline().strip() != "ready":
+                pytest.skip("this computer has no ::1")
+            assert len(probe.who_listens(url, system=system).names) == 2
+        finally:
+            other.communicate("", timeout=20)
+        assert len(probe.who_listens(url, system=system).names) == 1
+
 
 @pytest.mark.skipif(sys.platform != "win32", reason="asks Windows")
 def test_windows_knows_this_tests_own_port_and_tells_another_account_apart():

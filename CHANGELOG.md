@@ -2323,6 +2323,28 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The nightly replay compares again, until the knowledge base publish** (owner,
+  2026-12-24: "refresh by hand without a model run until then: agree"). From 20 December
+  the Lane R step of `kb-full` refused every night (exit 3) on one field of
+  `eval/agent_eval/baseline.json`, `live_tool_inventory_hash`: pull requests 126 and 127
+  took the live tools from 22 to 24, and the baseline still held the hash of 22. Nothing
+  was compared. A local replay on main (`--allow-identity-drift`, TouchDesigner's file
+  tools present) gave 17 PASS, 16 compared, 0 regressions, the same verdicts as on
+  23 December and the same tool and ok flag on 298 of 299 calls. The one difference is
+  intended: s04's first build writes the DAT to CHOP as `"dattochop"`, which ticket 87
+  (pull request 168) now reads as `datto`, so it builds where it was refused. The field
+  is re-stamped by hand, with `engine_code_hash` and `git_sha`, under the note
+  `_provenance.identity_refresh_2026_12_25`. It is an identity refresh, not a new
+  recording: no scenario record, pass rate, advisory median or trace changes, and no
+  model ran. The knowledge base publish moves `kb_sha`, and the compare refuses again
+  from then until the release capture records a new baseline.
+- **The release procedure names the spend cap its capture needs**
+  (`eval/agent_eval/README.md`, "Release procedure (D-E)"). The full capture
+  (`--capture-baseline --n 5`, 18 scenarios on a computer with TouchDesigner) costs about
+  28 to 32 dollars at API price, and a sweep stops at the 25 dollars of
+  `sweep_spend_cap_usd`: every later trial books ERROR, the last scenarios (s19 to s21,
+  all gates) among them. The command now passes `--spend-cap 50`; `config.json` keeps
+  its 25.
 - **A refusal's advice works when it is followed word by word** (ticket 251, from ticket
   175's hunt). Each sentence below sent the caller to a design that lost something without a
   word, or to the next refusal; each is said once, for both tools.

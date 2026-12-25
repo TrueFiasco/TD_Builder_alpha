@@ -6812,6 +6812,49 @@
    }
   ]
  },
+ "script.loading": {
+  "input": "cd7a6e05f2877bac",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "POST",
+    "url": "/api/td/server/exec",
+    "body": "{\"script\":\"project.load('C:/shows/other.toe')\",\"unsaved_work_is_lost\":true,\"script_id\":\"5c1d0a7e\"}",
+    "read_timeout": 120.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Script Execution Result\n\n\nTouchDesigner loads the project after this answer: it closes and starts again as a new process, which can take minutes. Call `get_td_info` then; \"Project file\" says what is open.\n"
+   }
+  ]
+ },
+ "script.loading_older": {
+  "input": "5ee9a80b009ed0d9",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   }
+  ],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "The script was NOT sent: it loads a project with unsaved_work_is_lost=true, and this webserver component is older than this client (MCP API before 1.27.0). It would run it over unsaved work too, and then TouchDesigner asks in a window of its own: no call is answered until someone clicks it. Save first with save_td_project(mode=\"increment\"), then repeat the call without unsaved_work_is_lost."
+   }
+  ],
+  "replies_not_used": 1
+ },
  "script.cut": {
   "input": "ab1932ada3116bdb",
   "events": [

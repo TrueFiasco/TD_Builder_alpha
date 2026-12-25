@@ -503,6 +503,13 @@ same licensing line `bless()` draws by refusing to store result envelopes.
 
 ## Release procedure (D-E) — agent-gate capture is REQUIRED before tagging
 
+The whole release list, from a ready `main` to a public tag, is
+[`docs/RELEASING.md`](../../docs/RELEASING.md). The capture is its steps 11 to 14: when it
+runs, what "green" means, and what this harness's exit code and the `baseline.json` it writes
+do and do not say. The rule of this section stands: no tag without the capture. Where the two
+pages differ on how, follow the list. It names two proofs (the live lists, an install from
+nothing) in place of the manual live suites of point 3, which are not in this repository.
+
 Before tagging any post-remediation release:
 
 1. Run a fresh **full capture**: `run_agent_eval.py --lane model --capture-baseline

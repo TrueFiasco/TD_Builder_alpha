@@ -100,6 +100,12 @@ project — is listed in [docs/WHAT_IS_TESTED.md](docs/WHAT_IS_TESTED.md).
 py -3.11 -m pytest tests\acceptance tests\measure -q   # ~50 checks; live tests need TD open
 ```
 
+## For developers
+
+- What runs in CI, and what a pull request has to pass: [docs/CI.md](docs/CI.md).
+- Cutting a release, step by step, from a ready `main` to a public tag:
+  [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Updating the TouchDesigner component
 
 Some fixes live in the webserver component inside your TouchDesigner project, not

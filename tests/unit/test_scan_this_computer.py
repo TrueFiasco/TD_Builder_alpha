@@ -32,6 +32,7 @@ VALUES = {
     S.PORT: "COM91",
     S.NAME: "zebulonq",
     S.FOLDER: "C:\\Users\\zebulonq",
+    S.TOKEN: "made-up-token-0123456789-zyxw",
     S.MENU: "Hummerphone 7",
 }
 MADE_UP = {kind: {value} for kind, value in VALUES.items()}
@@ -124,8 +125,59 @@ def test_the_length_byte_beside_a_text_in_a_pickle_hides_nothing(kb, length):
 
 
 def test_a_font_inside_a_longer_word_is_no_hit(kb):
-    _json(kb / "operators.json", "Material and arials, not the font")
-    assert not _scan(kb, {S.FONT: {"aterial", "arial"}})["found"]
+    _json(kb / "operators.json", "Unquillable quills, not the font")
+    assert not _scan(kb, {S.FONT: {"nquillable", "quill"}})["found"]
+
+
+def test_a_font_in_other_letters_is_found_and_counted_by_itself(kb):
+    _json(kb / "operators.json", "quillfeather sans, QUILLFEATHER SANS and Quillfeather Sans")
+    fonts = {S.FONT: {VALUES[S.FONT]}}
+    assert _scan(kb, fonts)["found"] == {(S.FONT, "operators.json"): 1, (S.FONT_CASE, "operators.json"): 2}
+    # the help's other spelling excuses other spellings, not the font's own
+    r = _scan(kb, fonts, help_text="A quillfeather sans is a pen.")
+    assert r["found"] == {(S.FONT, "operators.json"): 1} and r["help"] == {(S.FONT_CASE, "operators.json"): 2}
+
+
+@pytest.mark.parametrize("written", ["00005E0053AF", "00005e0053af", "00:00:5e:00:53:af"])
+def test_a_hardware_address_is_found_in_each_way_it_is_written(kb, written, monkeypatch):
+    monkeypatch.setattr(S, "WINDOWS", True)
+    monkeypatch.setattr(S, "live_tokens", set)
+    monkeypatch.setattr(S, "_run", lambda command: json.dumps(
+        {"addresses": ["192.0.2.77"], "hardware": [VALUES[S.HARDWARE]], "fonts": ["x"], "devices": ["x"], "ports": []})
+        if command[0] == "powershell" else "")
+    _json(kb / "operators.json", f"at {written}.")
+    assert _scan(kb, {S.HARDWARE: S.this_computer()[S.HARDWARE]})["found"] == {(S.HARDWARE, "operators.json"): 1}
+
+
+@pytest.mark.parametrize("name", [n for n in FILES if not n.endswith((".bin", "tokenizer.json"))])
+def test_the_users_name_inside_a_longer_word_is_found(kb, name, capsys):
+    FILES[name](kb / name, "made on MYZEBULONQPC, not by zebulonq.")
+    names = {S.NAME: {VALUES[S.NAME]}}
+    r = _scan(kb, names, help_text="Zebulonqs are birds.")
+    assert r["found"] == {(S.NAME, name): 1, (S.NAME_INSIDE, name): 1}
+    assert S.report(r, names) == 1 and "zebulonq" not in capsys.readouterr().out.lower()
+    FILES[name](kb / name, "Some zebulonqs here.")       # a word of TouchDesigner's help
+    r = _scan(kb, names, help_text="Zebulonqs are birds.")
+    assert not r["found"] and r["help"] == {(S.NAME_INSIDE, name): 1}
+
+
+@pytest.mark.parametrize("token", ["ghp_" + "a1B2" * 9, "sk-ant-" + "x9-_" * 10, "AKIA" + "Q7" * 8,
+                                   "hf_" + "aB3" * 11, "-----BEGIN RSA PRIVATE KEY-----"])
+def test_a_token_of_a_known_form_is_found_without_a_list(kb, token, as_run, tmp_path, capsys):
+    _json(kb / "docked_contents.json", f"key={token}")
+    assert _scan(kb, {}, help_text=token)["found"] == {(S.TOKEN, "docked_contents.json"): 1}
+    assert as_run(kb, "--list", tmp_path / "found.txt") == 1
+    assert token not in capsys.readouterr().out + (tmp_path / "found.txt").read_text(encoding="utf-8")
+
+
+def test_the_live_connections_token_is_read_and_never_written(kb, as_run, tmp_path, monkeypatch):
+    (tmp_path / "token").write_text(VALUES[S.TOKEN] + "\n", encoding="utf-8")
+    monkeypatch.setenv("TD_API_TOKEN_FILE", str(tmp_path / "token"))
+    monkeypatch.delenv("TD_API_TOKEN", raising=False)
+    assert S.live_tokens() == {VALUES[S.TOKEN]}
+    _json(kb / "operators.json", VALUES[S.TOKEN])
+    assert as_run(kb, "--list", tmp_path / "found.txt") == 1
+    assert VALUES[S.TOKEN] not in (tmp_path / "found.txt").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("text", [
@@ -196,14 +248,14 @@ def test_a_kb_parked_inside_is_not_part_of_it(kb):
 
 # --- words TouchDesigner's own help holds --------------------------------------------
 def test_a_word_of_touchdesigners_help_is_counted_apart(kb, capsys):
-    _json(kb / "operators.json", "Any System font, or Quillfeather Sans")
-    values = {S.FONT: {"System", VALUES[S.FONT]}}
-    r = _scan(kb, values, help_text="The System sets it. Systems")
+    _json(kb / "operators.json", "Any Plainword font, or Quillfeather Sans")
+    values = {S.FONT: {"Plainword", VALUES[S.FONT]}}
+    r = _scan(kb, values, help_text="The Plainword sets it. Plainwords")
     assert r["found"] == {(S.FONT, "operators.json"): 1} and r["help"] == {(S.FONT, "operators.json"): 1}
     assert r["values"] == {(S.FONT, VALUES[S.FONT])}
-    r = _scan(kb, {S.FONT: {"System"}}, help_text="The System sets it.")
+    r = _scan(kb, {S.FONT: {"Plainword"}}, help_text="The Plainword sets it.")
     assert S.report(r, values) == 0 and "own help too, no finding: font: 1" in capsys.readouterr().out
-    assert _scan(kb, {S.FONT: {"System"}}, help_text="Systems")["found"]
+    assert _scan(kb, {S.FONT: {"Plainword"}}, help_text="Plainwords")["found"]
 
 
 @pytest.mark.parametrize("kind", [k for k in S.KINDS if k not in S.CAN_BE_A_WORD])
@@ -262,6 +314,50 @@ def test_what_is_missing_or_unreadable_is_no_clean_result(kb, as_run, spoil, cap
     assert as_run(kb) == 2
     out = capsys.readouterr().out
     assert "no clean result" in out and "zebulonq" not in out
+
+
+def _locked(kb, monkeypatch):
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda p: real(p) if p.name != "bm25.pkl" else _raise(
+        PermissionError(13, "Permission denied", str(p))))
+    return kb
+
+
+def _damaged_zip(kb, monkeypatch):
+    out = kb.parent / "kb.zip"
+    with zipfile.ZipFile(out, "w") as z:
+        for path in kb.rglob("*"):
+            z.write(path, path.relative_to(kb).as_posix())
+    data = out.read_bytes()
+    at = data.index(b"The Noise TOP makes noise.")
+    out.write_bytes(data[:at] + b"X" + data[at + 1:])
+    return out
+
+
+def _no_census(kb, monkeypatch):
+    import opsnippets
+    monkeypatch.setattr(S, "touchdesigners_help", REAL_HELP)
+    monkeypatch.setattr(opsnippets.C, "GT_CENSUS", kb.parent / "zebulonq" / "census.json")
+    return kb
+
+
+def _raise(error):
+    raise error
+
+
+REAL_HELP = S.touchdesigners_help
+
+
+@pytest.mark.parametrize("spoil", [_locked, _damaged_zip, _no_census])
+def test_an_error_nobody_foresaw_is_no_result_and_prints_its_type_only(tmp_path, as_run, spoil, capsys, monkeypatch):
+    root = tmp_path / "zebulonq" / "KB"                 # a path that names the user
+    for name, write in FILES.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        write(root / name, "The Noise TOP makes noise.")
+    assert as_run(spoil(root, monkeypatch)) == 2
+    said = "".join(capsys.readouterr())
+    assert "COULD NOT LOOK: " in said and ("Error" in said or "BadZipFile" in said)
+    assert "zebulonq" not in said and "bm25" not in said and "Traceback" not in said
 
 
 def test_a_measurement_that_cannot_be_read_is_no_clean_result(kb, as_run, tmp_path):

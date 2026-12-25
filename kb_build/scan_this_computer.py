@@ -13,8 +13,11 @@ came out, file by file, however the value got in.
 Two checks:
 
 1. **Values.** They are read from this computer when the script runs, and never kept:
-   network and hardware addresses, installed fonts, devices, serial ports, and the names of
-   the user, the computer and the folders. Each is looked for as a whole word, in every file.
+   network and hardware addresses, installed fonts, devices, serial ports, the live
+   connection's token, and the names of the user, the computer and the folders. Each is
+   looked for as a whole word, in every file; a font in any letter case, and the user's and
+   the computer's name inside a longer word too. Whatever has the form of a well-known
+   service's access token is found as well.
    Addresses change and devices are unplugged between a measurement and a release, so give
    the measurement files too (``--measured``, as ``gen_corrections.py`` reads them).
 2. **Menu records.** Each parameter record of the JSON files must pass ``machine_menus.why``.
@@ -22,13 +25,15 @@ Two checks:
 
 It prints counts by kind and by file, never a value. Exit code 0: nothing found. 1: found.
 2: it could not look (a listed file is missing or unreadable, this computer's values could
-not be read), which is no clean result.
+not be read, any other error), which is no clean result. Of an unforeseen error only the type
+is printed: its message can hold a path.
 
-A font can be called "Symbol", and a help page can print a common sound card as its example.
+A font can have an ordinary word for its name, and a help page can print a common sound card.
 So a font, a device or a menu word that TouchDesigner's own installed help holds is no
 finding: most of the KB's text comes from there. It is counted apart. (In a menu record it is
-one all the same, by check 2.) No list of such words is kept: it would name this computer's
-fonts and devices. An address, a name of the user or a folder is always a finding.
+one all the same, by check 2.) So with a longer word that holds the user's name by chance. No
+list of such words is kept: it would name this computer's fonts and devices. An address, a
+token, a folder and the name itself are always findings.
 """
 from __future__ import annotations
 
@@ -57,13 +62,16 @@ REPO = Path(__file__).resolve().parents[1]
 RELEASE = REPO / "scripts" / "vector_db_release.json"
 HELP = "Samples/Learn/OfflineHelp"          # in TouchDesigner's folder
 
-ADDRESS, HARDWARE, FONT, DEVICE, PORT, NAME, FOLDER, MENU = (
+ADDRESS, HARDWARE, FONT, DEVICE, PORT, NAME, FOLDER, TOKEN, MENU = (
     "network address", "hardware address", "font", "device", "serial port",
-    "user or computer name", "folder", "measured menu")
-KINDS = (ADDRESS, HARDWARE, FONT, DEVICE, PORT, NAME, FOLDER, MENU)
-CAN_BE_A_WORD = frozenset({FONT, DEVICE, MENU})
-ANY_CASE = frozenset({HARDWARE, NAME, FOLDER})
+    "user or computer name", "folder", "access token", "measured menu")
+KINDS = (ADDRESS, HARDWARE, FONT, DEVICE, PORT, NAME, FOLDER, TOKEN, MENU)
+# Looser looks for two of them, counted by themselves: only what the strict one passes over.
+FONT_CASE, NAME_INSIDE = "font in other letter case", "user or computer name inside a word"
+CAN_BE_A_WORD = frozenset({FONT, FONT_CASE, DEVICE, MENU})
+ANY_CASE = frozenset({HARDWARE, NAME, FOLDER, FONT_CASE})
 WINDOWS = os.name == "nt"
+SHORTEST_INSIDE = 4     # inside a longer word three letters are chance
 SHORTEST = 3            # a name of one or two letters is in every text: counted, not looked for
 
 # A folder can hold other KBs, parked by the fetch: they are not part of this one.
@@ -74,6 +82,12 @@ SHORTEST_IN_NUMBERS = 8
 # The word list of a public model (some 30,000 words, first names among them): a single
 # word found there says nothing about this computer.
 VOCABULARY = frozenset({"tokenizer.json", "vocab.txt"})
+
+
+# Access tokens of services a developer uses, by their fixed beginnings, and a private key.
+TOKEN_FORMS = re.compile(
+    r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9_-]{32,}|hf_[A-Za-z0-9]{30,}"
+    r"|AKIA[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|xox[abprs]-[A-Za-z0-9-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
 
 
 class CannotLook(Exception):
@@ -125,13 +139,14 @@ def this_computer() -> dict[str, set[str]]:
                            if line.startswith("worktree ")}
     values = {
         ADDRESS: {a.split("%")[0] for a in got["addresses"] if a},
-        HARDWARE: {form for a in got["hardware"] if a for form in (a, a.replace("-", ":"))},
+        HARDWARE: {form for a in got["hardware"] if a for form in (a, a.replace("-", ":"), a.replace("-", ""))},
         FONT: set(got["fonts"]),
         DEVICE: set(got["devices"]),
         PORT: set(got["ports"]),
         NAME: {os.environ.get("USERNAME"), home.name, os.environ.get("COMPUTERNAME"),
                socket.gethostname(), _git("config", "user.name"), _git("config", "user.email")},
         FOLDER: outermost({home, *map(Path, trees)}),
+        TOKEN: live_tokens(),
     }
     # Loopback and "every interface" are the same everywhere; so is a repository's public owner.
     values[ADDRESS] = {a for a in values[ADDRESS] if M.machine_shape(a)}
@@ -141,6 +156,16 @@ def this_computer() -> dict[str, set[str]]:
         if not any(values[kind]):
             raise CannotLook(f"Windows listed no {kind}")
     return values
+
+
+def live_tokens() -> set[str]:
+    """The live connection's token on this computer; it is compared, and never written anywhere."""
+    override = (os.environ.get("TD_API_TOKEN_FILE") or "").strip()
+    path = Path(override) if override else Path.home() / ".td_builder" / "api_token"   # auth.py
+    found = {os.environ.get("TD_API_TOKEN", "").strip()}
+    if path.exists():                   # unreadable: main() says that it could not look
+        found.add(path.read_text(encoding="utf-8").strip())
+    return found - {""}
 
 
 def outermost(folders: Iterable[Path]) -> set[str]:
@@ -260,6 +285,7 @@ class Wanted:
 
     def __init__(self, kind: str, value: str):
         self.kind, self.value = kind, value
+        self.strict = Wanted(FONT, value) if kind == FONT_CASE else None
         # as it is, as a path with "/", and as JSON inside another text writes it
         # and, read byte by byte, its UTF-8
         forms = {value, value.replace("\\", "/"), json.dumps(value)[1:-1],
@@ -270,7 +296,19 @@ class Wanted:
 
     def count(self, text: str, lowered: str) -> int:
         where = lowered if self.any_case else text
-        return len(self.rx.findall(where)) if any(f in where for f in self.forms) else 0
+        n = len(self.rx.findall(where)) if any(f in where for f in self.forms) else 0
+        return n - self.strict.count(text, lowered) if n and self.strict else n
+
+
+def words_around(names: Iterable[str], lowered: str) -> Counter:
+    """The longer words that hold one of the names. The name between other signs is no word
+    of these: the strict look finds it."""
+    found: Counter = Counter()
+    for name in {n.lower() for n in names}:
+        if len(name) >= SHORTEST_INSIDE and name in lowered:
+            for word in re.findall(r"[^\W_]*%s[^\W_]*" % re.escape(name), lowered):
+                found[word] += word != name
+    return +found
 
 
 def wanted(values: dict[str, set[str]]) -> tuple[list[Wanted], Counter]:
@@ -282,6 +320,8 @@ def wanted(values: dict[str, set[str]]) -> tuple[list[Wanted], Counter]:
                 short[kind] += 1
             else:
                 out.append(Wanted(kind, v))
+                if kind == FONT:
+                    out.append(Wanted(FONT_CASE, v))
     return out, short
 
 
@@ -308,6 +348,9 @@ def scan(kb: Path, values: dict[str, set[str]], help_text: str, must_hold: Itera
     CannotLook when a file is missing or cannot be read."""
     look, short = wanted(values)
     hits: dict[Wanted, Counter] = {w: Counter() for w in look}
+    inside: dict[str, Counter] = defaultdict(Counter)       # {a longer word: {file: hits}}
+    help_lowered = help_text.lower()
+    tokens: Counter = Counter()
     records, names = Counter(), []
     for name, data in _files(kb):
         names.append(name)
@@ -325,6 +368,11 @@ def scan(kb: Path, values: dict[str, set[str]], help_text: str, must_hold: Itera
         except Exception as e:              # its message can hold a piece of the file
             raise CannotLook(f"{shown} could not be read ({type(e).__name__})") from None
         numbers, words = Path(name).suffix in NUMBERS, Path(name).name in VOCABULARY
+        tokens[shown] += max(len(TOKEN_FORMS.findall(t)) for t, _ in texts)
+        if not (numbers or words):
+            # the first reading only: in raw bytes a word can be cut, or grown by the byte beside it
+            for word, n in words_around(values.get(NAME, ()), texts[0][1]).items():
+                inside[word][shown] += n
         for w in look:
             if not (numbers and len(w.value) < SHORTEST_IN_NUMBERS or words and w.value.isalnum()):
                 hits[w][shown] += max(w.count(*t) for t in texts)
@@ -335,11 +383,23 @@ def scan(kb: Path, values: dict[str, set[str]], help_text: str, must_hold: Itera
            "files": len(names), "short": short}
     for w, by_file in hits.items():
         if +by_file:
-            a_word = w.kind in CAN_BE_A_WORD and w.count(help_text, "")
+            # A font's own spelling must stand in the help so; another spelling in any case.
+            a_word = w.kind in CAN_BE_A_WORD and (
+                any(f in help_lowered for f in w.forms) and w.rx.search(help_lowered)
+                if w.kind == FONT_CASE else w.count(help_text, help_lowered))
             for name, n in by_file.items():
                 out["help" if a_word else "found"][w.kind, name] += n
             if not a_word:
                 out["values"].add((w.kind, w.value))
+    help_words = set(re.findall(r"[^\W_]+", help_lowered)) if inside else set()
+    for word, by_file in inside.items():
+        for name, n in by_file.items():
+            out["help" if word in help_words else "found"][NAME_INSIDE, name] += n
+        if word not in help_words:
+            out["values"].add((NAME_INSIDE, word))
+    for name, n in (+tokens).items():
+        out["found"][TOKEN, name] = max(n, out["found"][TOKEN, name])
+        out["values"].add((TOKEN, "of a well-known form"))
     out["found"], out["help"] = +out["found"], +out["help"]
     return out
 
@@ -389,12 +449,16 @@ def main(argv: Optional[list[str]] = None) -> int:
         values = this_computer()
         values[MENU] = measured_values(a.measured) - set().union(*values.values())
         result = scan(a.kb, values, touchdesigners_help(), listed())
+        code = report(result, values)
+        if a.list:                          # a token is written nowhere
+            a.list.write_text("\n".join(f"{k}\t{'(not written)' if k == TOKEN else v}"
+                                        for k, v in sorted(result["values"])) + "\n", encoding="utf-8")
     except CannotLook as e:
         print(f"COULD NOT LOOK: {e}. This is no clean result.")
         return 2
-    code = report(result, values)
-    if a.list:
-        a.list.write_text("\n".join(f"{k}\t{v}" for k, v in sorted(result["values"])) + "\n", encoding="utf-8")
+    except Exception as e:                  # its message can hold a path or a piece of a file
+        print(f"COULD NOT LOOK: {type(e).__name__}. This is no clean result.")
+        return 2
     if not a.measured:
         print("Without --measured, values this computer had only when TouchDesigner was measured are not looked for.")
     return code

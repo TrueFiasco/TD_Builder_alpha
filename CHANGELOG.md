@@ -1752,7 +1752,7 @@
 ### Added
 - **One command says whether a built KB holds anything of the computer it was built on**
   (`kb_build/scan_this_computer.py`). It reads this computer's addresses, fonts, devices,
-  ports and names when it runs, looks for them in every file of the KB folder or the release
+  ports, names and token when it runs, looks for them in every file of the KB folder or the release
   zip, and prints counts, never a value. `kb-v0.2.2` held such values: menus TouchDesigner
   fills from the computer. They are wrong on every other one, and mislead a model there.
 - **A client that cannot load skills gets the how-to skill's files from the offline server**

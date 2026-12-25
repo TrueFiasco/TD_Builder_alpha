@@ -70,11 +70,11 @@ py -3.11 kb_build/scan_this_computer.py <built KB or release zip> --measured <me
 
 It runs on the Windows computer the KB was built on and reads that computer's values then; none is
 in the repository. `--measured` (may be given again) adds the values the computer had when
-TouchDesigner was measured. Exit code 0: clean. 1: found, by kind and file. 2: it could not look,
-which is no pass. `--list <new file outside the checkout>` writes the values found, for your own
-eyes. A font or a device whose name stands in TouchDesigner's own installed help ("Symbol") is no
-finding and is counted apart: most of the KB's text comes from there. An address, a folder or a name
-of the user always is one.
+TouchDesigner was measured; a release needs it. Exit code 0: clean. 1: found, by kind and file. 2: it
+could not look (any error counts as that), which is no pass. `--list <new file outside the checkout>` writes the values found, for your own
+eyes. A font or a device whose name stands in TouchDesigner's own installed help is no
+finding and is counted apart: most of the KB's text comes from there. An address, a
+token, a folder or a name of the user always is one.
 
 **What a publish must keep:** `operators.base.json.xz` goes into the release zip and into
 `contents` of `scripts/vector_db_release.json`; `fetch_vector_db.py` then refuses a zip without

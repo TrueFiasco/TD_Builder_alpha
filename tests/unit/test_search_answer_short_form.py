@@ -161,7 +161,7 @@ def call(monkeypatch):
 
     records = {f"p{i}": {"label": f"P{i}", "description": "d" * 300} for i in range(30)}
     graph = SimpleNamespace(
-        get_operator_info=lambda name: {"wiki_parameters": dict(records)},
+        get_operator_info=lambda name: {"wiki_parameters": dict(records), "ground_truth_param_count": 28},
         resolve_operator=lambda name: {"operators": []})
     monkeypatch.setattr(srv, "knowledge_graph", graph)
     monkeypatch.setattr(srv, "hybrid_search", SimpleNamespace(
@@ -180,6 +180,7 @@ def test_the_default_answer_is_the_short_form(call):
     hits = answer["semantic_results"]
     assert all("parameters" not in h for h in hits)
     assert len(hits[0]["parameter_names"]) == 30 and hits[0]["parameter_count"] == 30
+    assert hits[0]["ground_truth_param_count"] == 28
     assert hits[2]["parameter_names_in_result"] == 1
     assert answer["relationships"]["Noise TOP"]["examples_omitted"] == 2
     assert "_short_form" in answer
@@ -258,6 +259,7 @@ def _made(hits=5, content=600, records=12, record=300, examples=2, example=900, 
         hit["content"] += " " + "c" * content
         hit["parameters"] = {f"p{j}": {"description": "y" * record} for j in range(records)}
         hit["parameters_capped"] = True
+        hit["ground_truth_param_count"] = 38        # as the handler stamps it, in both forms
         answer["semantic_results"].append(hit)
         answer["relationships"][hit["metadata"]["operator_name"]] = {
             "family": "TOP",
@@ -303,6 +305,17 @@ def _less(short, long_):
     if len(short["semantic_results"]) != len(long_["semantic_results"]):
         out.append("the number of hits")
     return out
+
+
+def test_a_hit_that_loses_its_records_keeps_both_counts():
+    """The count from the pages and the count read from TouchDesigner: the default answer
+    holds both, so the long answer does too (the second was removed with the records)."""
+    answer = _made(hits=5)
+    out, cut = ob.budget_hybrid_results(answer, max_bytes=ob.emitted(answer) // 2)
+    without = [h for h in out["semantic_results"] if h.get("parameters_omitted")]
+    assert cut is True and without
+    for hit in out["semantic_results"]:
+        assert hit["parameter_count"] == 40 and hit["ground_truth_param_count"] == 38
 
 
 def test_the_examples_go_before_the_values_of_the_common_parameters():

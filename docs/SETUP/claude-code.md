@@ -95,10 +95,11 @@ If the file already has a `permissions` block, add the lines to its lists.
   loads another one over it; `ask` counts before `allow`. They need Claude Code 2.1.352 or newer, and
   they compare text only: a script that reaches the project under another name is not asked about.
 - **What TD Builder does by itself:** with the webserver component from MCP API 1.26.0 on, a script
-  that closes or replaces a project with unsaved work is held back. The answer lists the last unsaved
-  changes, and the script runs only when the call is repeated with the statement that this work will be
-  lost. **The assistant makes that statement, not you**, and not every change made by hand is seen
-  ([details](../../MCP/td-webserver/README.md), "A script that closes or replaces the project"). To be
+  that closes or replaces a project with unsaved work is held back, and the answer lists the last
+  unsaved changes. A script that closes the project runs only when the call is repeated with the
+  statement that this work will be lost; one that loads another project waits until the work is saved
+  (from 1.27.0). **The assistant makes that statement, not you**, and not every change made by hand is
+  seen ([details](../../MCP/td-webserver/README.md), "A script that closes or replaces the project"). To be
   asked yourself, keep the `ask` lines.
 
 The rules themselves: [Claude Code's page on permissions](https://code.claude.com/docs/en/permissions).

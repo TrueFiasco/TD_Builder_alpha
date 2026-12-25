@@ -96,6 +96,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import design as _design
 from . import loaded_component as _loaded
 from . import node_layout as _layout
+from . import one_plane as _one_plane
 from . import op_names as _op_names
 from . import op_paths as _op_paths
 from . import op_types as _op_types
@@ -1179,8 +1180,9 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
             if unread:
                 left_over.append(unread)
             names = None if unlisted else menu_values.component_names(pname, value, token)
-            # the list is split, and its expression fits no part of it
-            if expr and names and not loaded:
+            # the list is split, and its expression fits no part of it; on an operator with
+            # one angle the list is that angle, and the expression is written with it (ticket 291)
+            if expr and names and not loaded and _one_plane.turn(token, pname, value) is None:
                 left_over.append(
                     f"'{node.name}': parameter '{pname}' has a list of values and one expression, "
                     f"{str(expr)[:60]!r}: only the values are written. Give the expression to the "
@@ -1191,7 +1193,7 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                 if one:
                     said.append(f"'{node.name}': parameter '{pname}' is {str(given)[:80]}. {one}")
                 continue
-            needs = None if unlisted else menu_values.list_needs(pname, value)
+            needs = None if unlisted else menu_values.list_needs(pname, value, token)
             if needs:
                 said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
                             f"{needs}")

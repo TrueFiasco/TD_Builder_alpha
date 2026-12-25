@@ -373,6 +373,25 @@
     wrote is not changed on the way through `td_convert`.
   - Written once, in `MCP/engine/core/menu_values.py` (`with_size_menu`, `size_findings`,
     `with_menu_of_a_file`).
+- **An operator that turns in one plane gets its one angle** (ticket 291). `"rotate": [0, 0, 45]`
+  on a Transform TOP wrote `rx`, `ry` and `rz`. TouchDesigner 2025.33550 opens a window
+  "Backwards Compatibility Issue" for the first two; loaded by a script, the file stopped the
+  live connection until somebody clicked OK. Both tools had called the design good.
+  - A list for `rotate` or `r` gives its third value, the turn seen from the front, to the one
+    angle: `rotate 0 45`. `rz`, `rotatez` and a single `r` (on a Composite TOP a single
+    `rotate`) are that angle too, with a value, an expression or such a list. Given under two of
+    these names it is written once, the last, and both tools name it. A list of one value is the
+    angle; it was refused. A list no angle can be read from, `[0, 0, [45]]`, is refused.
+  - A turn round x or y has no place there. In a list an angle other than 0 is named, by its own
+    name (`rx`, `ry`, `rotatex`, `rotatey`) it is left out and named, in the same words by
+    `td_validate` and the build. Under `params` these names are no unknown ones any more.
+  - It holds for the 19 operators the knowledge base lists with one angle (Circle, Rectangle,
+    Mirror, Layout, Composite, Over TOP and others), where the three lines set nothing. The
+    parameters of TouchDesigner 2025.33550 say the same 19. For the Transform TOP it holds
+    without a knowledge base too.
+  - `MCP/engine/core/one_plane.py` holds the rule. The how-to skill names the window beside the
+    other one a loaded file can open.
+  - Proof: of 9,584 stored designs three change, each a Transform TOP that gets `rotate`.
 - **A component's extension is written as the text it is** (ticket 246). `"ext0object":
   "op('./MyExt').module.MyExt(me)"`, the form the guide pages give, was taken for an expression
   because of the `op(` in it and written in expression mode. TouchDesigner runs the text of

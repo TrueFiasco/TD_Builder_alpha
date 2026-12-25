@@ -134,18 +134,11 @@ def reembed(arm_key: str, source_kb: Path, out_root: Path) -> dict:
     embs = C._encode(model, passages, normalize=normalize, threads=threads)
 
     # --- write the new collection: ids / documents / metadatas VERBATIM --------
-    import chromadb
     vdb = out_kb / "vector_db"
     if vdb.exists():
         shutil.rmtree(vdb)
     vdb.mkdir(parents=True, exist_ok=True)
-    coll = chromadb.PersistentClient(path=str(vdb)).create_collection(COLLECTION)  # default L2
-    batch = 512
-    for i in range(0, n, batch):
-        j = min(i + batch, n)
-        coll.upsert(ids=ids[i:j], embeddings=[e.tolist() for e in embs[i:j]],
-                    documents=docs[i:j], metadatas=metas[i:j])
-    count = coll.count()
+    count = C.write_collection(vdb, COLLECTION, ids, embs, docs, metas)
     print(f"[reembed] wrote {count} docs -> {vdb}")
 
     # --- copy the embedder-independent artifacts unchanged ---------------------

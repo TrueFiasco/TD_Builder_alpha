@@ -2492,6 +2492,10 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A search finds the same at every start** (ticket 06). The build left the last part of the
+  vector index unsaved (782 of 7,949 chunks in the last build), and Chroma built that part anew
+  at each start, a little differently: about 4 % of the questions got other candidates. The
+  build now saves the whole index and stops when it is not saved. It takes a rebuilt KB.
 - **The widgets of a printed control panel no longer lie on one another, and the widget
   catalogue names channels that exist** (ticket 316; guidance only, no build changes).
   - A build can neither place nor size a palette widget, and all of them stand at the same

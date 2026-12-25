@@ -245,6 +245,26 @@ def is_item(td_type: str, code) -> bool:
     return bool(base) and re.match(rf"{base}(\d|$)", str(code), re.I) is not None
 
 
+def _used(td_type: str, params, base: str) -> frozenset:
+    """The field names and value names the design gives its items (``point_fields``)."""
+    return frozenset(re.sub(rf"^{base}\d*", "", str(c).lower()) for c in params
+                     if is_item(td_type, c))
+
+
+def takes_number(td_type: str, params: Dict[str, Any], code) -> bool:
+    """Whether the value ``code`` of an item (``pt3posx``) takes a number under these
+    operator parameters: a position, a weight, a component of an attribute; not a toggle,
+    a menu, nor a layer's TOP (ticket 259). Asked of the fields themselves, since the KB
+    lists the first points only."""
+    m = re.match(r"pt\d+(.*)$", str(code), re.I | re.S)
+    if td_type not in POINT_POPS or m is None:
+        return False
+    fields, _unknown = point_fields(td_type, params, _used(td_type, params, "pt"))
+    end = m.group(1).lower()
+    return any(f + s == end and type(d) in (int, float)
+               for f, spec in fields.items() for s, d in zip(spec.suffixes, spec.defaults))
+
+
 def take(td_type: str, params: Dict[str, Any], owner: str):
     """Split the list items off an operator's parameters.
 
@@ -257,9 +277,8 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
     base = "lay" if layers else "pt"
     what = "layer" if layers else "point"
     rest, got, errors, warnings, count = {}, {}, [], [], 0
-    used = frozenset(re.sub(rf"^{base}\d*", "", str(c).lower()) for c in params
-                     if is_item(td_type, c))
-    fields, unknown = (_LAYER, []) if layers else point_fields(td_type, params, used)
+    fields, unknown = (_LAYER, []) if layers else point_fields(td_type, params,
+                                                               _used(td_type, params, base))
     for name in [] if layers else _taken_names(params, fields):
         errors.append(f"'{owner}': its attribute '{name}' and a setting of its points would both "
                       f"use the parameter pt0{name}; rename the attribute.")

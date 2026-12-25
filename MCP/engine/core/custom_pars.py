@@ -552,6 +552,7 @@ def _value_entry(p, code, value):
         if not isinstance(expr, str) or not expr:
             raise _Bad(f"{where} has no expression text.")
         _text(expr, "expression", code)
+        expr = _values.without_equals(expr)     # "=me.digits": no Python (ticket 259)
         value = value.get("value", 0 if p["kind"] in ("number", "toggle") else "")
     kind = p["kind"]
     if kind == "number":

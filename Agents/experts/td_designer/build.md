@@ -42,6 +42,7 @@ Write out every operator you will use, with family and type:
 - datto1 (CHOP, datto)
 - chopto1 (TOP, chopto)
 ```
+In the design, give `family` (or the type as `FAMILY:type`, e.g. `CHOP:noise`) for every operator. Inside a component one without it is guessed, and `td_validate` and `td_build_project` list each guess in `families_guessed`: write the family in.
 
 ### Step 2: Query KB for Menu/Enum Parameters
 For EACH operator that has menu or enum parameters, call `find_parameter_usage`:

@@ -140,14 +140,14 @@ def test_the_components_name_guesses_as_before(kb, path, family):
 def test_an_empty_family_part_gives_an_example_of_a_type(kb):
     """``":noise"`` names no family: its example is ``"TOP:noise"``, not ``"TOP::noise"``."""
     said = fg.said("x", ":noise", ("CHOP", "TOP"), "CHOP:noise")
-    assert said.endswith('e.g. "type": "CHOP:noise".'), said
+    assert said.endswith('family: "type": "CHOP:noise".'), said
     said = parts.guessed_family("x", ":noise", "CHOP:noise", ("CHOP", "TOP"), "TOP")
     assert said.endswith('e.g. "type": "TOP:noise".'), said
     alone = parts.no_component("x", ":noise", ("CHOP", "TOP"), "", "TOP:noise")
     assert alone.endswith('e.g. "type": "TOP:noise".'), alone
     settled = parts.settle({"operators": [_base({"name": "x1", "type": ":noise"})]})
     assert settled.guesses and "::" not in settled.guesses[0], settled.guesses
-    assert settled.guesses[0].endswith('e.g. "type": "TOP:noise".'), settled.guesses
+    assert settled.guesses[0].endswith('family: "type": "TOP:noise".'), settled.guesses
     from core import wires
     said = wires.two_families(("TOP", "'n' (TOP, a guess)", ":noise"),
                               ("CHOP", "'c' (CHOP)", ""))
@@ -234,7 +234,7 @@ def test_the_sentence_names_the_family_where_it_came_from_and_the_repair():
     assert fg.said(label, "null", NULL_FAMILIES, "CHOP:null") == (
         "operators[0].operators[1] ('null1'): 'null' names no family, and there is a CHOP, "
         "TOP or COMP of that name: it is built as CHOP:null, the builder's own choice for "
-        "that word. Write the type with its family, e.g. \"type\": \"CHOP:null\".")
+        "that word. Write the type with its family: \"type\": \"CHOP:null\".")
     assert fg.said(label, "null", NULL_FAMILIES, "TOP:null", fg.WIRE, "c/noise1", False,
                    ("c/noise1", "c/out1"), (("c/s1", "that is a CHOP, and a wire joins "
                                               "operators of one family"),)) == (
@@ -242,7 +242,7 @@ def test_the_sentence_names_the_family_where_it_came_from_and_the_repair():
         "TOP or COMP of that name: it is built as TOP:null, the family of 'c/noise1', which "
         "feeds it. It is connected to 'c/noise1' and 'c/out1'. It could not be connected to "
         "'c/s1': that is a CHOP, and a wire joins operators of one family; that wire is left "
-        "out. Write the type with its family, e.g. \"type\": \"TOP:null\".")
+        "out. Write the type with its family: \"type\": \"TOP:null\".")
     assert "the family of 'c/ramp1', listed just before it." in fg.said(
         label, "null", NULL_FAMILIES, "TOP:null", fg.BEFORE, "c/ramp1")
     assert "the family of 'c/out1', which it feeds." in fg.said(
@@ -276,6 +276,52 @@ def _in_a_row():
     fx = _base({"name": "noise1", "type": "noise"}, _null(), {"name": "out1", "type": "out"})
     fx["connections"] = [{"from": "noise1", "to": "null1"}, {"from": "null1", "to": "out1"}]
     return {"operators": [fx]}
+
+
+def test_the_repair_is_the_exact_form_of_what_is_built_and_an_entry_s_a_component():
+    """The owner: the warning names the exact form to write for each guessed operator, the
+    family it is built as; for a containers entry it gives a component's instead."""
+    assert fg.said("x", "null", NULL_FAMILIES, "TOP:null").endswith(
+        'Write the type with its family: "type": "TOP:null".')
+    assert fg.said("x", "select", ("CHOP", "COMP", "DAT", "SOP", "TOP"), "CHOP:select",
+                   rather="COMP").endswith(
+        'Write the type with its family, e.g. "type": "COMP:select".')
+
+
+# ---------------------------------------------------------------------------
+# One list of every guessed operator, for both answers (the owner's addition)
+# ---------------------------------------------------------------------------
+def test_every_guessed_operator_is_listed_with_the_family_taken(kb):
+    """In the order the design lists them, by the path below the root, with the token each
+    is built as; a containers entry built as no component is one of them."""
+    settled = parts.settle(_in_a_row())
+    assert settled.families_guessed == [("c/noise1", "TOP:noise"), ("c/null1", "TOP:null"),
+                                        ("c/out1", "TOP:out")]
+    assert fg.listed(settled.families_guessed) == {
+        "count": 3,
+        "operators": {"c/noise1": "TOP:noise", "c/null1": "TOP:null", "c/out1": "TOP:out"},
+        "give": fg.GIVE_EVERY_FAMILY}
+    entry = parts.settle({"containers": [{"name": "rig", "type": "noise"}]})
+    assert entry.families_guessed == [("rig", "TOP:noise")] and len(entry.guesses) == 1
+    assert fg.listed([]) is None and fg.listed(None) is None
+    assert parts.settle({"operators": [_base(_null(family="CHOP"))]}).families_guessed == []
+
+
+def test_a_long_list_gives_the_count_and_the_first_twenty(kb):
+    """Every one has its warning, the whole list; the answer's list holds twenty."""
+    settled = parts.settle({"operators": [_base(*[_null(f"null{i}") for i in range(25)])]})
+    assert len(settled.guesses) == 25 and len(settled.families_guessed) == 25
+    listed = fg.listed(settled.families_guessed)
+    assert listed["count"] == 25
+    assert list(listed["operators"]) == [f"c/null{i}" for i in range(20)]
+    assert listed["not_listed"] == ("5 more, in the order the design lists them: each has "
+                                    "its warning")
+
+
+def test_a_refused_design_lists_no_guess(kb):
+    """A design refused gives no warning of a guess, and so no list."""
+    settled = parts.settle({"operators": [_base(_null(), _null())]})     # one name twice
+    assert settled.problems and settled.families_guessed == [] and settled.guesses == []
 
 
 def _families(settled, scope=0, key="operators"):

@@ -97,14 +97,42 @@ def said(label: str, word: str, families, token: str, basis: str = BUILDER, by: 
         out.append(f"It is connected to {_names(connected)}.")
     for other, reason in unconnected:
         out.append(f"It could not be connected to '{other}': {reason}; that wire is left out.")
-    example = rather if rather in families and rather != taken else taken
-    out.append(f"Write the type with its family, e.g. \"type\": \"{example}:{bare(word)}\".")
+    if rather in families and rather != taken:
+        out.append(f"Write the type with its family, e.g. \"type\": \"{rather}:{bare(word)}\".")
+    else:       # the exact form that builds what is built now
+        out.append(f"Write the type with its family: \"type\": \"{taken}:{bare(word)}\".")
     return " ".join(out)
 
 
 def sentence(guess: Guess) -> str:
     return said(guess.label, guess.word, guess.families, guess.token, guess.basis, guess.by,
                 guess.feeds, guess.connected, guess.unconnected)
+
+
+# The one list both tools answer with, beside the warnings (the owner, 24 December 2026:
+# "be told ... which ops were guessed and what they were guessed as").
+MOST_LISTED = 20
+GIVE_EVERY_FAMILY = (
+    "Each of these operators names no family, and its type is the name of operators of more "
+    "than one: it is built as the one shown. Give every operator its family: \"family\": "
+    "\"CHOP\", or the type as \"FAMILY:type\" (\"CHOP:null\"). Each one's warning says what "
+    "its family was taken from.")
+
+
+def listed(guessed, most: int = MOST_LISTED) -> Optional[dict]:
+    """``families_guessed`` of td_validate's and td_build_project's answers: how many
+    operators had their family guessed, and the first ``most`` of them, {path below the
+    root: the token it is built as}, in the order the design lists them; ``not_listed`` when
+    there are more (each has its warning, the build's whole list). None when there is none.
+    ``guessed``: [(path, token)] (core/design_parts.py, ``Parts.families_guessed``)."""
+    if not guessed:
+        return None
+    out = {"count": len(guessed), "operators": dict(guessed[:most])}
+    if len(guessed) > most:
+        out["not_listed"] = (f"{len(guessed) - most} more, in the order the design lists them: "
+                             f"each has its warning")
+    out["give"] = GIVE_EVERY_FAMILY
+    return out
 
 
 def why_not_wired(other: str, other_family: str, word: str, families) -> str:

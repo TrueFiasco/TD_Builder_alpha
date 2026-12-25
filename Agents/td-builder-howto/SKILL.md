@@ -66,7 +66,7 @@ This makes the project self-contained: it survives being moved, zipped, shared, 
 
 | Job | How |
 |---|---|
-| A new project, or a self-contained component | **Offline**: `td_validate`, then `td_build_project` |
+| A new project, or a self-contained component | **Offline**: `td_validate`, then `td_build_project`; give `family` (or `FAMILY:type`) for every operator |
 | Adding to or changing several nodes in an open project | **Live, with a script** (`execute_python_script`) |
 | One or two nodes, or a few settings | **Live, with the node tools** (`create_td_node`, `update_td_node_parameters`, `wire_td_node`) |
 | Adjusting look, timing or performance | **Live**: it can only be judged while it runs |

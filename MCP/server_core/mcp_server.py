@@ -2572,7 +2572,8 @@ async def list_tools() -> list[Tool]:
                 "has (`null`, `noise`, `text`, `in`) takes the family of an operator wired "
                 "to it, else of the one listed just before it, else the builder's guess "
                 "(`audio` in the component's name makes a CHOP, else a TOP), and both "
-                "tools warn which, and of each wire that family cannot keep (left out). "
+                "tools warn which, and of each wire that family cannot keep (left out); "
+                "the answer's `families_guessed` lists every one with the family taken. "
                 "A `containers` "
                 "entry that lists operators inside it is the component of its word "
                 "(`\"type\": \"null\"` there is the Null COMP).\n"
@@ -2610,7 +2611,7 @@ async def list_tools() -> list[Tool]:
                 "properties": {
                     "design": {
                         "type": "object",
-                        "description": "Network design with 'operators', 'connections', and optional 'containers'. Operators have: name, type, family (optional), position (optional), parameters (optional), uniforms (for GLSL). Example: {\"operators\": [{\"name\": \"noise1\", \"type\": \"noise\", \"family\": \"CHOP\"}, {\"name\": \"null1\", \"type\": \"nullCHOP\"}], \"connections\": [{\"from\": \"noise1\", \"to\": \"null1\"}]}"
+                        "description": "Network design with 'operators', 'connections', and optional 'containers'. Operators have: name, type, family (give it, or the type as 'FAMILY:type', for every operator), position (optional), parameters (optional), uniforms (for GLSL). Example: {\"operators\": [{\"name\": \"noise1\", \"type\": \"noise\", \"family\": \"CHOP\"}, {\"name\": \"null1\", \"type\": \"nullCHOP\"}], \"connections\": [{\"from\": \"noise1\", \"to\": \"null1\"}]}"
                     },
                     "network_design": {
                         "type": "object",
@@ -2669,7 +2670,9 @@ async def list_tools() -> list[Tool]:
                 "Validate a TouchDesigner network JSON against the unified 7-stage validation pipeline. "
                 "Returns validation report with errors, warnings, and suggestions. "
                 "Stages: Schema -> Semantic -> Grounding -> Reference -> Component wiring "
-                "-> Logical -> TD Rules."
+                "-> Logical -> TD Rules. Give `family` (or the type as `FAMILY:type`) for "
+                "every operator: inside a component one without it is guessed, warned of "
+                "(FAMILY_GUESSED) and listed in the answer's `families_guessed`."
             ),
             inputSchema={
                 "type": "object",
@@ -4412,6 +4415,13 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     "errors": [_validate_finding(e) for e in report.get_errors()],
                     "warnings": [_validate_finding(w) for w in report.get_warnings()]
                 }
+
+                # Ticket 257: every operator whose family was guessed, with the family taken
+                # (the build answers with the same list)
+                from core import family_guess as _family_guess
+                guessed = _family_guess.listed(getattr(network, "family_guess_list", None))
+                if guessed:
+                    result["families_guessed"] = guessed
 
                 if verbose:
                     result["stages"] = {}

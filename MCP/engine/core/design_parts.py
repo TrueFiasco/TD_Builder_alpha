@@ -467,6 +467,9 @@ class Parts:
         self.warnings: List[str] = []
         self.guesses: List[str] = []
         self.guessed: list = []     # core/family_guess.Guess of each, for the build
+        # [(path below the root, token built)] of every operator in ``guesses``: the one
+        # list both answers give (core/family_guess.listed)
+        self.families_guessed: list = []
         self.link_texts: List[str] = []
         self._links_judged: set = set()     # {(id(node), link parameter)} of link_texts
         self.unread_texts: List[str] = []
@@ -1156,9 +1159,10 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
             parts.warnings = []
         try:
-            parts.guesses = _in_design_order(tree, guessed, entry_guesses(tree))
+            parts.guesses, parts.families_guessed = _in_design_order(
+                tree, guessed, entry_guesses(tree))
         except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
-            parts.guesses = []
+            parts.guesses, parts.families_guessed = [], []
     try:
         parts.retired = retired_findings(tree)
     except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
@@ -1166,18 +1170,24 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     return parts
 
 
-def _in_design_order(tree, guessed, entries: Dict[int, str]) -> List[str]:
-    """The warnings of the operators whose family was guessed (``core/family_guess.py``)
-    and of the entries (``entry_guesses``), in the order the design lists them."""
-    by_label = {g.label: _family_guess.sentence(g) for g in guessed}
-    out = []
+def _in_design_order(tree, guessed, entries: Dict[int, str]) -> Tuple[List[str], list]:
+    """(the warnings of the operators whose family was guessed (``core/family_guess.py``)
+    and of the entries (``entry_guesses``), [(the path below the root of each, the token it
+    is built as)]), both in the order the design lists them."""
+    by_label = {g.label: g for g in guessed}
+    out, pairs = [], []
     for node in tree.in_design_order():
         name = node.raw.get("name")
         label = tree.place_of(node) + (f" ('{name}')" if name else "")
-        said = entries.get(id(node.given)) or by_label.pop(label, None)
-        if said:
-            out.append(said)
-    return out + list(by_label.values())
+        said = entries.get(id(node.given))
+        guess = None if said else by_label.pop(label, None)
+        if said or guess:
+            out.append(said or _family_guess.sentence(guess))
+            pairs.append((node.rel_path, guess.token if guess else node.token or "?"))
+    for guess in by_label.values():
+        out.append(_family_guess.sentence(guess))
+        pairs.append((guess.label, guess.token))
+    return out, pairs
 
 
 def retired_findings(tree) -> List[str]:

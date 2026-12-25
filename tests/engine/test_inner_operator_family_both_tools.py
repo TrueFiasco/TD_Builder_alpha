@@ -331,6 +331,23 @@ def test_an_entry_whose_word_no_component_has_is_built_as_before_and_said(server
         assert tokens["rig"] == "TOP:noise", (mode, tokens)
 
 
+def test_both_tools_list_every_guessed_operator_with_the_family_taken(server, tmp_path):
+    """The owner's addition: one list beside the warnings, the same in td_validate's answer
+    and in both builds'; none when no family was guessed."""
+    want = {"count": 3,
+            "operators": {"fx/noise1": "TOP:noise", "fx/null1": "TOP:null", "fx/out1": "TOP:out"},
+            "give": fg.GIVE_EVERY_FAMILY}
+    assert _validate(server, _in_a_row())["families_guessed"] == want
+    for mode in MODES:
+        answer, _tokens = _build(server, tmp_path, _in_a_row(), mode)
+        assert answer["status"] == "SUCCESS" and answer["families_guessed"] == want, (mode, answer)
+    plain = {"operators": [_base({"name": "noise1", "type": "noise", "family": "TOP"})]}
+    assert "families_guessed" not in _validate(server, plain)
+    for mode in MODES:
+        answer, _tokens = _build(server, tmp_path / "plain", plain, mode)
+        assert answer["status"] == "SUCCESS" and "families_guessed" not in answer, (mode, answer)
+
+
 def test_an_entry_without_a_type_is_a_container_comp(server, tmp_path):
     design = {"containers": [{"name": "box", "operators": [
         {"name": "n1", "type": "noise", "family": "TOP"}]}]}

@@ -427,6 +427,7 @@ class FormatConverter:
         # Operators below the top level whose family the builder takes from a word of more
         # than one family (ticket 257, core/design_parts.py): a warning, in the build's words.
         network.family_guess_findings = parts.guesses
+        network.family_guess_list = parts.families_guessed      # td_validate's one list
         # Operators of a type TouchDesigner deprecated (ticket 278): a warning, in the
         # words of the build's (core/op_types.py).
         network.retired_findings = parts.retired

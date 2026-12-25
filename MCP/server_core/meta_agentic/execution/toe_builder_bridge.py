@@ -279,6 +279,8 @@ _PARTS = _import_engine_core("design_parts", "settle")
 _BUILT_EMPTY = _import_engine_core("built_empty", "findings")
 # The names TouchDesigner takes for an operator (ticket 209).
 _OP_NAMES = _import_engine_core("op_names", "legal_name")
+# The one list of the operators whose family was guessed (ticket 257).
+_FAMILY_GUESS = _import_engine_core("family_guess", "listed")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
 # The flags a new operator has on, and the ones a design gives (ticket 212).
@@ -772,6 +774,12 @@ class ToeBuilderBridge:
         """Record (and log) a loud non-fatal finding for the build-result `warnings`."""
         self.build_warnings.append(w)
         self.log(f"    WARNING: {w}")
+
+    def families_guessed(self):
+        """The build answer's ``families_guessed`` (core/family_guess.listed): every operator
+        whose family was guessed, with the token it is built as. None when there is none."""
+        parts = getattr(self, "_parts", None)
+        return _FAMILY_GUESS.listed(parts.families_guessed) if parts is not None else None
 
     def adjusted(self, most: int = 20) -> list:
         """The build result's `adjusted` lines: what was written differently from what

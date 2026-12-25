@@ -155,6 +155,10 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
             # A5: loud non-fatal drops (palette parameter values) reach the caller
             if builder.build_warnings:
                 result["warnings"] = list(builder.build_warnings)
+            # Ticket 257: every operator whose family was guessed, with the family taken
+            guessed = builder.families_guessed()
+            if guessed:
+                result["families_guessed"] = guessed
             adjusted = builder.adjusted()
             if adjusted:
                 result["adjusted"] = adjusted
@@ -523,6 +527,9 @@ async def _built(network_design, design, project_name, output_dir, mode) -> dict
                     # A5: loud non-fatal drops (palette parameter values)
                     **({"warnings": list(bridge.build_warnings)}
                        if bridge.build_warnings else {}),
+                    # Ticket 257: every operator whose family was guessed, with the family
+                    **({"families_guessed": bridge.families_guessed()}
+                       if bridge.families_guessed() else {}),
                     **({"adjusted": bridge.adjusted()} if bridge.adjusted() else {}),
                     "features_used": {
                         "containers": len(network_design.get("containers", [])) > 0,

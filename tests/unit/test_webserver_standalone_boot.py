@@ -635,7 +635,7 @@ def test_a_request_over_the_size_limit_is_refused_before_any_script_runs(out):
 		first = call(c, LOCAL, TOKEN, dat=old)
 		after_first = old.par.localaddress.val
 		clock[0] += 0.5
-		beside = call(c, LOCAL, TOKEN, dat=old)        # it may have come in with the first
+		beside = call(c, LOCAL, TOKEN, dat=old)        # half a second later
 		clock[0] += 0.6
 		later = call(c, LOCAL, TOKEN, dat=old)
 		old.par.localaddress.val = ""

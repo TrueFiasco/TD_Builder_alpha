@@ -4107,6 +4107,8 @@ class TouchDesignerApiService(IApiService):
 				partial_stderr = stderr_capture.getvalue()
 				message = _script_error(exec_error, script, local_vars)
 				message += undo_steps.failure_note(undo_report)
+				if gate.loading:
+					message += unsaved_work.LOADS_NOW
 				self._keep_script_result(
 					script_id, script, started, time.perf_counter() - clock, "error",
 					stdout=partial_stdout, stderr=partial_stderr, error=message,

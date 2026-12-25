@@ -2671,8 +2671,8 @@
   1.27.0). With `unsaved_work_is_lost=true` it ran, the answer said success, and then TouchDesigner
   asked in a window that blocks every later call. Now the argument covers `project.quit` only: a load
   is held back, and the answer says how to save and load. The answer of a load that runs says that
-  TouchDesigner closes and starts again after it. The client does not send a load with the argument to
-  1.26.0.
+  TouchDesigner closes and starts again after it, also when the script failed after the load. The
+  client does not send a load with the argument to 1.26.0.
 - **A script of more than 1,000 lines is not read for what it changes** (the rest of ticket 195; MCP
   API 1.27.0). Reading takes TouchDesigner's main thread 0.1 to 0.3 ms a line. Such a script counts
   as one that changes something, so one that also closes the project is held back once, as over

@@ -50,6 +50,10 @@ STATEMENT = "unsaved_work_is_lost"
 GATE = "__closing_the_project__"
 _METHODS = ("quit", "load")
 _LOAD = "load"          # not covered by the statement
+# For the answer of a script that failed after its load: ``Gate.loading``.
+LOADS_NOW = (
+	"\nThe script called project.load before that: TouchDesigner loads the project after this "
+	"answer, closes and starts again as a new process. Call get_td_info then, to see what is open.")
 # Edits that are kept to be named; names of the Undo menu and of new components shown.
 MOST_EDITS = 8
 _MOST_NAMES = 5

@@ -321,6 +321,29 @@ def test_a_load_over_unsaved_work_waits_for_a_save(td, unsaved, script, stated):
     assert answer["data"]["loading"] is True        # it comes after the answer
 
 
+LOADS_NOW = "TouchDesigner loads the project after this answer"
+
+
+def test_a_script_that_fails_after_its_load_says_that_it_loads(td, saved):
+    said = refusal(saved.exec_python_script(LOAD + "\n1 / 0"))
+    assert [step[0] for step in td.project.done] == ["load"]
+    assert said.startswith("Script execution failed: division by zero")
+    assert LOADS_NOW in said and "get_td_info" in said
+
+
+def test_a_script_that_fails_before_its_load_does_not_say_so(td, saved):
+    said = refusal(saved.exec_python_script("1 / 0\n" + LOAD))
+    assert td.project.done == [] and LOADS_NOW not in said
+
+
+def test_a_load_that_raises_is_no_load(td, saved, monkeypatch):
+    def load(*_a, **_k):
+        raise OSError("no such file")
+    monkeypatch.setattr(td.project, "load", load)
+    said = refusal(saved.exec_python_script(LOAD))
+    assert "no such file" in said and LOADS_NOW not in said
+
+
 @pytest.mark.parametrize("script, line", [
     ("op('/project1').nodeX = 5\n" + LOAD, 1),
     ("project.save('{new}')\nop('/project1').nodeX = 5\n" + LOAD, 2),

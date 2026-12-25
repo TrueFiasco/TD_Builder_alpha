@@ -1132,7 +1132,8 @@ component only with the statement below, and says why it did not.
   opens its window "Confirm.." after the answer, and `project.load` has no argument that leaves it
   out. The way on is `save_td_project(mode="increment")` and then the load; where TouchDesigner's
   Undo is off, a `project.save(...)` and the load in one script. A load that runs has `loading: true`
-  in its answer: TouchDesigner closes and starts again with the file after it.
+  in its answer: TouchDesigner closes and starts again with the file after it. When the script fails
+  after its load, the text of the error says so.
 - **With nothing unsaved it runs at once:** after `save_td_project(mode="increment")`, or after a
   `project.save(...)` in a script, when nothing was changed since. A save counts when it says that it
   saved and the project's file is a new one: `project.save` gives False when it wrote no file.
@@ -1160,8 +1161,10 @@ component only with the statement below, and says why it did not.
   TouchDesigner: a control on a panel, a value a callback or an extension sets, a text typed into a
   DAT. Also one step undone and another of the same name made. After such a change a load is not held
   back, and TouchDesigner's window can open.
-- **Not held back:** `getattr(project, 'quit')`, a text handed to `run()`, and a callback or an
-  extension that closes the project itself.
+- **Not held back:** a closing or a load that the script's text does not show as one:
+  `getattr(project, 'quit')`, `type(project).load(...)`, `operator.methodcaller('load', ...)`, a text
+  handed to `exec`, `eval` or `run()`, and a callback or an extension that closes the project itself.
+  Such a load can open TouchDesigner's window, and the answer does not mention the load.
 
 ## A script that fails
 

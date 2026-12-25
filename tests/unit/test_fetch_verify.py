@@ -7,7 +7,9 @@ built in tmp. Locks in the fetch-side half of the trust boundary:
   - a receipt is written for the verified extraction.
 """
 import hashlib
+import http.client
 import importlib.util
+import io
 import json
 import shutil
 import sqlite3
@@ -584,3 +586,82 @@ def test_a_broken_store_stays_put_when_the_swap_fails(fetch, monkeypatch, tmp_pa
     monkeypatch.setattr(Path, "rename", rename)
     assert fetch.main() == 0
     _assert_new_kb(fetch)
+
+
+# --- a connection that breaks off (ticket 314) -------------------------------------------
+# Python's own download ends without an error when the connection breaks off: on one computer
+# five of five came out 5 to 10 MiB short, while curl got the whole file each time.
+
+class _Reply(io.BytesIO):
+    def __init__(self, body, status, length, error=None):
+        super().__init__(body)
+        self.status, self.error = status, error
+        self.headers = {} if length is None else {"Content-Length": str(length)}
+
+    def read(self, *args):
+        data = super().read(*args)
+        if not data and self.error:
+            raise self.error
+        return data
+
+
+class _Server:
+    """Stands for the release page: each reply holds at most ``cuts[i]`` bytes of what it
+    promises; after the last cut the replies are whole."""
+
+    def __init__(self, body, cuts, ranges=True, length=True, error=None):
+        self.body, self.cuts, self.ranges = body, list(cuts), ranges
+        self.length, self.error, self.asked = length, error, []
+
+    def __call__(self, req, *args, **kwargs):
+        asked = req.get_header("Range")
+        self.asked.append(asked)
+        start = int(asked[len("bytes="):-1]) if asked and self.ranges else 0
+        rest = self.body[start:]
+        cut = self.cuts.pop(0) if self.cuts else len(rest)
+        return _Reply(rest[:cut], 206 if asked and self.ranges else 200,
+                      len(rest) if self.length else None,
+                      self.error if cut < len(rest) else None)
+
+
+_BODY = bytes(range(256)) * 8
+
+
+@pytest.mark.parametrize("error", [None, ConnectionResetError("cut"),
+                                   http.client.IncompleteRead(b"")])
+def test_a_download_that_breaks_off_goes_on_where_it_stopped(fetch, monkeypatch, tmp_path, error):
+    server = _Server(_BODY, [1000, 500], error=error)
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", server)
+    assert fetch._download_https("https://x/kb.zip", tmp_path / "kb.zip") is True
+    assert (tmp_path / "kb.zip").read_bytes() == _BODY
+    assert server.asked == [None, "bytes=1000-", "bytes=1500-"]
+
+
+def test_a_server_that_only_sends_whole_files_is_asked_from_the_start(fetch, monkeypatch, tmp_path):
+    server = _Server(_BODY, [1000], ranges=False)
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", server)
+    assert fetch._download_https("https://x/kb.zip", tmp_path / "kb.zip") is True
+    assert (tmp_path / "kb.zip").read_bytes() == _BODY
+
+
+def test_a_download_that_gets_nowhere_ends_and_says_so(fetch, monkeypatch, tmp_path, capsys):
+    server = _Server(_BODY, [1000] + [0] * 50)
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", server)
+    assert fetch._download_https("https://x/kb.zip", tmp_path / "kb.zip") is False
+    assert len(server.asked) < 10
+    assert "broke off" in capsys.readouterr().out
+
+
+def test_a_server_that_starts_over_and_cuts_each_time_is_not_asked_for_ever(
+        fetch, monkeypatch, tmp_path):
+    server = _Server(_BODY, [1000, 800, 900] * 20, ranges=False)
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", server)
+    assert fetch._download_https("https://x/kb.zip", tmp_path / "kb.zip") is False
+    assert len(server.asked) < 10
+
+
+def test_a_reply_without_a_length_is_taken_as_it_is(fetch, monkeypatch, tmp_path):
+    server = _Server(_BODY, [], length=False)
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", server)
+    assert fetch._download_https("https://x/kb.zip", tmp_path / "kb.zip") is True
+    assert (tmp_path / "kb.zip").read_bytes() == _BODY and server.asked == [None]

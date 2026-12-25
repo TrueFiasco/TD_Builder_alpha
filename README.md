@@ -32,21 +32,35 @@ schemas in the model's context. See [MCP/README.md](MCP/README.md) for the clien
 > **Prerequisites:** Python 3.10–3.13 (3.11 recommended), TouchDesigner 2025+ (only for the live
 > tools + final `.toe` collapse). See [PREREQUISITES.md](PREREQUISITES.md).
 
+**First get the code.** With [git](https://git-scm.com/downloads), in the folder that should hold it:
+
+```powershell
+git clone https://github.com/TrueFiasco/TD_Builder_alpha.git
+cd TD_Builder_alpha
+```
+
+Without git: on the [project page](https://github.com/TrueFiasco/TD_Builder_alpha) choose **Code >
+Download ZIP**, unpack it, and open PowerShell in the folder that holds `README.md` (with "Extract
+All" that is the inner one of two folders of the same name). Both ways give the newest code; the
+numbered versions are on the [releases page](https://github.com/TrueFiasco/TD_Builder_alpha/releases).
+
+**Then, in that folder:**
+
 ```powershell
 # 1. Create a venv on Python 3.11
 py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
 
-# 2. Install (single editable install + dev/test extras)
-pip install -e ".[dev]"
+# 2. Install (single editable install + dev/test extras): the largest step, several minutes
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 
 # 3. Download the knowledge base (~108 MB zip) — public HTTPS, no GitHub account needed
 #    Run it again after updating the code: it fetches the KB only if the release changed.
 #    Close your AI app first when updating: its running server keeps the KB files in use.
-python scripts\fetch_vector_db.py
+#    If the connection breaks off, it asks for the rest by itself; if it gives up, run it again.
+.\.venv\Scripts\python.exe scripts\fetch_vector_db.py
 
 # 4. Verify your install
-python scripts\check_deps.py        # expect all green
+.\.venv\Scripts\python.exe scripts\check_deps.py        # expect all green; the first run can take some minutes
 
 # 5. Register the MCP server(s) with your client — see MCP/README.md
 #    IMPORTANT: point the client's "command" at THIS venv's python
@@ -55,6 +69,13 @@ python scripts\check_deps.py        # expect all green
 #    Offline:  .venv\Scripts\python.exe MCP\server.py       (td-builder, 18 tools)
 #    Live:     .venv\Scripts\python.exe MCP\live_server.py  (td-builder-live, 24 tools — only with TD open)
 ```
+
+- **Nothing has to be activated.** Each line names the venv's own Python, because Windows refuses
+  `Activate.ps1` until you allow scripts. Where a message or another page says `python ...` or
+  `pip ...`, type `.\.venv\Scripts\python.exe ...` or `.\.venv\Scripts\python.exe -m pip ...`.
+- **`py` is not found, or finds no 3.11:** install Python 3.11 from
+  [python.org](https://www.python.org/downloads/windows/) and open a new PowerShell window. Python
+  3.10, 3.12 and 3.13 are allowed too, but nobody has recorded a run on them.
 
 Step 5 for your client: [Claude Code](docs/SETUP/claude-code.md) ·
 [Claude Desktop](docs/SETUP/claude-desktop.md) · [Cursor](docs/SETUP/cursor.md) ·
@@ -70,7 +91,7 @@ Step 5 for your client: [Claude Code](docs/SETUP/claude-code.md) ·
 > needs the token the component writes to `~/.td_builder/api_token`, which the live server reads by
 > itself. To let only this machine in, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own
 > environment and restart TouchDesigner: see [MCP/COMM_LAYER.md](MCP/COMM_LAYER.md), "Local-only lock".
-> The lock needs TouchDesigner 2025.33070 or newer: with it on, the live tools get no answer on
+> It needs TouchDesigner 2025.33070 or newer: with the lock on, the live tools get no answer on
 > 2025.32820.
 
 ## Modes
@@ -82,16 +103,21 @@ multi-agent strategy runner were removed in this release; the experts ship as pr
 
 ## Measured, not promised
 
-The KB and builder are gated by a published eval harness ([eval/](eval/)) — every release must pass:
+The eval harness is published ([eval/](eval/)). Each number says when it was measured and what
+repeats it; none of them is a promise about a later version.
 
-- **Build correctness**: offline-generated operators re-expanded through TD's own `toeexpand` and
-  diffed against live-TD ground truth — **636/636 operator tokens exact** (verified by importing
-  offline `.tox` files into a running TouchDesigner).
-- **Retrieval quality**: labeled benchmark (recall@k / MRR / nDCG) with a frozen trend gate,
-  held-out paraphrases against overfitting, and a coverage tier spanning **≥90% of operators in
-  every family** (all 669 KB entries enumerated). Hybrid retrieval (dense + BM25 + reranker) took
-  the aggregate score from 0.86 → 0.93 over dense-only.
-- **Name integrity**: zero retokenized operator names in returned chunks (was 294 pre-redesign).
+- **Build correctness**: every operator built offline, unpacked again with TouchDesigner's own
+  `toeexpand` and compared with the same operator captured from a running TouchDesigner 2025.32820:
+  **the operator type was exact for all 636 that could be compared** (18 July 2026, before release
+  0.2.1). The check needs TouchDesigner, so no automatic job runs it, and no full run is recorded
+  since then or against a newer TouchDesigner.
+- **Retrieval quality**: on the labeled questions the right entry is among the first five answers in
+  **93%** of cases (knowledge base 0.2.2, 17 December 2026). A nightly job asks the same questions
+  again and fails when the scores drop. Before release 0.2.0, hybrid retrieval (dense + BM25 +
+  reranker) took this score from 0.86 to 0.93 over dense-only. Two more sets, held-out paraphrases
+  and a wide one that covers **at least 90% of the operators of every family**, are run by hand.
+- **Name integrity**: in the same measurement of 17 December 2026 no answer gave an operator name
+  in a mangled form (294 did before the redesign of 0.2.0).
 
 What has and has not been tested — operating systems, TouchDesigner builds, clients and kinds of
 project — is listed in [docs/WHAT_IS_TESTED.md](docs/WHAT_IS_TESTED.md).
@@ -99,8 +125,11 @@ project — is listed in [docs/WHAT_IS_TESTED.md](docs/WHAT_IS_TESTED.md).
 ## Run the gate
 
 ```powershell
-py -3.11 -m pytest tests\acceptance tests\measure -q   # ~50 checks; live tests need TD open
+.\.venv\Scripts\python.exe -m pytest tests\acceptance tests\measure -q   # about 50 checks
 ```
+
+No check should fail. Those that need a TouchDesigner that is not there are skipped, or pass on its
+"not running" answer.
 
 ## Updating the TouchDesigner component
 
@@ -111,11 +140,33 @@ the component loads its code from a `modules` folder on disk. `get_td_info` show
 version running ("MCP API"); see [MCP/td-webserver/README.md](MCP/td-webserver/README.md).
 An older component keeps working with a newer client, without the newer answers.
 
-## Known limitations
+## What it does not do yet
 
-- Palette components go on an operator (`{"name": "b1", "palette": "bloom"}`); a `palette` key on
-  the whole design is refused with a message saying so.
-- See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
+- **Other systems:** it is tested on Windows with Python 3.11 only, and the tools have recorded runs
+  from Claude Code only. The macOS and Linux lines and the other three client pages are untested.
+- **Judging the result:** a build is checked for what was written, not for what it shows. Open the
+  file in TouchDesigner: a shader that does not compile, for example, shows only there.
+- **Everything inside a new component:** a new Button, Slider, Field, Table, Animation or Time COMP
+  is built empty; use the palette's widget or a saved `.tox`.
+- **Working by itself:** no automatic run of planning, building and review; the expert prompts are
+  loaded one at a time.
+- **Encryption:** the connection to TouchDesigner is protected by a token but not encrypted. On a
+  network you do not control, let only this machine in (see "Live tools" above).
+
+The full list, with what to do in each case: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
+
+## Report a problem
+
+Fill in the [bug form](https://github.com/TrueFiasco/TD_Builder_alpha/issues/new?template=bug_report.yml).
+It asks for the versions (`get_server_info`, and `get_td_info` when TouchDesigner was involved), the
+design or the call, and the answer. Everything on GitHub is public: **leave out tokens, licence keys,
+names and private folder paths.**
+
+If the problem comes back, a record of the offline tool calls helps. In the TD Builder folder, run
+`Add-Content .env "TD_FEEDBACK_ENABLED=true"`, restart your AI app, make the problem happen again,
+then run `.\.venv\Scripts\python.exe scripts\export_feedback.py`: it writes a `.zip` with your
+home folder and token fields masked. Other names can still be in it, so read it through before you
+attach it. Nothing is sent by itself ([what a record holds](Config/SETTINGS.md)).
 
 ## License
 

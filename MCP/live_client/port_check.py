@@ -58,8 +58,8 @@ def shared(url: str, project: Optional[str]) -> str:
     empty when it is, or when that is not known. ``project``: the file of the project that
     answered, where it is known.
 
-    Two projects with the component start on one port without an error. The first one gets
-    every call, and the second one when the first closes (read in TouchDesigner 2025.33550,
+    Two projects with the component start on one port without an error. Only one of them gets
+    the calls, and the other one when that one closes (read in TouchDesigner 2025.33550,
     Windows)."""
     seen = _LOOKED.get(url)
     names = list(seen.names) if seen is not None else []

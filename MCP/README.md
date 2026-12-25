@@ -20,7 +20,8 @@ Both servers are plain stdio servers launched with a Python interpreter. Registe
 always, and **`td-builder-live`** only when you'll have TouchDesigner open (its 24 live tools
 take room in every session).
 
-Use `claude_desktop_config.json` (template below — replace `<RELEASE_ROOT>` with this folder's path):
+Use `claude_desktop_config.json` (template below — replace `<RELEASE_ROOT>` with the path of the
+folder above this one, the one that holds `README.md` and `.venv`):
 
 ```jsonc
 {
@@ -39,6 +40,10 @@ Use `claude_desktop_config.json` (template below — replace `<RELEASE_ROOT>` wi
 }
 ```
 
+- **Write the path with `/`**, also on Windows: `C:/TD_Builder_alpha/.venv/Scripts/python.exe`. A path
+  pasted from Explorer has `\`, which JSON reads as the start of a special character: the whole file is
+  refused, or the path is changed without a word (`\t` becomes a tab). `\\` in place of each `\`
+  works too.
 - **`command` must be the venv's interpreter** — the one the quick start installed the deps into:
   `<RELEASE_ROOT>\.venv\Scripts\python.exe` (Windows) / `<RELEASE_ROOT>/.venv/bin/python`
   (macOS/Linux). A bare `"python"` is the system interpreter: no deps installed there, so the

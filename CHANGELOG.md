@@ -2595,10 +2595,12 @@
     `"operators"`, and a test runs it through both tools.
   - A value goes to the parameter it names also in another letter case (`count` for `Count`)
     or by its label; the answer says so under `adjusted`. A built-in parameter of exactly
-    that name goes first, and a name that fits two is refused.
+    that name goes first (`translate` with a list of values is one: it is `tx`, `ty` and
+    `tz`), and a name that fits two is refused.
   - Values take the forms a built-in parameter's take. A text that is an expression is written
-    as one for a parameter that names an operator (`"op('noise1')"`), and a `python` parameter
-    is always one, as TouchDesigner writes it: as a text it arrived empty.
+    as one for a parameter that names an operator (`"op('noise1')"`), and a value of a
+    `python` parameter always is, a number too, as TouchDesigner writes it: as a text it
+    arrived empty.
   - `menuLabels` beside `menuItems` are the words shown. Menu keys on another type are refused
     with the type to write.
   - `clampMin` and `clampMax` take yes or no, also as the words an operator's flags take. A

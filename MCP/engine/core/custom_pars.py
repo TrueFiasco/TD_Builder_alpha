@@ -302,10 +302,14 @@ def _clamp(par, name, key, limit) -> int:
     on = None if isinstance(given, (int, float)) and not isinstance(given, bool) \
         else _flags.yes_or_no(given)
     if given is not None and on is None:
+        advice = "."
+        if isinstance(given, (int, float)):
+            # a limit that is given stays: ``"max": 10, "clampMax": 1`` was held at 10
+            advice = f": {_show({limit: given, key: True})}." if par.get(limit) is None else \
+                f", which is {_show(par[limit])} here: {_show({key: given != 0})}."
         raise _Bad(f"custom parameter '{name}': '{key}' is {_show(given)}. It says whether the "
                    f"value is held at the limit, true or false; the limit goes in \"{limit}\""
-                   + (f": {{\"{limit}\": {_show(given)}, \"{key}\": true}}."
-                      if isinstance(given, (int, float)) and not isinstance(given, bool) else "."))
+                   + advice)
     return 3 if on else 1
 
 
@@ -543,22 +547,40 @@ def _by_name(pars) -> dict:
 def built_in(token, name, given=()):
     """The built-in parameter of an operator whose ``.n`` file starts with ``token`` that a
     build writes ``name`` as, or None when it has none; ``name`` itself when it is spelled
-    so. Raises OSError or ValueError when there is no knowledge base to ask."""
+    so. ``given``: the parameters of the design. A name whose value there is a list the build
+    splits (``translate`` into ``tx``, ``ty`` and ``tz``: ``menu_values.split_list``) is one
+    too, in small letters, where the operator has every field the list has a value for.
+    Raises OSError or ValueError when there is no knowledge base to ask."""
     def spelled(code):
         return (code in _names.codes_of(token).get(code.lower(), ())
                 or code in _names.MEASURED_CODES.get(token, ())
                 or code in _names.TAKEN_BUT_NOT_LISTED.get(token, ()))
+    if _splits(token, name, given.get(name) if isinstance(given, dict) else None, spelled):
+        return name.lower()
     if spelled(name):
         return name
     code = _names.written_name(token, token, name, {str(k).lower() for k in given} or {name.lower()})
     return code if spelled(code) else None
 
 
+def _splits(token, name, value, has) -> bool:
+    """Whether the build writes the list ``value`` for ``name`` to parameters of the operator
+    (``has``). ``pivot`` of a Geometry COMP is none: it would be ``pivotx``, and it has ``px``."""
+    from . import menu_values                   # it asks this module
+    try:
+        value = _values.value_and_expr("", name, value)[0]
+    except ValueError:                          # no value: the build says so
+        return False
+    fields = menu_values.component_names(name, value, token)
+    return bool(fields) and all(map(has, fields[:len(value)]))
+
+
 def meant(pars, params, token=""):
     """({name given: name of the declared parameter it goes to}, {name given: the end of a
     sentence that refuses it}) for the names in ``params`` that mean one of the declared
     ``pars`` (ticket 258). A name spelled as declared does. A built-in parameter of exactly
-    that name goes before any other spelling: ``tx`` is not the declared ``Tx``. Else a name
+    that name goes before any other spelling: ``tx`` is not the declared ``Tx``, nor is
+    ``translate`` with a list the declared ``Translate``. Else a name
     that is a declared one but for its letter case, or the label of one, is that parameter:
     written as given it would be a parameter that does not exist. One that fits two is not
     guessed, two declared ones or a declared and a built-in; where the design gives the
@@ -754,10 +776,11 @@ def _value_entry(p, code, value):
             raise _Bad(f"{where} has no expression text.")
         if not beside:
             value = 0 if kind in ("number", "toggle") else ""
-    elif kind == "text" and isinstance(value, str) and value \
-            and (p["style"] == "python"
-                 or (may_promote and p["style"] in OPERATOR_STYLES
-                     and _values.is_expression(value, code))):
+    elif p["style"] == "python" and value != "":        # a number too, as its default is
+        value, expr = "", _read(code, {"expr": _text(value, "value", code)
+                                       if not isinstance(value, str) else value})[1]
+    elif kind == "text" and isinstance(value, str) and value and may_promote \
+            and p["style"] in OPERATOR_STYLES and _values.is_expression(value, code):
         value, expr = "", _read(code, {"expr": value})[1]
     elif kind in ("number", "toggle", "menu") and isinstance(value, str) \
             and _values.is_expression(value, code):

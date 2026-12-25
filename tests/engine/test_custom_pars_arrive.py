@@ -305,8 +305,11 @@ def test_a_plain_expression_for_a_number_is_told_the_form(tools):
 # A built-in parameter beside a declared one
 # ---------------------------------------------------------------------------
 def _panel(kind, pars, parameters):
+    shape = [{"name": "ball", "type": "sphere", "family": "SOP",
+              "flags": {"render": True, "display": True}}]       # an empty one draws nothing
     return {"operators": [{"name": "ctl", "type": kind, "family": "COMP", "customPars": pars,
-                           "parameters": parameters}]}
+                           "parameters": parameters,
+                           **({"operators": shape} if kind == "geometry" else {})}]}
 
 
 @both_modes
@@ -318,6 +321,99 @@ def test_a_built_in_parameter_of_that_exact_name_wins(tools, mode):
     # a name for a list of built-in ones, too: ``t`` of a Camera COMP
     files, _ = _built(tools, _panel("camera", [{"name": "T"}], {"t": [1, 2, 3], "T": 4}), mode)
     assert {"tx 0 1", "ty 0 2", "tz 0 3", "T 64 4"} <= set(files["ctl.parm"])
+
+
+XYZ = {"name": "Translate", "type": "xyz"}
+MOVED = ["tx 0 1", "ty 0 2", "tz 0 3"]
+# A name the build splits a list for. label -> (the component, the declaration, the values, the
+# lines of its .parm file, the names an ``adjusted`` line says)
+GROUPS = {
+    "translate": ("geometry", [XYZ], {"translate": [1, 2, 3]}, MOVED, []),
+    "rotate on a camera": ("camera", [{"name": "Rotate", "type": "xyz"}], {"rotate": [1, 2, 3]},
+                           ["rx 0 1", "ry 0 2", "rz 0 3"], []),
+    "by the label": ("geometry", [{"name": "Tr", "label": "Translate", "type": "xyz"}],
+                     {"translate": [1, 2, 3]}, MOVED, []),
+    "both": ("geometry", [XYZ], {"translate": [1, 2, 3], "Translate": [4, 5, 6]},
+             MOVED + ["Translatex 64 4", "Translatey 64 5", "Translatez 64 6"], []),
+    "a label of one number": ("geometry", [{"name": "Spin", "label": "Rotate"}],
+                              {"rotate": [0, 45, 0]}, ["rx 0 0", "ry 0 45", "rz 0 0"], []),
+    "in an object": ("geometry", [XYZ], {"translate": {"value": [1, 2, 3], "mode": "constant"}},
+                     MOVED, []),
+    "two of the three": ("geometry", [{"name": "Translate", "type": "xy"}],
+                         {"translate": [1, 2]}, MOVED[:2], []),
+    "a colour with its alpha": ("container", [{"name": "Bgcolor", "type": "rgba"}],
+                                {"bgcolor": [1, 0, 0, 0.5]},
+                                ["bgcolorr 0 1", "bgcolorg 0 0", "bgcolorb 0 0", "bgalpha 0 0.5"],
+                                []),
+    # no built-in parameter of that name: the declared one is meant
+    "a component that does not move": ("base", [XYZ], {"translate": [1, 2, 3]},
+                                       ["Translatex 64 1", "Translatey 64 2", "Translatez 64 3"],
+                                       ["translate written as Translate"]),
+    "fields it does not have": ("geometry", [{"name": "Pivot", "type": "xyz"}],
+                                {"pivot": [1, 2, 3]},
+                                ["Pivotx 64 1", "Pivoty 64 2", "Pivotz 64 3"],
+                                ["pivot written as Pivot"]),
+    "one number": ("geometry", [{"name": "Translate"}], {"translate": 5}, ["Translate 64 5"],
+                   ["translate written as Translate"]),
+}
+
+
+@both_modes
+@pytest.mark.parametrize("label", list(GROUPS))
+def test_a_built_in_name_for_a_list_wins_too(tools, label, mode):
+    """``translate`` is ``tx``, ``ty`` and ``tz`` of a Geometry COMP when it is given a list,
+    whatever the component declares: it moved the object before."""
+    kind, pars, values, lines, renamed = GROUPS[label]
+    files, adjusted = _built(tools, _panel(kind, pars, values), mode)
+    asked = re.compile(r"[rt][xyz] |bg|[A-Z]")
+    assert sorted(x for x in files["ctl.parm"] if asked.match(x)) == sorted(lines)
+    assert len(adjusted) == len(renamed) and all(a in b for a, b in zip(renamed, adjusted))
+
+
+@both_modes
+def test_a_list_name_that_fits_a_declared_and_a_built_in_one_is_refused(tools, mode):
+    """As a single name is: "Translate" is the label of the declared one and, but for the
+    letter case, the built-in one. Both names the sentence gives work."""
+    pars = [{"name": "Tr", "label": "Translate", "type": "xyz"}]
+    sentence = _refused(tools, _panel("geometry", pars, {"Translate": [1, 2, 3]}), mode)
+    assert "'Tr'" in sentence and "the built-in 'translate'" in sentence, sentence
+    for name, line in (("Tr", "Trx 64 1"), ("translate", "tx 0 1")):
+        files, _ = _built(tools, _panel("geometry", pars, {name: [1, 2, 3]}), mode)
+        assert line in files["ctl.parm"]
+
+
+@both_modes
+def test_a_built_in_name_for_a_list_is_kept_where_nothing_can_be_declared(tools, mode):
+    noise = {"name": "ctl", "type": "noise", "family": "TOP", "customPars": [XYZ],
+             "parameters": {"translate": [1, 2, 3]}}
+    _verdict, answer, files = tools({"operators": [noise]}, mode)
+    assert answer["status"] == "SUCCESS" and set(MOVED) <= set(files["ctl.parm"]), answer
+
+
+@both_modes
+@pytest.mark.parametrize("value", [3, 0, 2.5, {"value": 3}, {"value": 3, "mode": "constant"}])
+def test_a_number_for_a_python_parameter_is_an_expression(tools, value, mode):
+    """As its default is: TouchDesigner reads nothing where a constant stands."""
+    files, _ = _built(tools, {"operators": [_ctl([{"name": "Lst", "type": "python"}],
+                                                 {"Lst": value})]}, mode)
+    number = value["value"] if isinstance(value, dict) else value
+    assert _control(files)[1] == [f'Lst 113 "" {number}']
+
+
+@both_modes
+@pytest.mark.parametrize("given,advice,clamped", [
+    ({"max": 10, "clampMax": 1}, {"clampMax": True}, "1 0 0 3 10 10"),
+    ({"min": -5, "clampMin": -2}, {"clampMin": True}, "3 -5 -5 1 1 1"),
+    ({"min": -5, "clampMin": 0}, {"clampMin": False}, "1 -5 -5 1 1 1"),
+    ({"clampMax": 10}, {"max": 10, "clampMax": True}, "1 0 0 3 10 10"),
+])
+def test_the_advice_for_a_clamp_keeps_the_limit_that_is_given(tools, given, advice, clamped, mode):
+    """``"max": 10, "clampMax": 1`` was told to write ``"max": 1``."""
+    par = {"name": "Speed", "type": "float", "default": 1}
+    sentence = _refused(tools, {"operators": [_ctl([{**par, **given}])]}, mode)
+    assert sentence.endswith(f": {json.dumps(advice)}."), sentence
+    files, _ = _built(tools, {"operators": [_ctl([{**par, **given, **advice}])]}, mode)
+    assert f" {clamped} 2 1 " in _control(files)[0][0]
 
 
 @both_modes

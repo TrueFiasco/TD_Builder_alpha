@@ -506,7 +506,12 @@ same licensing line `bless()` draws by refusing to store result envelopes.
 Before tagging any post-remediation release:
 
 1. Run a fresh **full capture**: `run_agent_eval.py --lane model --capture-baseline
-   --n 5` (or `--lane model --all --k 3` for a gate check without re-baselining).
+   --n 5 --spend-cap 50` (or `--lane model --all --k 3` for a gate check without
+   re-baselining). The cap is needed because 18 scenarios at five trials cost about
+   28 to 32 dollars at API price (5.30 dollars for one trial of each of 17 on
+   2026-12-17), above the 25 dollars of `sweep_spend_cap_usd`, and at that default the
+   sweep stops itself and books every later trial ERROR, the last scenarios (s19 to
+   s21, all gates) among them.
 2. The gate set must be **green**. A red gate scenario **BLOCKS the tag** unless
    the owner writes an override note that joins the release record (name the
    scenario, the fingerprint, and why shipping anyway is acceptable).
@@ -535,6 +540,15 @@ Before tagging any post-remediation release:
 
 ## Changelog
 
+- **The baseline's identity is refreshed by hand; the release capture names
+  its spend cap** (2026-12-25, owner 2026-12-24: "refresh by hand without a
+  model run until then: agree"). `live_tool_inventory_hash` now holds the hash
+  of the 24 live tools of pull requests 126 and 127, with `engine_code_hash`
+  and `git_sha` of the main it was checked on, under the note
+  `_provenance.identity_refresh_2026_12_25`; no record, pass rate or trace
+  changed. The nightly compares again, until the knowledge base publish moves
+  `kb_sha`. The release procedure passes `--spend-cap 50`: a full capture costs
+  more than the 25 dollars of `config.json`, which stays as it is.
 - **"Compared" means a FAIL there is red; the identity records the setting
   sources; the pull-request step reads pytest's summary** (code review
   2026-12-23, range 2, after ticket 67). A scenario recorded below 5/5 that is

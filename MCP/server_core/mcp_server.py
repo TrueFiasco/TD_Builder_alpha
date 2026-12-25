@@ -2621,7 +2621,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "output_dir": {
                         "type": "string",
-                        "description": "Optional output directory. Defaults to mcp_server/output."
+                        "description": "Optional output directory. A relative one begins in the folder the server was started in, `~` is the user's folder; the answer's `output_file` is the whole path. Defaults to MCP/server_core/output."
                     },
                     "mode": {
                         "type": "string",

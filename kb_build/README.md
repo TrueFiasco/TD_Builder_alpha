@@ -24,6 +24,10 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
   --gt-operators "…/New KB build/Output/KB/operators.json"
 ```
 
+A KB that is to be published is built with its number, `--version 0.3.0`. The manifest then has
+`version` and `release` (tag and file name), as `KB/manifest.json` in the repository needs them.
+The release pull request moves the server, the package, that manifest and the pin together.
+
 ## Layout
 
 | file | §6 | produces (meta.type) |
@@ -36,6 +40,7 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 | `gen_starting_values.py` | — | makes `corrections_data/starting-values-<build>.json` from the measurement of new operators (`--check`) |
 | `gen_file_parameters.py` | — | makes the engine's list of parameters that take a file or a folder, `MCP/engine/core/file_parameters.json`, from the measurement (`--check`) |
 | `machine_menus.py` | — | drops the values of menus TouchDesigner fills from the machine (addresses, fonts, devices, screens) and marks them `machine_menu`; used by both of the above |
+| `build_search_files.py` | — | the last step: `param_lane/` (every parameter, one entry for each distinct text, with its vector) and both search models as ONNX, for a search without torch. Nothing in 0.3.0 reads them. By hand for a KB that is built: `--kb <folder>` |
 | `td_stubs.py` / `opsnippets.py` | — | read Python facts and OPSnippets examples from the installed TouchDesigner |
 | `wiki_html.py` | — | one parse for every wiki page the build reads: paragraphs, list items, table rows and code blocks as plain text; the table of contents, edit links, glossary tooltips, the box that links a category's pages, the build picker and the wiki's own error messages are not text |
 | `wiki_pages.py` | — | page records (`concepts`): their own names and their whole text, read again from the corpus HTML each build |
@@ -59,6 +64,14 @@ registry it started from, unchanged, beside its output as `operators.base.json.x
 second, so nobody has to keep it safe by hand. All ways give the same KB. A registry that a
 build wrote (its `metadata` has a `td_build`) is refused by the build and by the regrounding,
 before either writes anything.
+
+**The four search files** (ticket 324, `build_search_files.py`): `models/all-MiniLM-L6-v2/model.onnx`,
+`models/ms-marco-MiniLM-L-6-v2/model.onnx`, `param_lane/entries.json` and `param_lane/vectors.npy`. The step
+writes nothing before its checks pass: ONNX gives what torch gives, every parameter stands in exactly one
+entry, and every vector has length 1. `manifest.json` gets their hashes under `search_files`, with the entry
+count and the embedding model. When the step fails, the rest of the KB is staged and the build ends with
+exit code 1 and the command that makes them. A publish adds `param_lane/` to `contents` of
+`scripts/vector_db_release.json`; `models/` is there already.
 
 **What a publish must keep:** `operators.base.json.xz` goes into the release zip and into
 `contents` of `scripts/vector_db_release.json`; `fetch_vector_db.py` then refuses a zip without

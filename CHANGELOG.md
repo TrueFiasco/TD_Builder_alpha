@@ -1742,6 +1742,12 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **A KB build makes the files for a search without torch** (ticket 324). Both search models
+  as ONNX (`models/<model>/model.onnx`), and `param_lane/`: every parameter of the registry,
+  one entry for each distinct code, label and description, with its vector. Loading torch
+  and sentence-transformers is most of a server's start today. Nothing in this version reads
+  the files: they are in the KB so that the code that does needs no second download. The
+  step checks itself against torch before it writes (`kb_build/build_search_files.py`).
 - **What only TouchDesigner can make is not said to be missing** (ticket 290). The warning for
   an operator name that finds nothing (ticket 219) spoke of two right designs: a name inside a
   component that its `externaltox` parameter fills while the design lists something in it, and

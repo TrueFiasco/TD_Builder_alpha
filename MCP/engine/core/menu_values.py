@@ -234,6 +234,9 @@ def left_over(param_name, value, token: str) -> Optional[tuple]:
     split = split_list(param_name, value, token)
     if split is None or split.kind in (BLOCKS, _groups.NO_PLACE):
         return None
+    short = _too_short(param_name, value, split)
+    if short:
+        return short, False
     names = component_names(param_name, value, token)
     if names is None:
         return None
@@ -260,6 +263,31 @@ def left_over(param_name, value, token: str) -> Optional[tuple]:
              f"{', '.join(_short(one) for one in rest[:5])}"
              + (f" and {len(rest) - 5} more." if len(rest) > 5 else "."))
     return (said if refuses else said + _what_to_write(param_name, value, fields, token)), refuses
+
+
+def _too_short(param_name, value, split) -> Optional[str]:
+    """The end of a warning for a list with fewer values than the fields the KB lists for
+    the parameter (``"fontcolor": [1]``: fontcolorg and fontcolorb are left as they are), or
+    an empty one (nothing is written), or None. Only for a group the old table does not have:
+    its names (``VECTOR_PARAMS``, ``INDEXED_PARAMS``) keep their rule (``list_needs``, ticket 213). A colour's
+    alpha is a parameter of its own, so a colour of three values leaves nothing out. A
+    warning, as the KB alone says it (the ruling of 24 December)."""
+    lower = str(param_name).lower()
+    if split.kind != VECTOR or not split.code or lower in VECTOR_PARAMS \
+            or lower in INDEXED_PARAMS or is_resolution(param_name):
+        return None
+    if not value:
+        return "is an empty list: nothing is written for it."
+    fields = list(split.names)
+    if len(fields) > len(value) and fields[-1].lower().endswith(("alpha", "colora")):
+        fields = fields[:-1]
+    left = fields[len(value):]
+    if not left:
+        return None
+    gives = f"{len(value)} value{'s' if len(value) > 1 else ''}"
+    return (f"has {len(fields)} fields, {', '.join(fields)}, and the list gives {gives}: "
+            f"{_values._and(left)} {'are' if len(left) > 1 else 'is'} left as "
+            f"{'they are' if len(left) > 1 else 'it is'}.")
 
 
 # The KB's types of a parameter that takes names: of operators (a Render TOP's "geometry", a
@@ -467,20 +495,48 @@ def split_list(param_name, value, token: str) -> Optional[Split]:
     return None
 
 
-def beside_one_expression(param_name, value, expression) -> str:
+def beside_one_expression(param_name, value, expression, token: str = "") -> str:
     """The end of the sentence that refuses a list given with one expression for all of it
     (``"t": {"expr": "...", "value": [1, 2, 3]}``, or the list with the expression under the
     same name in ``expressions``): the build split the list and lost the expression, silently
     (ticket 245). Both tools refuse it where the list goes to several fields
     (``design_parts``). For a parameter of one field the expression is that field's
     (``_walk``), as the build wrote it before. (A list of expressions beside the list is an
-    expression that is no text, refused before: ``param_values``, ticket 253.)"""
+    expression that is no text, refused before: ``param_values``, ticket 253.) For a list of
+    blocks of the operator ``token`` the advice puts the expression on a field of the first
+    block, beside its value, so that followed it builds (``_block_with_expression``)."""
     shown = json.dumps(str(expression), ensure_ascii=False)
+    blocks = _block_with_expression(param_name, value, str(expression), token) if token else None
+    if blocks is not None:
+        return (f"is a list of blocks, {_short(list(value), 80)}, with one expression for all "
+                f"of it, {shown}, and no build writes both. Put the expression in a block, on "
+                f"the field it is for, as in {json.dumps(blocks, ensure_ascii=False)}, or leave "
+                f"out one of the two.")
     example = [{"expr": str(expression)}, *list(value)[1:3]] + (["..."] if len(value) > 3 else [])
     return (f"is a list, {_short(list(value), 80)}, with one expression for all of it, {shown}, "
             f"and no build writes both. Put the expression in the list in the place of the "
             f"field it is for, as in {json.dumps(example, ensure_ascii=False)}, or leave out "
             f"one of the two.")
+
+
+def _block_with_expression(param_name, value, expression: str, token: str) -> Optional[list]:
+    """The list of blocks ``value`` with ``expression`` on one field of its first block: the
+    first whose value is a number, the expression beside it, else its last key. A key that
+    stands for a group of fields (``value`` of a GLSL TOP's ``vec``) gives way to the group's
+    first part (``valuex``). None where ``value`` is no list of blocks."""
+    pairs = block_pairs(param_name, value, token)
+    found = _groups.fields(token, param_name)
+    if not pairs or found is None:
+        return None
+    first = dict(value[0])
+    number = [k for k, v in first.items() if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    key = number[0] if number else list(first)[-1]
+    beside = first.pop(key)
+    group = _groups.fields(token, f"{found.code}0{key}")
+    if group is not None and group.kind == _groups.GROUP and group.names:
+        key = group.names[0][len(found.code) + 1:]
+    first[key] = ({"expr": expression, "value": beside} if number else {"expr": expression})
+    return [first, *list(value)[1:2]] + (["..."] if len(value) > 2 else [])
 
 
 # The last letter of a parameter that is one field of several (tx, colorr, fromrange1).
@@ -693,7 +749,8 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
                 if strict:
                     raise
                 continue
-            if isinstance(beside, str):
+            # the list's own expression in the place of the field comes first, as on main
+            if isinstance(beside, str) and inline_expression is None:
                 inline_expression, promote = beside, False
         elif split is not None and split.kind == BLOCKS:
             yield Entry(BLOCKS, param_name, split.code, param_value, inline_expression,

@@ -2656,12 +2656,19 @@
   - A sequence (`const`, `fills`, a GLSL TOP's `vec`): a list of blocks, each an object
     with the fields of block 0 without `<name>0`, goes to the fields of each block:
     `[{"name": "speed", "value": 0.5}]` is `const0name`, `const0value`. Each field is then
-    written as if given by itself. Any other list is left out, and both tools name the
-    fields of block 0 and the list of blocks in one warning.
+    written as if given by itself, and both tools say of it what they say of the same field
+    given by itself: null or a list with null in it is refused, a list too long for the
+    field is named. `td_validate` takes a list of blocks under `params` as under
+    `parameters`. Any other list is left out, and both tools name the fields of block 0
+    and the list of blocks in one warning.
   - A parameter of one field: its first value, as if given alone; null or an object there
     is refused as before. One expression given for the list is that field's, with the first
     value beside it, as the build wrote it before. A null or an object among the values left
     over is never written: the warning names it as the design gives it (`Left over: null.`).
+  - A list with fewer values than the fields the KB lists, for a name the old table does
+    not have (`"fontcolor": [1]`), and an empty list: one warning, which names the fields
+    left as they are, or says that nothing is written. A colour of three values leaves
+    nothing out: the alpha is a parameter of its own.
   - A list with more values than the operator has fields: the fields there are, and a
     warning in both tools that names the operator's place, its fields, the rest, and what
     to write instead (`'c/n1': parameter 'period' has 1 field, period, and the list gives 2
@@ -2693,7 +2700,10 @@
     several fields, both tools refuse it now, and say to put the expression in the list in
     the place of its field. On a parameter of one field, and on an operator with one angle,
     the expression is written with the value, and no sentence says it is lost. A loaded
-    component's file replaces the value, so nothing is refused there. A list of expressions
+    component's file replaces the value, so nothing is refused there. For a list of blocks
+    the advice puts the expression on a field of the first block, beside its value. An
+    expression in the list itself comes before one given for the whole list, as before. A
+    list with no place is left out whole, with its own warning. A list of expressions
     beside the list (`"expressions": {"t": ["absTime.seconds", "0", "0"]}`) is an expression
     that is no text: refused in ticket 253's sentence.
 - **A search finds the same at every start** (ticket 06). The build left the last part of the

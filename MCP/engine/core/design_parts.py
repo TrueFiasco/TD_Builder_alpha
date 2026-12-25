@@ -1162,10 +1162,13 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                 left_over.extend(filter(None, (_values.two_expressions(node.name, pname, one),
                                                _values.object_warning(node.name, pname, one))))
         given_lower = {str(k).lower() for k in params}
-        for pname, given in [(k, v) for k, v in rest.items() if k not in own] + list(items):
+        def judge(pname, given):
+            """The sentences for one parameter value of ``node``. A field of a list of
+            blocks comes here too, under its own name (``vec0value``), so it is said of
+            as if the design gave it by itself, as both builds write it (``_walk``)."""
             if str(pname) == "uniforms" and isinstance(given, (dict, list)):
                 said.append(glsl_uniforms.misplaced(node.name, token, given))
-                continue
+                return
             block = menu_values.block_fields(token, pname) if _values.unread_keys(given) else ()
             twice = _values.two_expressions(node.name, pname, given)
             if twice:
@@ -1174,7 +1177,7 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                 value, expr, _promote = _values.value_and_expr(node.name, pname, given, block)
             except ValueError as e:
                 said.append(str(e))
-                continue
+                return
             # No list here knows the parameters of a component that comes from a file, nor
             # the fields of its own ones (ticket 264).
             loaded = node.is_external and not node.is_container
@@ -1187,31 +1190,30 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                     else menu_values.size_in_one(pname, token)
                 if one:
                     said.append(f"'{node.name}': parameter '{pname}' is {str(given)[:80]}. {one}")
-                continue
+                return
             split = None if unlisted else menu_values.split_list(pname, value, token)
             # A list and one expression: a list for several fields is refused, by both tools
             # (ticket 245), and one for one field, or the one angle of an operator that turns in
             # one plane (ticket 291), gets the expression with its value (menu_values._walk). A
             # loaded component's file replaces the value: nothing is judged there. (An
             # expression that is no text is refused before, ticket 253.)
-            if expr and split is not None and not loaded and split.kind != menu_values.ONE:
+            # A list with no place is left out whole, with its own warning (below).
+            if expr and split is not None and not loaded \
+                    and split.kind not in (menu_values.ONE, param_groups.NO_PLACE):
                 said.append(f"'{node.name}': parameter '{pname}' "
-                            + menu_values.beside_one_expression(pname, value, expr))
-                continue
+                            + menu_values.beside_one_expression(pname, value, expr, token))
+                return
             if split is not None and split.kind == menu_values.BLOCKS:
                 for name, one in menu_values.block_pairs(pname, value, token):
-                    try:
-                        _values.value_and_expr(node.name, name, one)
-                    except ValueError as e:
-                        said.append(str(e))
-                continue
+                    judge(name, one)
+                return
             if split is not None and split.kind == param_groups.NO_PLACE:
-                continue            # left out, with the warning of param_groups.sentence
+                return              # left out, with the warning of param_groups.sentence
             needs = None if unlisted else menu_values.list_needs(pname, value, token)
             if needs:
                 said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
                             f"{needs}")
-                continue
+                return
             more = None if unlisted else menu_values.left_over(pname, value, token)
             if more and (more[1] or not loaded):
                 # a warning names the operator by its place below the root (c/n1), as
@@ -1220,7 +1222,7 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                     f"'{node.name if more[1] else node.rel_path}': parameter '{pname}' "
                     f"{more[0]}")
                 if more[1]:
-                    continue
+                    return
             names = None if unlisted else menu_values.component_names(pname, value, token)
             # null or an object in the list: no build writes it, as on main (refused below);
             # the sentence gives the form of the parameter
@@ -1231,20 +1233,20 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
             if one:     # a warning, the owner's ruling (24 Dec): the build goes ahead
                 (said if held else left_over).append(
                     f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. {one}")
-                continue
+                return
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):
-                continue
+                return
             if names is None and None in value:
                 said.append(_values.no_value(node.name, pname, "a list with null in it"))
-                continue
+                return
             if names is None:
                 said.append(
                     f"'{node.name}': parameter '{pname}' is a list with an object in it: "
                     f"{str(value)[:80]}. The build does not split a list for this parameter. "
                     f"Give each component as a parameter under its own name (tx, ty), with "
                     f"its own value or {{\"expr\": \"absTime.seconds\"}}.")
-                continue
+                return
             for name, one in zip(names, value):
                 try:
                     _values.value_and_expr(node.name, name, one)
@@ -1254,6 +1256,8 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                 unread = _values.object_warning(node.name, name, one)
                 if unread:
                     left_over.append(unread)
+        for pname, given in [(k, v) for k, v in rest.items() if k not in own] + list(items):
+            judge(pname, given)
     return said
 
 

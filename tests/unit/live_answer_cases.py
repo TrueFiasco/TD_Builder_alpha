@@ -1471,6 +1471,26 @@ case("script.follow_did_not_move_no_error", "execute_python_script", _RUN,
      D(plus(SCRIPT, follow={"moved": False, "why": "busy"})))
 case("script.older_no_undo", "execute_python_script", _RUN, D(without(SCRIPT, "undo")))
 case("script.as_1_4_1", "execute_python_script", _RUN, D({"result": 2, "stdout": "", "stderr": ""}))
+# A script that closes the project: the component is asked first (ticket 195).
+_CLOSE = {"script": "project.quit(force=True)"}
+_LOOKS = D({"mcpApiVersion": "1.26.0", "looksBeforeClosing": True})
+case("script.closing", "execute_python_script", _CLOSE, _LOOKS, D(plus(SCRIPT, result=None)))
+case("script.closing_held_back", "execute_python_script", _CLOSE, _LOOKS,
+     E("The script was not run: it calls project.quit(...), and the project has unsaved work."))
+case("script.closing_older", "execute_python_script", _CLOSE, D({"mcpApiVersion": "1.25.0"}),
+     D(plus(SCRIPT, result=None)),            # not used: the script is not sent
+     lacks="closing_over_unsaved_work", twin="script.closing")
+case("script.closing_older_said_so", "execute_python_script",
+     {**_CLOSE, "unsaved_work_is_lost": True}, D(plus(SCRIPT, result=None)))
+case("script.closing_not_asked", "execute_python_script", _CLOSE, X("ReadTimeout"))
+# A load with the statement: a component that takes it for one does not get it (ticket 326).
+_LOAD = {"script": "project.load('C:/shows/other.toe')", "unsaved_work_is_lost": True}
+case("script.loading", "execute_python_script", _LOAD,
+     D({"mcpApiVersion": "1.27.0", "looksBeforeClosing": True, "loadWaitsForASave": True}),
+     D(plus(SCRIPT, result=None, loading=True)))
+case("script.loading_older", "execute_python_script", _LOAD, _LOOKS,
+     D(plus(SCRIPT, result=None)),            # not used: the script is not sent
+     lacks="load_waits_for_a_save", twin="script.loading")
 case("script.cut", "execute_python_script", _RUN, D(plus(SCRIPT, stdout=LONG)),
      answer_max_bytes=SMALL)
 case("script.long_whole", "execute_python_script", _RUN, D(plus(SCRIPT, stdout=LONG)))

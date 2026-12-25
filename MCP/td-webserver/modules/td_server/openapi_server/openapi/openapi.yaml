@@ -2,7 +2,7 @@
   "info": {
     "description": "OpenAPI schema for generating TouchDesigner API client code",
     "title": "TouchDesigner API",
-    "version": "1.24.0"
+    "version": "1.27.0"
   },
   "openapi": "3.0.0",
   "servers": [
@@ -813,6 +813,10 @@
                   "script_id": {
                     "type": "string",
                     "description": "Optional. The client's id for this script (letters, digits, _ . -, up to 64). The result and printed output are kept under it; GET /api/td/server/mutation_status?script_id=<id> returns them."
+                  },
+                  "unsaved_work_is_lost": {
+                    "type": "boolean",
+                    "description": "Optional. true: a script that calls project.quit(...) may do so although the project has, or can have, unsaved work. Without it such a script is not run and the answer names the last unsaved changes. Counts for this request only. It does not cover project.load(...), which waits until the work is saved."
                   }
                 }
               }

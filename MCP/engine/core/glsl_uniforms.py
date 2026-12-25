@@ -9,7 +9,8 @@ Accepted forms (both write one Vectors-page slot per uniform, vec{N}name/value{x
   * dict form  {"uScale": 1.5, "uColor": [1, 0, 0, 1]}
                a value may also be {"value": 0, "expr": "absTime.seconds"}
   * list form  [{"name": "uTime", "value": 0, "expr": "absTime.seconds"}, ...]
-               keys: name, value, expr (or expression), type
+               keys: name, value, expr (or expression), type; its value may be an
+               object as in the dict form (ticket 251)
 A value is a number or 1-4 numbers; an expression is a string (one per component as a
 list, or a {"x"/"y"/"z"/"w": ...} dict). Anything else is refused with a message that
 names the operator, the bad entry, and the right form.
@@ -111,13 +112,29 @@ def _entries(uniforms, op_name):
                 out.append((_show({k: v}), {"name": k, "value": v}))
         return out
     if isinstance(uniforms, list):
-        return [(_show(u), u) for u in uniforms]
+        return [(_show(u), _opened(u, op_name)) for u in uniforms]
     raise _Bad(f"operator '{op_name}': `uniforms` is {_show(uniforms)}, not a dict or a list "
                f"of uniforms. Write it as {RIGHT_FORM}.")
 
 
 class _Bad(Exception):
     pass
+
+
+def _opened(entry, op_name):
+    """A list entry whose value is an object of the dict form ({"value": {"expr": ...}}),
+    with that object's keys beside its name, as the dict form reads it (ticket 251). A key
+    given inside and beside the object with another value is refused."""
+    inner = entry.get("value") if isinstance(entry, dict) else None
+    if not (isinstance(inner, dict) and inner and set(inner) <= set(_VALUE_KEYS)):
+        return entry
+    out = {k: v for k, v in entry.items() if k != "value"}
+    for key, value in inner.items():
+        if out.get(key) not in (None, "") and out[key] != value:
+            raise _Bad(f"operator '{op_name}': uniform {_show(entry)} gives '{key}' inside "
+                       f"its value and beside it, with another value. Give it once.")
+        out[key] = value
+    return out
 
 
 def _components(shown, entry, op_name):
@@ -246,14 +263,13 @@ def no_effect_message(op_name, op_type) -> str:
             f"(e.g. \"vec0name\", \"vec0valuex\").")
 
 
-def design_uniform_findings(builder_json, as_tox: bool = False):
+def design_uniform_findings(builder_json):
     """td_validate's half: [(severity, message)] for every operator in a builder-shape
     design that carries `uniforms`, at any depth. "error" = the builder would refuse the
     build with this same message; "warning" = `uniforms` has no effect. The nodes are the
-    ones the builder writes, each judged by the token it writes (core/design.py; ``as_tox``
-    reads the ``"parent"`` form as the .tox builder does)."""
+    ones the builder writes, each judged by the token it writes (core/design.py)."""
     findings = []
-    for node in _design.read(builder_json, as_tox=as_tox).in_design_order():
+    for node in _design.read(builder_json).in_design_order():
         raw = node.raw
         if "uniforms" not in raw:
             continue

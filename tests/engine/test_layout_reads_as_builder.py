@@ -11,9 +11,9 @@ builder:
     td_validate said nothing;
   * with KB/docked_dats.json missing the builder fell back to a built-in table and the
     planner to nothing;
-  * the ``.tox`` builder puts an operator that names a ``"parent"`` inside that parent;
-    td_validate read it at the top level and reported overlaps between nodes that do not
-    share a level.
+  * the builder puts an operator that names a ``"parent"`` inside that parent (the
+    ``.tox`` builder at first, both since ticket 97); td_validate read it at the top level
+    and reported overlaps between nodes that do not share a level.
 
 The rules these tests hold:
   * for every spelling of a GLSL type the builder accepts, two operators in a row build
@@ -21,8 +21,8 @@ The rules these tests hold:
   * where a design's own positions do overlap, td_validate and the build say the same;
   * the same holds inside a container, with the docked-DAT KB missing, and for a type whose
     family the builder takes from the container's name;
-  * a ``.tox`` design using ``"parent"`` gets no overlap between levels, and the predicted
-    tiles are the built ones;
+  * a design using ``"parent"`` gets no overlap between levels, and the predicted tiles
+    are the built ones, in both modes;
   * a design that gives every position builds the same files whatever the plan says;
   * no tile number is written in the builder sources;
   * a parameter value that starts and ends with a double quote but is not one quoted token
@@ -279,7 +279,7 @@ def test_with_the_docked_dat_kb_missing_validate_and_build_still_agree(tmp_path,
 
 
 # ---------------------------------------------------------------------------
-# The .tox builder's "parent" form
+# The "parent" form
 # ---------------------------------------------------------------------------
 # Code review of December 2026, finding 12.
 PARENT_FORM = {"operators": [
@@ -288,17 +288,12 @@ PARENT_FORM = {"operators": [
     {"name": "in1", "type": "in", "family": "SOP", "parent": "geo1", "position": [0, 0]}]}
 
 
-def test_a_tox_design_with_the_parent_form_gets_no_false_overlap(tmp_path):
-    b = _same_as_build(tmp_path, PARENT_FORM, tox=True)
-    assert _advice(PARENT_FORM, tox=True) == [] == _advisories(b)
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_a_design_with_the_parent_form_gets_no_false_overlap(tmp_path, tox):
+    """A .toe build wrote 'in1' at the top level, on top of 'a', until ticket 97."""
+    b = _same_as_build(tmp_path, PARENT_FORM, tox=tox)
+    assert _advice(PARENT_FORM, tox=tox) == [] == _advisories(b)
     assert set(b._placed) == {"", "geo1"} and list(b._placed["geo1"]) == ["in1"]
-
-
-def test_the_toe_builder_ignores_parent_and_the_flat_reading_says_so(tmp_path):
-    # A .toe build writes 'in1' at the top level, on top of 'a': the flat reading is the
-    # true one there.
-    b = _same_as_build(tmp_path, PARENT_FORM, tox=False)
-    assert len(_advisories(b)) == 1 and "'a' and 'in1'" in _advisories(b)[0]
 
 
 PARENT_FORMS = {
@@ -320,14 +315,16 @@ PARENT_FORMS = {
 }
 
 
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
 @pytest.mark.parametrize("name", list(PARENT_FORMS))
-def test_parent_form_tiles_are_predicted_as_the_tox_builder_writes_them(tmp_path, name):
-    _same_as_build(tmp_path, PARENT_FORMS[name], tox=True)
+def test_parent_form_tiles_are_predicted_as_the_builder_writes_them(tmp_path, name, tox):
+    _same_as_build(tmp_path, PARENT_FORMS[name], tox=tox)
 
 
-def test_children_that_share_a_spot_inside_a_parent_are_named_in_that_parent(tmp_path):
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_children_that_share_a_spot_inside_a_parent_are_named_in_that_parent(tmp_path, tox):
     design = PARENT_FORMS["children share a spot"]
-    got = _advice(design, tox=True)
+    got = _advice(design, tox=tox)
     assert len(got) == 1 and "in 'geo1'" in got[0] and "'x' and 'y'" in got[0], got
 
 
@@ -432,11 +429,8 @@ def test_td_validate_says_what_the_build_says_for_glsl_without_a_family(tmp_path
 
 
 @pytest.mark.requires_kb
-def test_td_validate_reads_the_parent_form_as_the_tox_builder_does(tmp_path):
-    assert _overlap_warnings(_validate(PARENT_FORM)) == []
-    as_tox = dict(PARENT_FORM, meta={"mode": "tox"})
-    assert _overlap_warnings(_validate(as_tox)) == []
-    # A design that says it is a .toe is read flat, as the .toe builder writes it.
-    as_toe = dict(PARENT_FORM, meta={"mode": "toe"})
-    b = _build(tmp_path, PARENT_FORM, tox=False)
-    assert _overlap_warnings(_validate(as_toe)) == _advisories(b) != []
+def test_td_validate_reads_the_parent_form_as_the_builder_does():
+    """Whatever mode the design says it is for: td_build_project takes the mode as an
+    argument and does not read that key."""
+    for meta in ({}, {"meta": {"mode": "tox"}}, {"meta": {"mode": "toe"}}):
+        assert _overlap_warnings(_validate({**PARENT_FORM, **meta})) == []

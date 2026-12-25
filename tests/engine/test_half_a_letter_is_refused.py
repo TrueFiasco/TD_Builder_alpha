@@ -119,6 +119,7 @@ def test_both_tools_refuse_it_in_one_sentence_before_any_file(server, tmp_path, 
      "'t': parameter 'text'"),
     ({"containers": [{"name": "box", "parameters": {"Title": CUT}, "customPars": [
         {"name": "Title", "type": "str"}]}]}, "'box': parameter 'Title'"),
+    ({"containers": [{"name": "box", "external_tox": f"{CUT}.tox"}]}, "'box': \"external_tox\""),
 ])
 def test_what_the_design_gives_beside_its_operators_is_read_too(server, tmp_path, more, place):
     said = _refused(server, tmp_path, {"operators": [_op(), _table()], **more}, mode="toe")
@@ -170,11 +171,8 @@ def test_what_no_build_writes_may_hold_one(server, tmp_path):
 @pytest.mark.parametrize("design", [
     {"operators": [_op(customPars=[{"name": "Title", "type": "str", "default": CUT}])]},
     {"operators": [_op(customPages=[{"name": CUT, "parameters": []}])]},
-    {"operators": [], "containers": [{"name": "box", "external_tox": CUT,
-                                      "operators": [_op()]}]},
     {"operators": [_comp(external_tox="a.tox", params={"externaltox": CUT})]},
-], ids=["custom parameters off a COMP", "their page", "external_tox of a containers entry",
-        "a parameter the file's name replaces"])
+], ids=["custom parameters off a COMP", "their page", "a parameter the file's name replaces"])
 @pytest.mark.requires_kb
 def test_a_known_key_that_is_not_written_there_may_hold_one(server, tmp_path, design):
     assert _ask(server, "td_validate", network=design)["valid"] is True

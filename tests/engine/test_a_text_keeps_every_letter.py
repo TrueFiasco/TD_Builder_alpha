@@ -275,6 +275,20 @@ def test_a_dats_own_text_stands_as_it_is(built):
     assert "10 °C" in built("cells.table") and M not in built("cells.table")
 
 
+@pytest.mark.parametrize("file", ["a.csv", "my files/a.csv", "Größe.csv", "10 °C/Größe 1.csv",
+                                  "sub\\a.csv", "sub two\\a.csv", 'a"b.csv'])
+def test_the_builds_own_check_finds_a_linked_file_by_its_name(tmp_path, file):
+    """The build looks whether a DAT's text is in the file its .parm names (design_parts.missing).
+    By a rule of its own for that line it found none whose name has such a letter or a
+    backslash, and said nothing about what is in it."""
+    from core.design_parts import _linked_file
+    parm = tmp_path / "d.parm"
+    parm.write_bytes(f"?\nfile 0 {parm_text.written(file)}\nsyncfile 0 on\n?\n".encode("utf-8"))
+    assert _linked_file(parm) == file
+    parm.write_bytes(b"?\nfile 49 a.csv me.name\n?\n")            # an expression names none
+    assert _linked_file(parm) is None
+
+
 def test_a_warning_shows_the_texts_and_not_the_form_of_the_file():
     from meta_agentic.execution.toe_builder_bridge import _twice_warning
     dropped = ["0 " + parm_text.written('op("lfo1")[0] + 1'), parm_text.written("C:\\a b\\")]

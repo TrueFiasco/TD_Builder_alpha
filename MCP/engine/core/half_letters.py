@@ -19,9 +19,9 @@ import re
 from typing import Any, Iterator, List, Optional, Tuple
 
 from . import custom_pars as _custom_pars
+from . import design as _design
 from . import design_parts as _parts
 from . import glsl_uniforms as _uniforms
-from . import operator_flags as _flags
 from . import param_names as _names
 from . import param_values as _values
 
@@ -56,16 +56,11 @@ def _shown(text: str, beside: int = 20) -> str:
     return ("..." if start else "") + near + ("..." if end < len(text) else "")
 
 
-def _external(node) -> bool:
-    """Is the file in its "external_tox" written? An entry of ``containers`` has none."""
-    return node.is_external and node.kind != "container"
-
-
 def _parameters(node, linked: bool) -> Iterator[Tuple[str, Any]]:
     """The parameters of ``node`` a build writes, with every text of each value."""
     params = dict(node.params_or_none() or {})
     token = _parts.written_token(node)
-    if _external(node):                 # the line of its file comes after it and wins
+    if node.is_external:                # the line of its file comes after it and wins
         params = {n: v for n, v in params.items() if str(n).lower() != "externaltox"}
     if token.startswith("DAT:"):        # the file it has its text from is read, not written
         file = _names.text_file(params, node.raw.get("file"), token)
@@ -86,7 +81,7 @@ def _written(node, texts, linked: bool) -> Iterator[Tuple[str, Any]]:
     """(what the design calls it, what it gives) of all a build writes from ``node`` that
     may be any text."""
     raw = node.raw
-    if node.is_palette and not getattr(node, "parent_form", False):
+    if node.is_palette:
         return                          # loaded as it was saved
     yield from _parameters(node, linked)
     if _parts.written_token(node).startswith("COMP:"):          # no other operator has them
@@ -100,7 +95,7 @@ def _written(node, texts, linked: bool) -> Iterator[Tuple[str, Any]]:
             yield f"uniform '{uniform['name']}'", uniform
     for text in texts:
         yield f"\"{text.field}\"", text.value
-    if _external(node):
+    if node.is_external:
         yield "\"external_tox\"", raw.get("external_tox") or raw.get("externaltox")
 
 
@@ -109,7 +104,7 @@ def problem(parts) -> Optional[str]:
     tree = parts.design
     if _cut(tree.network) is None:
         return None
-    linked = not _flags.is_on(tree.network.get("standalone", True))
+    linked = not _design.standalone(tree.network)
     texts = {}
     for text in parts.texts:
         texts.setdefault(id(text.node), []).append(text)

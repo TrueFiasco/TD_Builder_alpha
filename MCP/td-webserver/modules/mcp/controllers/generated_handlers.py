@@ -11,6 +11,7 @@ Date: 2024-12-28
 import json
 from typing import Any
 
+from mcp.controllers.tier_policy import read_only_enabled
 from mcp.services.api_service import api_service
 from utils.logging import log_message
 from utils.types import LogLevel, Result
@@ -328,6 +329,8 @@ def exec_python_script(**kwargs) -> Result:
         - script: Required. Python script to execute.
         - script_id: Optional. The client's id for this script; its result is kept
           under it for get_mutation_status.
+        - unsaved_work_is_lost: Optional. true: a script may quit over unsaved work. It
+          does not cover project.load.
     """
     log_message(f"exec_python_script called with kwargs: {kwargs}", LogLevel.DEBUG)
 
@@ -343,7 +346,10 @@ def exec_python_script(**kwargs) -> Result:
 
     script_id = body.get("script_id") or kwargs.get("script_id")
 
-    return api_service.exec_python_script(script, script_id=script_id)
+    return api_service.exec_python_script(
+        script, script_id=script_id,
+        unsaved_work_is_lost=body.get(
+            "unsaved_work_is_lost", kwargs.get("unsaved_work_is_lost")))
 
 
 def get_td_python_classes(**kwargs) -> Result:
@@ -425,4 +431,6 @@ def get_module_help(**kwargs) -> Result:
             "success": False,
             "error": f"Invalid mode {mode!r}; must be 'summary' or 'full'",
         }
-    return api_service.get_module_help(module_name, mode=mode)
+    # Read-only mode (ticket 196): loading a module for its help runs the module's code.
+    return api_service.get_module_help(
+        module_name, mode=mode, loaded_only=read_only_enabled())

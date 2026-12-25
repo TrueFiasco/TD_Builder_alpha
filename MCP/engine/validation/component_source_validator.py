@@ -76,7 +76,6 @@ from __future__ import annotations
 
 import re
 import sys
-from collections import Counter
 from pathlib import Path as _Path
 
 sys.path.insert(0, str(_Path(__file__).parent.parent))
@@ -86,7 +85,7 @@ from core.component_registry import (  # noqa: E402
     connectors, load_registry, palette_param_drop_message, unknown_component_message)
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
 from core.wires import (  # noqa: E402
-    below_root, connection_place, into_loaded, out_of_loaded, two_wires)
+    below_root, connection_place, into_loaded, node_at, out_of_loaded, two_wires)
 
 _OUT_ALNUM = "out"
 _INPUT_CODES = {"no_inputs": "COMPONENT_HAS_NO_INPUTS", "unknown": "UNKNOWN_COMPONENT_INPUT",
@@ -195,15 +194,10 @@ class ComponentSourceValidator:
 
         if isinstance(network_json, TDNetwork):
             root = (network_json.metadata.root_comp or "").strip("/")
-            count = Counter(self._norm_identity(op.path, root) for op in network_json.operators)
             for op in network_json.operators:
                 cd = getattr(op, "custom_data", None) or {}
                 cio = cd.get("component_io")
                 if not cio:
-                    continue
-                # One name in two parents of the "parent" form has one path here, so a wire
-                # does not say which it means: the converter has judged it (core/wires.py).
-                if cio.get("kind") == "comp" and count[self._norm_identity(op.path, root)] > 1:
                     continue
                 # key by FULL normalized IDENTITY, never basename: two same-basename comps at
                 # different paths stay distinct, and an explicit inner ref can never collide
@@ -258,17 +252,14 @@ class ComponentSourceValidator:
                     for p in getattr(network_json, "nested_palettes", None) or []]
         if not isinstance(network_json, dict):
             return []
-        meta = network_json.get("meta") if isinstance(network_json.get("meta"), dict) else {}
         root = str((network_json.get("metadata") or {}).get("root_comp") or "project1")
         top = {id(o) for key in ("operators", "containers")
                for o in (network_json.get(key) or []) if isinstance(network_json.get(key), list)}
         try:
-            as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
-                      and _design.uses_parent_form(network_json))
             found = []
-            for node in _design.read(network_json, as_tox=as_tox, root=root).in_design_order():
+            for node in _design.read(network_json, root=root).in_design_order():
                 raw = node.raw
-                if id(raw) in top or not isinstance(raw, dict) or not raw.get("palette"):
+                if id(node.given) in top or not node.is_palette:
                     continue
                 dropped = sorted({str(k) for key in ("parameters", "params", "expressions")
                                   if isinstance(raw.get(key), dict) for k in raw[key]})
@@ -353,9 +344,12 @@ class ComponentSourceValidator:
         components, connections = self._components_and_connections(network_json)
 
         # Per component, at every depth: a palette name nobody registered, parameters the
-        # build drops.
-        for ident, name, iface in [*((i, i, f) for i, f in components.items()),
-                                   *self._nested_palettes(network_json)]:
+        # build drops. One of the design's own list that names a "parent" is inside that
+        # component: it is told there, once.
+        inside = self._nested_palettes(network_json)
+        told = {path.split("/", 2)[-1] for path, _name, _iface in inside}
+        for ident, name, iface in [*((i, i, f) for i, f in components.items() if i not in told),
+                                   *inside]:
             if iface.get("kind") != "palette":
                 continue
             if not iface.get("known"):
@@ -385,9 +379,9 @@ class ComponentSourceValidator:
                     if found:
                         sev, msg, sugg = found
                         add(sev, "COMPONENT_AS_SOURCE", msg, place(i, "from"), sugg)
-            elif src and "/" in src:
-                head, rest = src.split("/", 1)
-                iface = components.get(head)
+            else:
+                head, below = node_at(components, src)
+                iface, rest = components.get(head), "/".join(below)
                 if iface is not None and iface.get("kind") == "external_tox":
                     unchecked.setdefault(head, []).append(label)
                 elif iface is not None and iface.get("kind") == "palette" and iface.get("known"):
@@ -398,10 +392,8 @@ class ComponentSourceValidator:
                         add("error", "UNKNOWN_COMPONENT_OUTPUT", problem, place(i, "from"),
                             f"{head}/{outs[0]}" if outs else None)
             # TARGET: a wire into a palette / external_tox component.
-            if not dst:
-                continue
-            head, _, rest = dst.partition("/")
-            iface = components.get(head)
+            head, below = node_at(components, dst)
+            iface, rest = components.get(head), "/".join(below)
             if iface is None or iface.get("kind") not in ("palette", "external_tox"):
                 continue
             if iface.get("kind") == "external_tox":
@@ -460,7 +452,7 @@ class ComponentSourceValidator:
             if len(srcs) > 1:
                 add("error", "TWO_WIRES_ON_ONE_INPUT", two_wires(
                     comp, f"In op '{suffix}'",
-                    [{"label": f"'{s}' -> '{comp}/{suffix}'"} for s in srcs]),
+                    [{"label": f"'{s}' -> '{comp}/{suffix}'"} for s in srcs], loaded=True),
                     place(list(srcs.values())[1], "to"))
         for kind, sentence, w, in_op in into_loaded(comp, tox, in_names,
                                                     bool(iface.get("index_authority")), wires)[1]:

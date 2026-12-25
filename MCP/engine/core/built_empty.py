@@ -28,7 +28,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from . import component_registry as _registry
 from . import design as _design
-from .operator_flags import _listed
+from . import operator_flags as _flags      # as a module: it loads this one (by way of wires)
 
 CODE = "COMPONENT_BUILT_EMPTY"         # td_validate's
 WIDGETS_IN = "UI/Basic Widgets"        # the palette folder of the widgets
@@ -128,7 +128,7 @@ def _sentence(kind: str, paths: List[str], cloned: bool) -> str:
                  "that file in \"external_tox\""]
     if new.other:
         ways.append(new.other)
-    said = [f"{_listed(paths)} ({kind.capitalize()} COMP) will be empty: TouchDesigner fills "
+    said = [f"{_flags._listed(paths)} ({kind.capitalize()} COMP) will be empty: TouchDesigner fills "
             f"{_a(kind)} itself when it makes one ({new.puts}), but the build writes only what "
             f"the design lists."]
     if cloned:
@@ -145,9 +145,7 @@ def findings(design) -> List[str]:
     at every depth. A warning, never an error: an empty button is a place to click on."""
     found: Dict[str, Tuple[List[str], List[bool]]] = {}
     for node in design.in_design_order():
-        # its children may also be written elsewhere: the "parent" form of a .tox
-        kind = left_empty(node.raw, node.listed) \
-            if node.family == "COMP" and not node.children() else ""
+        kind = left_empty(node.raw, node.listed) if node.family == "COMP" else ""
         if kind:
             paths, cloned = found.setdefault(kind, ([], []))
             paths.append(node.rel_path)

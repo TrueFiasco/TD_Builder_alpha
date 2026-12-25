@@ -329,3 +329,39 @@ def test_both_tools_say_the_same(server, tmp_path, monkeypatch, label, key, plac
     files = {p.relative_to(folder).as_posix(): p.read_bytes().decode()
              for p in folder.rglob("*.parm")}
     assert _turn_lines(files) == lines
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("token", ["TOP:transform", "TOP:circle", "TOP:comp"])
+def test_a_list_and_one_expression_is_said_of_by_neither_tool(server, tmp_path, monkeypatch,
+                                                               token):
+    """The expression is the one angle's, and written: no sentence of either tool says it was
+    lost. Every warning is read, not only those about turns (the sentence for a list and one
+    expression that is split is ``design_parts``'s, from ``main``)."""
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+
+    def packed(self, name):
+        path = Path(self.output_dir) / f"{name}.toe"
+        path.write_bytes(b"packed " * 60)
+        return path
+
+    monkeypatch.setattr(ToeBuilderBridge, "_collapse", packed)
+    code = ONE_ANGLE[token]
+    # one wire in, as a Transform TOP needs, so that no warning is left about its input
+    design = {"operators": [_op("TOP:noise", "n1"),
+                            _op(token, parameters={code: {"expr": EXPR, "value": [0, 0, 45]}})],
+              "connections": [{"from": "n1", "to": "t1"}]}
+
+    def ask(tool, **arguments):
+        return json.loads(asyncio.run(
+            server.call_tool(tool, copy.deepcopy(arguments)))[0].text)
+
+    verdict = ask("td_validate", network=design)
+    assert verdict["valid"] is True and verdict["warnings"] == [], verdict["warnings"]
+    folder = tmp_path / "out"
+    answer = ask("td_build_project", design=design, project_name="p", output_dir=str(folder),
+                 mode="toe")
+    assert answer["status"] == "SUCCESS" and not answer.get("warnings"), answer
+    files = {p.relative_to(folder).as_posix(): p.read_bytes().decode()
+             for p in folder.rglob("*.parm")}
+    assert _turn_lines(files) == [f"{code} 49 45 {EXPR}"]

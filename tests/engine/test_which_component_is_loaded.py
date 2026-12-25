@@ -25,7 +25,7 @@ for _p in (str(_REPO_ROOT), str(_REPO_ROOT / "MCP" / "server_core")):
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
-from core import component_manifest, component_registry  # noqa: E402
+from core import component_manifest, component_registry, loaded_component  # noqa: E402
 from core.format_converter import FormatConverter  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
@@ -533,6 +533,130 @@ def test_a_switch_is_off_where_touchdesigner_reads_it_as_off(tmp_path, tox, valu
     _folder, built = _build(tmp_path / "out", design)
     for said in (built, _checked(design)[1]):
         assert bool([w for w in said if "does not load" in w]) is off, said
+
+
+def _switch_line(folder):
+    """The constant in the finished line of the link's switch, None without a line."""
+    lines = [x.split(" ", 2) for x in _lines(folder) if x.startswith("enableexternaltox ")]
+    assert len(lines) < 2 and all(mode == "0" for _name, mode, _value in lines)
+    return lines[0][2] if lines else None
+
+
+@pytest.mark.parametrize("value", [
+    True, False, 0, 1, 0.5, 2, -1, "0", "1", "", "on", "off", "On", "OFF", "true", "False", "yes",
+    "no", "No", "maybe", {"raw": "no"}, {"raw": "off"}, {"value": False}], ids=str)
+def test_what_is_said_of_the_switch_is_what_its_line_does(tmp_path, tox, value):
+    """The sentence is made from the design, TouchDesigner reads the line. A step that writes
+    a word another way has to be asked by ``loaded_component._switched_off`` as well."""
+    design = _design(_fx(tox(PLAIN), parameters={"enableexternaltox": value}))
+    folder, built = _build(tmp_path / "out", design)
+    line = _switch_line(folder)         # without one the switch is as on a new Base COMP: on
+    off = line is not None and loaded_component.reads_as_off(line)
+    for said in (built, _checked(design)[1]):
+        assert bool([w for w in said if "does not load" in w]) is off, (line, said)
+
+
+def _by_parameter(path, **kw):
+    """``fx``, a Base COMP that names the file in its own parameter."""
+    given = {key: dict(kw.pop(key)) for key in ("parameters", "params") if key in kw}
+    return {"name": "fx", "type": "base", "family": "COMP", **kw, **given,
+            "parameters": {"externaltox": path, **given.get("parameters", {})}}
+
+
+@pytest.mark.requires_kb
+@AT
+def test_a_word_that_is_neither_on_nor_off_is_said_in_both_forms(tmp_path, tox, mode, place):
+    """The field was silent: the component is loaded, and nothing said the word did nothing."""
+    path, said = tox(PLAIN), []
+    for i, form in enumerate((_fx, _by_parameter)):
+        design = _design(form(path, parameters={"enableexternaltox": "no"}), place=place)
+        folder, built = _build(tmp_path / f"out{i}", design, mode)
+        assert _switch_line(folder) == "no"
+        said.append([w for w in built if "neither on nor off" in w])
+    assert len(said[0]) == 1 and said[0] == said[1]
+    assert f"'{_at(place)}'" in said[0][0] and "leaves it as on a new operator" in said[0][0]
+
+
+@pytest.mark.requires_kb
+def test_of_a_loaded_component_only_the_link_is_looked_at(tmp_path, tox):
+    """Every other value is replaced or its own, and that is said already."""
+    design = _design(_fx(tox(PLAIN), parameters={
+        "reloadcustom": "maybe", "w": "wide", "display": "maybe", "Scale": "maybe"}))
+    built = _build(tmp_path / "out", design)[1]
+    assert [w for w in built if "neither on nor off" in w and "'reloadcustom'" in w]
+    assert len(built) == 2 and [w for w in built if "have no effect" in w]
+
+
+@AT
+@pytest.mark.parametrize("off", [False, "off"])
+def test_the_built_file_with_the_link_off(tmp_path, tox, mode, place, off):
+    """Not refused, since nothing is loaded; but "until it is switched on" was all it said."""
+    path = tox(PLAIN)
+    own = _design(_fx(f"p.{mode}", parameters={"enableexternaltox": off}), place=place)
+    said, = [w for w in _build(tmp_path / "out", own, mode)[1] if "does not load" in w]
+    assert f"the new p.{mode} would load itself" in said and "another project_name" in said
+    other = _design(_fx(path, parameters={"enableexternaltox": off}), place=place)
+    said, = [w for w in _build(tmp_path / "other", other, mode)[1] if "does not load" in w]
+    assert "itself" not in said
+
+
+# ---------------------------------------------------------------------------------------
+# The file named by the component's own parameter: "parameters": {"externaltox": ...}
+# ---------------------------------------------------------------------------------------
+
+def _lost(said):
+    return [w for w in said if "have no effect" in w]
+
+
+@AT
+@pytest.mark.parametrize("key", ["parameters", "params"])
+def test_values_beside_the_parameter_are_lost_too(tmp_path, tox, mode, place, key):
+    path = tox(PLAIN)
+    design = _design(_by_parameter(path, **{key: {"w": 300, "Scale": 1.5}},
+                                   customPars=[DECLARED[1]]), place=place)
+    _folder, built = _build(tmp_path / "out", design, mode)
+    said, = _lost(built)
+    assert said.startswith(f"'{_at(place)}' loads '{path}'") and "['Scale', 'w']" in said
+    assert _lost(_checked(design)[1]) == [said]
+    report = ComponentSourceValidator().validate(copy.deepcopy(design))
+    assert _lost(w.message for w in report.warnings) == [said]
+
+
+@pytest.mark.parametrize("params", [
+    {}, {"savebackup": False}, {"w": 1, "reloadbuiltin": False}, {"w": 1, "enableexternaltox": 0},
+    {"w": 1, "externaltox": ""}, {"w": 1, "externaltox": {"value": "", "mode": "constant"}}],
+    ids=str)
+def test_nothing_is_lost_beside_the_parameter(tmp_path, tox, params):
+    design = _design(_by_parameter(tox(PLAIN), parameters=params))
+    assert not _lost(_build(tmp_path / "out", design)[1] + _checked(design)[1])
+
+
+def test_a_component_with_operators_and_the_parameter(tmp_path, tox):
+    """A component that brings its own content until the file is there: the same."""
+    fx = _by_parameter(tox(PLAIN), parameters={"w": 300}, operators=[
+        {"name": "inside", "type": "null", "family": "TOP"}])
+    said, = _lost(_build(tmp_path / "out", _design(fx))[1])
+    assert "['w']" in said and _lost(_checked(_design(fx))[1]) == [said]
+    fx["parameters"]["enableexternaltox"] = False       # what it brings is what is there
+    assert not [w for w in _build(tmp_path / "off", _design(fx))[1] + _checked(_design(fx))[1]
+                if "no effect" in w or "does not load" in w]
+
+
+def test_the_parameter_as_an_expression(tmp_path, tox):
+    tox(PLAIN)
+    design = _design(_by_parameter({"expr": "me.name + '.tox'"}, parameters={"w": 300}))
+    said, = _lost(_build(tmp_path / "out", design)[1])
+    assert "me.name + '.tox'" in said and _lost(_checked(design)[1]) == [said]
+
+
+@pytest.mark.requires_kb
+def test_a_parameter_of_its_type_is_no_name_of_its_own(tmp_path, tox):
+    """The build writes ``Scale`` as the ``scale`` a Geometry COMP has, so "reloadbuiltin" is
+    the switch that keeps it."""
+    fx = {**_by_parameter(tox(PLAIN), parameters={"Scale": 2}), "type": "geometry"}
+    said, = _lost(_build(tmp_path / "out", _design(fx))[1])
+    assert "['scale']" in said and "reloadbuiltin" in said and "reloadcustom" not in said
+    assert _lost(_checked(_design(fx))[1]) == [said]
 
 
 def test_it_is_loaded_when_the_design_says_nothing(tmp_path, tox):

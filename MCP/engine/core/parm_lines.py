@@ -49,8 +49,10 @@ Question 3 is asked of every line. The other two are not asked
   * of a name the KB does not know that stands so in the design (the owner's ruling of 23
     December 2026: the KB may be the older one of the two), nor of one TouchDesigner is known
     to take (``Operator.read``)
-  * of a palette component, one loaded from a file and an operator the KB does not list; of
-    the parameters a component declares itself; of the points and layers of a list operator
+  * of a palette component and an operator the KB does not list; of one loaded from a file but
+    for the switches of the link itself (``loaded_component.LINK``), the only ones of its
+    values that count; of the parameters a component declares itself; of the points and layers
+    of a list operator
   * of ``{"raw": X}``, which is written unchecked as asked
   * of a list the builder cannot split, of the values left over in one, of a value another
     warning of the build shows and of a DAT's "file" that one of them says nothing reads:
@@ -75,6 +77,7 @@ from . import component_manifest as _saved
 from . import custom_pars as _custom_pars
 from . import design_parts as _parts
 from . import item_lists as _item_lists
+from . import loaded_component as _loaded
 from . import menu_values as _menu
 from . import param_names as _names
 from . import param_values as _values
@@ -413,9 +416,9 @@ def findings(parts, folder, *, said_already=(), resolve=None) -> List[str]:
 def _of_one(node, parts, text: str, said_already, resolve) -> List[_Fault]:
     """What is wrong in the ``.parm`` file ``text`` of one node."""
     token = _parts.written_token(node)
-    # A palette component, and one loaded from a file, brings parameters of its own.
-    loaded = node.is_palette or node.is_external
-    op = None if loaded else operator(token)
+    # A palette component, and one loaded from a file, brings parameters of its own. The
+    # switches of the link are read before the file is, so those are looked at.
+    op = None if node.is_palette else operator(token)
     own = _custom_pars.declared_names(node.raw)
     asked = node.params_or_none() or {}
     own_words = {str(name).lower() for name in asked}
@@ -437,7 +440,8 @@ def _of_one(node, parts, text: str, said_already, resolve) -> List[_Fault]:
     for line in lines:
         kind = None if line.ends else _why_it_does_not_end(line.value)
         if kind is None and op is not None and line.name not in own and \
-                not _item_lists.is_item(token, line.name):
+                not _item_lists.is_item(token, line.name) and \
+                (not node.is_external or line.name in _loaded.LINK):
             kind = judge(op, line, lines)
         if kind is None or kind == UNKNOWN and line.name.lower() in own_words:
             continue
@@ -533,9 +537,9 @@ def _listed(names, most: int = 6) -> str:
 
 def _what_a_switch_does(value: str) -> str:
     """... in TouchDesigner with a text that is neither on nor off; "" where nobody read it."""
-    number = _number(value)
-    if not value or number is not None:
-        return ": TouchDesigner switches it " + ("on" if value and number >= 1 else "off")
+    if not value or _number(value) is not None:
+        return ": TouchDesigner switches it " + (
+            "off" if _loaded.reads_as_off(value) else "on")
     return ": TouchDesigner leaves it as on a new operator" if value.isalpha() else ""
 
 

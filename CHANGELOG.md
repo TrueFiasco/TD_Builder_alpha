@@ -4048,6 +4048,20 @@
   error (50 did), and no SUCCESS holds a table written wrong (5 did). The 669 operator test
   designs, and the 68 recorded from trials, evaluations and the builds of two tickets, keep
   every answer and every file.
+- **A `"parent"` written from the root of the file finds its component, and one that goes up is
+  refused with advice a build can follow** (ticket 97, after the last read of its pull request).
+  - *`"parent": "/main/geo1"`* is the `geo1` of the file `main` also when a node inside a
+    component has the file's name (`v/main`): `geo1` at the top level was refused ("not in
+    'main'"). Where the top level has no component at that place, the path goes through
+    `v/main`, as it did. With a component at both places it can mean either, and is refused
+    with the paths of both; the operator went into the inner one without a word.
+  - *A path that goes on below a name two components have* (`"/main/k"`, a `main` in `v` and one
+    in `w`) is refused with the whole path to give, `"v/main/k"`. The sentence gave `"v/main"`,
+    and the design that followed it lost the `k`.
+  - *`"parent": "../geo1"`* is refused with the place where `geo1` stands. The sentence went on
+    to say that `..` should be added to `"operators"`, which no build takes. A path that goes
+    up and finds nothing (`"../x"`, `".."`) says that nothing is above the top level; `".."`
+    alone was "Operator name '..' cannot contain '.'".
 - **`td_validate` and the build give one answer for a component's wires, a conversion
   operator's first wire, the operator count and `table_data`** (ticket 88). Five places
   where the two tools still answered differently:
@@ -4239,6 +4253,15 @@
     design is refused, as it was into an operator.
   - td_validate names the wires it could not check inside a component too, and the advice for a
     refused wire names an In op of the wire's own family, no longer the first by letter.
+- **What the check of a loaded component still left out** (follow-up to ticket 264).
+  - A component that names its file in its own parameter (`"parameters": {"externaltox": ...}`)
+    loses the values beside it in the same way, and both tools now say it in the same words. Not
+    while `enableexternaltox` is off: what the design gives the component then stays.
+  - `"enableexternaltox": "no"` beside `external_tox` is neither on nor off, and the component
+    is loaded. The build says so, as it did for the parameter; the same for `reloadcustom`,
+    `reloadbuiltin` and the other switches of the link.
+  - A component whose `external_tox` is the built file, with the link off, builds as before.
+    The warning now adds that the file would load itself once the link is switched on.
 - **A registered component whose file has changed since, or is gone, is said by both tools**
   (ticket 267; a warning). A build wires a registered component by the In and Out ops of its
   registration and never looked at the file. `register_component` now keeps the file's size,

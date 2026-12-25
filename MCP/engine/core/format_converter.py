@@ -477,6 +477,9 @@ class FormatConverter:
         # Values for menus the computer fills: written, not checked (core/machine_filled.py,
         # ticket 325).
         network.machine_filled_finding = _machine_filled.finding(parts)
+        # Values of a COMP whose own parameter "externaltox" loads a file: the file's saved
+        # ones replace them (core/loaded_component.py, ticket 264).
+        network.loaded_by_parameter = _loaded_component.said_by_parameter(tree)
 
         return network
 

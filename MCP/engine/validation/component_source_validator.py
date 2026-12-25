@@ -60,7 +60,8 @@ defines stays the reference stage's, PR #57):
                                      wired or not);
   * parameter values on a palette  → WARNING: the builder does not apply them.
   * ... on an ``external_tox``     → WARNING: the file's saved values replace them (which ones,
-                                     core/loaded_component.py; ticket 264).
+                                     core/loaded_component.py; ticket 264), and the same for
+                                     a COMP that names the file in its own ``externaltox``.
   * a registration older than its file, or left out → WARNING, the build's own
                                      (core/component_registry.py ``registry_notes``).
   * a COMP one of its own parameters fills (``externaltox``, ``clone``), at any depth → one
@@ -275,6 +276,17 @@ class ComponentSourceValidator:
                 "dropped_params": _loaded.lost_values(given, node),
                 "undeclared": _loaded.undeclared(given, node)}
 
+    @staticmethod
+    def _loaded_by_parameter(network_json) -> list:
+        """``loaded_component.said_by_parameter`` of the design: as ``from_builder`` kept it on
+        a converted network, else read here; none for a dict no reader can walk."""
+        if isinstance(network_json, TDNetwork):
+            return getattr(network_json, "loaded_by_parameter", None) or []
+        try:
+            return _loaded.said_by_parameter(_design.read(network_json))
+        except Exception:  # noqa: BLE001 -- the build names what is wrong with it
+            return []
+
     def _nested_palettes(self, network_json) -> list:
         """(path, name, interface) for every reference to a component (``palette`` or
         ``external_tox``) below the top level: the ones
@@ -407,6 +419,9 @@ class ComponentSourceValidator:
             if iface.get("dropped_params"):
                 add("warning", "PALETTE_PARAMETERS_DROPPED", palette_param_drop_message(
                     iface.get("palette"), name, iface["dropped_params"]), ident)
+
+        for path, said in self._loaded_by_parameter(network_json):
+            add("warning", "EXTERNAL_TOX_VALUES_LOST", said, "/" + path)
 
         unchecked: dict[str, list[str]] = {}
         into: dict[str, dict] = {}

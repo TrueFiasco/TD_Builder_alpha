@@ -184,6 +184,24 @@ def test_with_the_lock_on_a_server_on_this_computers_own_address_answers(lock_on
         assert policy.bind_denial(dat) is None
 
 
+@pytest.mark.parametrize("address", [
+    "127.0.0.1:9981", "127.0.0.1%x", "[127.0.0.1]junk", "[127.0.0.1]", "[::1]", "::1%1",
+    "::ffff:127.0.0.1", " 127.0.0.1", "localhost"])
+def test_with_the_lock_on_only_a_bare_address_counts_as_this_computers_own(lock_on, address):
+    assert policy.bind_denial(_Dat("", driven=address)) is not None
+    typed = _Dat(address)
+    assert policy.apply_bind(typed)["changed"] is True
+    assert typed.par.localaddress.val == "127.0.0.1" and policy.bind_denial(typed) is None
+
+
+def test_while_the_server_moves_the_bridge_answers_nobody(monkeypatch):
+    assert policy.bind_denial(_Dat("127.0.0.1"), moving=True) is None   # the lock is off
+    monkeypatch.setenv(policy.LOCAL_ONLY_ENV, "1")
+    said, hint = policy.bind_denial(_Dat("127.0.0.1"), moving=True)
+    assert said.startswith("Forbidden") and "moving to 127.0.0.1" in said
+    assert "again" in hint
+
+
 def test_the_hint_names_the_variable_and_the_way_in():
     assert policy.LOCAL_ONLY_ENV in policy.DENIAL_HINT
     assert "127.0.0.1" in policy.DENIAL_HINT and "SSH tunnel" in policy.DENIAL_HINT

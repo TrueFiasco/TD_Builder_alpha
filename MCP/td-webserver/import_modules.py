@@ -421,10 +421,13 @@ def _without_folders(error):
 
 
 def _listens_on_this_computer(webServerDAT):
-	"""Whether the server listens on this computer's own address, so that only programs on it
-	reach it. No where that cannot be read."""
+	"""Whether the server's Local Address is this computer's own address and nothing else
+	(``utils/net_policy.py``, ``is_own_address``). No where that cannot be read."""
 	try:
-		return _host_is_this_computer(webServerDAT.par.localaddress.eval())
+		value = webServerDAT.par.localaddress.eval()
+		address = ipaddress.ip_address(value)
+		return (isinstance(value, str) and "%" not in value and address.is_loopback
+				and getattr(address, "ipv4_mapped", None) is None)
 	except Exception:  # noqa: BLE001
 		return False
 

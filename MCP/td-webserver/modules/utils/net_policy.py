@@ -13,7 +13,7 @@ machine, in three layers:
    ``0.0.0.0``, ``127.0.0.1`` moves the socket there at once (the server stops and
    starts by itself, no Restart pulse), also when the value is set from inside a request.
 2. The server. ``bind_denial`` refuses every request while the server listens on
-   another address, or where that cannot be read.
+   another address, while it moves, or where the address cannot be read.
 3. The request. ``caller_denial`` refuses a request whose caller is not on this
    machine, and what a web page in a local browser can send: a request with an
    ``Origin`` header, or one addressed to a name that is not this machine (DNS
@@ -56,6 +56,7 @@ _BIND_HINT = (
     f"Restart TouchDesigner. If that changes nothing, set Local Address of the Web Server DAT "
     f"inside the webserver component to {LOOPBACK_BIND}, as a constant and not an expression. "
 )
+_MOVING_HINT = "Nothing was done. Send the request again. "
 _NO_BIND_HINT = (
     "The lock needs a newer TouchDesigner: 2025.33070 has the parameter, 2025.32820 has not. "
 )
@@ -99,6 +100,18 @@ def is_loopback(address: Any) -> bool:
     return bool(mapped.is_loopback if mapped is not None else ip.is_loopback)
 
 
+def is_own_address(value: Any) -> bool:
+    """True when a Local Address is one of this computer's loopback addresses and nothing else:
+    no port, no brackets, no zone. What TouchDesigner makes of another text is not known."""
+    if not isinstance(value, str) or "%" in value:
+        return False
+    try:
+        ip = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return ip.is_loopback and getattr(ip, "ipv4_mapped", None) is None
+
+
 def names_this_machine(host_header: Any) -> bool:
     """True when a ``Host`` header names this machine: ``localhost`` or a loopback
     address, with or without a port."""
@@ -135,11 +148,12 @@ def caller_denial(client_address: Any, origin: Any = None, host: Any = None) -> 
     return None
 
 
-def bind_denial(dat: Any) -> Optional[Tuple[str, str]]:
+def bind_denial(dat: Any, moving: bool = False) -> Optional[Tuple[str, str]]:
     """(why the server answers nobody now, what to do), or None when it may answer.
 
     Lock off: always None. Lock on: the bridge answers only while its Web Server DAT listens
-    on this computer's own address. Never raises: what cannot be read is refused.
+    on this computer's own address. ``moving``: the address was set just now, and the server
+    has not started again. Never raises: what cannot be read is refused.
     """
     if not local_only_enabled():
         return None
@@ -147,8 +161,11 @@ def bind_denial(dat: Any) -> Optional[Tuple[str, str]]:
     if dat is not None and getattr(getattr(dat, "par", None), BIND_PAR, None) is None:
         return (f"{locked}, and the Web Server DAT of this build has no Local Address, so it "
                 "answers nobody.", _NO_BIND_HINT + _OPEN_AGAIN)
+    if moving:
+        return (f"{locked}, and its server is only now moving to {LOOPBACK_BIND}.",
+                _MOVING_HINT + _OPEN_AGAIN)
     try:
-        if is_loopback(getattr(dat.par, BIND_PAR).eval()):
+        if is_own_address(getattr(dat.par, BIND_PAR).eval()):
             return None
     except Exception:  # noqa: BLE001 - no DAT, or an expression that fails
         pass
@@ -168,8 +185,8 @@ def _is_driven(par: Any) -> bool:
 def apply_bind(dat: Any) -> dict:
     """Make the Web Server DAT's listen address follow the lock. Never raises.
 
-    Lock on: set ``localaddress`` to ``127.0.0.1`` (unless it already is a loopback
-    address) and remember what it held. Lock off: put back what it held, only if
+    Lock on: set ``localaddress`` to ``127.0.0.1`` (unless it already is this computer's
+    own address) and remember what it held. Lock off: put back what it held, only if
     this function set it and it is still ``127.0.0.1``. A DAT with no such
     parameter is left alone, and so is a parameter that something else drives.
 
@@ -187,16 +204,15 @@ def apply_bind(dat: Any) -> dict:
             return status
         current = _text(par.eval())
         if lock:
-            if not is_loopback(current):
+            if not is_own_address(par.eval()):
                 if not _is_driven(par):
                     par.val = LOOPBACK_BIND
-                after = _text(par.eval())
-                if is_loopback(after):
+                if is_own_address(par.eval()):
                     dat.store(BIND_MARK, current)
                     status["changed"] = True
                 else:
                     status["why"] = "not_settable"
-                current = after
+                current = _text(par.eval())
         else:
             previous = dat.fetch(BIND_MARK, _NO_MARK, search=False)
             if previous is not _NO_MARK:
@@ -206,7 +222,8 @@ def apply_bind(dat: Any) -> dict:
                     status["changed"] = True
                 dat.unstore(BIND_MARK)
         status["address"] = current
-        status["listen"] = "loopback" if is_loopback(current) else ("other" if current else "all")
+        status["listen"] = ("loopback" if is_own_address(par.eval())
+                            else "other" if current else "all")
     except Exception as exc:  # noqa: BLE001 - the server must start whatever happens here
         status["why"] = f"{exc.__class__.__name__}: {exc}"
     return status

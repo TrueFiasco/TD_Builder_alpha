@@ -69,8 +69,8 @@ nothing where the last column says so.
 
 | Place | What changes | What notices a miss |
 |---|---|---|
-| `scripts/vector_db_release.json` | `tag`, `asset`, `sha256`, `size_mb`, both `artifact_sha256` pins, and `contents` (add `operators.base.json.xz`) | `fetch_vector_db.py` refuses a wrong hash, a wrong size and a zip that lacks a listed file. `tests/unit/test_kb_build_base_registry.py` fails when a release after `kb-v0.2.2` does not list `operators.base.json.xz`. `tests/unit/test_compat.py` (`test_the_numbers_this_repository_ships_belong_together`) fails when its `tag` and `asset` are not those of `KB/manifest.json`, or its release does not fit the server version |
-| `KB/manifest.json` (tracked) | `version` to `0.3.0`, `release.tag`, `release.asset`, and the counts, `generated` and `td_build` of the built manifest | For a knowledge base built on the computer, the server reads `version` from this file. For a fetched one it reads the release named in the download's receipt (`KB/kb_receipt.json`), so a manifest that is ahead of the files is noticed. `get_server_info` shows it as `kb_version`. The build writes no `name`, `version` or `release` key, so these are set by hand. The test of the row above compares them |
+| `scripts/vector_db_release.json` | `tag`, `asset`, `sha256`, `size_mb`, both `artifact_sha256` pins, and `contents` (add `operators.base.json.xz`, and `param_lane/` when the build made it: pull request 416; step 5 makes this edit first) | `fetch_vector_db.py` refuses a wrong hash, a wrong size and a zip that lacks a listed file. `tests/unit/test_kb_build_base_registry.py` fails when a release after `kb-v0.2.2` does not list `operators.base.json.xz`. `tests/unit/test_compat.py` (`test_the_numbers_this_repository_ships_belong_together`) fails when its `tag` and `asset` are not those of `KB/manifest.json`, or its release does not fit the server version |
+| `KB/manifest.json` (tracked) | `version` to `0.3.0`, `release.tag`, `release.asset`, and the counts, `generated` and `td_build` of the built manifest | For a knowledge base built on the computer, the server reads `version` from this file. For a fetched one it reads the release named in the download's receipt (`KB/kb_receipt.json`), so a manifest that is ahead of the files is noticed. `get_server_info` shows it as `kb_version`. The build writes no `name`. A build with `--version` (step 3, pull request 416) writes `version` and `release`; without it they are set by hand. The test of the row above compares them |
 | `.github/workflows/ci.yml`, `kb-full.yml`, `retrieval-pr.yml` | Add `KB/operators.base.json.xz` to the three cache path lists | Nothing fails. Without it a restored cache is an incomplete copy and each run downloads the knowledge base again |
 | `scripts/docs_lint_rules.json`, section `operator_counts`, and the pages its `claim_files` name | The numbers of knowledge base entries and of operators covered, when the build changed them | `python scripts/docs_lint.py` |
 | `README.md`, `KB/README.md`, `docs/KB_CONTENTS.md`, `docs/CI.md` | The file name, its size, the chunk and entry counts | Nothing |
@@ -168,8 +168,12 @@ the tag. The tag changes no file.
 - **Do:**
 
   ```
-  py -3.11 kb_build/build_kb.py --sections all
+  py -3.11 kb_build/build_kb.py --sections all --version 0.3.0
   ```
+
+  `--version` makes the built manifest name its version and release (tag and file name) as
+  `KB/manifest.json` needs them. It comes with pull request 416: until that is on `main`, leave
+  it out, and step 6 sets those keys by hand.
 
 - **Worked when:** the last lines read `[staged] <folder>`. That folder is the built knowledge
   base: `<built KB>` below. No line reads `REFUSED`, `[bm25] SKIPPED` or `[models] SKIPPED`
@@ -189,7 +193,8 @@ the tag. The tag changes no file.
      ports. None of their values, and no default taken from them, may be in the knowledge
      base: not in the registries (`operators.json`, the one inside `operators.base.json.xz`),
      not in the chunk texts of `vector_db/`, `lexical_index/bm25.pkl`, the graph
-     (`knowledge_graph_enhanced.gpickle`), `docked_contents.json` or `sources.lock.json`.
+     (`knowledge_graph_enhanced.gpickle`), `docked_contents.json`, `sources.lock.json`, nor in
+     any other file of the folder or the zip (`param_lane/` among them).
      The rule's home is `kb_build/machine_menus.py`. The build applies it itself
      (`corrections.apply`, `base_registry.keep`), and `tests/unit/test_kb_machine_menus.py`
      guards the tracked files of the checkout. Neither reads a built folder. This does:
@@ -198,8 +203,8 @@ the tag. The tag changes no file.
      py -3.11 kb_build/scan_this_computer.py <built KB> --measured <measurement file>
      ```
 
-     **Not in the repository yet:** `kb_build/scan_this_computer.py` comes with a pull request
-     of its own. Until it is on `main` this check cannot pass, and the release waits for it.
+     **Not in the repository yet:** `kb_build/scan_this_computer.py` comes with pull request
+     417. Until it is on `main` this check cannot pass, and the release waits for it.
      - It reads this computer's values when it runs and holds none itself, so it runs on the
        Windows computer that built the knowledge base. It also applies the rule of
        `machine_menus.py` to every parameter record of the built JSON files.
@@ -208,6 +213,9 @@ the tag. The tag changes no file.
        computer had when it was measured (an address changes, a device is unplugged). They are
        kept outside the repository. Without them the scan still runs, and says what it then
        does not look for.
+     - It needs the TouchDesigner build of the census installed: it looks a word it found up in
+       TouchDesigner's own help. Without it the exit code is 2.
+     - It takes four to five minutes on a full knowledge base.
      - It prints counts by kind and by file, never a value.
      - **Passes when** it exits 0. Exit 1: something was found, and nothing is released.
        Exit 2: it could not look (a file missing or unreadable, or this computer's values not
@@ -250,8 +258,8 @@ the tag. The tag changes no file.
 - **Before:** step 4.
 - **What the code fixes:**
   - The zip holds, at its top level, each entry of `contents` in
-    `scripts/vector_db_release.json`, and `operators.base.json.xz`, which step 6 adds to that
-    list. Nothing else.
+    `scripts/vector_db_release.json`, and nothing else. So that list gets this knowledge
+    base's new entries first (item 1).
   - So it holds no file that `KB/` tracks in git (`manifest.json`, `README.md`,
     `docked_dats.json`, `guide_stubs.json`, `palette_components.json`, `wiki_supplemental/`).
     The fetch moves every top-level name of the zip into `KB/`, so such a file would replace
@@ -260,7 +268,11 @@ the tag. The tag changes no file.
     `https://github.com/TrueFiasco/TD_Builder_alpha/releases/download/kb-v0.3.0/td_builder_kb_v0.3.0.zip`,
     public, without a login.
 - **Do:**
-  1. Make the zip, in the checkout's folder, in PowerShell. It writes nothing when an entry is
+  1. Make the branch of step 6, a new branch from `main`, and begin it with one edit: add to
+     `contents` in `scripts/vector_db_release.json` the entries this knowledge base brings,
+     `operators.base.json.xz`, and `param_lane/` when `<built KB>` holds it (pull request
+     416). The zip is made from that list.
+  2. Make the zip, in the checkout's folder, in PowerShell. It writes nothing when an entry is
      missing from `<built KB>`, and it does not overwrite a zip that exists:
 
      ```powershell
@@ -268,8 +280,7 @@ the tag. The tag changes no file.
      import json, sys, zipfile
      from pathlib import Path
      kb, out = Path(sys.argv[1]), sys.argv[2]
-     listed = json.loads(Path("scripts/vector_db_release.json").read_text(encoding="utf-8"))["contents"]
-     names = list(dict.fromkeys(listed + ["operators.base.json.xz"]))
+     names = json.loads(Path("scripts/vector_db_release.json").read_text(encoding="utf-8"))["contents"]
      missing = [name for name in names if not (kb / name.rstrip("/")).exists()]
      if missing:
          sys.exit(f"not in the built folder: {missing}")
@@ -282,14 +293,14 @@ the tag. The tag changes no file.
      '@ | py -3.11 - "<built KB>" td_builder_kb_v0.3.0.zip
      ```
 
-  2. The last look before the upload: check 3 of step 4 on the zip.
+  3. The last look before the upload: check 3 of step 4 on the zip.
 
      ```
      py -3.11 kb_build/scan_this_computer.py td_builder_kb_v0.3.0.zip --measured <measurement file>
      ```
 
      It exits 0.
-  3. Read three values for step 6:
+  4. Read three values for step 6:
      - the sha256 of the zip (PowerShell: `Get-FileHash td_builder_kb_v0.3.0.zip -Algorithm SHA256`);
      - its size in MiB, two decimals;
      - the two pins:
@@ -298,7 +309,7 @@ the tag. The tag changes no file.
        py -3.11 scripts/receipt_kb.py --kb <built KB> --print-pins
        ```
 
-  4. Upload it as the file of a new public release. It is not marked as the latest release:
+  5. Upload it as the file of a new public release. It is not marked as the latest release:
      without `--latest=false` it can take that mark from `v0.2.1`.
 
      ```
@@ -316,8 +327,8 @@ the tag. The tag changes no file.
 ### 6. One pull request: the pin, the manifest and the version
 
 - **Before:** step 5.
-- **Do:** on a new branch from `main`, change every place of both tables in "Where the numbers
-  live". Steps 7 to 9 add to the same pull request.
+- **Do:** on the branch step 5 began, change every other place of both tables in "Where the
+  numbers live". Steps 7 to 9 add to the same pull request.
 - **Worked when:** `python scripts/docs_lint.py` exits 0, and a search of the tree for `0.2.1`
   and `kb-v0.2.2` finds only records.
 

@@ -11,6 +11,28 @@
   warning at the start). A number with a suffix (`0.3.0-beta.1`) counts as the number before
   it; it read as "unknown". A test holds the numbers this repository ships together: server,
   package, `KB/manifest.json` and `scripts/vector_db_release.json`.
+- **Search: a parameter page that repeats on several operators is shown once** (ticket 324).
+  - *Copies once.* 1,077 of 2,827 parameter pages are a copy of another operator's page
+    but for the operator's name (the "Common" page, for example), and one page could fill
+    8 of 10 results. The best ranked one stays. Its metadata says on how many other
+    operators the page stands (`also_on_operators`) and names up to three of them
+    (`also_on`). Two pages count as one only if they also hold the same parameter codes:
+    the Layout page of Parameter COMP reads like Container COMP's and has two codes more,
+    so those stay two results. `RS_USE_COPY_DEDUP=0` turns this off, and so does
+    `RS_USE_DEDUP=0`, which now turns off every removal of duplicates.
+  - *One score reads lower and the search is not worse.* nDCG@10 of
+    `eval/param_unnamed_queries.jsonl` falls from 0.5914 to 0.5274 on the fourth build of
+    0.3.0, with recall@5 and the first-place score unchanged. That set counted every copy
+    of one page as a further right answer; shown once, a list holds fewer of them.
+  - *Two ranking weights can be set for a gate run and are not changed.*
+    `RS_OP_PARAM_BOOST` (the page of the operator a question names) and
+    `RS_CONCEPT_DEMOTE` (concept entries) both stay at 3. They are tried at 5 on the gate
+    of the next knowledge base: a re-score over stored candidates gave the gate's
+    parameter first-place score 0.958 -> 1.000 and held-out palette 0.792 -> 0.833 with no
+    question lower. The constants are raised only if that gate confirms it.
+- **The search starts about 3 s sooner** (ticket 324). The embedding model is loaded from
+  the local cache first (0.2 s against 3.3 s); before, each start asked the network. A
+  fresh install still downloads it once.
 - **Every operator made for two families takes its source from a wire** (ticket 286). Seven
   did (SOP to CHOP, CHOP to TOP ...). The wire into the other nine was refused: CHOP, SOP,
   TOP and DAT to POP, DAT to SOP, and POP to CHOP, SOP, TOP and DAT. The build turns it into

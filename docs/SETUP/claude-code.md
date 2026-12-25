@@ -98,7 +98,7 @@ If the file already has a `permissions` block, add the lines to its lists.
   that closes or replaces a project with unsaved work is held back, and the answer lists the last
   unsaved changes. A script that closes the project runs only when the call is repeated with the
   statement that this work will be lost; one that loads another project waits until the work is saved
-  (from 1.27.0). **The assistant makes that statement, not you**, and not every change made by hand is
+  (from 1.27.0). **The assistant makes the statement, not you**, and not every change made by hand is
   seen ([details](../../MCP/td-webserver/README.md), "A script that closes or replaces the project"). To be
   asked yourself, keep the `ask` lines.
 
@@ -204,9 +204,12 @@ the same day; no live script was run against them.
 
 The `claude mcp add` line for a second project was run as written on 2026-12-24 with Claude Code
 2.1.354, in an empty throwaway configuration folder: both live servers stood in it, one for each port.
+On 2026-12-25 the live client, without Claude Code, asked two projects in two TouchDesigners
+(2025.33550, component 1.27.0): with both on 9981 `get_td_info` named the one that answers, and a
+**Port** set to 9982 counted about a second later, without a save or a new start.
 
-Not run for this page: a session with a real model; `get_td_info` against a running TouchDesigner;
-two projects in two TouchDesigners with a live server entry each;
+Not run for this page: a session with a real model; `get_td_info` from Claude Code
+against a running TouchDesigner; two projects in two TouchDesigners with a live server entry each;
 setting the lock; macOS or Linux (there, use `$ROOT/.venv/bin/python`, `python3` in place of
 `py -3.11`, and `/` in the paths); loading the second skill, `Agents/td-network-analysis`, in a
 session.

@@ -1408,8 +1408,6 @@
   - `scripts/fetch_vector_db.py` asks for the rest when the connection breaks off. Python's
     download then ends without an error: on one computer five of five came out 5 to 10 MiB
     short, and the script could only say so and stop.
-  - One check of the gate failed on every computer with TouchDesigner, and was skipped on
-    GitHub: its made-up answer limit left no room for one operator.
   - The pages for Claude Desktop and Cursor say to write paths with `/`: a pasted Windows path is
     not valid JSON.
   - The README's numbers say when they were measured. "Every release must pass" was not so: the

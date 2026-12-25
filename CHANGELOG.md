@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Changed
+- **A written list for cutting a release** (ticket 322). `docs/RELEASING.md` takes `main`
+  from ready to a public, proven beta in 18 steps, each with what must be true before it, what
+  to run and how to see that it worked: every place a version number lives, the knowledge base
+  built, checked (also for values of the computer it was built on) and published before the
+  tag, the agent capture with its spend cap and what green means, the live lists and an
+  install from nothing in place of the manual live suites for 0.3.0, the tag, the release page
+  and how to go back. It names what is the owner's alone and what is never done: no
+  force-push, no moved or reused tag, no deleted release. `eval/agent_eval/README.md` points
+  to it, and its release rule says what holds for 0.3.0.
 - **The server says which knowledge base is really there, and what to do when it does not
   match** (ticket 313). `KB/manifest.json` comes with the code, the large files with the
   download: after a `git pull` alone the manifest names the new release, and the server

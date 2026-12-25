@@ -82,7 +82,8 @@ the version); an older one ignores the variable and says nothing. With the lock 
   `127.0.0.1:9981` where it showed `0.0.0.0:9981`, and another machine's
   connection is refused.
 - **The bridge answers only while it listens on this machine's own address** (since
-  1.27.0). On any other one every request gets 403 with what to do. A TouchDesigner
+  1.27.0). On any other one, and while the server moves to it, every request gets 403
+  with what to do. Only the bare address counts (`127.0.0.1`, without a port). A TouchDesigner
   build whose WebServer DAT has no Local Address parameter answers nobody with the
   lock on (2025.33070 has it; the 2025.32820 parameter capture does not).
 - **Any other caller is refused with 403**, before the token check and on the
@@ -100,7 +101,8 @@ it (`td-webserver/README.md`, "What a reload does to the switches"). Use
 `127.0.0.1` in `TD_API_URL`, not `localhost`: the DAT has no IPv6 listener, so
 `localhost` costs about two seconds a call on Windows. A component that runs the
 new code from disk but still has its older callbacks DAT sets the address when its
-first request arrives, not at server start; drag the new `.tox` in to get both.
+first request arrives, not at server start, and answers nobody for a second after that;
+drag the new `.tox` in to get both.
 
 **Scheme.** Every request must carry `Authorization: Bearer <token>`; the
 controller verifies it (constant-time) **before routing** and returns **401**
@@ -152,12 +154,15 @@ cross-origin responses or complete a preflight for the `Authorization` header.
 - **Who is on the port.** Before a call goes out with the token, the client looks who is
   there. On Windows, with TouchDesigner on the same computer, every program that listens
   on the port has to run under the account of the client; if one does not, the call is not
-  sent and the answer names the program. For a TouchDesigner under another account, or a
-  port that Windows forwards, set `TD_BUILDER_LIVE_ANY_ACCOUNT=1` in the client's `env`
+  sent and the answer names the program. For a TouchDesigner under another account, one
+  started as administrator (Windows may not tell its account to a program that is not), or
+  a port that Windows forwards, set `TD_BUILDER_LIVE_ANY_ACCOUNT=1` in the client's `env`
   block. On every system the first call of a client, and the first one after a connection
   failed, asks the open route without the token, and the answer has to be the webserver
-  component's. When Windows does not say who listens, the call goes out, and `get_td_info`
-  says that this was not checked.
+  component's. When Windows does not say who listens, or says it in part, and when the
+  address in `TD_API_URL` is not known as this computer (`localhost`, a loopback address,
+  the computer's own name), the call goes out, and `get_td_info` says that this was not
+  checked.
 - **The token does not expire.** Rotate it by hand (above).
 - **Request size.** Since MCP API 1.11.0 a body over 8 MiB
   (`TD_BUILDER_LIVE_MAX_REQUEST_BYTES`) is refused with HTTP 413 before it is

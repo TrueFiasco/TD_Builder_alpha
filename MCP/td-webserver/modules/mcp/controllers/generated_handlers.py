@@ -329,8 +329,8 @@ def exec_python_script(**kwargs) -> Result:
         - script: Required. Python script to execute.
         - script_id: Optional. The client's id for this script; its result is kept
           under it for get_mutation_status.
-        - unsaved_work_is_lost: Optional. true: a script that closes or replaces the
-          project may do so over unsaved work.
+        - unsaved_work_is_lost: Optional. true: a script may quit over unsaved work. It
+          does not cover project.load.
     """
     log_message(f"exec_python_script called with kwargs: {kwargs}", LogLevel.DEBUG)
 

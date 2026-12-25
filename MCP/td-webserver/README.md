@@ -272,7 +272,10 @@ can be pickled and not copied.
 
 A component older than 1.27.0 has no **Local Address** parameter of its own: the address its
 server listens on stands on the Web Server DAT inside it. If you had set one there, type it into
-the new component's Local Address when you swap or reload it.
+the new component's Local Address when you swap or reload it. 1.26.0
+lets `project.load(...)` through over unsaved work when the call has `unsaved_work_is_lost: true`;
+TouchDesigner then asks in a window, and no call is answered until someone clicks it. The client does
+not send it such a call (`loadWaitsForASave` in the answer of `/api/td/server/td`).
 
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
@@ -1115,8 +1118,8 @@ operator is in, or those below it.
 
 ## A script that closes or replaces the project
 
-`project.quit(force=True)` throws unsaved work away without asking, and TouchDesigner's help does
-not say that `project.load(...)` asks. Since MCP API 1.26.0 (ticket 195) `execute_python_script`
+`project.quit(force=True)` throws unsaved work away without asking; over unsaved work
+`project.load(...)` asks in a window. Since MCP API 1.26.0 (ticket 195) `execute_python_script`
 looks first; the rule is in `utils/unsaved_work.py`. The live client sends such a script to an older
 component only with the statement below, and says why it did not.
 
@@ -1124,8 +1127,12 @@ component only with the statement below, and says why it did not.
   tools since the project was last saved or opened, the last eight of them, the components that are
   new in TouchDesigner's list of changed ones, and up to five of the newest names in its Undo menu
   that are not the bridge's own.
-- **The same request with `unsaved_work_is_lost: true` runs.** Only `true` counts, and only for that
-  request.
+- **A quit with `unsaved_work_is_lost: true` runs.** Only `true` counts, and only for that request.
+- **A load waits for a save, whatever the request says** (ticket 326, MCP API 1.27.0). TouchDesigner
+  opens its window "Confirm.." after the answer, and `project.load` has no argument that leaves it
+  out. The way on is `save_td_project(mode="increment")` and then the load; where TouchDesigner's
+  Undo is off, a `project.save(...)` and the load in one script. A load that runs has `loading: true`
+  in its answer: TouchDesigner closes and starts again with the file after it.
 - **With nothing unsaved it runs at once:** after `save_td_project(mode="increment")`, or after a
   `project.save(...)` in a script, when nothing was changed since. A save counts when it says that it
   saved and the project's file is a new one: `project.save` gives False when it wrote no file.
@@ -1151,7 +1158,8 @@ component only with the statement below, and says why it did not.
 - **Not seen, and so taken for "nothing unsaved":** any change made outside these tools that leaves no
   step in the Undo menu and adds no component to TouchDesigner's list. Likely, and not read in
   TouchDesigner: a control on a panel, a value a callback or an extension sets, a text typed into a
-  DAT. Also one step undone and another of the same name made.
+  DAT. Also one step undone and another of the same name made. After such a change a load is not held
+  back, and TouchDesigner's window can open.
 - **Not held back:** `getattr(project, 'quit')`, a text handed to `run()`, and a callback or an
   extension that closes the project itself.
 

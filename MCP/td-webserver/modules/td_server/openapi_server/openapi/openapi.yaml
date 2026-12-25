@@ -816,7 +816,7 @@
                   },
                   "unsaved_work_is_lost": {
                     "type": "boolean",
-                    "description": "Optional. true: a script that calls project.quit(...) or project.load(...) may do so although the project has, or can have, unsaved work. Without it such a script is not run and the answer names the last unsaved changes. Counts for this request only."
+                    "description": "Optional. true: a script that calls project.quit(...) may do so although the project has, or can have, unsaved work. Without it such a script is not run and the answer names the last unsaved changes. Counts for this request only. It does not cover project.load(...), which waits until the work is saved."
                   }
                 }
               }

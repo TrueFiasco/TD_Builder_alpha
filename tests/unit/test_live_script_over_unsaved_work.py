@@ -1,9 +1,12 @@
 """A script that closes or replaces the project with unsaved work (ticket 195, MCP API 1.26.0).
 
 The first call does not run: the answer names the last unsaved changes and how many there
-were since the last save. The same call with ``unsaved_work_is_lost`` runs; the statement
+were since the last save. The same quit with ``unsaved_work_is_lost`` runs; the statement
 counts for that call only. With nothing unsaved a quit goes through at once. The plain
 ``project.quit()`` can open a dialog, so it is run as the form that asks nothing.
+
+A load has no such form: over unsaved work TouchDesigner asks in a window (read on
+2025.33550). So the statement does not cover it (ticket 326).
 
 What is unsaved is a comparison with the project right after the last save: TouchDesigner's
 own list, ``project.modified``, has names in it although nobody changed anything.
@@ -142,6 +145,8 @@ FORMS = {
     "after a condition": "if op('/project1'):\n    project.quit(force=True)",
     "a computed force": "yes = True\nproject.quit(force=yes)",
 }
+LOADS = {name: script for name, script in FORMS.items() if "load" in script}
+QUITS = {name: script for name, script in FORMS.items() if name not in LOADS}
 
 
 @pytest.mark.parametrize("script", FORMS.values(), ids=FORMS)
@@ -279,8 +284,8 @@ def test_an_older_touchdesigner_says_yes_or_no(td, service, modified, sure):
 # The statement
 # =============================================================================
 
-@pytest.mark.parametrize("script", FORMS.values(), ids=FORMS)
-def test_with_the_statement_it_runs(td, unsaved, script):
+@pytest.mark.parametrize("script", QUITS.values(), ids=QUITS)
+def test_with_the_statement_a_quit_runs(td, unsaved, script):
     answer = unsaved.exec_python_script(script, unsaved_work_is_lost=True)
     assert answer["success"] is True, answer
     assert len(td.project.done) == 1
@@ -296,6 +301,52 @@ def test_the_statement_counts_for_one_call(td, unsaved):
 def test_only_true_is_the_statement(td, unsaved, value):
     assert refusal(unsaved.exec_python_script(QUIT, unsaved_work_is_lost=value))
     assert td.project.done == []
+
+
+AT_THE_CALL = "for p in [project]:\n    p.load('C:/show/other.toe')"
+
+
+@pytest.mark.parametrize("stated", [None, True], ids=["without the statement", "with it"])
+@pytest.mark.parametrize("script", [*LOADS.values(), AT_THE_CALL], ids=[*LOADS, "seen at the call"])
+def test_a_load_over_unsaved_work_waits_for_a_save(td, unsaved, script, stated):
+    said = refusal(unsaved.exec_python_script(script, unsaved_work_is_lost=stated))
+    assert td.project.done == [] and "delete_td_node /project1/noise1" in said
+    assert "unsaved_work_is_lost does not cover project.load" in said and "a window of its own" in said
+    # The way out, followed:
+    assert 'call save_td_project(mode="increment")' in said
+    assert unsaved.save_project(mode="increment")["success"] is True
+    td.project.done.clear()
+    answer = unsaved.exec_python_script(script, unsaved_work_is_lost=stated)
+    assert answer["success"] is True and [step[0] for step in td.project.done] == ["load"]
+    assert answer["data"]["loading"] is True        # it comes after the answer
+
+
+@pytest.mark.parametrize("script, line", [
+    ("op('/project1').nodeX = 5\n" + LOAD, 1),
+    ("project.save('{new}')\nop('/project1').nodeX = 5\n" + LOAD, 2),
+    ("project.save('C:/nowhere/x.9.toe')\n" + LOAD, None),
+    ("if op('/nowhere'):\n    project.quit()\n" + LOAD, None),
+], ids=["a change of the script", "one after its save", "a save that failed", "beside a quit"])
+def test_no_statement_takes_a_load_past_the_script_s_own_work(td, unsaved, tmp_path, script, line):
+    new = str(tmp_path / "show.9.toe").replace("\\", "/")
+    said = refusal(unsaved.exec_python_script(script.replace("{new}", new), unsaved_work_is_lost=True))
+    assert "project.load(...)" in said and "does not cover project.load" in said
+    assert (f"At line {line} the script itself" in said) is (line is not None)
+    assert "load" not in [step[0] for step in td.project.done]
+
+
+@pytest.mark.parametrize("change", [_undo_off, lambda td: delattr(td.project, "modified")],
+                         ids=["the Undo menu is off", "no list"])
+def test_where_a_save_does_not_show_it_saves_and_loads_in_one_script(td, saved, tmp_path, change):
+    """Else a load would be held back for good: it stays unknown whether anything is unsaved."""
+    change(td)
+    saved.save_project(mode="increment")
+    td.project.done.clear()
+    said = refusal(saved.exec_python_script(LOAD, unsaved_work_is_lost=True))
+    assert "save_td_project" not in said and "in one script" in said and "project.save(" in said
+    new = str(tmp_path / "show.9.toe").replace("\\", "/")
+    assert saved.exec_python_script(f"project.save('{new}')\n{LOAD}")["success"] is True
+    assert [step[0] for step in td.project.done] == ["save", "load"]
 
 
 # =============================================================================

@@ -3051,6 +3051,10 @@ def _answer_execute_python_script(data: dict, arguments: dict, sent: dict):
         text += f"\n**Stdout**:\n```\n{result['stdout']}\n```\n"
     if result.get("stderr"):
         text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
+    if result.get("loading") is True:
+        text += ("\nTouchDesigner loads the project after this answer: it closes and starts again as "
+                 "a new process, which can take minutes. Call `get_td_info` then; \"Project file\" "
+                 "says what is open.\n")
     text += _edit_notes(result)
     return [TextContent(type="text", text=_cut_answer(text))]
 
@@ -3406,8 +3410,8 @@ def _method_scope(args: dict):
     return _parent_scope(args.get("node_path")), False
 
 
-def _may_close_the_project(script) -> bool:
-    """Whether a script reads ``.quit`` or ``.load`` of ``project``, or of something else while
+def _may_close_the_project(script, methods=("quit", "load")) -> bool:
+    """Whether a script reads one of ``methods`` of ``project``, or of something else while
     it hands ``project`` around under another name. Only decides whether the component is asked
     something; what is held back is the component's own rule (``utils/unsaved_work.py``)."""
     try:
@@ -3422,7 +3426,7 @@ def _may_close_the_project(script) -> bool:
                 and any(a.name == "project" and a.asname for a in node.names))
     asked_of = [node.value for node in nodes if isinstance(node, ast.Attribute)]
     closes = [node.value for node in nodes
-              if isinstance(node, ast.Attribute) and node.attr in ("quit", "load")]
+              if isinstance(node, ast.Attribute) and node.attr in methods]
     handed_on = any(is_project(node) and node not in asked_of for node in nodes)
     return any(map(is_project, closes)) or bool(closes) and handed_on
 
@@ -3430,16 +3434,20 @@ def _may_close_the_project(script) -> bool:
 async def _script_ask_first(arguments: dict) -> Optional[str]:
     """Ticket 195: a script that closes or replaces the project goes to an older component only
     with the statement that unsaved work may be lost. It would close at once, and whoever
-    tried it to see the list of unsaved work has lost that work."""
-    if (arguments.get("unsaved_work_is_lost") is True
-            or not _may_close_the_project(arguments.get("script"))):
+    tried it to see the list of unsaved work has lost that work. Ticket 326: with the
+    statement a load does not go to a component that takes it for one."""
+    stated = arguments.get("unsaved_work_is_lost") is True
+    if not _may_close_the_project(arguments.get("script"), ("load",) if stated else ("quit", "load")):
         return None
     try:
         async with TDClient(read_timeout=_ASK_FIRST_SECONDS) as client:
             response = await client.get("/api/td/server/td")
         if response.status_code == 200:
-            return bridge_contract.note_for(
-                "closing_over_unsaved_work", response.json().get("data") or {})
+            info = response.json().get("data") or {}
+            looks = bridge_contract.has("closing_over_unsaved_work", info)
+            if not stated:
+                return None if looks else bridge_contract.sentence("closing_over_unsaved_work")
+            return bridge_contract.note_for("load_waits_for_a_save", info) if looks else None
         why = _status_message(response)
     except Exception as e:  # noqa: BLE001 - whatever it is, the script is not sent
         why = await _failure_message(e, read_timeout=_ASK_FIRST_SECONDS)
@@ -3977,7 +3985,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             }, wire=None),
             Arg("unsaved_work_is_lost", {
                 "type": "boolean",
-                "description": "Only for repeating a held-back script. With component 1.26.0 or newer, one with project.quit() or project.load(path) does not run over unsaved work, and the answer lists that work; right after save_td_project(mode=\"increment\") it runs at once. To an older component such a script is not sent without this, since it would close at once and list nothing. true says you know unsaved work will be lost, for this call only."
+                "description": "Only for repeating a held-back script with project.quit(). With component 1.26.0 or newer, one with project.quit() or project.load(path) does not run over unsaved work, and the answer lists that work; right after save_td_project(mode=\"increment\") it runs at once. To an older component such a script is not sent without this, since it would close at once and list nothing. true says you know unsaved work will be lost, for this call only. It does not cover project.load: save first."
             }, send="truthy"),
         ),
         error_check=_script_scope,

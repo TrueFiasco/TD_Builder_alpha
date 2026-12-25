@@ -68,8 +68,9 @@ root `.env`), like the other offline knobs above.
 
 - `TD_BUILDER_LIVE_ANY_ACCOUNT` (default: unset) — unset, the client sends a call only when every
   program that listens on TouchDesigner's port runs under its own account (on Windows, with
-  TouchDesigner on the same computer). Set to `1` for a TouchDesigner under another account, or for
-  a port that Windows itself forwards. See `MCP/COMM_LAYER.md`, "Who is on the port".
+  TouchDesigner on the same computer). Set to `1` for a TouchDesigner under another account or
+  started as administrator, or for a port that Windows itself forwards. See `MCP/COMM_LAYER.md`,
+  "Who is on the port".
 
 Set these in the MCP client config's `"env"` block for `td-builder-live` (see `MCP/README.md`).
 The **live server reads only the process environment** — it does not load the root `.env` (that

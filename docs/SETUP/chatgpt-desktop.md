@@ -27,6 +27,9 @@ port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and 
 [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock"). It needs TouchDesigner
 2025.33070 or newer: with the lock on, the live tools get no answer on 2025.32820.
 
+**Two projects at once** need a port and a live server entry each: see
+[claude-desktop.md](claude-desktop.md), section 4. The second entry has the same shape here.
+
 **On a network you do not control** (a venue, a shared office, public Wi-Fi), switch the lock on: the connection is plain HTTP, so the token crosses the network readable. A client on another machine then reaches TouchDesigner through an SSH tunnel or a VPN.
 
 ## Get better results

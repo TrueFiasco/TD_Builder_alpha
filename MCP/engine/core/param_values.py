@@ -11,6 +11,8 @@ with:
   ``is_extension(*names)``
       whether the parameter holds a component's extension, whose text is never one
       (ticket 246)
+  ``text_of(owner, name, value)``
+      the text a value is written as, and whether that is an expression
 
 And the one definition of ``{"raw": X}``, a value the design asks to have written as it is
 (ticket 105): one text or one number, alone in its object. No map, no repair and no
@@ -464,3 +466,17 @@ def value_and_expr(owner, pname, v, block=()) -> tuple:
     if value is None or isinstance(value, dict):
         raise ValueError(no_value(owner, pname, str(v)[:80]))
     return value, None, mode != "constant"
+
+
+def text_of(owner, pname, value) -> tuple:
+    """``(the text one parameter value is written as, is it an expression)``; ``(None,
+    False)`` for a number and for a value no build writes (another check names it)."""
+    try:
+        value, expr, promote = value_and_expr(owner, pname, value)
+    except ValueError:
+        return None, False
+    if expr:
+        return str(expr), True
+    if not isinstance(value, str):
+        return None, False
+    return value, promote and is_expression(value, str(pname))

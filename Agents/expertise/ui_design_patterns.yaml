@@ -10,7 +10,13 @@ confidence: 0.85
 # =============================================================================
 # WIDGET CATALOG
 # =============================================================================
-# All widgets available via palette embedding
+# All widgets available via palette embedding.
+# Channels and sizes: read in TouchDesigner 2025.33550 (ticket 316). A widget gives its value at
+# the CHOP `valueOut`, its only output, unless its entry says otherwise. The channel is called
+# what the widget's parameter `Valname0` says: `Value` on most, so rename it before a Merge CHOP.
+# `default_size` is the size a built widget has in its panel. A build can neither place nor size
+# one, nor set its parameters. Two or more in one panel lie on one another unless the panel sets
+# `align` (see layout_templates).
 
 widget_catalog:
   # --- SLIDERS ---
@@ -18,33 +24,33 @@ widget_catalog:
     palette_name: "sliderVert"
     category: "slider"
     outputs:
-      - channel: "v1"
+      - channel: "Value"
         range: [0, 1]
         description: "Vertical position"
-    default_size: [60, 200]
+    default_size: [450, 150]
     use_case: "Faders, levels, single-axis control"
 
   sliderHorz:
     palette_name: "sliderHorz"
     category: "slider"
     outputs:
-      - channel: "u"
+      - channel: "Value"
         range: [0, 1]
         description: "Horizontal position"
-    default_size: [200, 40]
+    default_size: [450, 20]
     use_case: "Crossfaders, horizontal controls"
 
   slider2D:
     palette_name: "slider2D"
     category: "slider"
     outputs:
-      - channel: "u"
+      - channel: "X"
         range: [0, 1]
         description: "Horizontal position"
-      - channel: "v"
+      - channel: "Y"
         range: [0, 1]
         description: "Vertical position"
-    default_size: [150, 150]
+    default_size: [450, 180]
     use_case: "XY pads, 2-axis control"
 
   # --- BUTTONS ---
@@ -52,40 +58,40 @@ widget_catalog:
     palette_name: "buttonToggle"
     category: "button"
     outputs:
-      - channel: "v1"
+      - channel: "Value"
         range: [0, 1]
         description: "Toggle state (0=off, 1=on)"
-    default_size: [60, 60]
+    default_size: [450, 26]
     use_case: "On/off toggles, scene triggers"
 
   buttonMomentary:
     palette_name: "buttonMomentary"
     category: "button"
     outputs:
-      - channel: "v1"
+      - channel: "Value"
         range: [0, 1]
         description: "Pressed state (1 while held)"
-    default_size: [60, 60]
+    default_size: [450, 26]
     use_case: "Tap triggers, momentary effects"
 
   buttonRadio:
     palette_name: "buttonRadio"
     category: "button"
     outputs:
-      - channel: "Value0"
+      - channel: "Value"
         range: [0, "n-1"]
         description: "Selected index (integer)"
-    default_size: [200, 40]
+    default_size: [450, 26]
     use_case: "Exclusive selection, mode switching"
 
   buttonCheckbox:
     palette_name: "buttonCheckbox"
     category: "button"
     outputs:
-      - channel: "v1"
+      - channel: "Value"
         range: [0, 1]
         description: "Checked state"
-    default_size: [30, 30]
+    default_size: [450, 26]
     use_case: "Boolean options, feature toggles"
 
   # --- KNOBS ---
@@ -93,20 +99,20 @@ widget_catalog:
     palette_name: "knobFixed"
     category: "knob"
     outputs:
-      - channel: "v1"
+      - channel: "Value"
         range: [0, 1]
         description: "Rotation position"
-    default_size: [80, 80]
+    default_size: [450, 110]
     use_case: "Pan, rotation, limited range control"
 
   knobEndless:
     palette_name: "knobEndless"
     category: "knob"
     outputs:
-      - channel: "v1"
+      - channel: "Value"
         range: "cumulative"
         description: "Cumulative rotation value"
-    default_size: [80, 80]
+    default_size: [450, 110]
     use_case: "Scrolling, infinite adjustment"
 
   # --- NUMERIC ---
@@ -114,42 +120,42 @@ widget_catalog:
     palette_name: "float1"
     category: "numeric"
     outputs:
-      - channel: "v1"
+      - channel: "Value"
         range: "any"
         description: "Float value"
-    default_size: [100, 30]
+    default_size: [450, 26]
     use_case: "Direct number entry"
 
   float2:
     palette_name: "float2"
     category: "numeric"
     outputs:
-      - channel: "v1"
+      - channel: "Value0"
         range: "any"
-      - channel: "v2"
+      - channel: "Value1"
         range: "any"
-    default_size: [200, 30]
+    default_size: [450, 26]
     use_case: "XY coordinate entry"
 
   float3:
     palette_name: "float3"
     category: "numeric"
     outputs:
-      - channel: "v1"
-      - channel: "v2"
-      - channel: "v3"
-    default_size: [300, 30]
+      - channel: "Value0"
+      - channel: "Value1"
+      - channel: "Value2"
+    default_size: [450, 26]
     use_case: "XYZ, RGB values"
 
   float4:
     palette_name: "float4"
     category: "numeric"
     outputs:
-      - channel: "v1"
-      - channel: "v2"
-      - channel: "v3"
-      - channel: "v4"
-    default_size: [400, 30]
+      - channel: "Value0"
+      - channel: "Value1"
+      - channel: "Value2"
+      - channel: "Value3"
+    default_size: [450, 26]
     use_case: "RGBA, quaternion values"
 
   # --- MENUS ---
@@ -157,10 +163,17 @@ widget_catalog:
     palette_name: "dropDownMenu"
     category: "menu"
     outputs:
-      - channel: "menuIndex"
+      - op: "out_menu0Index"
+        channel: "menuIndex"
         range: [0, "n-1"]
-        description: "Selected menu index"
-    default_size: [150, 30]
+        description: "Selected menu index: wire from this one, not from valueOut"
+      - dat: "out_menu1Selected"
+        description: "The selected row (name, label)"
+      - dat: "out_menu2Options"
+        description: "All rows"
+      - dat: "valueOut"
+        description: "The selected row's value as a table: no channel"
+    default_size: [450, 26]
     use_case: "Option selection, preset switching"
 
   # --- COMPLEX ---
@@ -180,9 +193,18 @@ widget_catalog:
 # LAYOUT TEMPLATES
 # =============================================================================
 
+# `align` is a parameter of the panel (the Container COMP) and lays out what is inside it. The
+# smaller `alignorder` comes first; it is 0 on every widget, and then the name decides, in
+# alphabetical order. Where a widget stands in the network does not count.
+#   verttb   from the top, one under the other, each at its own size
+#   horizlr  from the left, each at its own size: two sliders of 450 fill 900, and what is past
+#            the panel's edge does not show. With `hmode` "fill" on each widget they share the
+#            panel's width. That is set after the build: on a palette widget a build drops it.
+#   gridrows, gridcols  a grid; can scale the widgets up
 layout_templates:
   grid_layout:
     description: "Evenly spaced controls in rows/columns"
+    align: "gridrows"
     use_case: "Mixer-style interfaces, parameter banks"
     structure:
       rows: "variable"
@@ -197,6 +219,7 @@ layout_templates:
   vertical_stack:
     description: "Controls stacked top-to-bottom"
     use_case: "Sidebar controls, parameter lists"
+    align: "verttb"
     structure:
       direction: "vertical"
       spacing: 10
@@ -205,6 +228,7 @@ layout_templates:
   horizontal_bar:
     description: "Controls in horizontal row"
     use_case: "Transport controls, toolbars"
+    align: "horizlr"
     structure:
       direction: "horizontal"
       spacing: 10
@@ -237,15 +261,16 @@ wiring_patterns:
   basic_merge:
     description: "Combine multiple widget outputs"
     chain: ["widget", "selectCHOP", "mergeCHOP", "outCHOP"]
-    notes: "Use renameCHOP if channel names need changing"
+    notes: "Most palette widgets call their channel Value: rename each one first (named_outputs)"
 
   named_outputs:
     description: "Rename widget outputs to meaningful names"
-    chain: ["widget", "selectCHOP", "renameCHOP", "mergeCHOP", "outCHOP"]
+    chain: ["widget", "renameCHOP", "mergeCHOP", "outCHOP"]
+    notes: "One renameCHOP for each widget, before the mergeCHOP"
     example:
       rename_params:
-        renamefrom: "v1 v1 v1"
-        renameto: "brightness contrast saturation"
+        renamefrom: "*"
+        renameto: "brightness"
 
   midi_integration:
     description: "Combine UI with MIDI input"
@@ -303,35 +328,43 @@ color_themes:
 # COMMON LAYOUTS (PRE-BUILT)
 # =============================================================================
 
+# `size` is what the panel needs to show all of them whole.
 preset_layouts:
   4_channel_mixer:
-    description: "4 vertical faders with labels"
+    description: "4 faders with labels, one under the other"
+    align: "verttb"
+    size: [450, 600]
+    notes: "Side by side: align horizlr, and after the build hmode fill on each fader"
     widgets:
-      - {name: "ch1", palette: "sliderVert", position: [50, 50]}
-      - {name: "ch2", palette: "sliderVert", position: [130, 50]}
-      - {name: "ch3", palette: "sliderVert", position: [210, 50]}
-      - {name: "ch4", palette: "sliderVert", position: [290, 50]}
+      - {name: "ch1", palette: "sliderVert"}
+      - {name: "ch2", palette: "sliderVert"}
+      - {name: "ch3", palette: "sliderVert"}
+      - {name: "ch4", palette: "sliderVert"}
     output_channels: ["ch1", "ch2", "ch3", "ch4"]
 
   8_scene_buttons:
-    description: "Row of 8 toggle buttons"
+    description: "8 toggle buttons, one under the other"
+    align: "verttb"
+    size: [450, 208]
     widgets:
-      - {name: "scene1", palette: "buttonToggle", position: [50, 50]}
-      - {name: "scene2", palette: "buttonToggle", position: [120, 50]}
-      - {name: "scene3", palette: "buttonToggle", position: [190, 50]}
-      - {name: "scene4", palette: "buttonToggle", position: [260, 50]}
-      - {name: "scene5", palette: "buttonToggle", position: [330, 50]}
-      - {name: "scene6", palette: "buttonToggle", position: [400, 50]}
-      - {name: "scene7", palette: "buttonToggle", position: [470, 50]}
-      - {name: "scene8", palette: "buttonToggle", position: [540, 50]}
+      - {name: "scene1", palette: "buttonToggle"}
+      - {name: "scene2", palette: "buttonToggle"}
+      - {name: "scene3", palette: "buttonToggle"}
+      - {name: "scene4", palette: "buttonToggle"}
+      - {name: "scene5", palette: "buttonToggle"}
+      - {name: "scene6", palette: "buttonToggle"}
+      - {name: "scene7", palette: "buttonToggle"}
+      - {name: "scene8", palette: "buttonToggle"}
     output_channels: ["scene1", "scene2", "scene3", "scene4", "scene5", "scene6", "scene7", "scene8"]
 
   xy_pad_with_sliders:
     description: "2D pad with X and Y sliders"
+    align: "verttb"
+    size: [450, 350]
     widgets:
-      - {name: "xy_pad", palette: "slider2D", position: [50, 50]}
-      - {name: "x_fine", palette: "sliderHorz", position: [50, 220]}
-      - {name: "y_fine", palette: "sliderVert", position: [220, 50]}
+      - {name: "xy_pad", palette: "slider2D"}
+      - {name: "x_fine", palette: "sliderHorz"}
+      - {name: "y_fine", palette: "sliderVert"}
     output_channels: ["x", "y"]
 
 # =============================================================================

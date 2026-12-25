@@ -406,6 +406,10 @@ class FormatConverter:
         network.several_findings = _menu_values.stands_for_several(parts)
         # A component's extension asked for as an expression (ticket 246), said the same way.
         network.extension_findings = _menu_values.extension_findings(parts)
+        # Values that stand as a .parm file has them, quotation marks and all: written
+        # letter for letter, with the same warning (core/menu_values.py, ticket 260).
+        in_a_files_form = _menu_values.in_a_files_form(parts.design)
+        network.file_form_findings = [in_a_files_form] if in_a_files_form else []
         # A table "table_data" gives null (core/design_parts.py, ticket 215): the build
         # writes an empty one, with the same warning.
         network.table_findings = parts.notes

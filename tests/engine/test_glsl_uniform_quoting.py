@@ -255,8 +255,8 @@ def test_parm_line_unit():
     # empty constant slot -> "" (the externaltox 49 "" <expr> shape)
     assert (_parm_line("externaltox", 49, "", "app.samplesFolder + '/Palette/x.tox'")
             == 'externaltox 49 "" "app.samplesFolder + \'/Palette/x.tox\'"')
-    # pre-quoted values pass through untouched (never double-quoted)
-    assert _parm_line("p", 0, '"already quoted"') == 'p 0 "already quoted"'
+    # a text in quotes keeps them: no value is taken for one written already (ticket 260)
+    assert _parm_line("p", 0, '"in quotes"') == r'p 0 "\"in quotes\""'
     # embedded double quotes are escaped inside the wrapping quotes
     assert _parm_line("p", 0, 'say "hi" now') == 'p 0 "say \\"hi\\" now"'
 

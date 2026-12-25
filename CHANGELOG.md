@@ -1750,6 +1750,43 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **A client that cannot load skills gets the how-to skill's files from the offline server**
+  (ticket 307). `get_expert_prompt` takes `skill_file`: `skill_file="list"` names the files of
+  `Agents/td-builder-howto/`, and `skill_file="<name>"` returns one of them, `SKILL.md` or a
+  file beside it. No tool is added: the offline server has 18 as before. Until now such a
+  client had what a person pasted into the conversation, and `SKILL.md` alone has a table
+  that names files the model could not read.
+  - The names are what `skill_files()` in `scripts/skill_lint.py` lists, the function the
+    installer copies by, loaded from that file (`MCP/server_core/skill_pages.py`). The text
+    is the file in the skill's folder, read at each call, byte for byte. The repo holds no
+    second copy and the server no second way of listing.
+  - An answer stays under the answer budget (24,576 bytes). A longer file comes in parts, as
+    an expert prompt does: the first line of each answer says `part k of N`, the file's size
+    and the call that returns the next part, and the parts joined are the file. The nine
+    files are 1.5 to 16 KB today, so each is one answer. A list too long for one answer is
+    sent in parts the same way.
+  - A name that is not in the list is answered with the list, and no file is opened for it:
+    no path out of the folder, no dot file, no file the installer leaves out. A file that is
+    not UTF-8 text is named in the list and refused in one sentence.
+  - The schema no longer requires `expert_name`: a call gives `expert_name` or `skill_file`.
+    One with both, or with neither, is refused in one sentence that names both. An argument
+    sent empty counts as not sent. A call with `expert_name` answers as before.
+  - The always-on rules name the call in their first line (`docs/NON_NEGOTIABLES.md`):
+    `Detail: "td-builder-howto" skill; no skills? get_expert_prompt(skill_file="list").` To
+    make room under the 2,000 bytes, three lines are shorter and no rule is gone: the menu
+    rule keeps one example of its two (`operand="over" not 0`), the compaction rule reads
+    "After COMPACTION, re-read these rules (get_server_info) before live edits", and the
+    capability line reads "td_build_project builds openable .toe/.tox offline - TouchDesigner
+    need NOT run". The live server's rules are 1,999 bytes as before, the offline server's
+    971.
+  - The agent-eval scorer records such a call with the file's name (`skill_file`) and counts
+    no expert as fetched for it (`eval/agent_eval/score.py`); one harness test more, so
+    `EVAL_TESTS_FLOOR` is 282.
+  - Tests: `tests/unit/test_skill_files_reachable.py`. Every file of the skill comes back
+    equal to its bytes on disk; the list equals `skill_files()`; an unknown name is answered
+    with the valid names; a file of 155 KB, with a line longer than a part and no newline at
+    its end, comes in parts that are each under the budget and join to the file; the line in
+    the always-on rules is run as written and returns the list, in both scopes.
 - **What only TouchDesigner can make is not said to be missing** (ticket 290). The warning for
   an operator name that finds nothing (ticket 219) spoke of two right designs: a name inside a
   component that its `externaltox` parameter fills while the design lists something in it, and

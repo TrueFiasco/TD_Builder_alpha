@@ -108,20 +108,10 @@ build_rules:
 
       # === WORKING EXAMPLES FROM SNIPPETS ===
       verified_examples:
-        - source: "soptoCHOP.tox/example1/sopto_point_positions.parm"
-          config: |
-            sop 0 box1
-            position 0 off
-            custom 0 on
-            attribscope 0 P
-            renamescope 0 "tx ty tz"
-        - source: "05_data_conversion.tox.dir/sopto1.parm"
-          config: |
-            sop 0 sphere1
-            attribscope 0 P
-        - source: "noiseCHOP.tox/example8/sopto_getPositionAndNormal.parm"
-          config: |
-            attribscope 0 "P N"
+        - source: "soptoCHOP.tox/example1/sopto_point_positions"
+          parameters: {"sop": "box1", "position": false, "custom": true, "attribscope": "P", "renamescope": "tx ty tz"}
+        - source: "noiseCHOP.tox/example8/noise_3Dgeo/sopto_getPositionAndNormal"
+          parameters: {"sop": "transform2", "position": false, "custom": true, "attribscope": "P N", "renamescope": "tx ty tz nx ny nz"}
           note: "Only includes N because normals were explicitly needed for 3D geometry effects"
 
       note: "Take the position alone unless the user explicitly requests normals/UVs/other attributes: attribscope P with custom on, or a new operator as it is"

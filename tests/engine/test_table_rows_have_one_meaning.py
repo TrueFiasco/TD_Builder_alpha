@@ -203,8 +203,7 @@ def test_a_stopped_linked_build_leaves_none_of_its_linked_files(tmp_path, monkey
             {"name": "table1", "type": "table", "family": "DAT", "rows": GRID}]}, False)
     assert "the rows of 'table1'" in str(stop.value)
     assert "No file was made from it. " in str(stop.value), str(stop.value)
-    # the working folder and its list, and no "tables" beside them
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["p.toe.dir", "p.toe.toc"]
+    assert not any(tmp_path.iterdir())      # no "tables", and no working folder (ticket 271)
 
 
 def test_the_scorer_of_the_model_trials_reads_those_files(tmp_path, monkeypatch):

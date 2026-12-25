@@ -14,8 +14,9 @@
 # Putting it on ci.yml would filter the three fast lanes too.
 #
 # What it runs: tests/retrieval_user (floor 12) + the KF1 chroma guard
-# (floor 6), the same two suites and floors as kb-full. Retrieval eval
-# (~80 min) and acceptance stay nightly-only.
+# (floor 6), the same two suites and floors as kb-full, and the test that a
+# KB build saves its whole vector index (it needs chromadb, too). Retrieval
+# eval (~80 min) and acceptance stay nightly-only.
 #
 # Do NOT add it to branch protection's required checks while the filter is
 # workflow-level: a PR that skips it never reports the check, so a required
@@ -37,6 +38,7 @@ on:
       - "scripts/vector_db_release.json"
       - "tests/retrieval_user/**"
       - "tests/engine/test_chroma_guard.py"
+      - "tests/unit/test_kb_index_saved_whole.py"
       - "tests/fixtures/user_components/**"
       - "tests/conftest.py"           # the `probe` fixture
       - "tests/measure/_server.py"
@@ -94,6 +96,12 @@ jobs:
           passed=$(grep -Eo '[0-9]+ passed' chroma_guard.log | grep -Eo '[0-9]+' | head -1)
           echo "chroma guard passed: ${passed:-0} (floor 6)"
           test "${passed:-0}" -ge 6
+
+      # pytest fails by itself (exit code 5) when the file is skipped whole.
+      - name: A KB build saves its whole vector index
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python -m pytest tests/unit/test_kb_index_saved_whole.py -q
 
       - name: Retrieval user-store suite (floor 12; t1b self-skips without TD)
         if: ${{ !cancelled() }}

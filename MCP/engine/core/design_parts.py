@@ -34,11 +34,12 @@ What ``settle`` refuses:
       with an empty type. (An operator of the top level has its sentence from
       td_validate's own check of a type, which td_build_project asks too.)
   ``"flags"`` that is no object, or a flag whose value says neither on nor off;
-  ``"table_data"`` that is no object of rows.
+  ``"standalone"`` that says neither yes nor no; ``"table_data"`` that is no object of rows.
   an operator with no name
       The build wrote it as ``op0``, a name no wire of the design can know. A
       ``containers`` entry that leaves the name out is named ``container``.
   a number, true or an object where a text belongs (ticket 242)
+  a text with half a letter in it, which no file can hold (``half_letters.py``, ticket 260)
   a text with no DAT to hold it
       a text field on a node that has no DAT for it, one text or one table given in two
       places with two contents, rows in ``table_data`` for a name no Table DAT has, rows
@@ -54,6 +55,9 @@ What ``settle`` refuses:
       break is no name, no path and no pattern, the build would write it as the
       parameter's value and the operator would get no helper DAT at all (ticket 270).
       With a space or a bracket and no line break it is a warning (``Parts.link_texts``).
+  a compute shader where the pixel shader goes, and the name of a file as a text (ticket 268)
+      ``"shader"`` of a GLSL TOP is its pixel shader (``_for_compute``), and a shader or a
+      script that is one word ending in .frag or .py is no code (``_file_as_text``).
   two texts for one file
       two operators whose links name one DAT, two DATs of a linked build that name one
       ``file``; a cell a linked table's file cannot hold.
@@ -84,13 +88,13 @@ from __future__ import annotations
 
 import itertools
 import json
-import posixpath
 import re
 import struct
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import design as _design
+from . import loaded_component as _loaded
 from . import node_layout as _layout
 from . import op_names as _op_names
 from . import op_paths as _op_paths
@@ -98,6 +102,8 @@ from . import op_types as _op_types
 from . import operator_flags as _operator_flags
 from . import param_names as _param_names
 from . import param_values as _values
+from . import parm_text as _parm_text
+from . import project_name as _project_name
 
 # The seven families in the order the sentences name them.
 FAMILY_ORDER = ("CHOP", "TOP", "SOP", "MAT", "DAT", "COMP", "POP")
@@ -367,12 +373,12 @@ def one_file(name: str) -> str:
     """``name`` as Windows and macOS tell file names apart: without its capitals. Each
     node is a file of its own name, so two names that give the same here cannot stand in
     one place."""
-    return "".join(c.upper() if len(c.upper()) == 1 else c for c in str(name))
+    return _project_name.without_capitals(str(name))
 
 
 def file_key(path) -> str:
     """``path``, below the output folder, in the one spelling of a file."""
-    return one_file(posixpath.normpath(str(path).replace("\\", "/")))
+    return _project_name.one_spelling(path)
 
 
 # --------------------------------------------------------------------------------------
@@ -451,9 +457,11 @@ class Parts:
         self.unread_texts: List[str] = []
         self.retired: List[str] = []
         self._beside: Dict[int, dict] = {}
+        self._names: set = set()
         try:
             for nodes in design.scopes().values():
                 named = {n.name: n for n in nodes}
+                self._names.update(named)
                 for n in nodes:
                     self._beside[id(n.raw)] = named
         except Exception:  # noqa: BLE001 -- a design no reader can walk
@@ -465,6 +473,17 @@ class Parts:
         named = self._beside.get(id(raw))
         return None if named is None else set(named)
 
+    def names(self) -> set:
+        """The names of all nodes of the design, at every level (not to be changed)."""
+        return self._names
+
+    def text_in(self, path: str, kind: str):
+        """The text (``kind`` "text") or the rows ("table") the design puts in the DAT at
+        ``path``, or None. A build asks for a helper DAT whose operator has no text for it:
+        an operator that names its own helper (``"callbacks": "timer1_callbacks"`` on
+        ``timer1``) shares the DAT with another one that links it and brings the text."""
+        return next((t.value for t in self.texts if t.dat == path and t.kind == kind), None)
+
     def token_beside(self, raw, name) -> Optional[str]:
         """What the build writes for the design's node called ``name`` on the level of the
         node ``raw``: its token ("DAT:text", "CHOP:constant"), "" for a palette component,
@@ -472,15 +491,19 @@ class Parts:
         node = (self._beside.get(id(raw)) or {}).get(name)
         return None if node is None or node.raw is raw else written_token(node)
 
-    def no_dat_beside(self, raw, name) -> Optional[str]:
+    def no_dat_beside(self, raw, name, only: str = "") -> Optional[str]:
         """What stands in the place of the helper DAT ``name`` of the operator ``raw``
         ("CHOP:constant", "palette component"), or None when nothing or a DAT does.
 
         A helper DAT of an operator is called ``<operator><suffix>``. The design's own DAT
         of that name is the helper; with any other node of that name the operator has no
-        such helper, wherever the two stand in the list (tickets 160 and 167)."""
+        such helper, wherever the two stand in the list (tickets 160 and 167).
+
+        ``only`` is the token of a helper that only an operator of its own kind is
+        (``node_layout.own_kind_only``, ticket 280): the Info CHOP of an Engine COMP, the
+        DMX Map DAT of a DMX Out POP. A DAT of another kind is then no such helper."""
         token = self.token_beside(raw, name)
-        if token is None or token.startswith("DAT:"):
+        if token is None or (token == only if only else token.startswith("DAT:")):
             return None
         return token or "palette component"
 
@@ -552,6 +575,12 @@ def component_not_text(label: str, raw: dict) -> Optional[str]:
                     f"for \"palette\" (e.g. {COMPONENT_FORM}), a .tox file path for "
                     f"\"external_tox\".")
     return None
+
+
+def component_problem(label: str, raw: dict) -> Optional[str]:
+    """What is wrong with how a node names the component it loads, or None, for both places
+    ``component_not_text`` is asked in: that, or two of them at once (ticket 267)."""
+    return component_not_text(label, raw) or _loaded.two_components(label, raw)
 
 
 def not_an_object(where: str, value=None) -> str:
@@ -645,7 +674,7 @@ def _form_problems(tree) -> List[str]:
                     else _design.kind_of(value))
             out.append(f"{label}: the flag \"{flag}\" is {said}. Write true or false.")
         if node.is_palette or node.is_external:
-            wrong = component_not_text(label, raw)
+            wrong = component_problem(label, raw)
             out.extend([wrong] if wrong else [])
             continue
         kind, family = raw.get("type"), raw.get("family")
@@ -985,7 +1014,7 @@ def _adapted(tree, specs: dict) -> list:
             for spec, given in _helpers(node, specs):
                 role, link_par = spec.get("role", ""), spec.get("host_param")
                 field, text = docked_text(one, role, generic, in_callbacks)
-                link = _values.plain(given)
+                link = _layout.link_value(given)
                 beside = scopes.get(node.scope, {})
                 if is_text(text):
                     named = text.strip() if isinstance(text, str) else None
@@ -1032,6 +1061,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     try:
         parts.problems.extend(_not_as_read(tree.given_design))
         parts.problems.extend(_form_problems(tree))
+        parts.problems.extend(_design.standalone_problems(tree.network))
         parts.problems.extend(_names_not_taken(tree))
         from . import dat_files                      # it reads this module
         parts.problems.extend(dat_files.unusable(tree))
@@ -1041,8 +1071,11 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend(_value_problems(tree, parts.left_over))
         helpers = _settle_texts(parts, specs)
         parts.problems.extend(_same_name_problems(tree, helpers))
+        from . import half_letters                   # it reads this module
+        half = half_letters.problem(parts)
+        parts.problems.extend([half] if half else [])
         dat_files.cut_as_their_files(parts)
-        linked = not _design.truthy(tree.network.get("standalone", True))
+        linked = not _design.standalone(tree.network)
         if linked or place:
             _settle_files(parts, specs, place, parts.problems if linked else [])
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
@@ -1078,7 +1111,9 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
     So is ``null``, for a parameter or in a list of components, and a list that has too few
     values for a parameter of several fields (tickets 207 and 213), or too many (ticket 242:
     ``menu_values.left_over``; where that is a warning, the sentence goes to ``left_over``),
-    or no list at all for the size of a TOP (ticket 290).
+    or no list at all for the size of a TOP (ticket 290). So is a value object that says
+    more than a build reads, a block given as one, and a list for a parameter that takes one
+    word of a menu or one text of operator names (ticket 253).
 
     ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
     rest a value is left alone where the build does not write the parameter from it: a
@@ -1086,7 +1121,7 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
     a sentence of its own (a component's custom parameters, the items of a list operator
     whose list has a fault). Parameters that are no object of names are wrong on every
     node: td_validate called such a design valid, or ended in a Python error."""
-    from . import custom_pars, item_lists, menu_values, param_names
+    from . import custom_pars, glsl_uniforms, item_lists, menu_values, param_names
     said = []
     for node in tree.in_design_order():
         try:
@@ -1106,8 +1141,8 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
         if not any(v is None or isinstance(v, (dict, list, tuple))
                    or menu_values.is_resolution(k) for k, v in rest.items()):
             continue
-        own = custom_pars.declared_names(node.raw)
         token = written_token(node)
+        own = custom_pars.declared_names(node.raw, params, token)
         renamed, twice = param_names.item_list_names(token, rest)
         items = []
         if not twice:
@@ -1115,29 +1150,69 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
             rest, items = ((left, items) if not faults else
                            ({k: v for k, v in renamed.items()
                              if not item_lists.is_item(token, str(k))}, []))
+        # a value under a uniform's name is judged as one of `uniforms` is (ticket 272)
+        uniforms = glsl_uniforms.design_names(node.raw, rest, token)
+        own |= uniforms
+        for pname, given in [(k, v) for k, v in rest.items() if k in uniforms]:
+            for one in given if isinstance(given, (list, tuple)) else [given]:
+                left_over.extend(filter(None, (_values.two_expressions(node.name, pname, one),
+                                               _values.object_warning(node.name, pname, one))))
+        given_lower = {str(k).lower() for k in params}
         for pname, given in [(k, v) for k, v in rest.items() if k not in own] + list(items):
+            if str(pname) == "uniforms" and isinstance(given, (dict, list)):
+                said.append(glsl_uniforms.misplaced(node.name, token, given))
+                continue
+            block = menu_values.block_fields(token, pname) if _values.unread_keys(given) else ()
+            twice = _values.two_expressions(node.name, pname, given)
+            if twice:
+                left_over.append(twice)
             try:
-                value, expr, _promote = _values.value_and_expr(node.name, pname, given)
+                value, expr, _promote = _values.value_and_expr(node.name, pname, given, block)
             except ValueError as e:
                 said.append(str(e))
                 continue
+            # No list here knows the parameters of a component that comes from a file, nor
+            # the fields of its own ones (ticket 264).
+            loaded = node.is_external and not node.is_container
+            unlisted = loaded and _loaded.is_own(pname)
+            unread = _values.object_warning(node.name, pname, given, block)
+            if unread:
+                left_over.append(unread)
+            names = None if unlisted else menu_values.component_names(pname, value, token)
+            # the list is split, and its expression fits no part of it
+            if expr and names and not loaded:
+                left_over.append(
+                    f"'{node.name}': parameter '{pname}' has a list of values and one expression, "
+                    f"{str(expr)[:60]!r}: only the values are written. Give the expression to the "
+                    f"field it is for: {', '.join(names)}.")
             if not isinstance(value, (list, tuple)):
-                one = None if _values.is_raw(given) else menu_values.size_in_one(pname, token)
+                one = None if _values.is_raw(given) or unlisted \
+                    else menu_values.size_in_one(pname, token)
                 if one:
                     said.append(f"'{node.name}': parameter '{pname}' is {str(given)[:80]}. {one}")
                 continue
-            needs = menu_values.list_needs(pname, value)
+            needs = None if unlisted else menu_values.list_needs(pname, value)
             if needs:
                 said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
                             f"{needs}")
                 continue
-            more = menu_values.left_over(pname, value, token)
-            if more:
+            more = None if unlisted else menu_values.left_over(pname, value, token)
+            if more and (more[1] or not loaded):
                 (said if more[1] else left_over).append(
                     f"'{node.name}': parameter '{pname}' {more[0]}")
                 if more[1]:
                     continue
-            names = menu_values.component_names(pname, value, token)
+            names = None if unlisted else menu_values.component_names(pname, value, token)
+            # null or an object in the list: no build writes it, as on main (refused below);
+            # the sentence gives the form of the parameter
+            held = any(x is None or isinstance(x, dict) for x in value)
+            one = None if expr or loaded or names is not None else menu_values.list_for_one(
+                pname, value, token, menu_values.design_type(node), given_lower,
+                written=not held)
+            if one:     # a warning, the owner's ruling (24 Dec): the build goes ahead
+                (said if held else left_over).append(
+                    f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. {one}")
+                continue
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):
                 continue
@@ -1156,6 +1231,10 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                     _values.value_and_expr(node.name, name, one)
                 except ValueError as e:
                     said.append(str(e))
+                    continue
+                unread = _values.object_warning(node.name, name, one)
+                if unread:
+                    left_over.append(unread)
     return said
 
 
@@ -1235,6 +1314,100 @@ _NAME_A_TEXT_DAT = ("Put it in a Text DAT (\"content\") and name that DAT in the
                     "\"parameters\": {\"callbacks\": \"<its name>\"}.")
 
 
+# A compute shader says how many threads run together; no other shader does.
+_THREADS = re.compile(r"layout\s*\([^)]*\blocal_size_[xyz]\b[^)]*\)\s*in\s*;")
+_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+# The word of the menu ``mode``, its label in one word and its place in the menu.
+_COMPUTE_MODE = ("compute", "computeshader", "1")
+# One word that ends as the file of a shader or a script does.
+_FILE_NAME = re.compile(r"[^\s()\[\]{};]+\.(?:frag|vert|glsl|comp|py)", re.I)
+
+
+def _has_both_shaders(op_specs) -> bool:
+    """The operator keeps a pixel and a compute shader: a GLSL TOP, a GLSL Multi TOP."""
+    return {"pixel", "compute"} <= {spec.get("role") for spec in op_specs or ()}
+
+
+def _brings(node, role: str, op_specs, params: dict, codes: dict, beside) -> bool:
+    """The design gives ``node`` the shader of ``role``: as a text, by the parameter that
+    names its DAT, or as a DAT of its own with the helper's name (``beside``: the names in
+    the same network). A link that says the helper's own name, with no DAT of that name in
+    the design, gives none: what stands there is the helper's example or nothing."""
+    spec = next(spec for spec in op_specs if spec.get("role") == role)
+    helper = f"{node.name}{spec.get('suffix', '')}"
+    if is_text(docked_text(node.raw, role)[1]) or helper in beside:
+        return True
+    link = _values.plain(_design.value_of(params, spec["host_param"], codes))
+    if isinstance(link, dict) and not (link.get("expr") or link.get("expression")):
+        link = link.get("value")
+    return not _values.is_empty(link) and link != helper
+
+
+def compute_alone(node, tree, specs: Optional[dict] = None) -> bool:
+    """The design gives a GLSL TOP a compute shader, neither a pixel nor a vertex shader, and
+    no ``mode``: only the compute shader can be meant, and the build sets ``mode`` to
+    "compute" (ticket 276). TouchDesigner starts at the pixel shader, so without it the
+    file showed the picture of the helper DAT's example. ``tree``: the design (``design.read``)."""
+    if node.is_container or node.is_palette:
+        return False
+    token = written_token(node)
+    op_specs = (_layout.load_docked_specs() if specs is None else specs).get(token)
+    if not _has_both_shaders(op_specs):
+        return False
+    params = node.params_or_none() or {}
+    codes = _param_names.codes_given(params, token)
+    beside = {other.name for other in tree.scopes().get(node.scope, ()) if other is not node}
+    return (not {"mode", "vertexdat"} & set(codes.values())
+            and _brings(node, "compute", op_specs, params, codes, beside)
+            and not _brings(node, "pixel", op_specs, params, codes, beside))
+
+
+def _for_compute(node, field: str, text, op_specs, params: dict, codes: dict,
+                 beside) -> Optional[str]:
+    """The sentence for a compute shader in ``field``, a field without a shader's name that a
+    GLSL TOP reads its pixel shader from, or None (ticket 268): the text says it is one, or
+    ``mode`` runs the compute shader and the design gives none. An expression for ``mode``
+    is not judged, nor a design that gives the compute shader too."""
+    if field not in GENERIC_FIELDS or not isinstance(text, str) \
+            or not _has_both_shaders(op_specs) \
+            or _brings(node, "compute", op_specs, params, codes, beside):
+        return None
+    mode = _values.plain(_design.value_of(params, "mode", codes))
+    if isinstance(mode, dict):
+        mode = None if mode.get("expr") or mode.get("expression") else mode.get("value")
+    set_it = "" if mode == "compute" else ", with \"parameters\": {\"mode\": \"compute\"}"
+    declares = _THREADS.search(_COMMENT.sub(" ", text))
+    if not declares and "".join(str(mode).lower().split()) not in _COMPUTE_MODE:
+        return None
+    why = ("The text is a compute shader: it declares local_size_x." if declares else
+           "\"mode\" is set to run the compute shader, and the design gives none.")
+    return (f"'{node.name}' gives a text in \"{field}\", which is the pixel shader of a "
+            f"{written_token(node)}. {why} Give a compute shader in \"compute_shader\"{set_it}"
+            + ("." if declares else ", or leave \"mode\" out for a pixel shader."))
+
+
+def _file_as_text(node, role: str, field: str, text, link_par: Optional[str],
+                  beside) -> Optional[str]:
+    """The sentence for the name of a file in the place of a shader or a script, or None
+    (ticket 268): the build would write the name into the DAT as its text."""
+    if role not in ("pixel", "compute", "vertex", "callbacks") or not isinstance(text, str) \
+            or not link_par or not _FILE_NAME.fullmatch(text.strip()):
+        return None
+    from . import dat_files                      # it reads this module
+    name = f"{node.name}_text"
+    while name in beside:
+        name += "_"
+    file, refused = dat_files.relative_file(name, text.strip())
+    dat = {"name": name, "type": "text", "family": "DAT",
+           "file": file.rsplit("/", 1)[-1] if refused else file}
+    what = "script" if role == "callbacks" else "shader"
+    return (f"'{node.name}' gives \"{field}\" as '{text.strip()[:80]}', the name of a file, and "
+            f"no build reads a file there: the name itself would be the {what}. Give the text "
+            f"of the {what}, or a Text DAT that takes it from a file in the output folder, "
+            f"{json.dumps(dat)}, and name that DAT: \"parameters\": "
+            f"{{\"{link_par}\": \"{name}\"}}.")
+
+
 _A_PLACE_BESIDE = (f"If it is a script: {_NAME_A_TEXT_DAT[0].lower()}{_NAME_A_TEXT_DAT[1:]} "
                    f"Give any other text to a Text DAT beside it, and rows to a Table DAT.")
 
@@ -1269,7 +1442,9 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
     used: Dict[int, set] = {}      # id(node) -> the fields whose text has a place
     rivals: Dict[int, dict] = {}   # id(node) -> {field: the field read in its place}
     rows_used = set()
-    made: Dict[tuple, list] = {}   # (scope, name of a helper DAT) -> [(operator, spec, field, text)]
+    # (scope, name of a helper DAT) -> [(operator, spec, field, text)]; an operator with no
+    # text that names the DAT itself has its link parameter for the field
+    made: Dict[tuple, list] = {}
 
     def chose(node, fields, field):
         used.setdefault(id(node), set()).add(field)
@@ -1324,7 +1499,7 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                 if warned:
                     parts.link_texts.append(warned)
                     parts._links_judged.add((id(node.raw), link_par))
-            link = _values.plain(given)
+            link = _layout.link_value(given)
             usual = f"{node.name}{spec.get('suffix', '')}"
             beside = scopes.get(node.scope, {})
             if not is_text(text):
@@ -1333,10 +1508,20 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                     without_text.append((own, node, spec["stub"]))
                 elif own is None and not link and not _values.is_raw(given):
                     made.setdefault((node.scope, usual), []).append((node, spec, None, None))
+                elif _layout.no_link(node.name, spec, given, beside, parts.names()):
+                    made.setdefault((node.scope, usual), []).append((node, spec, link_par, None))
                 continue
             chose(node, fields, field)
             if kind == "table" and id(text) not in from_data and \
                     rows_are_wrong(text, f"'{node.name}'", f'"{field}"'):
+                continue
+            params = node.params_or_none() or {}
+            misplaced = _file_as_text(node, role, field, text, link_par, beside) or (
+                role == "pixel" and _for_compute(
+                    node, field, text, specs.get(written_token(node)), params,
+                    _param_names.codes_given(params, written_token(node)), beside))
+            if misplaced:
+                parts.problems.append(misplaced)
                 continue
             what = (f"'{node.name}' carries the text of its {role or 'helper'} DAT in "
                     f"\"{field}\"")
@@ -1399,7 +1584,17 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
             parts.defaulted[id(own.raw)] = node.name
 
     for (scope, name), hosts in made.items():   # two operators that link one helper DAT
+        # One that names the DAT itself and has no text takes the text another brings
+        # (``Parts.text_in``, ticket 280); one that names nothing gets its default text.
+        naming = [h for h in hosts if h[2] and h[3] is None]
+        hosts = [h for h in hosts if h not in naming] or naming[:1]
         first, spec, _field, text = hosts[0]
+        for other, its_spec, _field, _text in naming:
+            if its_spec["dat"] != spec["dat"]:
+                parts.problems.append(
+                    f"'{other.name}' and '{first.name}' both link the DAT '{name}' the build "
+                    f"makes, one for a text and one for rows: one DAT holds one of the two. "
+                    f"Give each of them a DAT of its own.")
         for other, its_spec, _field, its_text in hosts[1:]:
             if not same_text(spec.get("stub") if text is None else text,
                              its_spec.get("stub") if its_text is None else its_text):
@@ -1612,7 +1807,7 @@ def _settle_files(parts: Parts, specs: dict, place, problems: List[str]) -> None
     beside = _by_scope(tree)
     for node in tree.in_design_order():     # the same names in a .toe and in a .tox
         for spec, given in _helpers(node, specs):
-            suffix, link = spec.get("suffix", ""), _values.plain(given)
+            suffix, link = spec.get("suffix", ""), _layout.link_value(given)
             child = parts.docked_as.get((id(node.raw), suffix)) or f"{node.name}{suffix}"
             if child in beside.get(node.scope, {}) or (link and link != child):
                 continue              # the design's own DAT: no helper is made
@@ -1704,15 +1899,15 @@ def _cells_of(value) -> List[List[str]]:
     return _trimmed(rows)
 
 
-_FILE_LINE = re.compile(r'^file 0 (?:"((?:[^"\\]|\\.)*)"|(\S+))\s*$', re.M)
-
-
 def _linked_file(parm: Path) -> Optional[str]:
     """The file a DAT's ``.parm`` names as a constant, or None."""
-    found = _FILE_LINE.search(parm.read_text(encoding="utf-8")) if parm.is_file() else None
-    if not found:
+    if not parm.is_file():
         return None
-    return found.group(2) if found.group(1) is None else re.sub(r"\\(.)", r"\1", found.group(1))
+    for line in _parm_text.lines(parm.read_bytes().decode("utf-8")):
+        texts = [text for text, *_where in _parm_text.fields(line)]
+        if texts[:2] == ["file", "0"] and len(texts) == 3:
+            return texts[2] or None
+    return None
 
 
 def _holds(text: Text, folder: Path, linked: dict) -> bool:
@@ -1803,13 +1998,17 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
       every parameter of a palette component (it loads with its saved values)
       ``subcompname`` of a component that loads its inside from a file
       a DAT's ``file`` / ``syncfile`` / ``loadonstart`` when it names a file as text
-      the values of a component's own custom parameters (``custom_pars.value_entries``)
+      the values of the custom parameters the node declares (``custom_pars.take``)
       the items of a list operator (``item_lists.take``)
       ``linked``, and on a GLSL TOP with uniforms ``pixeldat`` and ``shader_dat``
 
     Set by the build, each only where the design gives no value: ``attribscope`` "P" on a
-    SOP to CHOP, ``outputattrs`` "P" on a GLSL POP, ``outputresolution`` "custom" beside the
-    two numbers of a TOP's size (``menu_values.with_size_menu``, ticket 214), and ``own``.
+    SOP to CHOP, the point attribute "P" a GLSL POP writes (``output_attrs_default``),
+    ``mode`` "compute" on a GLSL TOP with nothing but a compute shader (``compute_alone``,
+    ticket 276), ``outputresolution``
+    "custom" beside the two numbers of a TOP's size (``menu_values.with_size_menu``, ticket
+    214), and ``own``. A value under the name of a uniform the design lists stands under the
+    field of that uniform (``glsl_uniforms.settle``, ticket 272).
 
     ``own``     what the build adds at write time and no reading of the design alone
                 gives: a conversion operator's source, taken from its first wire. It
@@ -1836,23 +2035,17 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     token = written_token(node)
 
     def without_custom(params):
-        if not custom_pars.has_custom_pars(raw) or not token.startswith("COMP:"):
-            return params
-        pars, _pages, problems = custom_pars.check_custom_pars(raw, name)
-        if problems:
-            return params
-        _entries, rest, problems = custom_pars.value_entries(pars, params, name)
-        return params if problems else rest
+        return _without_custom(node, token, params)
 
     if node.is_container:                   # the container writer
         return without_custom(params)
 
     given = dict(params)                    # as merged, before anything is taken out
     if node.is_external:
-        for key in list(params):
-            if isinstance(key, str) and key.lower() == "subcompname":
-                del params[key]
-                break
+        try:
+            _loaded.take_part(params)
+        except ValueError:                  # no value: _value_problems refuses it
+            pass
     if token.startswith("DAT:"):
         param_names.take_file_link(params, raw.get("file"), token)
     params = without_custom(params)
@@ -1869,15 +2062,88 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     codes = param_names.codes_given(params, token)      # the parameter each name is written as
     if token == "CHOP:sopto" and not {"attribscope", "attscope"} & set(codes.values()):
         params["attribscope"] = "P"
-    if host == "POP" and "outputattrs" not in codes.values():
-        params["outputattrs"] = "P"
+    output = output_attrs_default(token, codes)
+    if output:
+        params[output] = "P"
+    if compute_alone(node, parts.design):
+        params["mode"] = "compute"
     params = menu_values.with_size_menu(params, token)
     wired = set(_linked(node, parts, token, given) if linked is None else linked)
-    if host == "TOP":
-        uniforms, problems = glsl_uniforms.check_uniforms(raw.get("uniforms"), name)
-        if uniforms and not problems:
+    uniforms = glsl_uniforms.check_uniforms(raw.get("uniforms"), name, host)[0] if host else []
+    if uniforms:
+        params = glsl_uniforms.settle(
+            uniforms, params, token, str(menu_values.design_type(node)), name).params
+        if host == "TOP":
             wired |= {"pixeldat", "shader_dat"}
     return {k: v for k, v in params.items() if codes.get(k, k) not in wired}
+
+
+# The parameters a GLSL Advanced POP lists the attributes its shader writes in: of the
+# points, the primitives and the vertices. A GLSL POP has one, ``outputattrs``.
+ADVANCED_OUTPUTS = ("ptoutputattrs", "primoutputattrs", "vertoutputattrs")
+
+
+def output_attrs_default(token: str, codes: dict) -> Optional[str]:
+    """The parameter a build sets to "P" on the GLSL POP it writes as ``token``, or None.
+
+    A GLSL POP made with an empty list of output attributes does not compile a shader that
+    writes ``P``, so a build names that one where the design names none. On a GLSL POP the
+    list is ``outputattrs``. A GLSL Advanced POP has no such parameter (ticket 280: the
+    build wrote it there all the same, and the shader did not compile): its points are
+    listed in ``ptoutputattrs``, and a design that lists primitives or vertices alone
+    means a shader that writes no point. ``codes`` are the parameters the design gives,
+    by the name each is written as (``param_names.codes_given``).
+
+    ``writer_params`` asks here and so does the builder's own step, which serves a direct
+    call that settled no design."""
+    from . import glsl_uniforms
+    if glsl_uniforms.uniform_host(token) != "POP":
+        return None
+    own = ADVANCED_OUTPUTS if "adv" in str(token).split(":")[-1].lower() else ("outputattrs",)
+    return None if set(own) & set(codes.values()) else own[0]
+
+
+def _without_custom(node, token: str, params: dict) -> dict:
+    """``params`` without the values of the custom parameters ``node`` declares
+    (``custom_pars.take``); all of them where the build refuses the design."""
+    from . import custom_pars
+
+    if not custom_pars.has_custom_pars(node.raw):
+        return params
+    return custom_pars.take(node.raw, params, node.name, token).rest
+
+
+def custom_values(node, token: str) -> list:
+    """The values the design gives ``node``'s own custom parameters that may be written as an
+    expression, [(name, value)], where the build writes them; ``writer_params`` leaves them
+    out (ticket 259)."""
+    from . import custom_pars
+
+    params = dict(node.params_or_none() or {})
+    if node.is_palette or not custom_pars.has_custom_pars(node.raw) \
+            or not custom_pars.take(node.raw, params, node.name, token).pars:
+        return []
+    return custom_pars.expressions_given(node.raw, params, node.name, token)
+
+
+def writer_items(node, token: str):
+    """The items of a list operator the build writes for ``node`` from a text or an object
+    of the design, [(code, value)], and the parameters ``item_lists.take`` read them from;
+    ([], {}) for none, or where the build refuses the list. ``writer_params`` leaves them
+    out (ticket 259)."""
+    from . import item_lists, param_names
+
+    params = node.params_or_none()
+    if not params or node.is_palette or node.is_container:
+        return [], {}
+    renamed, twice = param_names.item_list_names(token, _without_custom(
+        node, token, dict(params)))
+    if twice:
+        return [], {}
+    _cparm, _rest, values, errors, _warnings = item_lists.take(token, renamed, node.name)
+    if errors:
+        return [], {}
+    return [(code, v) for code, v in values if isinstance(v, (str, dict))], renamed
 
 
 def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:
@@ -1886,7 +2152,7 @@ def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:
     if not specs.get(token):
         return []
     docked = dict(_layout.docked_children(node.raw, node.name, token, specs, node.listed,
-                                          parts.beside(node.raw)))
+                                          parts.beside(node.raw), anywhere=parts.names()))
     codes = _param_names.codes_given(given, token)
     return [spec["host_param"] for slot, spec in enumerate(specs[token])
             if spec.get("host_param") and not _design.value_of(given, spec["host_param"], codes)

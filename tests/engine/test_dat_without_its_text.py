@@ -303,8 +303,8 @@ def test_a_dat_with_a_text_is_answered_as_before(tmp_path, case, kind):
     b = _build(tmp_path, design, kind)
     assert _said(b) == [f"'f': text embedded in p.{kind} (standalone build); file '{FILE}' is not "
                         f"linked. Pass \"standalone\": false to link it by relative path."]
-    assert b.files_needed() == (f"none: p.{kind} is self-contained (shader, script and table "
-                                f"text embedded, no file linked)")
+    assert b.files_needed() == (f"none: p.{kind} is self-contained as far as its plain values "
+                                f"say (shader, script and table text embedded, no file linked)")
     assert list(_root(tmp_path, kind).glob("f.t*"))
     if not there:
         assert _by_the_rule(design) == {}

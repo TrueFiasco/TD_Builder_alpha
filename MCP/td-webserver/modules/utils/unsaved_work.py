@@ -1,8 +1,7 @@
 """A script that closes or replaces a project with unsaved work (ticket 195, MCP API
 1.26.0). Standard library only: no ``td`` and no ``mcp``.
 
-``project.quit(force=True)`` throws unsaved changes away without asking, and of
-``project.load()`` TouchDesigner's help does not say that it asks. The rule: with
+``project.quit(force=True)`` throws unsaved changes away without asking. The rule: with
 unsaved work the first call does not run, and its answer gives the last unsaved changes
 and their number; the same call with ``unsaved_work_is_lost=true`` runs, and the statement
 counts for that call only; with nothing unsaved it runs at once.
@@ -10,6 +9,10 @@ counts for that call only; with nothing unsaved it runs at once.
 A plain ``project.quit()`` can open TouchDesigner's "save changes?" dialog, and a dialog a
 script opened blocks the bridge until somebody clicks it. So it is run as
 ``quit(force=True)``: by then it was looked whether anything would be lost.
+
+``project.load()`` has no such form, and over unsaved work TouchDesigner asks in a window
+"Confirm.." after the script has answered (read on 2025.33550, 2026-12-24). So the statement
+does not cover a load: it waits until the work is saved (ticket 326, MCP API 1.27.0).
 
 **What is unsaved** (``compare``). TouchDesigner has a list, ``project.modified``, that its
 help does not mention. Read on 2025.33550 (2026-12-24): a save does not empty it, a project
@@ -46,6 +49,11 @@ STATEMENT = "unsaved_work_is_lost"
 # The name under which a script finds the ``Gate``.
 GATE = "__closing_the_project__"
 _METHODS = ("quit", "load")
+_LOAD = "load"          # not covered by the statement
+# For the answer of a script that failed after its load: ``Gate.loading``.
+LOADS_NOW = (
+	"\nThe script called project.load before that: TouchDesigner loads the project after this "
+	"answer, closes and starts again as a new process. Call get_td_info then, to see what is open.")
 # Edits that are kept to be named; names of the Undo menu and of new components shown.
 MOST_EDITS = 8
 _MOST_NAMES = 5
@@ -80,6 +88,7 @@ class Unsaved(NamedTuple):
 	whole: bool            # whether what was done by hand since the save would be seen
 	line: Optional[int] = None   # where the script itself may change something
 	has_file: bool = True  # whether the project has been saved to a file at all
+	tells: bool = True     # whether it shows after a save that nothing is unsaved
 
 
 # --- by the text ----------------------------------------------------------------------
@@ -123,23 +132,28 @@ def closings(tree) -> list:
 
 
 def before_it_runs(tree, is_save: Callable, look: Callable[[], "Unsaved"],
-				   now: float) -> Optional[str]:
-	"""Why the script is not run, by its text, or None. A script that saves is judged at the
-	moment of the call: what it changes can be in that save."""
-	found = closings(tree)
-	if not found or any(is_save(node) for node in ast.walk(tree)):
+				   now: float, known: bool = False) -> Optional[str]:
+	"""Why the script is not run, by its text, or None. ``known``: the call has the statement.
+	A script that saves is judged at the moment of the call: what it changes can be in that
+	save."""
+	closing = closings(tree)
+	loads = f"project.{_LOAD}" in closing
+	if not (loads if known else closing) or any(is_save(node) for node in ast.walk(tree)):
 		return None
-	names = _project_names(tree)
 	lost = look()
-	line = script_reads.Reader(
-		tree, lambda function: function.attr in _METHODS and _is_project(function.value, names)
-	).first_change()
+	if script_reads.is_long(tree):
+		line = 1
+	else:
+		names = _project_names(tree)
+		line = script_reads.Reader(
+			tree, lambda function: function.attr in _METHODS and _is_project(function.value, names)
+		).first_change()
 	if line is not None:
 		lost = lost._replace(sure=lost.sure or None, line=line)
 	if lost.sure is False:
 		return None
-	return (f"The script was not run: it calls {found[0]}(...), and {_what(lost)}. "
-			f"{in_words(lost, now, begun=False)}")
+	return (f"The script was not run: it calls {f'project.{_LOAD}' if loads else closing[0]}(...), "
+			f"and {_what(lost)}. {in_words(lost, now, begun=False, loads=loads)}")
 
 
 def follow(tree, is_save: Callable) -> None:
@@ -160,7 +174,14 @@ def follow(tree, is_save: Callable) -> None:
 				args=[node.value, ast.Constant(node.attr)], keywords=[]), node))
 
 	closing = _reads(tree)
-	if closing or any(is_save(node) for node in ast.walk(tree)):
+	if script_reads.is_long(tree):
+		# One mark for all of it, and no save takes it away: it is held back at the call.
+		first = sum(isinstance(statement, ast.ImportFrom) and statement.module == "__future__"
+					or statement is tree.body[0] and isinstance(statement, ast.Expr)
+					for statement in tree.body)      # these have to stand at the top
+		tree.body.insert(min(first, len(tree.body) - 1), ast.fix_missing_locations(
+			ast.copy_location(tell(1, True), tree.body[0])))
+	elif closing or any(is_save(node) for node in ast.walk(tree)):
 		# What a ``.quit`` or ``.load`` belongs to is seen at the call.
 		script_reads.mark_changes(tree, script_reads.Reader(
 			tree, lambda function: function.attr in _METHODS, is_save), is_save, tell)
@@ -219,8 +240,8 @@ def compare(saved: Optional[Saved], file, count: int, edits: list, modified, sta
 		sure = False
 	else:
 		sure = None
-	return Unsaved(sure, count, edits, added, steps[:_MOST_NAMES], since, whole,
-				   has_file=has_file)
+	return Unsaved(sure, count, edits, added, steps[:_MOST_NAMES], since, whole, has_file=has_file,
+				   tells=isinstance(modified, bool) or names is not None and stack is not None)
 
 
 # --- at the moment of the call ----------------------------------------------------------
@@ -235,6 +256,7 @@ class Gate:
 		self._line: Optional[int] = None      # where the script changed something, since its save
 		self._stays = False                   # a change that a save does not take away
 		self._saved = False
+		self.loading = False                  # a load was called; it happens after the answer
 
 	def changes(self, line: int, stays: bool = False) -> None:
 		"""The script is about to do something at ``line`` that may be a change."""
@@ -259,16 +281,20 @@ class Gate:
 			return method
 
 		def closing(*args, **kwargs):
-			lost = None if self._known else self._look()
+			covered = self._known and name != _LOAD
+			lost = None if covered or self.nothing_since_a_save() else self._look()
 			if lost is not None and self._line is not None:
 				lost = lost._replace(sure=lost.sure or None, line=self._line)
 			if lost is not None and lost.sure is not False:
 				raise ValueError(
 					f"The script was stopped at project.{name}(...): {_what(lost)}. What it did "
-					f"before that is done. {in_words(lost, self._clock(), begun=True)}")
+					"before that is done. "
+					+ in_words(lost, self._clock(), begun=True, loads=name == _LOAD))
 			if name == "quit" and not any(args) and not any(kwargs.values()):
 				return method(force=True)
-			return method(*args, **kwargs)
+			done = method(*args, **kwargs)
+			self.loading = self.loading or name == _LOAD
+			return done
 		return closing
 
 
@@ -300,9 +326,9 @@ def _listed(names: list) -> str:
 	return shown + (f" and {more} more" if more > 0 else "")
 
 
-def in_words(lost: Unsaved, now: float, begun: bool) -> str:
-	"""What is unsaved and the two ways on, for the assistant. ``begun``: the script has run up
-	to the call that closes, so it is not to be called again as it is."""
+def in_words(lost: Unsaved, now: float, begun: bool, loads: bool = False) -> str:
+	"""What is unsaved and the ways on, for the assistant. ``begun``: the script has run up to
+	the call that closes, so it is not to be called again as it is. ``loads``: it is a load."""
 	since = "since the project was last saved or opened"
 	said = []
 	if lost.count:
@@ -329,6 +355,23 @@ def in_words(lost: Unsaved, now: float, begun: bool) -> str:
 	save = ('call save_td_project(mode="increment")' if lost.has_file else
 			"run a script with project.save('<full path of a new .toe>'), since this project has no "
 			"file yet")
+	if loads:
+		if not lost.tells:
+			said.append("Whether anything is unsaved does not show here after a save either. Save and "
+						"load in one script: project.save('<full path of a new .toe>'), and "
+						"project.load(...) in the line after it")
+		elif begun:
+			said.append(f"To keep the work, {save}, and load in a call of its own")
+		elif lost.line is not None:
+			said.append(f"To keep the work, call the script without the load, {save}, and load in a "
+						"call of its own")
+		else:
+			said.append(f"To keep the work, {save}, and then repeat this call")
+		said.append(f". {STATEMENT} does not cover project.load: over unsaved work TouchDesigner asks "
+					"in a window of its own, and no call is answered until someone clicks it. To go "
+					"on without the work, save all the same: the save is a new file, and the one "
+					"before it stays as it was.")
+		return "".join(said)
 	if begun:
 		said.append(f"To keep the work, {save}, and close in a call of its own. To go on without it, "
 					f"close in a call of its own with {STATEMENT}=true")

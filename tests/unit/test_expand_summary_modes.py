@@ -54,9 +54,9 @@ def _saved(tmp_path, line) -> dict:
                  id="binding-and-default-binding"),
     pytest.param(f"{0x210} 3 me.par.A parent.C.par.Mix", "3", id="expression-and-binding"),
     pytest.param(f"{0x30} off \"me.par.A if me.par.B else 0\"", "off", id="text-with-spaces"),
-    # a constant is shown as the file has it, quotes included, like one without a text
-    pytest.param(f'{0x50} "My value" me.par.A', '"My value"', id="constant-with-a-space"),
-    pytest.param(f'{0x50} "" me.par.A', '""', id="empty-constant"),
+    # the text itself: the quotes around it are the file's (ticket 260)
+    pytest.param(f'{0x50} "My value" me.par.A', "My value", id="constant-with-a-space"),
+    pytest.param(f'{0x50} "" me.par.A', "", id="empty-constant"),
     # not a quoted field: code that begins with a quote, which TouchDesigner does not wrap
     pytest.param(f"{0x30} 'a'+str(me.digits) 'b'+str(me.digits)", "'a'+str(me.digits)",
                  id="constant-that-begins-with-a-quote"),
@@ -66,9 +66,11 @@ def test_a_text_that_is_not_in_use_is_not_the_value(tmp_path, line, constant):
 
 
 @pytest.mark.parametrize("line, constant", [
-    pytest.param('0 "My value"', '"My value"', id="plain"),
+    pytest.param('0 "My value"', "My value", id="plain"),
     # was: value `value"`, mode expression
-    pytest.param(f'{0x4000040} "My value"', '"My value"', id="custom-parameter"),
+    pytest.param(f'{0x4000040} "My value"', "My value", id="custom-parameter"),
+    # an old line, whose spaces stand in no quotes: nothing of it is dropped
+    pytest.param(f"{0x4000040} My value", "My value", id="without-quotes"),
     pytest.param(f"{0x4000040} 0.75", "0.75", id="a-number"),
 ])
 def test_a_constant_without_a_text_is_whole(tmp_path, line, constant):
@@ -79,7 +81,9 @@ def test_a_constant_without_a_text_is_whole(tmp_path, line, constant):
     pytest.param(f"{0x11} 0 -me.nodeY", "-me.nodeY", id="built-in-parameter"),
     pytest.param(f"{0x40000D1} 119 me.par.A", "me.par.A", id="custom-parameter"),
     pytest.param(f"{0x31} on \"me.par.A if me.par.B else 0\"",
-                 '"me.par.A if me.par.B else 0"', id="text-with-spaces"),
+                 "me.par.A if me.par.B else 0", id="text-with-spaces"),
+    pytest.param(f"{0x31} on me.par.A if me.par.B else 0",
+                 "me.par.A if me.par.B else 0", id="without-quotes"),
     # code that begins with a quote is no quoted field: one text is never split
     pytest.param(f"{0x11} 0 'a'+str(me.digits)", "'a'+str(me.digits)",
                  id="text-that-begins-with-a-quote"),

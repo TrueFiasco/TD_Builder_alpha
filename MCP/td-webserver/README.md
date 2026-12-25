@@ -26,8 +26,10 @@ tools (`get_td_nodes`, `create_td_node`, `capture_op_viewer`,
    `http://127.0.0.1:9981` (override via the `TD_API_URL` env var on the MCP
    server). By default the port is open on every network interface, guarded by
    the token. To answer this machine only, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in
-   TouchDesigner's environment and restart it (see `MCP/COMM_LAYER.md`); the
-   textport line `[MCP] HTTP server started on port 9981: …` says which it is.
+   TouchDesigner's environment and restart it (see `MCP/COMM_LAYER.md`). To listen on
+   one address of this machine, type it into the component's **Local Address** (since MCP
+   API 1.27.0; empty means all). The textport line
+   `[MCP] HTTP server started on port 9981: …` says which it is.
 4. The live MCP server (`../live_server.py`, registered as `td-builder-live`)
    talks to it; with TD not running the live tools return a clear
    "TouchDesigner not running" message, and the offline server (`../server.py`)
@@ -268,6 +270,13 @@ no answer to a save while a stored value raises `SystemExit` when it is saved, a
 look at an operator at a value whose class has no readable name; and it let a value through that
 can be pickled and not copied.
 
+A component older than 1.27.0 has no **Local Address** parameter of its own: the address its
+server listens on stands on the Web Server DAT inside it. If you had set one there, type it into
+the new component's Local Address when you swap or reload it. 1.26.0
+lets `project.load(...)` through over unsaved work when the call has `unsaved_work_is_lost: true`;
+TouchDesigner then asks in a window, and no call is answered until someone clicks it. The client does
+not send it such a call (`loadWaitsForASave` in the answer of `/api/td/server/td`).
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -286,8 +295,8 @@ Re-Init Network loads it either way. The test project was brought to MCP API 1.1
 the switch off in the files saved before the last four.
 
 1. Read the version that runs now: `get_td_info` ("MCP API"). Switch **Reload Custom
-   Parameters** off on the component (Common page) if it is on, so that Port, Active and
-   Follow Agent stay as they are set (see "What a reload does to the switches" below):
+   Parameters** off on the component (Common page) if it is on, so that Port, Active,
+   Follow Agent and Local Address stay as they are set (see "What a reload does to the switches" below):
 
    ```python
    op('/mcp_webserver_base').par.reloadcustom = False
@@ -335,8 +344,8 @@ code (see "Two components in one TouchDesigner").
 
 | Switch | Where it is kept | After a reload |
 |---|---|---|
-| **Port**, **Active**, **Follow Agent** | the component's parameters | with **Reload Custom Parameters** off: as they were set. With it on: the file's values, which are 9981, on and off |
-| **Local-only lock** (`TD_BUILDER_LIVE_LOCAL_ONLY`), **read-only** (`TD_BUILDER_LIVE_READONLY`), undo steps, request limit, token | TouchDesigner's environment | as before: read on every call, and the reload does not write them. The lock's listen address is set again when the server starts |
+| **Port**, **Active**, **Follow Agent**, **Local Address** | the component's parameters | with **Reload Custom Parameters** off: as they were set. With it on: the file's values, which are 9981, on, off and empty |
+| **Local-only lock** (`TD_BUILDER_LIVE_LOCAL_ONLY`), **read-only** (`TD_BUILDER_LIVE_READONLY`), undo steps, request limit, token | TouchDesigner's environment | as before: read on every call, and the reload does not write them. The lock's address comes from an expression in the file, so it is there when the server starts |
 
 The `.tox` is built with Reload Custom Parameters off since MCP API 1.20.0. A component
 that is in a project already keeps its own setting of the option, which is on when it came
@@ -414,8 +423,10 @@ Since MCP API 1.26.0 (ticket 200) versions, and nothing with a name of yours in 
   and the restore copy's status, without its path. When it fails, the reason is on the textport only.
 - The 401 says `~/.td_builder/api_token`, or "the file TD_API_TOKEN_FILE names".
 - After a failed start there is no token check, so the reason, which names folders, goes only to a
-  program on this computer. Others read "see the textport", and with the local-only lock on a 403
-  that does not say that the start failed.
+  program on this computer, and since 1.27.0 only while the server listens on this computer's own
+  address. On another address such a program gets the reason and the repair without the folders.
+  Others read "see the textport", and with the local-only lock on a 403 that does not say that the
+  start failed.
 - A refused request is one line on the textport, also when its path or method has a line break in it.
 
 With the token every answer is what it was.
@@ -1107,8 +1118,8 @@ operator is in, or those below it.
 
 ## A script that closes or replaces the project
 
-`project.quit(force=True)` throws unsaved work away without asking, and TouchDesigner's help does
-not say that `project.load(...)` asks. Since MCP API 1.26.0 (ticket 195) `execute_python_script`
+`project.quit(force=True)` throws unsaved work away without asking; over unsaved work
+`project.load(...)` asks in a window. Since MCP API 1.26.0 (ticket 195) `execute_python_script`
 looks first; the rule is in `utils/unsaved_work.py`. The live client sends such a script to an older
 component only with the statement below, and says why it did not.
 
@@ -1116,8 +1127,13 @@ component only with the statement below, and says why it did not.
   tools since the project was last saved or opened, the last eight of them, the components that are
   new in TouchDesigner's list of changed ones, and up to five of the newest names in its Undo menu
   that are not the bridge's own.
-- **The same request with `unsaved_work_is_lost: true` runs.** Only `true` counts, and only for that
-  request.
+- **A quit with `unsaved_work_is_lost: true` runs.** Only `true` counts, and only for that request.
+- **A load waits for a save, whatever the request says** (ticket 326, MCP API 1.27.0). TouchDesigner
+  opens its window "Confirm.." after the answer, and `project.load` has no argument that leaves it
+  out. The way on is `save_td_project(mode="increment")` and then the load; where TouchDesigner's
+  Undo is off, a `project.save(...)` and the load in one script. A load that runs has `loading: true`
+  in its answer: TouchDesigner closes and starts again with the file after it. When the script fails
+  after its load, the text of the error says so.
 - **With nothing unsaved it runs at once:** after `save_td_project(mode="increment")`, or after a
   `project.save(...)` in a script, when nothing was changed since. A save counts when it says that it
   saved and the project's file is a new one: `project.save` gives False when it wrote no file.
@@ -1131,7 +1147,8 @@ component only with the statement below, and says why it did not.
   it made or saw a script make; what came since is unsaved. After a save by hand, and before the
   first save, it is not known what was changed by hand: the script is held back, and the answer
   says that it is not known. The same holds after a script that left nothing in the Undo menu and
-  has a possible change in its text. A script that only reads is no unsaved work.
+  has a possible change in its text. A script that only reads is no unsaved work. Since 1.27.0 a
+  script of more than 1,000 lines is not read and counts as one that changes something.
 - **A plain `project.quit()` is run as `project.quit(force=True)`.** With the preference "Prompt to
   Save on Exit" it can open a dialog, and a dialog opened by a script blocks every later request. By
   then it was looked whether anything would be lost.
@@ -1140,11 +1157,16 @@ component only with the statement below, and says why it did not.
   it did since a save that worked is not saved. A script stopped there has done what stands above that
   line, and the answer says so.
 - **Not seen, and so taken for "nothing unsaved":** any change made outside these tools that leaves no
-  step in the Undo menu and adds no component to TouchDesigner's list. Likely, and not read in
-  TouchDesigner: a control on a panel, a value a callback or an extension sets, a text typed into a
-  DAT. Also one step undone and another of the same name made.
-- **Not held back:** `getattr(project, 'quit')`, a text handed to `run()`, and a callback or an
-  extension that closes the project itself.
+  step in the Undo menu and adds no component to TouchDesigner's list. Read in 2025.33550 for a text
+  and an operator that the project makes by itself (a callback, an extension, a delayed script):
+  TouchDesigner does not count them as unsaved either, so a load runs at once, no window opens, and
+  the change is gone. A quit asks the same look. **Save right before a load or a quit when the project
+  changes itself.** Not read: a control on a panel, and a change by hand that leaves no Undo step. Also
+  not seen is one step undone and another of the same name made.
+- **Not held back:** a closing or a load that the script's text does not show as one:
+  `getattr(project, 'quit')`, `type(project).load(...)`, `operator.methodcaller('load', ...)`, a text
+  handed to `exec`, `eval` or `run()`, and a callback or an extension that closes the project itself.
+  Such a load can open TouchDesigner's window, and the answer does not mention the load.
 
 ## A script that fails
 

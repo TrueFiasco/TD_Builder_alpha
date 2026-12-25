@@ -401,8 +401,8 @@ def test_default_toe_embeds_the_shader_and_writes_no_folder(tmp_path):
         assert "defaultreadencoding" not in _parm(d, child)
     assert _text(d, "st_pixel") == SHADER
     assert not (tmp_path / "shaders").exists(), "a default .toe must not need files beside it"
-    assert b.files_needed() == ("none: fp.toe is self-contained (shader, script and table "
-                                "text embedded, no file linked)")
+    assert b.files_needed() == ("none: fp.toe is self-contained as far as its plain values say "
+                                "(shader, script and table text embedded, no file linked)")
     assert b.build_warnings == [], b.build_warnings
 
 
@@ -432,12 +432,14 @@ def test_linked_tox_says_where_its_files_go(tmp_path):
     assert b.files_needed().startswith("'shaders/' beside the .toe that loads fs.tox, holding "
                                        "the 2 file(s)"), b.files_needed()
     assert _tox(tmp_path / "sa", [GLSL_TOP]).files_needed() == (
-        "none: fs.tox is self-contained (shader, script and table text embedded, no file linked)")
+        "none: fs.tox is self-contained as far as its plain values say (shader, script and "
+        "table text embedded, no file linked)")
 
 
 def test_a_component_loaded_by_path_is_listed(tmp_path):
     b = _toe(tmp_path, [GLSL_TOP, {"name": "c1", "external_tox": "comps/c1.tox"}])
-    assert b.files_needed() == "the component file(s) it loads by path: comps/c1.tox"
+    assert b.files_needed() == ("the component file(s) it loads by relative path, "
+                                "beside fp.toe: comps/c1.tox")
 
 
 def test_rebuild_over_a_linked_toe_says_the_folder_is_no_longer_used(tmp_path):

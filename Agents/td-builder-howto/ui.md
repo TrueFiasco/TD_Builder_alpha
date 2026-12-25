@@ -10,4 +10,6 @@ Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 
 **On a Lister, `Sortcols` and `Filtercols` take column numbers**, counted from 0, with spaces between them. A column name does nothing, and nothing says so (seen on 2025.33550 only).
 
+**A panel with two or more palette widgets needs `align`**, for example `"parameters": {"align": "verttb", "w": 450, "h": 300}` on the Container COMP. A build can neither place nor size a widget, so without it they lie on one another, only one shows, and nothing reports it. As built each widget is 450 wide, and most give their value in a channel `Value` at `valueOut` (seen on 2025.33550 only).
+
 To design a panel, or to choose its widgets, fetch the `ui_expert` first (`get_expert_prompt`).

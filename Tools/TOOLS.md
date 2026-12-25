@@ -27,7 +27,7 @@ message rather than failing.
 |---|---|---|
 | `td_validate` | 7-stage validation (schema→semantic→grounding→reference→component-source→logical→TD-rules) | `network`, `format_layer`, `verbose` |
 | `td_convert` | Convert between format layers (builder/canonical) | `network`, `source_layer`, `target_layer` |
-| `td_build_project` | Build a `.tox`/`.toe` from a design dict | `network_design`/`design`, `project_name`, `output_dir`, `mode` |
+| `td_build_project` | Build a `.tox`/`.toe` from a design dict | `network_design`/`design`, `project_name` (the file's name alone), `output_dir` (its folder), `mode` |
 | `td_build_status` | Poll an async build started with `td_build_project(async_build=true)` | `job_id` |
 | `expand_toe_file` | Expand + parse a `.toe`/`.tox` → node/connection **summary** (non-default params with value+mode) or **full** lossless JSON | `toe_path`, `mode` (summary/full) |
 | `register_component` | Register your own `.tox` comps as searchable + buildable palette components (prepare → author summary → commit; incremental user-store ingest) | `specs`/`directory`, `prepare`, `save_to_palette`, `folder`, `overwrite`, `confirm_shadow` |
@@ -37,7 +37,7 @@ message rather than failing.
 ### Other
 | Tool | Purpose | Key inputs |
 |---|---|---|
-| `get_expert_prompt` | Load a specialized TD expert's prompt to apply its knowledge | `expert_name` (td_designer, network_builder, td_glsl_expert, td_python_expert, ui_expert, critic), `phase` (build/plan/self_improve) |
+| `get_expert_prompt` | Load a specialized TD expert's prompt to apply its knowledge. For a client that cannot load skills: a file of the `td-builder-howto` skill | `expert_name` (td_designer, network_builder, td_glsl_expert, td_python_expert, ui_expert, critic), `phase` (build/plan/self_improve); or `skill_file` (`list` names the files, `SKILL.md` is the core); `part` for an answer that comes in parts |
 | `get_server_info` | Server identity (version, Python, paths, live status) | — |
 
 ---

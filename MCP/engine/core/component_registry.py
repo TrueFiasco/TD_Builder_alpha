@@ -12,11 +12,17 @@ imports either). ``paths`` is imported lazily, only when no explicit files are g
 
 A damaged entry never fails a build or a validation: it is left out of the merge and
 recorded under ``"skipped"`` (name -> reason), so a design that uses it gets the clean
-unknown-component error saying why.
+unknown-component error saying why. When TouchDesigner ships a component of that name, that
+one is loaded and ``registry_notes`` says so; a user file nobody can read is kept under
+``"unreadable"`` for the same two sentences.
+
+An entry is a copy of what a ``.tox`` held when it was registered. ``file_stamp`` keeps what
+that file was (``"file"``), and ``registry_notes`` says when it has changed or is gone.
 """
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -107,7 +113,7 @@ def merge_registries(shipped: Any, user: Any = None) -> Dict[str, Any]:
 
 
 def _read_json(path) -> Any:
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, "r", encoding="utf-8-sig") as f:    # an editor may put a mark first
         return json.load(f)
 
 
@@ -120,7 +126,7 @@ def read_registry(shipped_path, user_path=None) -> Dict[str, Any]:
     except Exception as e:  # noqa: BLE001 - a registry must never fail a build
         logger.warning("palette_components.json not loaded (%s); palette field disabled", e)
         shipped = {"components": {}}
-    user = None
+    user, unreadable = None, None
     if user_path is not None and _file_sig(user_path)[1] is not None:
         try:
             user = _read_json(user_path)
@@ -129,8 +135,10 @@ def read_registry(shipped_path, user_path=None) -> Dict[str, Any]:
         except Exception as e:  # noqa: BLE001
             logger.warning("user component registry %s not loaded (%s); using shipped "
                            "registry only", user_path, e)
-            user = None
+            user, unreadable = None, f"{user_path}: {e}"
     merged = merge_registries(shipped, user)
+    if unreadable:
+        merged["unreadable"] = unreadable
     if user:
         overrides = sorted(set(user["components"]) & set((shipped or {}).get("components") or {}))
         if overrides:
@@ -228,11 +236,100 @@ def unknown_component_message(name: str, registry: Dict[str, Any], node: str = N
     skipped = (registry.get("skipped") or {}).get(name)
     if skipped:
         msg += f" A component of that name was left out because {skipped}; re-register it."
+    elif registry.get("unreadable"):
+        msg += f" {_not_readable(registry)}, so nothing registered there is known."
     if near:
         msg += f" Nearest names: {', '.join(near)}."
     msg += (" Use an exact name (case matters), register your .tox with register_component, "
             "or reference the file directly with 'external_tox'.")
     return msg
+
+
+def _not_readable(registry: Dict[str, Any]) -> str:
+    return f"The registry of your own components could not be read ({registry['unreadable']})"
+
+
+def file_stamp(path) -> Optional[Dict[str, Any]]:
+    """What the file of an entry was when it was registered: its size, its time and what is
+    in it. None for a folder and for a file that cannot be read."""
+    try:
+        path = Path(path)
+        if not path.is_file():
+            return None
+        return {"size": path.stat().st_size, "mtime_ns": path.stat().st_mtime_ns,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    except (OSError, ValueError):
+        return None
+
+
+def _changed(path: Path, stamp) -> bool:
+    """Whether the file is another one than ``stamp`` was taken from. A copy with a new time
+    is the same file; an entry without a stamp (registered before there was one) says
+    nothing."""
+    if not isinstance(stamp, dict) or not isinstance(stamp.get("size"), int):
+        return False
+    now = path.stat()
+    if now.st_size != stamp["size"]:
+        return True
+    return now.st_mtime_ns != stamp.get("mtime_ns") and bool(stamp.get("sha256")) \
+        and (file_stamp(path) or stamp)["sha256"] != stamp["sha256"]
+
+
+def _file_of(spec: dict) -> Optional[Path]:
+    """The file an entry loads, when its place is known here: an absolute path, or one in the
+    user's palette folder when it is certain which folder that is. None for a component
+    TouchDesigner ships, and for a relative path, which begins at the project that is
+    built."""
+    source, tox = spec.get("source", "derivative"), str(spec.get("tox_path") or "")
+    if source == "project" and Path(tox).is_absolute():
+        return Path(tox)
+    if source == "user" and tox:
+        try:
+            from paths import user_palette_dir_info  # lazy: see module doc
+            root, doubt = user_palette_dir_info()
+        except (ImportError, OSError):
+            return None
+        return root / tox if doubt is None and root.is_dir() else None
+    return None
+
+
+def registry_notes(name: str, op_name: str, registry: Dict[str, Any]) -> List[str]:
+    """What both tools warn of when a design loads the registered component ``name`` as
+    ``op_name``: that another one is loaded than the user registered, or that the entry is
+    older than its file (ticket 267). A warning, never a refusal: the file may be put back
+    before the project is opened."""
+    spec = (registry.get("components") or {}).get(name)
+    if spec is None:
+        return []
+    what, notes = f"palette '{name}' as '{op_name}'", []
+    skipped = (registry.get("skipped") or {}).get(name)
+    if skipped:
+        notes.append(f"{what}: the component you registered under that name was left out "
+                     f"because {skipped}. The one TouchDesigner ships is loaded in its "
+                     f"place. Register yours again (register_component).")
+    elif registry.get("unreadable") and spec.get("source", "derivative") == "derivative":
+        notes.append(f"{what}: {_not_readable(registry)}. If you registered one under that "
+                     f"name, it is not used: the one TouchDesigner ships is loaded in its "
+                     f"place. Correct that file, or register yours again.")
+    try:
+        path = _file_of(spec)
+        if path is None:
+            return notes
+        shown = str(path).replace("\\", "/")
+        if not path.is_file():
+            notes.append(f"{what}: its file '{shown}' is not there. TouchDesigner leaves such "
+                         f"a component empty and does not say so. Put the file back before "
+                         f"the project is opened, or register it again from where it is now "
+                         f"(register_component).")
+        elif _changed(path, spec.get("file")):
+            when = (spec.get("harvest") or {}).get("date")
+            notes.append(f"{what}: its file '{shown}' has changed since it was registered"
+                         f"{f' ({when})' if when else ''}. Its In and Out ops are taken from "
+                         f"that registration, so a wire may name one the file no longer has. "
+                         f"Register it again (register_component).")
+    except OSError:             # a place that cannot be asked says nothing
+        pass
+    return notes
 
 
 def palette_param_drop_message(component_name: str, op_name: str, dropped) -> str:

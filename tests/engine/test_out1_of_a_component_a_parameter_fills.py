@@ -385,10 +385,13 @@ def test_from_one_filled_component_into_another(tmp_path, source, target, into, 
 
 @BOTH
 def test_the_external_tox_field_is_as_it_was(tmp_path, mode):
-    """The build reads that file itself, so the warning is td_validate's alone."""
+    """The build reads that file itself, so the warning is td_validate's alone. Here it finds
+    none, and that is all it says (ticket 267)."""
     design = _at("", [_comp("c", external_tox="x.tox"), _op("d", "null", inputs=["c/out1"])])
     b, folder = _build(tmp_path, design, mode)
-    assert _rows(folder, "d") == [["0", "c/out1"]] and not b.build_warnings
+    assert _rows(folder, "d") == [["0", "c/out1"]]
+    said, = b.build_warnings
+    assert said.startswith("external_tox component 'c': its .tox was not found"), said
     assert [code for code, _, _ in _warned(design)] == ["EXTERNAL_TOX_NOT_CHECKED"]
 
 

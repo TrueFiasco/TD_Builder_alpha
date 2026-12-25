@@ -205,7 +205,7 @@ def test_the_resolver_keeps_its_public_names():
 def test_the_value_maps_stay_where_they_were():
     """Ticket 104 moves the steps before the menu step. The menu step itself
     (``resolve_menu_value`` and the two value maps) is not touched until ticket 107."""
-    assert resolver.MENU_VALUE_MAP["operand"]["multiply"] == "mult"
+    assert resolver.MENU_VALUE_MAP["operand"]["mult"] == "multiply"
     assert resolver.resolve_menu_value("wavetype", "Sine") == "sin"
     assert tb.MENU_VALUE_MAP["perlin"] == "perlin2d"
     assert tb.resolve_menu_value is resolver.resolve_menu_value
@@ -362,8 +362,8 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
      ["frequency 0 2", "wavetype 0 sin"], [],
      ["n1: freq written as frequency",
       "n1: type written as wavetype with value 'Sine' written as 'sin'"]),
-    ({"Operation": "multiply"}, "TOP:comp", "composite", ["operand 0 mult"], [],
-     ["n1: Operation written as operand with value 'multiply' written as 'mult'"]),
+    ({"Operation": "mult"}, "TOP:comp", "composite", ["operand 0 multiply"], [],
+     ["n1: Operation written as operand with value 'mult' written as 'multiply'"]),
     ({"Monochrome": True}, "TOP:noise", "noise", ["mono 0 on"], [],
      ["n1: Monochrome written as mono"]),
     ({"Monochrome": True, "mono": False}, "TOP:noise", "noise",
@@ -491,10 +491,12 @@ def test_a_components_own_custom_values_are_taken_out():
     assert _given(comp) == {"w": 300}
     assert _given(dict(comp, operators=[{"name": "n1", "type": "null", "family": "TOP"}])) \
         == {"w": 300}
-    # custom parameters have no effect on an operator that is no component: nothing is taken
+    # custom parameters have no effect on an operator that is no component: their values are
+    # left out too, as the warning says (ticket 258: written, they are lines for a parameter
+    # that is not there)
     top = {"name": "n1", "type": "noise", "family": "TOP", "customPars": _ALIGN,
            "parameters": {"Align": "left", "period": 2}}
-    assert _given(top) == {"Align": "left", "period": 2}
+    assert _given(top) == {"period": 2}
     # a declaration or a value the build refuses: the parameters as they are
     bad = dict(comp, parameters={"Align": "nowhere", "w": 300})
     parts = design_parts.settle({"operators": [bad]})
@@ -523,8 +525,9 @@ def test_the_links_of_a_glsl_top_with_uniforms_are_taken_out():
                                        "resolution": [64, 64]}
     assert _given(glsl, linked=["computedat"]) == _given(glsl)
     # a link the design sets to the name of a DAT is the design's own and is written
+    # (and with no pixel shader beside it, its shader is the one that runs: ticket 276)
     named = dict(glsl, parameters={"computedat": "my_compute", "seed": 1})
-    assert _given(named) == {"computedat": "my_compute", "seed": 1}
+    assert _given(named) == {"computedat": "my_compute", "seed": 1, "mode": "compute"}
     # the design's own DAT of the helper's name is linked wherever it stands (ticket 160)
     dat = {"name": "g1_compute", "type": "text", "family": "DAT"}
     for both in ((dat, glsl), (glsl, dat)):
@@ -705,6 +708,9 @@ def test_the_four_calls_of_the_parameter_writer_take_its_dictionary(tmp_path, mo
     root = "p" if as_tox else "project1"
     wanted = ["n1", "g1", "c1", "c1/s1", "p1", "p1/k1"]
     assert sorted(path for path, _ in got) == sorted(f"{root}/{w}" for w in wanted)
+    # The builder's own calls name what it links and sets itself; a check that reads the
+    # same dictionary during the build (menu_values.text_findings, ticket 259) names neither.
+    handed = [h for h in handed if h[2]]
     assert len(handed) == len(got)
     for path, params in got:
         assert any(params is out and path == at for at, out, _ in handed), path
@@ -972,13 +978,17 @@ def test_a_components_custom_values_are_names_it_declares():
                 params = node.params_or_none()
                 if problems or params is None:
                     continue
-                _entries, rest, problems = custom_pars.value_entries(pars, params, node.name)
+                # the operator's own names count (ticket 258): "opacity" beside a declared
+                # "Opacity" is the built-in one of a Container COMP
+                _entries, rest, problems = custom_pars.value_entries(
+                    pars, params, node.name, node.token)
                 if problems:
                     continue
                 components += 1
                 taken = set(params) - set(rest)
                 taken_out += len(taken)
-                assert taken <= custom_pars.declared_names(raw), (label, node.path, taken)
+                assert taken <= custom_pars.declared_names(raw, params, node.token), \
+                    (label, node.path, taken)
                 if node.token.startswith("COMP:") and not node.is_palette:
                     assert not taken & set(design_parts.writer_params(node, parts)), label
     print(f"\ncomponents with custom parameters: {components}; values taken out: {taken_out}")

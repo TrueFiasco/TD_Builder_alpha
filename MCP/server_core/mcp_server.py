@@ -71,6 +71,7 @@ from output_budget import _cap as _budget_cap, sized as _sized  # noqa: E402
 from stdio_input import take_stdin  # noqa: E402
 import guide_pages  # noqa: E402  (ticket 56: the KB's wiki pages, by name; pure)
 import python_classes  # noqa: E402  (ticket 224: the KB's Python class records, by name; pure)
+from core import machine_filled  # noqa: E402  (ticket 325: menus the computer fills; pure)
 from core import repeating_blocks  # noqa: E402  (ticket 224: block N of a repeating block; pure)
 
 # One budget for a DEFAULT answer a session must be able to read in full
@@ -1472,16 +1473,6 @@ def _build_menu_options(param: Dict[str, Any]) -> List[Dict[str, str]]:
     ]
 
 
-# A menu TouchDesigner fills from the machine it runs on keeps no values in the KB
-# (kb_build/machine_menus.py): the list of the machine that was measured is wrong
-# on every other one.
-_MACHINE_MENU_NOTE = (
-    "TouchDesigner fills this menu from the machine it runs on (its network "
-    "addresses, installed fonts or attached devices), so the knowledge base keeps "
-    "no list. Any value that machine offers is valid; the live server can read "
-    "them: op('<path>').par.{code}.menuNames.")
-
-
 _COMPOUND_LEAF_LETTER_SUFFIXES = ("x", "y", "z", "w", "r", "g", "b", "a")
 
 
@@ -1821,11 +1812,12 @@ def _params_meant(wiki_params, name: Optional[str]):
     return [], False
 
 
-def _find_param_code(wiki_params, code: str):
+def _find_param_code(wiki_params, code: str, operator: str = ""):
     """The parameter ``code`` names in a wiki_parameters dict OR list (`_params_meant`).
 
     Returns the same ``param_detail`` dict shape get_parameter_detail serializes today,
     or None on a miss, for an old name, and for a name that fits several parameters.
+    ``operator``, its name, tells a menu the computer fills from one that only sounds so.
     """
     codes, old = _params_meant(wiki_params, code)
     if old or len(codes) != 1:
@@ -1851,8 +1843,9 @@ def _find_param_code(wiki_params, code: str):
                 **({"members": p["tuple_components"]} if _is_group(p) else {}),
                 **({"former_names": p["former_names"]} if p.get("former_names") else {}),
                 **({"machine_menu": True,
-                    "options_note": _MACHINE_MENU_NOTE.format(code=found_code)}
-                   if p.get("machine_menu") else {}),
+                    "options_note": machine_filled.look_up_note(found_code)}
+                   if machine_filled.is_one(operator, found_code, p)
+                   and not p.get("menuNames") else {}),
             }
         return {"code": found_code, "value": str(p)}
 
@@ -1881,16 +1874,16 @@ def _starting_values(wiki_params) -> dict:
     return out
 
 
-def _param_by_any_name(wiki_params, name: Optional[str]):
+def _param_by_any_name(wiki_params, name: Optional[str], operator: str = ""):
     """(detail or None, compound parent also looked for or None): the parameter ``name``
     names, under its own name, an old one, or as a component of a compound parameter."""
-    detail = _find_param_code(wiki_params, name)
+    detail = _find_param_code(wiki_params, name, operator)
     if detail is not None:
         return detail, None
     # An old name TouchDesigner still accepts: answer with the current one.
     current = _current_param_code(wiki_params, name)
     if current:
-        detail = _find_param_code(wiki_params, current)
+        detail = _find_param_code(wiki_params, current, operator)
         detail["requested_parameter"] = name
         detail["_note"] = (
             f"'{name}' is now called '{current}'. Use '{current}': "
@@ -1904,7 +1897,7 @@ def _param_by_any_name(wiki_params, name: Optional[str]):
     # entry. Retry against the stripped parent and, on a hit, annotate the response as a
     # heuristic leaf match.
     candidate = _strip_compound_leaf_suffix(name)
-    detail = _find_param_code(wiki_params, candidate) if candidate else None
+    detail = _find_param_code(wiki_params, candidate, operator) if candidate else None
     if detail is not None:
         detail["requested_parameter"] = name
         detail["leaf_of_compound"] = True
@@ -1918,13 +1911,13 @@ def _param_by_any_name(wiki_params, name: Optional[str]):
     return detail, candidate
 
 
-def _param_of_a_later_block(wiki_params, name: Optional[str]):
+def _param_of_a_later_block(wiki_params, name: Optional[str], operator: str = ""):
     """The parameter ``name`` of block N ('const3value') from the KB's entry of block 0, or
     None where the operator has no such repeating block or block 0 no such field."""
     block = repeating_blocks.block_of(_param_records(wiki_params), name)
     if block is None or block.number == 0:
         return None
-    detail, _ = _param_by_any_name(wiki_params, block.first)
+    detail, _ = _param_by_any_name(wiki_params, block.first, operator)
     if detail is None:
         return None
     entry, more = detail["code"], detail.pop("_note", "")
@@ -3927,7 +3920,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                             entry = {k: p[k] for k in ("type", "default") if k in p}
                             if p.get("menuNames"):
                                 entry["menu"] = p["menuNames"]
-                            elif p.get("machine_menu"):
+                            elif machine_filled.is_one(operator, code, p):
                                 entry["machine_menu"] = True
                             short[code] = entry
                         note = ("Short form: each parameter's type, default and menu "
@@ -4210,13 +4203,15 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
             # 1) The parameter of that name, of an old name, or the compound parameter it is
             #    a component of; a name that fits several is answered below.
-            param_detail, candidate = _param_by_any_name(wiki_params, parameter_name)
+            param_detail, candidate = _param_by_any_name(
+                wiki_params, parameter_name, operator_name)
             fits, by_old_name = _params_meant(wiki_params, parameter_name)
 
             # 2) A repeating block (ticket 224): block N answers with the entry of block 0,
             #    the only one the KB holds; 'numconst' with the sequence.
             if param_detail is None and len(fits) < 2:
-                param_detail = _param_of_a_later_block(wiki_params, parameter_name)
+                param_detail = _param_of_a_later_block(
+                    wiki_params, parameter_name, operator_name)
                 if param_detail is None:
                     counts = _count_of_blocks(wiki_params, operator_name, parameter_name)
                     if counts:

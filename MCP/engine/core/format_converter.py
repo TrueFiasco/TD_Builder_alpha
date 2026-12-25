@@ -24,6 +24,7 @@ from . import built_empty as _built_empty
 from . import design as _design
 from . import design_parts as _design_parts
 from . import input_limits as _input_limits
+from . import machine_filled as _machine_filled
 from . import menu_values as _menu_values
 from . import switched_off as _switched_off
 from . import wires as _wires
@@ -451,6 +452,9 @@ class FormatConverter:
         network.size_findings = _menu_values.size_findings(tree, reached)
         # Values of parameters a switch beside them leaves off (core/switched_off.py, ticket 220).
         network.switched_off_findings = _switched_off.findings(tree, reached)
+        # Values for menus the computer fills: written, not checked (core/machine_filled.py,
+        # ticket 325).
+        network.machine_filled_finding = _machine_filled.finding(parts)
 
         return network
 

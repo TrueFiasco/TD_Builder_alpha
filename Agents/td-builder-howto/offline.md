@@ -21,4 +21,6 @@ The repo's CLI entry points are in `MCP/engine/cli/` (also exposed as the launch
 
 **A parameter a design leaves out** starts where a new operator starts, if the KB in use records that. For some parameters this is not the declared default: `get_operator_info` lists them under `new_operator_starts_at`, `get_parameter_detail` says it in `default_note`. Where you want the declared default, write it in the design.
 
+**Some menus have no list in the KB**: network addresses, fonts, audio and video devices, serial ports. TouchDesigner fills them from the computer it runs on. Never guess such a value: with TouchDesigner open, read `op('<path>').par.<name>.menuNames` with `execute_python_script`; otherwise leave the parameter out of the design.
+
 **Looking at what is there** usually needs no live session: reach for the offline tools first. For building, choose by the job (*How to build* in `SKILL.md`). To explain, review or document a project file you did not build, load the `td-network-analysis` skill instead.

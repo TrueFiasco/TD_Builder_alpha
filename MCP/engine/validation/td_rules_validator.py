@@ -238,6 +238,13 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="PARAMETER_SWITCHED_OFF", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # Values for menus TouchDesigner fills from the computer it runs on, one
+            # sentence for the design (core/machine_filled.py, ticket 325).
+            note = getattr(network_json, "machine_filled_finding", None)
+            if note:
+                warnings.append(ValidationError(
+                    code="MACHINE_FILLED_MENU", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
 
         status = "PASS" if len(errors) == 0 else "FAIL"
 

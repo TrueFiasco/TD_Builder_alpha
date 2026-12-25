@@ -507,8 +507,8 @@ The whole release list, from a ready `main` to a public tag, is
 [`docs/RELEASING.md`](../../docs/RELEASING.md). The capture is its steps 11 to 14: when it
 runs, what "green" means, and what this harness's exit code and the `baseline.json` it writes
 do and do not say. The rule of this section stands: no tag without the capture. Where the two
-pages differ on how, follow the list. It names two proofs (the live lists, an install from
-nothing) in place of the manual live suites of point 3, which are not in this repository.
+pages differ on how, follow the list. Point 3 says what stands in for the manual live suites
+for 0.3.0.
 
 Before tagging any post-remediation release:
 
@@ -521,10 +521,16 @@ Before tagging any post-remediation release:
    s21, all gates) among them.
 2. The gate set must be **green**. A red gate scenario **BLOCKS the tag** unless
    the owner writes an override note that joins the release record (name the
-   scenario, the fingerprint, and why shipping anyway is acceptable).
-3. This sits beside the manual live suites (ladder P3–5, Penrose P10–P12) in the
-   release checklist — the automated agent-gate covers the offline behavior; the
-   manual suites cover live behavior. Both are required.
+   scenario, the fingerprint, and why shipping anyway is acceptable). For 0.3.0,
+   green is every scenario of the committed gate set at five passes of five
+   (`docs/RELEASING.md`, step 13).
+3. The automated agent-gate covers the offline behavior; live behavior needs a
+   proof of its own. This rule names two manual live suites for it (ladder P3–5,
+   Penrose P10–P12). They are not in this repository and cannot be run as
+   written. **For 0.3.0** the live lists, an install from nothing and the owner's
+   own testing stand in for them (`docs/RELEASING.md`, Part 4), and the owner
+   signs off that replacement before the tag. The suites come back into this rule
+   when they are in the repository.
 
 ## Re-baseline / re-bless procedures
 
@@ -547,6 +553,12 @@ Before tagging any post-remediation release:
 
 ## Changelog
 
+- **For 0.3.0, the live lists and an install from nothing stand in for the
+  manual live suites** (2026-12-25). Point 3 of the release procedure named the
+  ladder and Penrose suites, which are not in this repository. The release list
+  (`docs/RELEASING.md`) says what stands in for them and what green is for this
+  release; the owner signs both off before the tag. No scenario, gate set or
+  baseline changed.
 - **The baseline's identity is refreshed by hand; the release capture names
   its spend cap** (2026-12-25, owner 2026-12-24: "refresh by hand without a
   model run until then: agree"). `live_tool_inventory_hash` now holds the hash

@@ -10,6 +10,22 @@ see that it worked.
   one up. Ask, then write the answer into this page.
 - Commands are written as the rest of the repository writes them: `py -3.11` on Windows.
   `<...>` stands for a value you fill in.
+- **Who does the steps:** whoever cuts the release, a maintainer or an agent working for one.
+  These are the owner's alone. They are asked for, never assumed:
+  - the yes to the agent capture (step 12);
+  - letting a drop of search quality through (check 5 of step 4);
+  - a gate scenario below five of five, and any change of the gate set (step 13);
+  - the sign-off of the reading of green and of what stands in for the manual live suites,
+    for this release (step 16);
+  - the tag and the release page (steps 16 and 18);
+  - what follows a failed proof, and going back (step 17, "Rolling back").
+
+## Never
+
+- Never force-push, never move or reuse a pushed tag, never delete a published release or its
+  file.
+- A tag that fails a proof is left as it is, without a release page. The fix gets a new tag,
+  whose name the owner chooses.
 
 ## Names and numbers
 
@@ -24,13 +40,14 @@ see that it worked.
 The word "beta" stands in the git tag and on the release page. It stands in no version string
 that code reads. Every such string is exactly `0.3.0`.
 
-Why: `MCP/server_core/compat.py` compares the first two numbers of the server version with the
-first two of the knowledge base version.
+What the code does with them: `MCP/server_core/compat.py` compares the first two numbers of
+the server version with the first two of the knowledge base version.
 
-- They differ (`0.3.x` beside `0.2.x`): the server starts with the warning "Running degraded"
-  and `get_server_info` answers `"status": "incompatible"`.
-- One of them is not three plain numbers (`0.3.0-beta`, `v0.3.0`, `0.3`): the answer is
-  `"status": "unknown"`.
+- They differ (`0.3.x` beside `0.2.x`): the server starts with the warning "KB/server version
+  mismatch, running degraded" and the sentence of what to renew. `get_server_info` answers
+  `"status": "incompatible"`, with that sentence in `compat.what_to_do`.
+- A suffix does not count: `0.3.0-beta.1` reads as `0.3.0`. A string that is not three
+  numbers (`v0.3.0`, `0.3`) gives `"status": "unknown"`.
 
 ## What the release needs
 
@@ -52,8 +69,8 @@ nothing where the last column says so.
 
 | Place | What changes | What notices a miss |
 |---|---|---|
-| `scripts/vector_db_release.json` | `tag`, `asset`, `sha256`, `size_mb`, both `artifact_sha256` pins, and `contents` (add `operators.base.json.xz`) | `fetch_vector_db.py` refuses a wrong hash, a wrong size and a zip that lacks a listed file. `tests/unit/test_kb_build_base_registry.py` fails when a release after `kb-v0.2.2` does not list `operators.base.json.xz` |
-| `KB/manifest.json` (tracked) | `version` to `0.3.0`, `release.tag`, `release.asset`, and the counts, `generated` and `td_build` of the built manifest | The server reads `version` from this file: `get_server_info` shows it as `kb_version`. The build writes no `name`, `version` or `release` key, so these are set by hand |
+| `scripts/vector_db_release.json` | `tag`, `asset`, `sha256`, `size_mb`, both `artifact_sha256` pins, and `contents` (add `operators.base.json.xz`) | `fetch_vector_db.py` refuses a wrong hash, a wrong size and a zip that lacks a listed file. `tests/unit/test_kb_build_base_registry.py` fails when a release after `kb-v0.2.2` does not list `operators.base.json.xz`. `tests/unit/test_compat.py` (`test_the_numbers_this_repository_ships_belong_together`) fails when its `tag` and `asset` are not those of `KB/manifest.json`, or its release does not fit the server version |
+| `KB/manifest.json` (tracked) | `version` to `0.3.0`, `release.tag`, `release.asset`, and the counts, `generated` and `td_build` of the built manifest | For a knowledge base built on the computer, the server reads `version` from this file. For a fetched one it reads the release named in the download's receipt (`KB/kb_receipt.json`), so a manifest that is ahead of the files is noticed. `get_server_info` shows it as `kb_version`. The build writes no `name`, `version` or `release` key, so these are set by hand. The test of the row above compares them |
 | `.github/workflows/ci.yml`, `kb-full.yml`, `retrieval-pr.yml` | Add `KB/operators.base.json.xz` to the three cache path lists | Nothing fails. Without it a restored cache is an incomplete copy and each run downloads the knowledge base again |
 | `scripts/docs_lint_rules.json`, section `operator_counts`, and the pages its `claim_files` name | The numbers of knowledge base entries and of operators covered, when the build changed them | `python scripts/docs_lint.py` |
 | `README.md`, `KB/README.md`, `docs/KB_CONTENTS.md`, `docs/CI.md` | The file name, its size, the chunk and entry counts | Nothing |
@@ -67,17 +84,17 @@ nothing where the last column says so.
 | Place | What changes | What notices a miss |
 |---|---|---|
 | `MCP/server_core/mcp_server.py` | `SERVER_VERSION = "0.3.0"` | `tests/acceptance/test_acceptance.py`, `test_p01_server_identity` |
-| `pyproject.toml` | `version = "0.3.0"` | Nothing |
+| `pyproject.toml` | `version = "0.3.0"` | `tests/unit/test_compat.py`, the same test: it equals `SERVER_VERSION` |
 | `tests/acceptance/test_acceptance.py` | The version in `test_p01_server_identity`, and the docstring of `test_p01c_server_compat` | The test itself |
 | `README.md` | The title line | Nothing |
 | `docs/SETUP/claude-code.md`, `claude-desktop.md`, `cursor.md`, `chatgpt-desktop.md` | The version `get_server_info` should answer. `claude-code.md` also holds the record of an earlier run with its version: a record stays as it is | Nothing |
 | `docs/KNOWN_ISSUES.md`, `docs/WHAT_IS_TESTED.md` | The first lines, which say which release the page is for | Nothing |
-| `CHANGELOG.md` | The `## Unreleased` section becomes the section of `0.3.0` | `tests/unit/test_changelog_current.py` reads the `## Unreleased` section and fails when it is gone or empty: it changes in the same pull request. How it should read after a release: to be confirmed |
+| `CHANGELOG.md` | The `## Unreleased` section becomes `## 0.3.0`, shortened for a reader (ticket 322): what a user notices first, in a few lines each, then the detailed entries, cut where they only repeat. What is cut stays in the file's git history | The four tests of `tests/unit/test_changelog_current.py` read `## Unreleased` and fail when it is gone. In the same pull request they change to read the newest numbered section, `## 0.3.0`, so that a later `## Unreleased` above it does not move them. What they look for (each MCP API number since 1.11.0, the December live tools) stays in the shortened section |
 | `eval/agent_eval/baseline.json` | `identity.server_version` | Only a warning. The capture of step 12 stamps it |
 
 `KB/manifest.json` `version` and `SERVER_VERSION` merge in one pull request. Between two
 merges `main` would hold a server and a knowledge base whose compared numbers differ: it would
-answer "Running degraded", and `test_p01c_server_compat` would fail in the nightly `KB-full`
+run degraded, and `test_p01c_server_compat` would fail in the nightly `KB-full`
 run and in `fresh-install`.
 
 To find a place this table misses, search the tree for `0.2.1`, `0.2.2`, `kb-v`,
@@ -167,15 +184,36 @@ the tag. The tag changes no file.
      and `retrieval_stack.reranker` are both set, and `vectordb_count` equals `chunk_count`.
   2. **The starting registry is in it.** `<built KB>/operators.base.json.xz` exists
      (`kb_build/README.md`, "What a publish must keep").
-  3. **No menu values of the computer it was built on.** TouchDesigner fills some menus from
-     the machine: network addresses, installed fonts, attached devices, serial ports. None of
-     their values, and no default taken from them, may be in the knowledge base. The rule's
-     home is `kb_build/machine_menus.py`: for every parameter record of
-     `<built KB>/operators.json` and of the registry inside `operators.base.json.xz`,
-     `machine_menus.why(record)` gives no reason. The build applies the rule itself
-     (`corrections.apply`, `base_registry.keep`), and
-     `tests/unit/test_kb_machine_menus.py` guards the tracked files of the checkout. Neither
-     reads a built folder. **Command to be confirmed.**
+  3. **No value of the computer it was built on, anywhere in it.** TouchDesigner fills some
+     menus from the machine: network addresses, installed fonts, attached devices, serial
+     ports. None of their values, and no default taken from them, may be in the knowledge
+     base: not in the registries (`operators.json`, the one inside `operators.base.json.xz`),
+     not in the chunk texts of `vector_db/`, `lexical_index/bm25.pkl`, the graph
+     (`knowledge_graph_enhanced.gpickle`), `docked_contents.json` or `sources.lock.json`.
+     The rule's home is `kb_build/machine_menus.py`. The build applies it itself
+     (`corrections.apply`, `base_registry.keep`), and `tests/unit/test_kb_machine_menus.py`
+     guards the tracked files of the checkout. Neither reads a built folder. This does:
+
+     ```
+     py -3.11 kb_build/scan_this_computer.py <built KB> --measured <measurement file>
+     ```
+
+     **Not in the repository yet:** `kb_build/scan_this_computer.py` comes with a pull request
+     of its own. Until it is on `main` this check cannot pass, and the release waits for it.
+     - It reads this computer's values when it runs and holds none itself, so it runs on the
+       Windows computer that built the knowledge base. It also applies the rule of
+       `machine_menus.py` to every parameter record of the built JSON files.
+     - `--measured` names a file that `scripts/measure_td_parameters.py` wrote for the
+       TouchDesigner build, and may be given more than once. Those files hold the values the
+       computer had when it was measured (an address changes, a device is unplugged). They are
+       kept outside the repository. Without them the scan still runs, and says what it then
+       does not look for.
+     - It prints counts by kind and by file, never a value.
+     - **Passes when** it exits 0. Exit 1: something was found, and nothing is released.
+       Exit 2: it could not look (a file missing or unreadable, or this computer's values not
+       readable), which is no pass either.
+
+     It runs once more on the zip, as the last look before the upload (step 5).
   4. **The pickled files have their receipt.**
 
      ```
@@ -196,6 +234,7 @@ the tag. The tag changes no file.
      The second command exits 0. Its limits are in `docs/CI.md`, "Retrieval-eval gate". A drop
      past a limit is not settled by recording the floors again in step 8: lowering a floor
      needs the review `docs/CI.md` asks for ("Floors"), with the numbers in the pull request.
+     Such a drop stops the release until the owner has accepted that named drop in writing.
   6. **The build gate.** The offline track, the live track in a running TouchDesigner and the
      merge, as `eval/build_gate/README.md` lists them under "Run". The verdict in
      `BUILD_GATE.md` passes its three thresholds (token-exact 0.97, offline 0.90, live 0.95).
@@ -203,32 +242,72 @@ the tag. The tag changes no file.
      `<built KB>` before the upload: **command to be confirmed.** Until that is known, run it
      in step 7, after the fetch, and before the pull request merges.
 
-- **Worked when:** all six hold.
+- **Worked when:** all six hold, or the owner has accepted the named drop in check 5 in
+  writing.
 
 ### 5. Make the release file and upload it
 
 - **Before:** step 4.
-- **Do:** make `td_builder_kb_v0.3.0.zip` from `<built KB>`, and upload it as a file of a new
-  public GitHub release with the tag `kb-v0.3.0`. **Command to be confirmed** for both.
-  What the code fixes:
+- **What the code fixes:**
   - The zip holds, at its top level, each entry of `contents` in
-    `scripts/vector_db_release.json`, with `operators.base.json.xz` among them.
-  - The zip holds no file that `KB/` tracks in git (`manifest.json`, `README.md`,
+    `scripts/vector_db_release.json`, and `operators.base.json.xz`, which step 6 adds to that
+    list. Nothing else.
+  - So it holds no file that `KB/` tracks in git (`manifest.json`, `README.md`,
     `docked_dats.json`, `guide_stubs.json`, `palette_components.json`, `wiki_supplemental/`).
     The fetch moves every top-level name of the zip into `KB/`, so such a file would replace
     the one of the checkout.
   - The download address is
     `https://github.com/TrueFiasco/TD_Builder_alpha/releases/download/kb-v0.3.0/td_builder_kb_v0.3.0.zip`,
     public, without a login.
-- **Then read three values for step 6:**
-  - the sha256 of the zip (PowerShell: `Get-FileHash td_builder_kb_v0.3.0.zip -Algorithm SHA256`);
-  - its size in MiB, two decimals;
-  - the two pins:
+- **Do:**
+  1. Make the zip, in the checkout's folder, in PowerShell. It writes nothing when an entry is
+     missing from `<built KB>`, and it does not overwrite a zip that exists:
 
-    ```
-    py -3.11 scripts/receipt_kb.py --kb <built KB> --print-pins
-    ```
+     ```powershell
+     @'
+     import json, sys, zipfile
+     from pathlib import Path
+     kb, out = Path(sys.argv[1]), sys.argv[2]
+     listed = json.loads(Path("scripts/vector_db_release.json").read_text(encoding="utf-8"))["contents"]
+     names = list(dict.fromkeys(listed + ["operators.base.json.xz"]))
+     missing = [name for name in names if not (kb / name.rstrip("/")).exists()]
+     if missing:
+         sys.exit(f"not in the built folder: {missing}")
+     with zipfile.ZipFile(out, "x", zipfile.ZIP_DEFLATED) as z:
+         for name in names:
+             top = kb / name.rstrip("/")
+             for f in [top] if top.is_file() else sorted(p for p in top.rglob("*") if p.is_file()):
+                 z.write(f, f.relative_to(kb).as_posix())
+     print("written:", out)
+     '@ | py -3.11 - "<built KB>" td_builder_kb_v0.3.0.zip
+     ```
 
+  2. The last look before the upload: check 3 of step 4 on the zip.
+
+     ```
+     py -3.11 kb_build/scan_this_computer.py td_builder_kb_v0.3.0.zip --measured <measurement file>
+     ```
+
+     It exits 0.
+  3. Read three values for step 6:
+     - the sha256 of the zip (PowerShell: `Get-FileHash td_builder_kb_v0.3.0.zip -Algorithm SHA256`);
+     - its size in MiB, two decimals;
+     - the two pins:
+
+       ```
+       py -3.11 scripts/receipt_kb.py --kb <built KB> --print-pins
+       ```
+
+  4. Upload it as the file of a new public release. It is not marked as the latest release:
+     without `--latest=false` it can take that mark from `v0.2.1`.
+
+     ```
+     gh release create kb-v0.3.0 td_builder_kb_v0.3.0.zip --target main --latest=false --title "TD Builder knowledge base 0.3.0" --notes-file <notes file>
+     ```
+
+     The notes say what the file is: the knowledge base of TD Builder 0.3.0, the
+     TouchDesigner build it follows (`td_build` in `<built KB>/manifest.json`), and its
+     sha256. It is fetched by `scripts/fetch_vector_db.py`, not downloaded by hand.
 - **Worked when:** the address above downloads the file in a browser that is not logged in,
   and the downloaded file has the same sha256.
 - **Never** replace or delete a release file once its pin is merged. Never delete the files
@@ -292,15 +371,15 @@ The search gate compares each nightly run with `eval/baseline.json`. A knowledge
 grew moves those numbers, so they are recorded again with the published knowledge base.
 
 - **Before:** step 7 (the published knowledge base is in `KB/`), and check 5 of step 4
-  passed or its drop was accepted in review.
+  passed, or the owner accepted its named drop in writing (step 4).
 - **Do:**
 
   ```
   py -3.11 eval/run_eval.py --backend enhanced --repeats 3 --gt-types eval/ground_truth/operator_types.json --expect-kb-version 0.3.0 --stage-dir <temp folder> --write-baseline
   ```
 
-  This is the nightly's command (`kb-full.yml`, `docs/CI.md` "Retrieval-eval gate") with
-  `--write-baseline` in place of `--out`.
+  This is the nightly's command (`kb-full.yml`, `docs/CI.md` "Retrieval-eval gate"), with
+  `--expect-kb-version 0.3.0` added and `--write-baseline` in place of `--out`.
 - **Worked when:**
   - `git diff eval/baseline.json` shows `identity.kb_manifest_version` `0.3.0` and a new
     `identity.kb_sha`;
@@ -404,7 +483,15 @@ component store. When one differs it refuses (exit 3) and compares nothing. The 
 
 ### 12. Run the capture
 
-- **Before:** step 11.
+- **Before:** step 11, and:
+  - **The owner has been told** the model id (`claude-sonnet-4-6`), the effort (none is set:
+    the command line's own default) and the expected share of the weekly limit, **and has said
+    yes to this run.**
+  - Nothing else runs on the computer for the 3 to 5 hours of the run: no other test run and
+    no other agent session.
+  - `TD_EVAL_LIVE` is not set. The live scenarios are not in the gate set (step 13).
+  - `claude --version` is noted. The command line's version is part of the baseline's
+    identity: it must not update itself during the run.
 - **Do:**
 
   ```
@@ -415,14 +502,16 @@ component store. When one differs it refuses (exit 3) and compares nothing. The 
   `eval/agent_eval/config.json`, 25. A full capture costs more, counted at API price. At the
   default the sweep stops itself early: every later trial is booked ERROR, the last scenarios
   among them, and the exit code is 2.
-- **Worked when:** the summary prints a spend line without `ABORTED`, and
-  `eval/agent_eval/runs/<run id>/verdicts.json` exists. That is a finished run, not yet a
-  green one.
+- **Worked when:** the summary prints a spend line without `ABORTED`,
+  `eval/agent_eval/runs/<run id>/verdicts.json` exists, and `claude --version` reads as it did
+  before the run. That is a finished run, not yet a green one.
 
 ### 13. Read the result
 
-**Green means:** every scenario of the committed gate set (the list noted in step 11) has
-five trials and all five are PASS. Read `scenarios.<id>.trials` in `verdicts.json`.
+**Green means, for 0.3.0:** every scenario of the committed gate set (the list noted in
+step 11, eleven scenarios today) has five trials and all five are PASS. Read
+`scenarios.<id>.trials` in `verdicts.json`. This reading is the rule of this release: the owner
+signs it off before the tag (step 16).
 
 - A gate scenario at 4 of 5 stops the release and goes to the owner. So does one with an
   ERROR or a SKIP among its five: that is not five passes.
@@ -471,8 +560,12 @@ git checkout -- eval/agent_eval/baseline.json
 
 ## Part 4: the proofs and the tag
 
-Two proofs stand in place of manual suites: the live lists (step 15) and the install from
-nothing (step 17).
+The release rule of `eval/agent_eval/README.md` (point 3) names two manual live suites beside
+the capture: ladder phases 3 to 5 and Penrose P10 to P12. They are not in this repository and
+cannot be run as written. **For 0.3.0** these stand in for them: the live lists (step 15), the
+install from nothing (step 17), and the owner's own testing. The owner signs off this
+replacement before the tag (step 16). The suites come back into the release rule when they are
+in the repository.
 
 ### 15. Proof (a): the live lists
 
@@ -494,23 +587,48 @@ nothing (step 17).
      py -3.11 -m pytest tests\acceptance tests\measure -q
      ```
 
-  4. Run the live checks written for this component version, and read every answer.
-     Where those lists are kept: **to be confirmed** (they are not in the repository).
+  4. Run the live lists, and read every answer. The release owner keeps them; they are not in
+     the repository. They are those of the component versions this release brings (MCP API
+     1.25.0 to 1.27.0). For each change their `CHANGELOG.md` entries name, a list gives the
+     call to make and the answer that shows it works. They run in a second, empty
+     TouchDesigner, never in a project with work in it.
   5. Record what ran in `docs/WHAT_IS_TESTED.md`, under "TouchDesigner builds", with the
      TouchDesigner build, the MCP API number and the date. Change the date at the top. This
      goes through a pull request.
 - **Worked when:** "MCP API" equals `MCP_API_VERSION` of the release commit; the textport
-  line names the copy embedded in the `.tox` and that same number; no probe fails; each live
-  check was run and its answer read, and the page says so.
+  line names the copy embedded in the `.tox` and that same number; no probe fails; each line
+  of the live lists was run and its answer read, and the page says so.
 
 ### 16. Tag
 
 - **Before:** steps 1 to 15. `CI` is green on the head of `main`. Nothing but step 14 and
   records merged since the capture.
-- **Do:** tag the head of `main` as `v0.3.0-beta` and push the tag.
-  **Command to be confirmed.**
-- **Worked when:** the tag is on GitHub and names the commit you checked. At the tag,
-  `scripts/vector_db_release.json` names `kb-v0.3.0` and `SERVER_VERSION` is `0.3.0`.
+- **Do:**
+  1. **The owner signs off, in writing,** the reading of green of step 13 and what stands in
+     for the manual live suites (Part 4), for this release. Without it there is no tag.
+  2. Tag the head of `main` you checked, and push the tag. The tag is the owner's.
+
+     ```
+     git fetch origin
+     ```
+
+     ```
+     git rev-parse origin/main
+     ```
+
+     That is `<commit>`.
+
+     ```
+     git tag -a v0.3.0-beta <commit> -m "TD Builder 0.3.0 beta"
+     ```
+
+     ```
+     git push origin v0.3.0-beta
+     ```
+
+- **Worked when:** `git ls-remote --tags origin v0.3.0-beta` prints two lines, and the one
+  ending in `^{}` names `<commit>`. At the tag, `scripts/vector_db_release.json` names
+  `kb-v0.3.0` and `SERVER_VERSION` is `0.3.0`.
 
 ### 17. Proof (b): install from nothing, on the tag
 
@@ -544,22 +662,40 @@ nothing (step 17).
      say. Where the page is wrong or leaves something out, that is a finding: write it down.
   3. In the client, call `get_server_info`.
   4. Ask the client for one small project, built offline with `td_build_project`. Open the
-     file in TouchDesigner.
+     file in TouchDesigner 2025.33550, the build the knowledge base follows (`td_build` in
+     `KB/manifest.json`).
   5. Drag `MCP/td-webserver/mcp_webserver_base.tox` of that checkout into the project. Call
      `get_td_info`. Make one live edit: create an operator or set a parameter.
+  6. Save with the save tool, `save_td_project` with `mode` `increment`: it saves the unsaved
+     work to the next numbered file, and the project moves to it. (Its default, `checkpoint`,
+     only copies the file saved last.)
+  7. Make one more live edit, then ask the client to quit TouchDesigner with a script
+     (`project.quit()`). The call is held back, and its answer says what is unsaved. Save
+     again as in item 6 and ask for the quit again: now it runs at once.
 - **Worked when:** the workflow run is green; nothing had to be typed that the pages do not
   say; `get_server_info` answers `version` `0.3.0` and `compat.status` `compatible`; the built
-  file opens in TouchDesigner with the operators asked for; `get_td_info` shows the "MCP API"
-  of the tag; the edit is visible in TouchDesigner.
-- **If it fails:** stop. The release page is not published. What happens to a pushed tag that
-  fails this proof is the owner's decision.
+  file opens in TouchDesigner 2025.33550 with the operators asked for, and no window stops it
+  opening; `get_td_info` shows the "MCP API" of the tag; the edit is visible in TouchDesigner;
+  the save tool wrote the next numbered file; the quit over unsaved work was held back, and
+  after the save it ran.
+- **If it fails:** stop. The release page is not published, and the tag stays as it is
+  ("Never"). The fix merges like any change and gets a new tag, whose name the owner chooses.
+  The list runs again from the first step the fix touches; a change of code, knowledge base or
+  guidance needs a new capture (Part 3).
 
 ### 18. Publish the release page
 
 - **Before:** step 17.
 - **Do:** make the GitHub release for the tag `v0.3.0-beta`, marked as a pre-release, with
-  "beta" in its title. **Command to be confirmed.** It needs no file: the knowledge base is
-  the file of `kb-v0.3.0`. The text says:
+  "beta" in its title. The release page is the owner's. It needs no file: the knowledge base
+  is the file of `kb-v0.3.0`. `--verify-tag` stops it when the tag is not on GitHub, so it
+  never makes a tag of its own:
+
+  ```
+  gh release create v0.3.0-beta --verify-tag --prerelease --title "TD Builder 0.3.0 beta" --notes-file <notes file>
+  ```
+
+  The notes file says:
   1. **What it is.** Two MCP servers, offline and live, the knowledge base, no API key
      (the first part of the README). Server `0.3.0`, knowledge base `0.3.0`, the TouchDesigner
      build the knowledge base follows (`td_build` in `KB/manifest.json`), the component's MCP
@@ -585,8 +721,15 @@ nothing (step 17).
   logged in reads it. Its links open pages at the tag, not on `main`.
 
 **The beta is public and proven when** steps 1 to 18 are done, the captured baseline and the
-record of step 15 are on `main`, and the green `fresh-install` run on the tag is linked from
-the pull request or the page that closes the release.
+record of step 15 are on `main`, the green `fresh-install` run on the tag is linked from the
+pull request or the page that closes the release, and the installed copy on the release
+computer, the one its clients run, is the tagged one:
+
+```
+git -C <installed copy> describe --tags --exact-match
+```
+
+prints `v0.3.0-beta`.
 
 ## Rolling back
 
@@ -612,7 +755,9 @@ no release file is deleted or replaced (step 5). Two older files are in use:
   `pip install -e ".[dev]"` and `python scripts\fetch_vector_db.py`.
 - **`main` goes back** by reverting the pull request of step 6 whole: the pin, the manifest and
   the version together. A `0.3.0` server beside the `0.2.2` knowledge base runs degraded, so
-  neither goes back alone. The baselines of steps 8, 9 and 14 go back with it. On such a
+  neither goes back alone. The baselines of steps 8 and 9 are in it and go back with it.
+  Step 14 is a pull request of its own on the same `eval/agent_eval/baseline.json`: revert it
+  first, then the one of step 6. On such a
   `main`, `python scripts\fetch_vector_db.py` replaces a fetched `0.3.0` knowledge base with
   the pinned one and moves the old files to `KB/previous-<date>/`.
 - **To see that the previous tag installs:**
@@ -624,8 +769,13 @@ no release file is deleted or replaced (step 5). Two older files are in use:
   No tag has been installed by this workflow before (`docs/CI.md`, "Fresh install"), and the
   workflow is newer than that tag. A red run is read step by step. It does not by itself mean
   the tag is broken.
-- **The release page:** how a published pre-release is withdrawn, and whether the tag is
-  deleted, is the owner's decision. **Command to be confirmed.**
+- **The release page:** a published release is not deleted, and its tag stays ("Never").
+  Whether the beta is withdrawn is the owner's decision. If it is, its page says so at the top
+  and names the tag of the fix:
+
+  ```
+  gh release edit v0.3.0-beta --notes-file <notes file>
+  ```
 
 ## Related pages
 

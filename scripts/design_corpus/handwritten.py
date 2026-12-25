@@ -639,6 +639,28 @@ def designs() -> dict:
     out["files/a .tox beside name of a component with an inside"] = {"operators": [
         {"name": "c1", "type": "base", "family": "COMP", "file": "a.tox", "operators": [
             {"name": "n1", "type": "null", "family": "DAT"}]}]}
+    cells = [["name", "text"], ["a, b", 'say "x"'], ["", "1"]]
+    for standalone in (True, False):            # what a table's file brings (ticket 265)
+        end = "" if standalone else ", linked"
+        for label, more in (("rows, .csv", {"file": "t.csv", "rows": cells}),
+                            ("commas as text, .csv", {"file": "t.csv", "text": "a,b\n1,2"}),
+                            ("tabs as text, .csv", {"file": "t.csv", "text": "a\tb\n1\t2"}),
+                            ("semicolons as text, .csv", {"file": "t.csv", "text": "a;b\n1;2"}),
+                            ("tabs in cells, .csv", {"file": "t.csv", "text": "a,b\n1\t2,3\n"}),
+                            ("tabs and commas, .csv", {"file": "t.csv", "text": "a\tb,c\n1\t2,3"}),
+                            ("commas in cells, .csv", {"file": "t.csv", "text": "a, b\tc\n1\t2"}),
+                            ("an expression", {"file": {"expr": "me.name + '.csv'"}}),
+                            ("rows, .dat", {"file": "t.dat", "rows": cells})):
+            out[f"files/{label}{end}"] = {"standalone": standalone, "operators": [
+                {"name": "t1", "type": "table", "family": "DAT", **more}]}
+    for label, more in (("loadonstart alone", {"loadonstart": True}),
+                        ("syncfile without loadonstart", {"syncfile": True, "loadonstart": False}),
+                        ("syncfile as an object that is off", {"syncfile": {"value": False}})):
+        out[f"files/{label}, linked"] = {"standalone": False, "operators": [
+            dict(left["text"], text="x", parameters={"file": "a.txt", **more})]}
+    for label, path in (("an address", "https://a.b/c"), ("a drive", "C:/x/a.txt")):
+        out[f"files/{label} as an object"] = {"operators": [
+            dict(left["text"], file={"value": path}, text="x")]}
     out["files/two on one file, linked"] = {"standalone": False, "operators": [
         dict(left["text"], text="void main(){}"), dict(left["text"], name="d2")]}
     for kind in ("text", "filein"):
@@ -1187,6 +1209,7 @@ def designs() -> dict:
     out.update(_one_meaning())
     out.update(_two_spellings())
     out.update(_scripts_for_a_callbacks_dat())
+    out.update(_helpers_of_the_right_kind())
     return out
 
 
@@ -1952,4 +1975,173 @@ def _scripts_for_a_callbacks_dat():
         op("cb", "text", "DAT", content=script),
         op("u1", "udpout", "DAT", parameters={"callbacks": "cb"}),
         op("m1", "moviefilein", "TOP", parameters={"callbacks": "cb"})]}
+    return out
+
+
+# One operator for each parameter that a helper DAT hangs on (KB/docked_dats.json): the
+# operator, the parameter, and what the build calls the helper after the operator's name.
+LINKED_HELPERS = (
+    ("ableton", "CHOP", "callbacks", "_callbacks"),
+    ("audiobinaural", "CHOP", "mappingtable", "_mappingtable"),
+    ("dmxin", "CHOP", "filterdat", "_filterdat"),
+    ("dmxout", "CHOP", "routingtable", "_routingtable"),
+    ("sequencer", "CHOP", "datlist", "_list"),
+    ("glsl", "COMP", "pixeldat", "_pixel"),
+    ("glsl", "MAT", "pdat", "_pixel"), ("glsl", "MAT", "vdat", "_vertex"),
+    ("glsl", "POP", "computedat", "_compute"),
+    ("glslcopy", "POP", "primcomputedat", "_primCompute"),
+    ("glslcopy", "POP", "vertcomputedat", "_vertCompute"),
+    ("glslcopy", "POP", "ptcomputedat", "_ptCompute"),
+    ("lsystem", "SOP", "rules", "_rules"),
+    ("convolve", "TOP", "dat", "_coefficients"),
+    ("ndiin", "TOP", "grouptable", "_grouptable"),
+    ("glsl", "TOP", "pixeldat", "_pixel"), ("ramp", "TOP", "dat", "_keys"),
+    ("timer", "CHOP", "callbacks", "_callbacks"))
+
+
+def _helpers_of_the_right_kind():
+    """Ticket 280: a link that is the helper's own name, and the operators whose helper
+    was written as another kind than TouchDesigner makes, or with a parameter the operator
+    does not have."""
+    def op(name, kind, family, **kw):
+        return {"name": name, "type": kind, "family": family, **kw}
+
+    script = "def onDone(timerOp, segment, interrupt):\n    return\n"
+    shader = ("void main() {\n\tconst uint id = TDIndex();\n\tif (id >= TDNumElements())\n"
+              "\t\treturn;\n\tP[id] = TDIn_P();\n}\n")
+    out = {}
+    for kind, family, param, suffix in LINKED_HELPERS:
+        out[f"own name/{family}:{kind}, {param} names the helper's own name"] = {"operators": [
+            op("h1", kind, family, parameters={param: "h1" + suffix})]}
+    own = {"callbacks": "timer1_callbacks"}
+    out["own name/under params"] = {"operators": [op("timer1", "timer", "CHOP", params=own)]}
+    out["own name/one level down"] = {"operators": [op("b1", "base", "COMP", operators=[
+        op("timer1", "timer", "CHOP", parameters=own)])]}
+    out["own name/in a container"] = {"containers": [{"name": "c1", "operators": [
+        op("timer1", "timer", "CHOP", parameters=own)]}]}
+    out["own name/in a linked build"] = {"standalone": False, "operators": [
+        op("timer1", "timer", "CHOP", parameters=own)]}
+    out["own name/both shaders of a GLSL MAT"] = {"operators": [
+        op("m1", "glsl", "MAT", parameters={"pdat": "m1_pixel", "vdat": "m1_vertex"})]}
+    out["own name/with a node after it"] = {"operators": [
+        op("glsl1", "glsl", "TOP", parameters={"pixeldat": "glsl1_pixel",
+                                               "computedat": "glsl1_compute"}),
+        op("null1", "null", "TOP")], "connections": [{"from": "glsl1", "to": "null1"}]}
+    # what was right before and stays
+    out["own name/no link at all"] = {"operators": [op("timer1", "timer", "CHOP")]}
+    out["own name/the design's own DAT of that name"] = {"operators": [
+        op("timer1", "timer", "CHOP", parameters=own),
+        op("timer1_callbacks", "text", "DAT", content=script)]}
+    out["own name/the text beside the link"] = {"operators": [
+        op("timer1", "timer", "CHOP", callbacks=script, parameters=own)]}
+    shared = [op("timer1", "timer", "CHOP", parameters=own),
+              op("timer2", "timer", "CHOP", callbacks=script, parameters=own)]
+    out["own name/shared with an operator that brings the text"] = {"operators": shared}
+    out["own name/shared, the operator with the text first"] = {"operators": shared[::-1]}
+    out["own name/an operator of that name that is no DAT"] = {"operators": [
+        op("timer1", "timer", "CHOP", parameters=own),
+        op("timer1_callbacks", "noise", "CHOP")]}
+    for label, value in (("another name", "mine"), ("with ./", "./timer1_callbacks"),
+                         ("a full path", "/project1/timer1_callbacks"),
+                         ("in capitals", "TIMER1_CALLBACKS"),
+                         ("an expression", {"expr": "op('timer1_callbacks')"})):
+        out[f"own name/a link that is {label}"] = {"operators": [
+            op("timer1", "timer", "CHOP", parameters={"callbacks": value})]}
+
+    # A node of the helper's name on another level: the link means that one, the build
+    # docks no second DAT, and both tools go on saying which path finds it.
+    def timer(**kw):
+        return op("timer1", "timer", "CHOP", parameters=dict(own), **kw)
+
+    def dat(**kw):
+        return op("timer1_callbacks", "text", "DAT", content=script, **kw)
+
+    def box(name, *ops):
+        return op(name, "base", "COMP", operators=list(ops))
+
+    out["own name/elsewhere, one level up"] = {"operators": [box("fx", timer()), dat()]}
+    out["own name/elsewhere, one level down"] = {"operators": [timer(), box("fx", dat())]}
+    out["own name/elsewhere, two levels up"] = {"operators": [
+        box("a", box("b", timer())), dat()]}
+    out["own name/elsewhere, out of a container"] = {
+        "containers": [{"name": "c1", "operators": [timer()]}], "operators": [dat()]}
+    out["own name/elsewhere, parent, the timer inside"] = {"operators": [
+        op("fx", "base", "COMP"), timer(parent="fx"), dat()]}
+    out["own name/elsewhere, parent, the script inside"] = {"operators": [
+        op("fx", "base", "COMP"), timer(), dat(parent="fx")]}
+    out["own name/elsewhere, an operator that is no DAT"] = {"operators": [
+        box("fx", timer()), op("timer1_callbacks", "noise", "CHOP")]}
+    out["own name/elsewhere, in another box"] = {"operators": [
+        box("a", timer()), box("b", dat())]}
+    # one value written three ways
+    for label, value in (("raw", {"raw": "timer1_callbacks"}),
+                         ("a value", {"value": "timer1_callbacks"}),
+                         ("a constant value", {"value": "timer1_callbacks",
+                                               "mode": "constant"}),
+                         ("a value that is an expression", {"value": "op('timer1_callbacks')",
+                                                            "mode": "expression"})):
+        out[f"own name/written as {label}"] = {"operators": [
+            op("timer1", "timer", "CHOP", parameters={"callbacks": value})]}
+    for label, value in (("a value", {"value": "mine"}), ("raw", {"raw": "mine"}),
+                         ("an empty constant", {"value": "", "mode": "constant"})):
+        out[f"own name/another name as {label}, beside the text"] = {"operators": [
+            op("timer1", "timer", "CHOP", callbacks=script, parameters={"callbacks": value})]}
+    out["own name/an empty constant"] = {"operators": [
+        op("timer1", "timer", "CHOP",
+           parameters={"callbacks": {"value": "", "mode": "constant"}})]}
+    out["own name/written as raw, the name elsewhere"] = {"operators": [
+        box("fx", op("timer1", "timer", "CHOP",
+                     parameters={"callbacks": {"raw": "timer1_callbacks"}})), dat()]}
+    out["own name/written as raw beside the text"] = {"operators": [
+        op("timer1", "timer", "CHOP", callbacks=script,
+           parameters={"callbacks": {"raw": "timer1_callbacks"}})]}
+    out["own name/written as a value beside the text"] = {"operators": [
+        op("timer1", "timer", "CHOP", callbacks=script,
+           parameters={"callbacks": {"value": "timer1_callbacks"}})]}
+
+    out["helper kind/a DMX Out POP"] = {"operators": [op("dmxout1", "dmxout", "POP")]}
+    out["helper kind/a DMX Out POP one level down"] = {"operators": [
+        op("b1", "base", "COMP", operators=[op("dmxout1", "dmxout", "POP")])]}
+    out["helper kind/a DMX Out POP with its own map"] = {"operators": [
+        op("dmxout1", "dmxout", "POP"), op("dmxout1_dmxmap", "dmxmap", "DAT")]}
+    out["helper kind/a DMX Map POP, which does not exist"] = {"operators": [
+        op("x1", "dmxmap", "POP")]}
+    out["helper kind/an Engine COMP"] = {"operators": [op("engine1", "engine", "COMP")]}
+    out["helper kind/an Engine COMP with its own Info CHOP"] = {"operators": [
+        op("engine1", "engine", "COMP"),
+        op("engine1_info1", "info", "CHOP", parameters={"op": "engine1",
+                                                        "infotype": "enginestatus"})]}
+    out["helper kind/a GLSL Select POP"] = {"operators": [
+        op("g1", "glsl", "POP", shader=shader), op("sel1", "glslselect", "POP")]}
+    # a DAT of another kind under the name of a helper that holds no text
+    out["helper kind/an Engine COMP with an Info DAT of that name"] = {"operators": [
+        op("engine1", "engine", "COMP"),
+        op("engine1_info1", "info", "DAT", parameters={"op": "engine1"})]}
+    out["helper kind/an Engine COMP with a Text DAT of that name"] = {"operators": [
+        op("engine1", "engine", "COMP"), op("engine1_info1", "text", "DAT", content="x")]}
+    out["helper kind/a DMX Out POP with a Text DAT of that name"] = {"operators": [
+        op("dmxout1", "dmxout", "POP"), op("dmxout1_dmxmap", "text", "DAT", content="x")]}
+    out["helper kind/a Timer CHOP with a palette component of that name"] = {"operators": [
+        op("timer1", "timer", "CHOP"),
+        {"name": "timer1_callbacks", "palette": "audioAnalysis"}]}
+    out["helper kind/an Engine COMP with a palette component of that name"] = {"operators": [
+        op("engine1", "engine", "COMP"),
+        {"name": "engine1_info1", "palette": "audioAnalysis"}]}
+    out["helper kind/a GLSL TOP with a Text DAT named as its Info DAT"] = {"operators": [
+        op("g1", "glsl", "TOP"), op("g1_info", "text", "DAT", content="x")]}
+
+    out["glsl pop output/a GLSL Advanced POP"] = {"operators": [op("g1", "glsladv", "POP")]}
+    out["glsl pop output/a GLSL Advanced POP with a shader"] = {"operators": [
+        op("grid1", "grid", "POP"), op("g1", "glsladvanced", "POP", shader=shader)],
+        "connections": [{"from": "grid1", "to": "g1"}]}
+    for param in ("ptoutputattrs", "primoutputattrs", "vertoutputattrs", "outputattrs"):
+        out[f"glsl pop output/a GLSL Advanced POP with {param}"] = {"operators": [
+            op("g1", "glsladv", "POP", parameters={param: "Cd"})]}
+    out["glsl pop output/a GLSL POP"] = {"operators": [op("g1", "glsl", "POP")]}
+    out["glsl pop output/a GLSL POP with outputattrs"] = {"operators": [
+        op("g1", "glsl", "POP", parameters={"outputattrs": "P N"})]}
+    out["glsl pop output/a GLSL Copy POP"] = {"operators": [op("g1", "glslcopy", "POP")]}
+    for field in ("ptCompute", "vertCompute", "primCompute", "shader", "compute_shader"):
+        out[f"glsl pop output/a GLSL Copy POP with {field}"] = {"operators": [
+            op("g1", "glslcopy", "POP", **{field: shader})]}
     return out

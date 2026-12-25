@@ -60,7 +60,7 @@ td_build_project(
         "containers": [...]  # if any
     },
     project_name="descriptive_name",
-    output_dir="./output"
+    output_dir="~/td_projects"  # optional; "~" is the user's folder
 )
 ```
 
@@ -260,13 +260,14 @@ execution:
 When a build completes successfully:
 1. The .toe/.tox file is ALREADY in the output folder
 2. DO NOT attempt to copy, attach, or offer the file for download
-3. Simply report: "Your file is ready at: `[output_path]`"
+3. Simply report: "Your file is ready at: `[output_file]`", the whole path in the answer
 4. User will open the file directly from that location in TouchDesigner
 
 **Response format for successful builds:**
 ```
 Build complete!
-File: ./output/{name}.tox
+File: {output_file}
+Goes with it: {files_needed, unless it begins with "none"}
 Open this file in TouchDesigner to use.
 ```
 

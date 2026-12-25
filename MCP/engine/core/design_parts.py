@@ -1831,13 +1831,7 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     token = written_token(node)
 
     def without_custom(params):
-        if not custom_pars.has_custom_pars(raw) or not token.startswith("COMP:"):
-            return params
-        pars, _pages, problems = custom_pars.check_custom_pars(raw, name)
-        if problems:
-            return params
-        _entries, rest, problems = custom_pars.value_entries(pars, params, name)
-        return params if problems else rest
+        return _custom_split(node, token, params)[1]
 
     if node.is_container:                   # the container writer
         return without_custom(params)
@@ -1873,6 +1867,53 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
         if uniforms and not problems:
             wired |= {"pixeldat", "shader_dat"}
     return {k: v for k, v in params.items() if codes.get(k, k) not in wired}
+
+
+def _custom_split(node, token: str, params: dict):
+    """(the values ``params`` gives the component's own custom parameters, [(name, value)] as
+    given, and the other parameters) where the build writes them (``custom_pars``), else
+    ([], ``params``): no custom parameters, no component, or a step the build refuses."""
+    from . import custom_pars
+
+    raw, name = node.raw, node.name
+    if not custom_pars.has_custom_pars(raw) or not str(token).startswith("COMP:"):
+        return [], params
+    pars, _pages, problems = custom_pars.check_custom_pars(raw, name)
+    if problems:
+        return [], params
+    _entries, rest, problems = custom_pars.value_entries(pars, params, name)
+    if problems:
+        return [], params
+    return [(k, v) for k, v in params.items() if k not in rest], rest
+
+
+def custom_values(node, token: str) -> list:
+    """The values the design gives ``node``'s own custom parameters, [(name, value)] as given,
+    where the build writes them; ``writer_params`` leaves them out (ticket 259)."""
+    params = node.params_or_none()
+    if not params or node.is_palette:
+        return []
+    return _custom_split(node, token, dict(params))[0]
+
+
+def writer_items(node, token: str):
+    """The items of a list operator the build writes for ``node`` from a text or an object
+    of the design, [(code, value)], and the parameters ``item_lists.take`` read them from;
+    ([], {}) for none, or where the build refuses the list. ``writer_params`` leaves them
+    out (ticket 259)."""
+    from . import item_lists, param_names
+
+    params = node.params_or_none()
+    if not params or node.is_palette or node.is_container:
+        return [], {}
+    renamed, twice = param_names.item_list_names(token, _custom_split(node, token,
+                                                                      dict(params))[1])
+    if twice:
+        return [], {}
+    _cparm, _rest, values, errors, _warnings = item_lists.take(token, renamed, node.name)
+    if errors:
+        return [], {}
+    return [(code, v) for code, v in values if isinstance(v, (str, dict))], renamed
 
 
 def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:

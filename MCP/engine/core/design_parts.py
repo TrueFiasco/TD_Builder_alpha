@@ -85,7 +85,6 @@ from __future__ import annotations
 
 import itertools
 import json
-import posixpath
 import re
 import struct
 from pathlib import Path
@@ -100,6 +99,7 @@ from . import operator_flags as _operator_flags
 from . import param_names as _param_names
 from . import param_values as _values
 from . import parm_text as _parm_text
+from . import project_name as _project_name
 
 # The seven families in the order the sentences name them.
 FAMILY_ORDER = ("CHOP", "TOP", "SOP", "MAT", "DAT", "COMP", "POP")
@@ -369,12 +369,12 @@ def one_file(name: str) -> str:
     """``name`` as Windows and macOS tell file names apart: without its capitals. Each
     node is a file of its own name, so two names that give the same here cannot stand in
     one place."""
-    return "".join(c.upper() if len(c.upper()) == 1 else c for c in str(name))
+    return _project_name.without_capitals(str(name))
 
 
 def file_key(path) -> str:
     """``path``, below the output folder, in the one spelling of a file."""
-    return one_file(posixpath.normpath(str(path).replace("\\", "/")))
+    return _project_name.one_spelling(path)
 
 
 # --------------------------------------------------------------------------------------

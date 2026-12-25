@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Changed
+- **The server says which knowledge base is really there, and what to do when it does not
+  match** (ticket 313). `KB/manifest.json` comes with the code, the large files with the
+  download: after a `git pull` alone the manifest names the new release, and the server
+  called the old files a match. It now asks the download's receipt. A mismatch carries one
+  sentence that says what to renew (`compat.what_to_do` in `get_server_info`, and the
+  warning at the start). A number with a suffix (`0.3.0-beta.1`) counts as the number before
+  it; it read as "unknown". A test holds the numbers this repository ships together: server,
+  package, `KB/manifest.json` and `scripts/vector_db_release.json`.
 - **Every operator made for two families takes its source from a wire** (ticket 286). Seven
   did (SOP to CHOP, CHOP to TOP ...). The wire into the other nine was refused: CHOP, SOP,
   TOP and DAT to POP, DAT to SOP, and POP to CHOP, SOP, TOP and DAT. The build turns it into
@@ -1747,7 +1755,45 @@
   one entry for each distinct code, label and description, with its vector. Loading torch
   and sentence-transformers is most of a server's start today. Nothing in this version reads
   the files: they are in the KB so that the code that does needs no second download. The
-  step checks itself against torch before it writes (`kb_build/build_search_files.py`).
+  step checks itself against torch before it writes (`kb_build/build_search_files.py`). A KB
+  to be published is built with `--version X.Y.Z`: its manifest then names version and release.
+- **A client that cannot load skills gets the how-to skill's files from the offline server**
+  (ticket 307). `get_expert_prompt` takes `skill_file`: `skill_file="list"` names the files of
+  `Agents/td-builder-howto/`, and `skill_file="<name>"` returns one of them, `SKILL.md` or a
+  file beside it. No tool is added: the offline server has 18 as before. Until now such a
+  client had what a person pasted into the conversation, and `SKILL.md` alone has a table
+  that names files the model could not read.
+  - The names are what `skill_files()` in `scripts/skill_lint.py` lists, the function the
+    installer copies by, loaded from that file (`MCP/server_core/skill_pages.py`). The text
+    is the file in the skill's folder, read at each call, byte for byte. The repo holds no
+    second copy and the server no second way of listing.
+  - An answer stays under the answer budget (24,576 bytes). A longer file comes in parts, as
+    an expert prompt does: the first line of each answer says `part k of N`, the file's size
+    and the call that returns the next part, and the parts joined are the file. The nine
+    files are 1.5 to 16 KB today, so each is one answer. A list too long for one answer is
+    sent in parts the same way.
+  - A name that is not in the list is answered with the list, and no file is opened for it:
+    no path out of the folder, no dot file, no file the installer leaves out. A file that is
+    not UTF-8 text is named in the list and refused in one sentence.
+  - The schema no longer requires `expert_name`: a call gives `expert_name` or `skill_file`.
+    One with both, or with neither, is refused in one sentence that names both. An argument
+    sent empty counts as not sent. A call with `expert_name` answers as before.
+  - The always-on rules name the call in their first line (`docs/NON_NEGOTIABLES.md`):
+    `Detail: "td-builder-howto" skill; no skills? get_expert_prompt(skill_file="list").` To
+    make room under the 2,000 bytes, three lines are shorter and no rule is gone: the menu
+    rule keeps one example of its two (`operand="over" not 0`), the compaction rule reads
+    "After COMPACTION, re-read these rules (get_server_info) before live edits", and the
+    capability line reads "td_build_project builds openable .toe/.tox offline - TouchDesigner
+    need NOT run". The live server's rules are 1,999 bytes as before, the offline server's
+    971.
+  - The agent-eval scorer records such a call with the file's name (`skill_file`) and counts
+    no expert as fetched for it (`eval/agent_eval/score.py`); one harness test more, so
+    `EVAL_TESTS_FLOOR` is 282.
+  - Tests: `tests/unit/test_skill_files_reachable.py`. Every file of the skill comes back
+    equal to its bytes on disk; the list equals `skill_files()`; an unknown name is answered
+    with the valid names; a file of 155 KB, with a line longer than a part and no newline at
+    its end, comes in parts that are each under the budget and join to the file; the line in
+    the always-on rules is run as written and returns the list, in both scopes.
 - **What only TouchDesigner can make is not said to be missing** (ticket 290). The warning for
   an operator name that finds nothing (ticket 219) spoke of two right designs: a name inside a
   component that its `externaltox` parameter fills while the design lists something in it, and
@@ -2424,6 +2470,19 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The widgets of a printed control panel no longer lie on one another, and the widget
+  catalogue names channels that exist** (ticket 316; guidance only, no build changes).
+  - A build can neither place nor size a palette widget, and all of them stand at the same
+    place in a panel. Read in TouchDesigner 2025.33550: of the interface page's two sliders one
+    showed. The example sets `"align": "verttb"` now, and the page says why. So do the plan's
+    two regions, the `control_panel` pattern and the three ready layouts, with sizes the
+    widgets fit into. A test holds it for every printed panel with two or more widgets.
+  - The catalogue called the channel `v1` or `u`. It is `Value` on most, `X` and `Y` on
+    `slider2D`, `Value0` and up on `float2` to `float4`. The number of a drop-down menu is at
+    `out_menu0Index`; its `valueOut` is a table. The sizes were wrong as well: every widget is
+    450 wide. All fourteen were read, and a test holds the list.
+  - The rename example (`v1 v1 v1`) renamed nothing: it is one Rename CHOP for each widget,
+    from `*`, before the Merge CHOP.
 - **The nightly replay compares again, until the knowledge base publish** (owner,
   2026-12-24: "refresh by hand without a model run until then: agree"). From 20 December
   the Lane R step of `kb-full` refused every night (exit 3) on one field of
@@ -5201,6 +5260,26 @@
   name) are now a `td_validate` error and a build error with the same message
   (`MCP/engine/core/glsl_uniforms.py` decides for both); `uniforms` on an operator
   that does not take them (GLSL MAT, ...) is a warning.
+- **A DAT never takes the place of the file that is built** (tickets 295 and 300;
+  behaviour change). A linked build (`"standalone": false`) writes the text of its DATs
+  last. In the project `glow` a DAT with the file `glow.toe` left its text where the
+  project had been, and the answer said SUCCESS. `glow.toe.toc` and the folder's record
+  `.td_builder_written.json` were replaced in the same way, and a file in `glow.toe.dir`
+  got into the unpacked project.
+  - Such a design is refused, and the output folder stays as it was, however the path is
+    written (`./GLOW.toe`, `glow.toe ` with a blank at the end). The sentence names the DAT,
+    the file and what to change. `glow.tox` counts while `glow.toe` is built, because the two
+    are one project, and `glow.components.md` also when no component is loaded. The built file
+    of another project in that folder does not give way to a text either. `text/glow.toe`
+    builds as before, and so does every design without `"standalone": false`.
+  - `td_validate` refuses the record in the same words. It is not told the `project_name`, so
+    for the other names it warns and says which `project_name` would refuse the design.
+  - An `output_dir` that can be no folder (it is a file, its drive is not there) and a
+    `project_name` of more than 241 characters are refused in a sentence that says what to
+    give; the answer was Windows' own (`[WinError 183] ...`). A name of 242 to 247 characters
+    was built once, and every later build of it failed.
+  - A copy in `Backup/` was written over an earlier one when the design named the file with a
+    blank or a dot at its end, which Windows does not count (`notes.txt `).
 - **The live tools tell more** (webserver component MCP API 1.6.0; **swap the
   component in an existing project to get this**: delete it and drag in the new
   `MCP/td-webserver/mcp_webserver_base.tox` with the same `Port`, or restart

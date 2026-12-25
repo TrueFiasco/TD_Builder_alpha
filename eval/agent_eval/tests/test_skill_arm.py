@@ -455,6 +455,30 @@ def test_uptake_record_of_todays_arms(tmp_path):
     assert g["experts_fetched"] == [] and g["first_build_turn"] is None
 
 
+def test_a_skill_file_fetched_through_the_tool_is_not_an_expert(tmp_path):
+    """get_expert_prompt(skill_file=...) sends a file of the how-to skill to a client
+    that cannot load skills (ticket 307). The record names the file, and no expert
+    counts as fetched for it."""
+    lines = [T.init(tools=("ToolSearch",)),
+             *T.call("m1", "t1", EXPERT, {"skill_file": "list"}),
+             T.result("t1", "Files of the skill\nSKILL.md\nglsl.md"),
+             *T.call("m2", "t2", EXPERT, {"skill_file": "glsl.md", "part": 2}),
+             T.result("t2", "[get_expert_prompt skill_file=glsl.md: part 2 of 2. The file "
+                            "is 30000 bytes ...]\nbody"),
+             *T.call("m3", "t3", EXPERT, {"expert_name": "critic"}),
+             T.result("t3", "You are the critic."),
+             T.end()]
+    res = _score(_scenario(expect={"trace": []}), lines, tmp_path)
+    assert res.verdict == "PASS", res.error
+    g = res.advisory["guidance"]
+    assert g["expert_fetches"] == [
+        {"expert": None, "skill_file": "list", "part": 1, "turn": 1, "ok": True},
+        {"expert": None, "skill_file": "glsl.md", "part": 2, "turn": 2, "ok": True,
+         "parts": 2},
+        {"expert": "critic", "phase": "build", "part": 1, "turn": 3, "ok": True}]
+    assert g["experts_fetched"] == ["critic/build"]
+
+
 def test_replay_runs_carry_no_uptake_record(tmp_path):
     run = S.NormalizedRun(lane="replay", connection_evidence="in_process")
     run.tool_calls.append(S.ToolCall(name=S.EXPERT_TOOL, args={"expert_name": "critic"},

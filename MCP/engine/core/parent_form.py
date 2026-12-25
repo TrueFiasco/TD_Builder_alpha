@@ -125,8 +125,8 @@ def out_of_themselves(network: dict, copies: dict, remarks: list) -> dict:
     a component are joined by their places (``design.joined``). ``remarks`` receives a
     sentence for each. A design with no such node comes back as it is.
 
-    The path a node gives for itself is read as it is written, also where the rest of it is
-    another component of the top level: the other nodes can name the place it gives."""
+    The paths of the other nodes are read as they are written, too: whether the first name of
+    one is the file's depends on where the nodes stand that get their places here."""
     fold = _Fold(network, {}, None)
     fold._read_parents(as_written=True)
     new: Dict[int, dict] = {}
@@ -148,10 +148,17 @@ def out_of_themselves(network: dict, copies: dict, remarks: list) -> dict:
 def named_places(network: dict) -> Tuple[Dict[int, tuple], set]:
     """({id(node): the path of the component it is in, by its ``"parent"``, () for the top
     level} for every node of the top level that names one, {the path of each component whose
-    inside an entry without a name lists (``_only_an_inside``)})."""
+    inside an entry without a name lists (``_only_an_inside``)}).
+
+    Two nodes of one name that write one path are in one place, also where one of them writes it
+    from the root and its first name is the file's: ``"/my_tox/geo1"`` and ``"my_tox/geo1"``. A
+    path that can mean two components stays as it is written, and ``folded`` refuses it."""
     fold = _Fold(network, {}, None)
     fold._read_parents()
-    return ({id(n): fold.want[id(n)] for n in fold.tops
+    says = {id(n): (fold.names[id(n)], fold.paths[id(n)][0]) for n in fold.tops}
+    read = {says[id(n)]: fold.want[id(n)] for n in fold.tops
+            if fold.paths[id(n)][1] and len(fold._find(fold.want[id(n)], n)) < 2}
+    return ({id(n): read.get(says[id(n)], fold.paths[id(n)][0]) for n in fold.tops
              if isinstance(n.get("parent"), str) and not _blank(n["parent"])},
             {fold.want[i] for i in fold.insides})
 
@@ -232,7 +239,7 @@ class _Fold:
         self.on_top: set = set()     # those of the components the design describes at the top
         self.made_up: set = set()    # those of the components a "parent" makes up there
         self._find_the_top()
-        self.paths: Dict[int, Tuple[tuple, tuple]] = {}     # each "parent" (_path_of)
+        self.paths: Dict[int, Tuple[tuple, tuple]] = {}     # each "parent" (_path_named)
         self.want: Dict[int, tuple] = {}         # the one of the two it is read as
         self.insides: Dict[int, dict] = {}       # entries that only list what is in a parent
         self.spots: Dict[str, List[Spot]] = {}   # name -> the components that have it
@@ -241,7 +248,8 @@ class _Fold:
     def _find_the_top(self):
         """``known``, ``on_top`` and ``made_up``. A ``"parent"`` of one name makes a component up
         when nothing it can mean has the name but the node that gives it and what is inside that
-        node: a ``p`` in ``"p"`` is in another ``p`` (``out_of_themselves`` came before)."""
+        node: a ``p`` in ``"p"`` is in another ``p`` (``out_of_themselves`` came before). Where
+        nobody describes a ``p``, the one a longer path makes up (``"viz/p"``) is meant."""
         said = [n["parent"] if isinstance(n.get("parent"), str) else "" for n in self.tops]
         every = [(self.names.get(id(node), str(node.get("name"))), node, i)
                  for i, top in enumerate(self.tops) for node in (top, *_all_inside(top))]
@@ -255,10 +263,12 @@ class _Fold:
         for name, node, i in every:
             if node is self.tops[i] or self._is_component(node):
                 have.setdefault(name, set()).add(who[i])
+        longer = {path[-1] for path in paths if len(path) > 1}
         for top, me, path in zip(self.tops, who, paths):
             if not path and self._is_component(top):
                 self.on_top.add(me[0])
-            elif len(path) == 1 and have.get(path[0], set()) <= {me}:
+            elif len(path) == 1 and (have[path[0]] <= {me} if path[0] in have
+                                     else path[0] not in longer):
                 self.made_up.add(path[0])
 
     # ---- the steps -------------------------------------------------------------------
@@ -275,8 +285,10 @@ class _Fold:
         return self.out
 
     def _read_parents(self, as_written=False):
-        """The place each ``"parent"`` gives, and every component one can mean. ``as_written``:
-        a name that a node of the design has is never taken for the file's."""
+        """The place each ``"parent"`` gives, and every component one can mean, in the order of the
+        design's lists. ``as_written``, for ``out_of_themselves``: no name that a node of the
+        design has is taken for the file's. Nor is it in a path that ends in the node's own name:
+        whether that is its own was asked there, of the whole path."""
         for node in self.tops:
             self.paths[id(node)] = self._path_named(node) if node.get("parent") else ((), ())
         self.insides = {id(n): n for n in self.tops if id(n) in self.entries
@@ -284,10 +296,17 @@ class _Fold:
         # (a component that stands at the rest of a path has a shorter one itself, or none)
         for node in sorted(self.tops, key=lambda n: len(self.paths[id(n)][1])):
             whole, rest = self.paths[id(node)]
-            want = self.want[id(node)] = \
-                rest if rest and not as_written and self._stands(rest) else whole
-            # (one that goes up is no place: where it is listed)
-            self._note(Spot((() if ".." in want else want) + self._step(node), node, node, ()))
+            keep = as_written or whole[-1:] == (self.names[id(node)],)
+            self.want[id(node)] = rest if rest and not keep and self._stands(rest) else whole
+            self._note_top(node)
+        # (of two that describe one component the first is meant, not the one read first)
+        self.spots.clear()
+        for node in self.tops:
+            self._note_top(node)
+
+    def _note_top(self, node):
+        want = self.want[id(node)]      # (one that goes up is no place: where it is listed)
+        self._note(Spot((() if ".." in want else want) + self._step(node), node, node, ()))
 
     def _own_place(self, node) -> Optional[tuple]:
         """The place of a node whose ``"parent"`` is its own name or path, or None when that

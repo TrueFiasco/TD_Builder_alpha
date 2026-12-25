@@ -129,7 +129,7 @@ def test_one_sentence_per_type_however_many_there_are(tmp_path):
     design = {"operators": [_in("scene", *[_model("gltfin", f"g{i}") for i in range(3)],
                                 _model("fbx", "car"))]}
     said = _by_the_rule(design)
-    assert said == [_says("gltfin", "'scene/g0', 'scene/g1' and 'scene/g2'"),
+    assert said == [_says("gltfin", "'scene/g0', 'scene/g1', 'scene/g2'"),     # operator_flags._listed
                     _says("fbx", "'scene/car'")]
     assert _by_build(_build(tmp_path, design)[0]) == said
 

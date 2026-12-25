@@ -1833,6 +1833,11 @@
   the files: they are in the KB so that the code that does needs no second download. The
   step checks itself against torch before it writes (`kb_build/build_search_files.py`). A KB
   to be published is built with `--version X.Y.Z`: its manifest then names version and release.
+- **One command says whether a built KB holds anything of the computer it was built on**
+  (`kb_build/scan_this_computer.py`). It reads this computer's addresses, fonts, devices,
+  ports, names and token when it runs, looks for them in every file of the KB folder or the release
+  zip, and prints counts, never a value. `kb-v0.2.2` held such values: menus TouchDesigner
+  fills from the computer. They are wrong on every other one, and mislead a model there.
 - **A client that cannot load skills gets the how-to skill's files from the offline server**
   (ticket 307). `get_expert_prompt` takes `skill_file`: `skill_file="list"` names the files of
   `Agents/td-builder-howto/`, and `skill_file="<name>"` returns one of them, `SKILL.md` or a

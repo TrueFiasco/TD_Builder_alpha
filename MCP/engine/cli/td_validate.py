@@ -140,6 +140,11 @@ Without --json it is one sentence on the error channel, code 2.
             "errors": [validate_finding(e) for e in report.get_errors()],
             "warnings": [validate_finding(w) for w in report.get_warnings()]
         }
+        # Ticket 257: every operator whose family was guessed, as the tool lists them
+        from core import family_guess
+        guessed = family_guess.listed(getattr(network, "family_guess_list", None))
+        if guessed:
+            result["families_guessed"] = guessed
 
         if args.verbose:
             result["stages"] = {

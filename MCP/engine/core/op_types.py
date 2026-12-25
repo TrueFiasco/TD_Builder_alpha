@@ -21,6 +21,16 @@ The order of the rules, first hit wins:
   5. any other name with a family the design gives;
   6. the ``noiseCHOP`` form;
   7. a family guessed from the name of the container the node is in, else TOP.
+
+Ticket 257: a design that names no family at all (``stated_family``) keeps what these rules
+give it whenever that is an operator the KB has. Where it is none and the KB has the word
+in one family only, it is that family's operator (``timer`` in a Base COMP: the rules gave
+the Timer TOP, which does not exist; it is the Timer CHOP), so no design these rules build
+is built otherwise. For a word more than one family has (``families_to_choose``: ``null``,
+``noise``, ``text``, ``in``) the rules guess: at the top level it is refused; below it the
+family comes first from the operators wired to it and the one listed before it
+(``core/family_guess.py``), and these rules only when they give none, and both tools say
+it, in one sentence at every depth.
 """
 import functools
 import logging
@@ -329,17 +339,32 @@ def alnum(s) -> str:
 # (no build_token field) -> grounding is a no-op and resolve() falls back to the older rules
 # (fully backward-compatible).
 _BUILD_TOKEN_INDEX = None
+# Read with the index from the same entries, for what the type check knows beside it
+# (ticket 257): (the index they were read with, {(FAMILY, alnum alias): "FAMILY:type"} of
+# each operator that has no build token, {"FAMILY:type"} of every operator as the type check
+# names it). Asked only together with that index: a test that puts another in place gets
+# none of it.
+_TYPE_CHECK_NAMES = (None, {}, frozenset())
 
 
 def load_build_token_index() -> dict:
-    global _BUILD_TOKEN_INDEX
+    global _BUILD_TOKEN_INDEX, _TYPE_CHECK_NAMES
     if _BUILD_TOKEN_INDEX is None:
         _BUILD_TOKEN_INDEX = {}
+        untokened, named = {}, set()
         try:
             for o in _kb_operators.entries():
                 bt = o.build_token
                 fam = o.family
                 name = o.name
+                if o.type == "operator" and fam in FAMILIES and name:
+                    # the type check's name of it (core/operator_registry.py)
+                    shown = name[:-len(fam) - 1] if name.endswith(f" {fam}") else name
+                    typed = shown.lower().replace(" ", "")
+                    if typed:
+                        named.add(f"{fam}:{typed}")
+                        if not bt or ":" not in bt:
+                            untokened.setdefault((fam, alnum(typed)), f"{fam}:{typed}")
                 if not bt or not fam or not name or ":" not in bt:
                     continue
                 aliases = set()
@@ -368,6 +393,8 @@ def load_build_token_index() -> dict:
             logger.error("build_token index not loaded (%s); grounded build tokens DISABLED"
                          " — builder falls back to legacy OP_TYPE_MAP tokens", e)
             _BUILD_TOKEN_INDEX = {}
+        _TYPE_CHECK_NAMES = (_BUILD_TOKEN_INDEX, untokened if _BUILD_TOKEN_INDEX else {},
+                             frozenset(named) if _BUILD_TOKEN_INDEX else frozenset())
         if not _BUILD_TOKEN_INDEX:
             logger.error("build_token index is EMPTY (operators.json missing build_token"
                          " fields?); grounded build tokens DISABLED — builder falls back"
@@ -402,6 +429,11 @@ def resolve(op_type: str, container_path: str = "", explicit_family: str = None,
     ``CHOP:audioosc``, the KB says ``CHOP:audioosci``) is a token TouchDesigner makes no
     such operator from.
 
+    A type that names no family in any of the three ways, whose token by these rules is no
+    operator the KB has, and that the KB has in one family only, is that family's operator
+    (ticket 257: ``timer`` in a Base COMP was the Timer TOP, which does not exist). Where
+    the rules give an operator, it is kept.
+
     ``container_path`` is the path the node is written in (its last part is the name the
     family may be guessed from). ``log`` receives the builder's progress lines;
     ``on_default(op_type, internal_name)`` is called when nothing names a family and TOP is
@@ -419,7 +451,14 @@ def resolve(op_type: str, container_path: str = "", explicit_family: str = None,
         grounded = grounded_token(op_type, placed.split(":", 1)[0])
     if grounded and grounded != placed:
         log(f"  _map_op_type: grounded {placed} -> {grounded}")
-        return grounded
+        placed = grounded
+    if not stated_family(op_type, explicit_family) and not is_operator(placed):
+        only = families_of(op_type)
+        better = _operator_of(op_type, only[0]) if len(only) == 1 else None
+        if better and retired(better) is None:      # never a retired type nobody named
+            log(f"  _map_op_type: {placed} is no operator; '{op_type}' is only a {only[0]}"
+                f" -> {better}")
+            return better
     return placed
 
 
@@ -450,6 +489,102 @@ def type_judged(word: str, family: str) -> str:
     if not known or (word == alnum(word) and (family, word) in known):
         return word
     return resolve(token).partition(":")[2]
+
+
+def stated_family(op_type, family=None) -> str:
+    """The family a design names for a node, in any of its three ways: the ``"family"``
+    field, the prefix of ``"CHOP:noise"``, the ending of ``"noiseCHOP"`` (any case, with a
+    separator before it). "" when it names none. A field or a prefix that is no family is
+    given back as it is written, in capitals: it names one, and the check that refuses a
+    family that is none says so (``"XYZ:noise"`` is ``"XYZ"``)."""
+    given = str(family or "").strip()
+    if given:
+        return given.upper()
+    text = str(op_type or "").strip()
+    if ":" in text:
+        return text.split(":", 1)[0].strip().upper()
+    return family_suffix(text)[0] or ""
+
+
+# ({word: its families}, {every token}) of one grounding index, with that index and its
+# size: a test may put another index in place, or add to it.
+_FAMILIES_OF = (None, 0, {}, frozenset())
+
+
+def _index_tables():
+    """({word: its families}, {every operator's token}) of the KB: the build tokens, and
+    with the KB's own index also the operators that have none (the Etherdream CHOP) and
+    every operator by the type check's name of it, so that both say what the type check
+    says (``core/operator_registry.py``). An operator TouchDesigner renamed or replaced
+    (``retired``: the Force POP) is none of them: no build can make one."""
+    global _FAMILIES_OF
+    index = load_build_token_index()
+    seen, size, table, tokens = _FAMILIES_OF
+    if seen is not index or size != len(index):
+        loaded, untokened, named = _TYPE_CHECK_NAMES
+        if loaded is not index:
+            untokened, named = {}, frozenset()
+
+        def made(token):
+            gone = retired(token)
+            return gone is None or not gone.refused
+
+        found = {}
+        for key, token in list(index.items()) + list(untokened.items()):
+            if made(token):
+                found.setdefault(key[1], set()).add(key[0])
+        table = {alias: tuple(f for f in FAMILIES if f in fams) for alias, fams in found.items()}
+        tokens = frozenset(t for t in (set(index.values()) | set(untokened.values()) | named)
+                           if made(t))
+        _FAMILIES_OF = (index, len(index), table, tokens)
+    return table, tokens
+
+
+def _operator_of(word, family: str) -> Optional[str]:
+    """The token of the operator of ``family`` that ``word``, a type that names no family,
+    names: its build token, else the type check's name of it (the Button COMP, which has
+    no build token)."""
+    found = grounded_token(word, family)
+    if found:
+        return found
+    loaded, untokened, _named = _TYPE_CHECK_NAMES
+    if loaded is not load_build_token_index():
+        return None
+    return untokened.get((family, alnum(word)))
+
+
+def is_operator(token: str) -> bool:
+    """Whether ``token`` is an operator the KB has: a build token, or the type check's name
+    of an operator (``CHOP:etherdream``, which has no build token). True for every token
+    without the KB: then nothing says which are, and nothing is changed for it."""
+    table, tokens = _index_tables()
+    return not tokens or token in tokens
+
+
+def families_of(word) -> tuple:
+    """The families the KB has an operator called ``word`` in, in ``FAMILIES`` order:
+    ``("CHOP", "TOP", "SOP", "POP")`` for ``"noise"``. ``word`` is any name of it the
+    grounding index knows (``"Audio Device In"``, ``"audiodevin"``, ``"camera"``). Empty
+    for a word no operator is called, and without the KB: then nothing says which words
+    are names, as in ``type_judged``."""
+    return _index_tables()[0].get(alnum(word), ())
+
+
+def families_to_choose(op_type, family=None) -> tuple:
+    """The families an operator could be of when the design names none: the type is a word
+    the KB has in more than one family (``null``: seven), and nothing names one
+    (``stated_family``). Empty when the design names a family, or the KB has the word in
+    one family (that is the operator, ``resolve``) or in none (the type check refuses it).
+
+    Ticket 257: inside a component such a word was guessed by a table of words and by the
+    component's name, and nobody was told: ``noise``, ``null``, ``out`` in a row became a
+    Noise TOP, a Null CHOP and an Out TOP, and ``text`` an empty Text DAT. Such a word now
+    takes the family of what it is wired to first, and both tools say the guess
+    (``core/family_guess.py``)."""
+    if stated_family(op_type, family):
+        return ()
+    found = families_of(op_type)
+    return found if len(found) > 1 else ()
 
 
 # ---- Operators TouchDesigner retired (ticket 278) ---------------------------------------

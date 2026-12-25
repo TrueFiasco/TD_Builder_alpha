@@ -19,6 +19,8 @@ A lot of useful work does not need TD running. Use these whenever you can — th
 
 The repo's CLI entry points are in `MCP/engine/cli/` (also exposed as the launchers in `Tools/offline Builder tools/`) and the round-trip pipeline is `td_fixture_pipeline.py`. The operator ground-truth JSON at `KB/operators.json` (669 entries = 650 of TouchDesigner 2025.33550's 655 creatable operators + 19 retired names, each marked with its `lifecycle`; the 5 operators 2025.33550 added arrive with the next KB rebuild) is the canonical reference if you need to read params directly (paths.py exposes it as `KB_OPERATORS`).
 
+**Give `family` (or the type as `FAMILY:type`, e.g. `CHOP:null`) for every operator** of a design. Without one a top-level operator is refused. Inside a component a type that more than one family has (`null`, `noise`, `text`) is guessed: a DAT when it is given a DAT's text (`content`), else from a wire, else the operator listed just before it, else the builder's own choice. Both tools then warn, and list every guessed operator with the family taken in `families_guessed`; write that family in, or the one you meant.
+
 **A parameter a design leaves out** starts where a new operator starts, if the KB in use records that. For some parameters this is not the declared default: `get_operator_info` lists them under `new_operator_starts_at`, `get_parameter_detail` says it in `default_note`. Where you want the declared default, write it in the design.
 
 **Looking at what is there** usually needs no live session: reach for the offline tools first. For building, choose by the job (*How to build* in `SKILL.md`). To explain, review or document a project file you did not build, load the `td-network-analysis` skill instead.

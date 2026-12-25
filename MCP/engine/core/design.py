@@ -877,6 +877,28 @@ def token(node: dict, container_path: str = PROJECT_ROOT, as_container: bool = F
                              container_path, node.get("family"))
 
 
+def entry_family(entry: dict):
+    """The family a ``containers`` entry is resolved with: the one it names, in any of the
+    three ways (``core/op_types.stated_family``), else COMP when it lists operators or
+    entries inside it and the KB has a component of its word, else none (the builder's
+    guess, as for any operator). Ticket 257: ``"type": "null"`` with a camera inside is the
+    Null COMP, and was a Null CHOP with the camera below it, where TouchDesigner has none.
+    An entry with nothing inside it is built as before (``"type": "select"`` with the
+    parameter ``chop`` is the Select CHOP), and ``core/design_parts.py`` says a guess; so is
+    an entry whose word no component has (``"noise"``). Both builders write an entry with
+    this family."""
+    family = entry.get("family")
+    kind = entry.get("type", "container")
+    if not isinstance(kind, str) or _op_types.stated_family(kind, family):
+        return family
+    try:
+        ops, _conns, nested = children(entry)
+        holds = bool(ops or nested)
+    except AttributeError:  # a "network" that is no object: the form check refuses it
+        holds = True
+    return "COMP" if holds and "COMP" in _op_types.families_of(kind) else family
+
+
 def base_type(node: dict, container_path: str = PROJECT_ROOT) -> str:
     """The part of a node's token after the family (``"in"`` for an In TOP however the
     design spells it), or "" when its type cannot be read."""
@@ -1061,7 +1083,12 @@ class Node:
         """The token the builder writes for it, or "" when its type cannot be read."""
         if self._token is None:
             try:
-                self._token = token(self.raw, self.container_path, self.is_container)
+                if self.kind == "container":       # a component by its place (ticket 257)
+                    self._token = _op_types.resolve(
+                        self.raw.get("type", "container"), self.container_path,
+                        entry_family(self.raw))
+                else:
+                    self._token = token(self.raw, self.container_path, self.is_container)
             except Exception:  # noqa: BLE001 -- a type that is not text; the build names it
                 self._token = ""
         return self._token
@@ -1196,7 +1223,10 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None,
 
     ``adapt(design)``, when given, is asked once with the design as read: it returns
     [(a node's object, the object to read in its place)], and the design is read with
-    those (core/design_parts.py: a text that names the DAT it is in).
+    those (core/design_parts.py: a text that names the DAT it is in). The object of the
+    top level (``Design.network``) may be one of them. A sequence of them is asked in
+    turn, each with the design as the one before it left it (core/family_guess.py first:
+    the family of an operator decides its helper DATs).
 
     A design that was read already (a ``Design``) is given back: a check that takes a
     design takes the reading of it too."""
@@ -1228,12 +1258,13 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None,
     except Exception as e:  # noqa: BLE001 -- a list that cannot be walked, or a fault there
         out.network, out.misplaced = out.listed_as, parent_form.not_read(out.listed_as, e)
     _fill(out, roots)
-    change = adapt(out) if adapt else None
-    if change:
-        new = {id(old): one for old, one in change}
-        out.copies.update({id(one): (one, old) for old, one in change})
-        out.network = replaced(out.network, new, out.copies)
-        _fill(out, roots)
+    for step in (adapt if isinstance(adapt, (list, tuple)) else (adapt,) if adapt else ()):
+        change = step(out)
+        if change:
+            new = {id(old): one for old, one in change}
+            out.copies.update({id(one): (one, old) for old, one in change})
+            out.network = replaced(new.get(id(out.network), out.network), new, out.copies)
+            _fill(out, roots)
     return out
 
 

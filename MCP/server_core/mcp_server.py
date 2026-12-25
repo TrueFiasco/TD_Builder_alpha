@@ -2568,9 +2568,17 @@ async def list_tools() -> list[Tool]:
                 "Caveats:\n"
                 "1. Give every operator its family: `family`, the colon form "
                 "`'CHOP:noise'` or the suffix `'noiseCHOP'`. Without one a top-level "
-                "operator is refused; inside a component the builder places the type "
-                "itself (`noise` becomes a Noise TOP) and the build is refused when "
-                "that operator does not exist.\n"
+                "operator is refused. Inside a component a name only one family has is "
+                "that operator (`timer` is the Timer CHOP); a name more than one family "
+                "has (`null`, `noise`, `text`, `in`) is a DAT when it is given a DAT's text "
+                "(`content`), else takes the family of an operator wired "
+                "to it, else of the one listed just before it, else the builder's guess "
+                "(`audio` in the component's name makes a CHOP, else a TOP), and both "
+                "tools warn which, and of each wire that family cannot keep (left out); "
+                "the answer's `families_guessed` lists every one with the family taken. "
+                "A `containers` "
+                "entry that lists operators inside it is the component of its word "
+                "(`\"type\": \"null\"` there is the Null COMP).\n"
                 "2. Look up operator-specific parameter values via `get_operator_info` "
                 "or `find_parameter_usage` rather than guessing. A type that does not "
                 "exist is refused, in the sentence `td_validate` gives for it.\n"
@@ -2607,7 +2615,7 @@ async def list_tools() -> list[Tool]:
                 "properties": {
                     "design": {
                         "type": "object",
-                        "description": "Network design with 'operators', 'connections', and optional 'containers'. Operators have: name, type, family (optional), position (optional), parameters (optional), uniforms (for GLSL). Example: {\"operators\": [{\"name\": \"noise1\", \"type\": \"noise\", \"family\": \"CHOP\"}, {\"name\": \"null1\", \"type\": \"nullCHOP\"}], \"connections\": [{\"from\": \"noise1\", \"to\": \"null1\"}]}"
+                        "description": "Network design with 'operators', 'connections', and optional 'containers'. Operators have: name, type, family (give it, or the type as 'FAMILY:type', for every operator), position (optional), parameters (optional), uniforms (for GLSL). Example: {\"operators\": [{\"name\": \"noise1\", \"type\": \"noise\", \"family\": \"CHOP\"}, {\"name\": \"null1\", \"type\": \"nullCHOP\"}], \"connections\": [{\"from\": \"noise1\", \"to\": \"null1\"}]}"
                     },
                     "network_design": {
                         "type": "object",
@@ -2666,7 +2674,9 @@ async def list_tools() -> list[Tool]:
                 "Validate a TouchDesigner network JSON against the unified 7-stage validation pipeline. "
                 "Returns validation report with errors, warnings, and suggestions. "
                 "Stages: Schema -> Semantic -> Grounding -> Reference -> Component wiring "
-                "-> Logical -> TD Rules."
+                "-> Logical -> TD Rules. Give `family` (or the type as `FAMILY:type`) for "
+                "every operator: inside a component one without it is guessed, warned of "
+                "(FAMILY_GUESSED) and listed in the answer's `families_guessed`."
             ),
             inputSchema={
                 "type": "object",
@@ -4414,6 +4424,13 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     "errors": [_validate_finding(e) for e in report.get_errors()],
                     "warnings": [_validate_finding(w) for w in report.get_warnings()]
                 }
+
+                # Ticket 257: every operator whose family was guessed, with the family taken
+                # (the build answers with the same list)
+                from core import family_guess as _family_guess
+                guessed = _family_guess.listed(getattr(network, "family_guess_list", None))
+                if guessed:
+                    result["families_guessed"] = guessed
 
                 if verbose:
                     result["stages"] = {}

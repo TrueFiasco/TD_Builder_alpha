@@ -168,6 +168,10 @@ async def _simple_tox(design: Dict, project_name: str, output_dir: str) -> Dict:
             # A5: loud non-fatal drops (palette parameter values) reach the caller
             if builder.build_warnings:
                 result["warnings"] = list(builder.build_warnings)
+            # Ticket 257: every operator whose family was guessed, with the family taken
+            guessed = builder.families_guessed()
+            if guessed:
+                result["families_guessed"] = guessed
             adjusted = builder.adjusted()
             if adjusted:
                 result["adjusted"] = adjusted
@@ -309,8 +313,10 @@ def type_refusal(design: Dict, converter, validator) -> Optional[dict]:
     (core/op_types.py), judged by the semantic stage's own rule. So td_build_project
     refuses a type exactly when td_validate does, and ``message`` is td_validate's
     sentences, each of the semantic stage's with the place it points at. A type with no
-    family is refused at the top level; inside a component the builder places it, and it
-    is refused when the operator it becomes does not exist.
+    family is refused at the top level; inside a component the builder places it (ticket
+    257: the KB's one family where its guess is no operator; among several, the family of
+    what it is wired to or listed after, core/family_guess.py, and both tools say it), and
+    it is refused when the operator it becomes does not exist.
 
     A wrapper no build would read whole comes first (``the_design_itself``, ticket 151):
     the types in it are not the fault to name.
@@ -620,6 +626,9 @@ async def _built(network_design, design, project_name, output_dir, mode) -> dict
                     # A5: loud non-fatal drops (palette parameter values)
                     **({"warnings": list(bridge.build_warnings)}
                        if bridge.build_warnings else {}),
+                    # Ticket 257: every operator whose family was guessed, with the family
+                    **({"families_guessed": bridge.families_guessed()}
+                       if bridge.families_guessed() else {}),
                     **({"adjusted": bridge.adjusted()} if bridge.adjusted() else {}),
                     "features_used": {
                         "containers": len(network_design.get("containers", [])) > 0,

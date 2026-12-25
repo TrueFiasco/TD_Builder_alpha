@@ -282,6 +282,8 @@ _TEXT = _import_engine_core("parm_text", "written")
 _BUILT_EMPTY = _import_engine_core("built_empty", "findings")
 # The names TouchDesigner takes for an operator (ticket 209).
 _OP_NAMES = _import_engine_core("op_names", "legal_name")
+# The one list of the operators whose family was guessed (ticket 257).
+_FAMILY_GUESS = _import_engine_core("family_guess", "listed")
 # The names a project can have, which is the name of its file (ticket 271).
 _PROJECT_NAME = _import_engine_core("project_name", "problem")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
@@ -802,6 +804,12 @@ class ToeBuilderBridge:
         self.build_warnings.append(w)
         self.log(f"    WARNING: {w}")
 
+    def families_guessed(self):
+        """The build answer's ``families_guessed`` (core/family_guess.listed): every operator
+        whose family was guessed, with the token it is built as. None when there is none."""
+        parts = getattr(self, "_parts", None)
+        return _FAMILY_GUESS.listed(parts.families_guessed) if parts is not None else None
+
     def adjusted(self, most: int = 20) -> list:
         """The build result's `adjusted` lines: what was written differently from what
         the design asked for, so a caller can compare. Empty for most builds."""
@@ -1206,8 +1214,11 @@ class ToeBuilderBridge:
         """
         return "".join(f"{word} " for word in _FLAGS.tokens(td_type, node.get("flags")))
 
-    def _write_container(self, container: dict, parent_path: str):
-        """Write a container and its operators."""
+    def _write_container(self, container: dict, parent_path: str, entry: bool = True):
+        """Write a container and its operators. ``entry``: it is a ``containers`` entry, a
+        component by its place, whose type names no family is written with COMP
+        (``core/design.entry_family``, ticket 257); False for an operator that is a
+        component with children, which keeps the family it gives."""
         name = container.get("name", "container")
         if container.get("external_tox") or container.get("externaltox"):
             # Ticket 97: the component that file is, like an operator that names one. It
@@ -1244,8 +1255,9 @@ class ToeBuilderBridge:
         # instead of always writing a generic COMP:container, and apply its `parameters`
         # (instancing/instanceop/instancetx.../material) the same way operators do. Falls
         # back to COMP:container when no type is given (legacy copy-paste containers).
-        td_type = self._map_op_type(container.get("type", "container"),
-                                    parent_path, container.get("family"))
+        td_type = self._map_op_type(
+            container.get("type", "container"), parent_path,
+            _DESIGN.entry_family(container) if entry else container.get("family"))
 
         self.log(f"  Creating container: {name} ({td_type}, {len(operators)} operators)")
 
@@ -1483,7 +1495,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         # =================================================================
         if self._is_comp_with_children(op):
             self.log(f"    Detected COMP with children: {name} - delegating to _write_container")
-            self._write_container(op, container_path)
+            self._write_container(op, container_path, entry=False)
             return
 
         # =================================================================
@@ -2991,8 +3003,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self._look_at_the_dat_files(parts)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
-        # warning too); the build goes ahead.
-        for w in parts.warnings:
+        # warning too); the build goes ahead. Ticket 257: an operator whose family the
+        # builder takes for a word of several families, the same way.
+        for w in parts.guesses + parts.warnings:
             self._warn(w)
         # Ticket 278: an operator of a type TouchDesigner deprecated (td_validate's warning
         # too); the build goes ahead.

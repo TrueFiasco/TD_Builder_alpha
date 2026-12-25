@@ -170,10 +170,11 @@ def test_the_designs_own_word_is_asked_when_the_tables_word_is_not_the_kbs(monke
 
 def test_a_name_the_container_places_gets_the_kb_token(small_kb):
     """A type nothing else places is a CHOP in a container named for audio, and a TOP
-    anywhere else: there the KB has no such TOP and the name stays as given."""
+    anywhere else. The KB has no such TOP, and the word in one family only: there it is
+    that family's operator (ticket 257), where it was the TOP no operator is."""
     assert "audiostreamin" not in op_types.OP_TYPE_MAP
     assert op_types.resolve("audiostreamin", "project1/audio_in") == "CHOP:audiostrin"
-    assert op_types.resolve("audiostreamin", "project1/other") == "TOP:audiostreamin"
+    assert op_types.resolve("audiostreamin", "project1/other") == "CHOP:audiostrin"
 
 
 def test_a_name_placed_by_default_gets_the_kb_token(small_kb):

@@ -2541,6 +2541,55 @@
     A text on one is written as before, and both tools warn (`TEXT_MAY_BE_LOST`) that it was not
     checked and may be lost when the file loads, with the same way that works.
   - The rule: `keeps_no_text` in `MCP/engine/core/design_parts.py`.
+- **An operator without a family inside a component takes the family of its wires, and both
+  tools say it and list it** (ticket 257, from ticket 175's hunt of the offline path for
+  silent losses: R109, R05, R162; the owner's ruling of 24 December 2026). At the top level
+  such an operator is refused, as before. Inside a component the builder guessed a family
+  (its table of words, then the component's name: `audio` in it made a CHOP, else a TOP) and
+  nobody was told: `noise`, `null`, `out` in a row became a Noise TOP, a Null CHOP and an Out
+  TOP, refused since pull request 305 for wires between a TOP and a CHOP the design never
+  asked for; `text` became an empty Text DAT; `comp` fed by two TOPs was a Composite CHOP in
+  a component called `audio_visuals`. Below the top level a guess is never refused now:
+  - A type word the KB has in one family only is that operator wherever the builder's guess
+    was none: `timer` in a Base COMP was the Timer TOP, which does not exist, and is the
+    Timer CHOP; `speed`, `abletonlink`, `interpolate` the same; `button`, `slider`, `window`
+    the COMPs. Never a type TouchDesigner retired (ticket 278). `core/op_types.py`
+    (`stated_family`, `families_of`, `families_to_choose`, `is_operator`).
+  - A word several families have (`null`, `noise`, `text`, `in`) is built as a DAT when its
+    word has one and the design gives it a DAT's own text or rows (`content`, `text`,
+    `script`: no other family holds them), else as (a) the family of the operator at the
+    other end of one of its wires, else (b) of the operator listed just before it in the
+    same list, else (c) the builder's guess as before, where the component's name still
+    decides (`audio` in it makes a CHOP). One operator is decided at
+    a time, the strongest reason first, and each one decided counts for the next: in
+    `noise`, `null`, `out` the first is the builder's TOP and the two after it take it
+    through their wires, all three wired. The rule is `core/family_guess.py`, a step of the
+    one reading of a design (`design.read`, pull request 258), so `td_validate` and both
+    builds read the same family.
+  - A wire that family cannot keep (it joins two families, or reaches an input the operator
+    does not have) is left out of what both tools read and write, where both refused the
+    design, and said.
+  - Both tools warn in one sentence at every depth (`td_validate`: `FAMILY_GUESSED`; the
+    build: `warnings`): the family built and what it came from, the operators it is and is
+    not connected to and why, and the exact form to write, e.g. `'null' names no family, and
+    there is a CHOP, TOP or COMP of that name: it is built as TOP:null, the family of
+    'fx/noise1', which feeds it. ... Write the type with its family: "type": "TOP:null".`
+  - Both answers list every guessed operator with the family taken, in `families_guessed`:
+    `count`, the first twenty by their path below the root (`"fx/null1": "TOP:null"`), and
+    `not_listed` when there are more, each with its warning; the build's `warnings` hold
+    the whole list. The command-line `td_validate.py --json` gives the same list.
+  - A `containers` entry that lists operators inside it is the component of its word when
+    the KB has one (`"type": "null"` there is the Null COMP holding them, where it was a
+    Null CHOP with them below it); one whose word no component has (`"noise"`) is refused
+    then, as pull request 258 refuses it. One with nothing inside it is built as before, and
+    said.
+  - The `td_validate` and `td_build_project` descriptions, the how-to skill, its offline
+    page and the build pages of `td_designer`, `network_builder` and `ui_expert` say: give
+    `family` (or the type as `FAMILY:type`) for every operator.
+  - Tests: `tests/engine/test_inner_operator_family.py` (KB-free) and
+    `test_inner_operator_family_both_tools.py` (both tools, the KB). One line of
+    `test_type_name_gets_the_kb_token.py` and the `timer` rows of
+    `test_build_tool_type_check.py` move where the old token was no operator.
 - **A type TouchDesigner retired is named by both tools, with what replaced it** (ticket 278).
   The KB marks 19 operators with `lifecycle` (renamed, replaced or deprecated) and, for 14,
   a `successor`. Only the lookup tools read it: `{"name": "f1", "type": "force", "family":

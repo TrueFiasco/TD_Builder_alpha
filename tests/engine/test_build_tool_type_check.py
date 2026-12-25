@@ -8,7 +8,9 @@ It walked a design by its own rule, so the two tools gave two answers for one de
                                               (``glsl_top``, ``timer`` in ``audio_in``)
   built by the tool, refused by td_validate   a type with no family the builder places on
                                               an operator that does not exist (``timer``
-                                              in a Base COMP: the file held ``TOP:timer``);
+                                              in a Base COMP: the file held ``TOP:timer``;
+                                              since ticket 257 ``timer`` is the Timer CHOP
+                                              there, and a word no operator has stands in);
                                               a ``containers`` entry of a made-up type;
                                               a top-level operator with no type at all
 
@@ -229,8 +231,8 @@ def test_for_the_designs_of_ticket_59_the_tool_refuses_a_type_when_td_validate_d
 BUILT_BEFORE = {
     # case: (the design, the sentence both tools say)
     "a name the builder places on a TOP that does not exist": (
-        {"operators": [_base({"name": "t", "type": "timer"}, name="logic")]},
-        "Operator type 'TOP:timer' does not exist"),
+        {"operators": [_base({"name": "t", "type": "stopwatch"}, name="logic")]},
+        "Operator type 'TOP:stopwatch' does not exist"),
     "a containers entry of a made-up type": (
         {"containers": [{"name": "box", "type": "nosuchcomp", "operators": []}]},
         "Operator type 'COMP:nosuch' does not exist"),
@@ -252,12 +254,12 @@ def test_a_type_td_validate_refuses_is_not_built(server, tmp_path, case):
 
 
 def test_a_placed_type_that_does_not_exist_is_named_as_the_design_wrote_it(server, tmp_path):
-    """td_validate's sentence names the operator the builder would write (``TOP:timer``).
-    The design wrote ``timer``: the tool's hint says so, and says to give the family."""
+    """td_validate's sentence names the operator the builder would write (``TOP:stopwatch``).
+    The design wrote ``stopwatch``: the tool's hint says so, and says to give the family."""
     design = BUILT_BEFORE["a name the builder places on a TOP that does not exist"][0]
     answer = _build(server, tmp_path, design)
-    assert answer["unknown_types"] == ["TOP:timer"]
-    assert "'timer'" in answer["hint"] and "family" in answer["hint"]
+    assert answer["unknown_types"] == ["TOP:stopwatch"]
+    assert "'stopwatch'" in answer["hint"] and "family" in answer["hint"]
 
 
 # ---------------------------------------------------------------------------
@@ -446,10 +448,10 @@ def test_a_palette_component_and_an_external_tox_have_no_type_to_judge(server, t
 
 
 def test_the_simple_design_argument_is_judged_like_network_design(server, tmp_path):
-    design = {"operators": [_base({"name": "t", "type": "timer"}, name="logic")]}
+    design = {"operators": [_base({"name": "t", "type": "stopwatch"}, name="logic")]}
     for mode in ("toe", "tox"):
         answer = json.loads(asyncio.run(server.call_tool("td_build_project", {
             "design": copy.deepcopy(design), "project_name": "p",
             "output_dir": str(tmp_path / mode), "mode": mode}))[0].text)
         assert answer["status"] == "ERROR", answer
-        assert "Operator type 'TOP:timer' does not exist" in answer["message"]
+        assert "Operator type 'TOP:stopwatch' does not exist" in answer["message"]

@@ -76,10 +76,11 @@ def test_expand_summary_over_budget_is_an_overview_that_says_how(probe, tmp_path
     d = _built_dir(probe, tmp_path)
     full = probe.call("expand_toe_file", {"toe_path": str(d)}).json()["data"]
     assert "operators" in full and "_truncated" not in full     # under budget: unchanged
-    # Shrink the budget below this small network's summary to drive the over-budget path.
+    # Shrink the budget below this small network's summary to drive the over-budget path. It
+    # has to leave room for one operator below: with 1024 + 2500 none fitted any more.
     size = len(json.dumps(full).encode("utf-8"))
-    assert size > 4000, size
-    monkeypatch.setattr(probe.mod, "ANSWER_MAX_BYTES", 1024 + 2500)
+    assert size > 1024 + 3000, size
+    monkeypatch.setattr(probe.mod, "ANSWER_MAX_BYTES", 1024 + 3000)
     r = probe.call("expand_toe_file", {"toe_path": str(d)})
     env = r.json()
     assert env["ok"] is True and env["meta"].get("truncated") is True

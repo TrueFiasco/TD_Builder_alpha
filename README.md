@@ -163,8 +163,8 @@ names and private folder paths.**
 If the problem comes back, a record of the offline tool calls helps. In the TD Builder folder, run
 `Add-Content .env "TD_FEEDBACK_ENABLED=true"`, restart your AI app, make the problem happen again,
 then run `.\.venv\Scripts\python.exe scripts\export_feedback.py`: it writes a `.zip` with your
-folders and tokens masked, which you read through and attach yourself. Nothing is sent by itself
-([what a record holds](Config/SETTINGS.md)).
+home folder and token fields masked. Other names can still be in it, so read it through before you
+attach it. Nothing is sent by itself ([what a record holds](Config/SETTINGS.md)).
 
 ## License
 

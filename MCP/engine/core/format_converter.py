@@ -16,7 +16,7 @@ from .models import (
 )
 from .operator_registry import OperatorRegistry
 from .glsl_uniforms import design_uniform_findings
-from .custom_pars import declared_names as _declared_custom_names
+from .custom_pars import names_of as _custom_names_of
 from .custom_pars import loaded_names as _loaded_custom_names
 from .custom_pars import design_custom_par_findings
 from .item_lists import design_item_list_findings
@@ -382,7 +382,7 @@ class FormatConverter:
         # take for unknown ones.
         network.custom_par_names = {
             place: sorted(names) for place, node in enumerate(nodes)
-            for names in [_declared_custom_names(node)] if names}
+            for names in [_custom_names_of(node)] if names}
         # The names an operator that loads a .tox gives for that .tox's own custom
         # parameters, by its place too (ticket 251): the semantic stage does not look them up.
         network.loaded_par_names = {
@@ -709,7 +709,7 @@ class FormatConverter:
                     continue    # design_parts.settle has the sentence for it
             out.append({"path": "/" + node.path, "name": node.name, "family": family,
                         "type": type_name, "parameters": {},
-                        "custom_parameters": sorted(_declared_custom_names(raw)),
+                        "custom_parameters": sorted(_custom_names_of(raw)),
                         "location": "/" + node.path, "stated": raw.get("type"),
                         "placed": placed})
         return out

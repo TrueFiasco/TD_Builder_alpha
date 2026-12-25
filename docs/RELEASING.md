@@ -69,7 +69,7 @@ nothing where the last column says so.
 
 | Place | What changes | What notices a miss |
 |---|---|---|
-| `scripts/vector_db_release.json` | `tag`, `asset`, `sha256`, `size_mb`, both `artifact_sha256` pins, and `contents` (add `operators.base.json.xz` and `param_lane/`; step 5 makes this edit first. `param_lane/` comes with pull request 416: until that is on `main` the build makes none, and it is not added) | `fetch_vector_db.py` refuses a wrong hash, a wrong size and a zip that lacks a listed file. `tests/unit/test_kb_build_base_registry.py` fails when a release after `kb-v0.2.2` does not list `operators.base.json.xz`. `tests/unit/test_compat.py` (`test_the_numbers_this_repository_ships_belong_together`) fails when its `tag` and `asset` are not those of `KB/manifest.json`, or its release does not fit the server version |
+| `scripts/vector_db_release.json` | `tag`, `asset`, `sha256`, `size_mb`, both `artifact_sha256` pins, and `contents` (add `operators.base.json.xz`, `param_lane/` and the two search models by name; step 5 makes this edit first and names them. `param_lane/` and the models come with pull request 416: until that is on `main` the build makes none, and they are not added) | `fetch_vector_db.py` refuses a wrong hash, a wrong size and a zip that lacks a listed file. `tests/unit/test_kb_build_base_registry.py` fails when a release after `kb-v0.2.2` does not list `operators.base.json.xz`. `tests/unit/test_compat.py` (`test_the_numbers_this_repository_ships_belong_together`) fails when its `tag` and `asset` are not those of `KB/manifest.json`, or its release does not fit the server version |
 | `KB/manifest.json` (tracked) | `version` to `0.3.0`, `release.tag`, `release.asset`, and the counts, `generated` and `td_build` of the built manifest | For a knowledge base built on the computer, the server reads `version` from this file. For a fetched one it reads the release named in the download's receipt (`KB/kb_receipt.json`), so a manifest that is ahead of the files is noticed. `get_server_info` shows it as `kb_version`. A build with `--version` (step 3, pull request 416) writes `name`, `version` and `release`; a build without it writes none of the three, and they are set by hand. The test of the row above compares them |
 | `.github/workflows/ci.yml`, `kb-full.yml`, `retrieval-pr.yml` | Add `KB/operators.base.json.xz` to the three cache path lists, and `KB/param_lane` when `contents` lists `param_lane/` | Nothing fails. Without them a restored cache is an incomplete copy and each run downloads the knowledge base again |
 | `scripts/docs_lint_rules.json`, section `operator_counts`, and the pages its `claim_files` name | The numbers of knowledge base entries and of operators covered, when the build changed them | `python scripts/docs_lint.py` |
@@ -214,16 +214,18 @@ the tag. The tag changes no file.
      - `--measured` names a file that `scripts/measure_td_parameters.py` wrote for the
        TouchDesigner build, and may be given more than once. Those files hold the values the
        computer had when it was measured (an address changes, a device is unplugged). They are
-       kept outside the repository. **For the release it is required:** at least one, written
-       for the census build on this computer. Without one the scan still runs and says what it
-       then does not look for, and that is no pass for a release.
+       kept outside the repository. **For the release it is required:** `--measured` once for
+       every measurement file the build used. Without it the scan still runs, but it does not
+       look for the values this computer had when TouchDesigner was measured, and its last line
+       says so: a run whose last line says "Without --measured" does not count.
      - It needs the TouchDesigner build of the census installed: it looks a word it found up in
        TouchDesigner's own help. Without it the exit code is 2.
      - It takes four to five minutes on a full knowledge base.
      - It prints counts by kind and by file, never a value.
      - **Passes when** it exits 0. Exit 1: something was found, and nothing is released.
        Exit 2: it could not look (a file missing or unreadable, or this computer's values not
-       readable), which is no pass either.
+       readable). Every error gives 2, an unforeseen one too, and only the error's type is
+       printed. That is no pass either.
 
      It runs once more on the zip, as the last look before the upload (step 5).
   4. **The pickled files have their receipt.**
@@ -284,7 +286,8 @@ the tag. The tag changes no file.
 - **What the code fixes:**
   - The zip holds, at its top level, each entry of `contents` in
     `scripts/vector_db_release.json`, and nothing else. So that list gets this knowledge
-    base's new entries first (item 1).
+    base's new entries first (item 1). A file that the list names both by its folder and by
+    its own name is in the zip once.
   - So it holds no file that `KB/` tracks in git (`manifest.json`, `README.md`,
     `docked_dats.json`, `guide_stubs.json`, `palette_components.json`, `wiki_supplemental/`).
     The fetch moves every top-level name of the zip into `KB/`, so such a file would replace
@@ -295,9 +298,12 @@ the tag. The tag changes no file.
 - **Do:**
   1. Make the branch of step 6, a new branch from `main`, and begin it with one edit: add to
      `contents` in `scripts/vector_db_release.json` the entries this knowledge base brings:
-     `operators.base.json.xz` and `param_lane/` (pull request 416; until that is on `main`,
-     only the first). The zip is made from that list, and refuses when `<built KB>` lacks an
-     entry: a built folder without `param_lane/` is a failed build (step 3).
+     `operators.base.json.xz`, `param_lane/`, and the two search models by name,
+     `models/all-MiniLM-L6-v2/model.onnx` and `models/ms-marco-MiniLM-L-6-v2/model.onnx`
+     (pull request 416; until that is on `main`, only the first). By name, the fetch checks
+     that each file is there: `models/` alone only proves the folder. The zip is made from that
+     list, and refuses when `<built KB>` lacks an entry: a built folder without one of them is a
+     failed build (step 3).
   2. Make the zip, in the checkout's folder, in PowerShell. It writes nothing when an entry is
      missing from `<built KB>`, and it does not overwrite a zip that exists:
 
@@ -310,12 +316,15 @@ the tag. The tag changes no file.
      missing = [name for name in names if not (kb / name.rstrip("/")).exists()]
      if missing:
          sys.exit(f"not in the built folder: {missing}")
+     files = {}
+     for name in names:
+         top = kb / name.rstrip("/")
+         for f in [top] if top.is_file() else sorted(p for p in top.rglob("*") if p.is_file()):
+             files.setdefault(f.relative_to(kb).as_posix(), f)
      with zipfile.ZipFile(out, "x", zipfile.ZIP_DEFLATED) as z:
-         for name in names:
-             top = kb / name.rstrip("/")
-             for f in [top] if top.is_file() else sorted(p for p in top.rglob("*") if p.is_file()):
-                 z.write(f, f.relative_to(kb).as_posix())
-     print("written:", out)
+         for inside, f in files.items():
+             z.write(f, inside)
+     print("written:", out, len(files), "files")
      '@ | py -3.11 - "<built KB>" td_builder_kb_v0.3.0.zip
      ```
 

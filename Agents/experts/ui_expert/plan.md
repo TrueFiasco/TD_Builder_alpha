@@ -54,6 +54,11 @@ Match to ui_design_patterns.yaml templates:
 | dashboard | Full show control | Header, sidebar, main, footer |
 | vj_interface | VJ performance | Decks, mixer, cue bank |
 
+A region is a Container COMP. One with two or more widgets needs `align`, or they lie on one
+another: a build can neither place nor size a palette widget. Plan each region as large as its
+widgets are as built (`default_size` in the widget catalogue; 450 wide, all but the Lister): with
+`align: "verttb"` the heights add up.
+
 ### 3. Map Widgets to Outputs
 
 For each control:
@@ -65,7 +70,7 @@ For each control:
 
 Standard wiring chain:
 ```
-Palette widget (its output valueOut) → renameCHOP → mergeCHOP → outCHOP
+Palette widget (its output valueOut, channel Value) → renameCHOP → mergeCHOP → outCHOP
 Native Slider or Button COMP ← read by a panelCHOP → mergeCHOP → outCHOP
 ```
 
@@ -104,12 +109,13 @@ ui_plan:
     - name: "region_name"
       position: [x, y]
       size: [width, height]
+      align: "verttb"             # with two or more widgets
       widgets: [...]
 
   widgets:
     - name: "widget_name"
       palette: "sliderVert"       # or a native gadget: type: "sliderCOMP"
-      position: [x, y]
+      position: [x, y]            # the place in the network, not in the panel
       outputs: ["channel_name"]
 
   wiring:
@@ -136,7 +142,8 @@ ui_plan:
 - Reference widget operator types you have not verified with `get_operator_info`
 - Emit `palette` fields with names you have not verified against `KB/palette_components.json`
 - Guess widget output channel names
-- Create layouts without specifying positions
+- Create layouts without the position and size of each region
+- Leave out `align` on a region with two or more widgets
 - Skip wiring specification
 
 ### ALWAYS:
@@ -156,22 +163,24 @@ ui_plan:
 ui_plan:
   expert: "ui_expert"
   layout_type: "vj_interface"
-  resolution: [1200, 400]
+  resolution: [1430, 640]
 
   regions:
     - name: "master"
       position: [20, 20]
-      size: [100, 360]
+      size: [450, 150]        # one sliderVert
       widgets: ["brightness"]
 
     - name: "effects"
-      position: [140, 20]
-      size: [320, 360]
+      position: [490, 20]
+      size: [450, 600]        # four of them, one under the other
+      align: "verttb"
       widgets: ["fx1", "fx2", "fx3", "fx4"]
 
     - name: "scenes"
-      position: [480, 20]
-      size: [560, 160]
+      position: [960, 20]
+      size: [450, 208]        # eight buttons of 26
+      align: "verttb"
       widgets: ["scene1", "scene2", "scene3", "scene4", "scene5", "scene6", "scene7", "scene8"]
 
   widgets:

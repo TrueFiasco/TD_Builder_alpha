@@ -2418,6 +2418,19 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The widgets of a printed control panel no longer lie on one another, and the widget
+  catalogue names channels that exist** (ticket 316; guidance only, no build changes).
+  - A build can neither place nor size a palette widget, and all of them stand at the same
+    place in a panel. Read in TouchDesigner 2025.33550: of the interface page's two sliders one
+    showed. The example sets `"align": "verttb"` now, and the page says why. So do the plan's
+    two regions, the `control_panel` pattern and the three ready layouts, with sizes the
+    widgets fit into. A test holds it for every printed panel with two or more widgets.
+  - The catalogue called the channel `v1` or `u`. It is `Value` on most, `X` and `Y` on
+    `slider2D`, `Value0` and up on `float2` to `float4`. The number of a drop-down menu is at
+    `out_menu0Index`; its `valueOut` is a table. The sizes were wrong as well: every widget is
+    450 wide. All fourteen were read, and a test holds the list.
+  - The rename example (`v1 v1 v1`) renamed nothing: it is one Rename CHOP for each widget,
+    from `*`, before the Merge CHOP.
 - **The nightly replay compares again, until the knowledge base publish** (owner,
   2026-12-24: "refresh by hand without a model run until then: agree"). From 20 December
   the Lane R step of `kb-full` refused every night (exit 3) on one field of

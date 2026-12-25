@@ -159,6 +159,49 @@
     split is refused with a sentence that says how to write it.
   - Unchanged: an unknown parameter name is reported under `params` at the top level only
     (the owner's ruling of 23 December 2026).
+- **A value object says no more than a build reads** (ticket 253). The build read `value`
+  and `expr` out of any object and passed over the rest, and so did `td_validate`: what
+  stood under another key was lost without a word.
+  - A bind, an export, and an expression that is no text are refused by both tools in one
+    sentence that names them, under `params` and `parameters` and at any depth.
+    `{"value": 3, "mode": "bind", "bindExpr": ...}` wrote `period 0 3`; the sentence says
+    that a design cannot bind and gives the expression to write. `language` and `td_mode`, which `td_convert` writes, stay read as before. A key
+    given alone (`{"bind": ...}`, `{"val": 3}`) is named too; an object of a vector's
+    components alone (`{"x": 1}`) keeps the sentence of a value that holds nothing.
+  - Two different expressions for one parameter, in one object or as the design's
+    `"expressions"` beside an object with its own, are written as before, the first, and
+    both tools now warn that the second is in no file. A warning, not a refusal: 22 review
+    designs give them and built.
+  - Any other key no build reads, or a mode other than constant and expression, beside a
+    value or an expression a build reads (`{"value": 3, "note": "x"}`, `"mode": 0`) is
+    written as before, `period 0 3`, and both tools warn in one sentence
+    (`param_values.object_warning`): what is left out, and the object without it,
+    `{"period": 3}`. So it is in a list's component, a `resolution`, and an item of a list
+    operator (`pt0posx`). An object with nothing a build reads (`{"note": "x"}`) is refused
+    as before.
+  - A block given as an object (`"const0": {"name": "speed", "value": 0.5}`, which wrote
+    `const0 0 0.5`) is refused with the block's fields as the KB lists them,
+    `"const0name": "speed", "const0value": 0.5`, and no longer with the advice to write a
+    list. A list goes over the components (`"vec0valuex": 1, "vec0valuey": 2`), and so do
+    `x` and `y`, and components by name (`"value": {"x": 1}`); a key no field takes is
+    named. A later block (`vec1`, `const5`) gets block 0's fields renumbered, the only ones
+    the KB lists. Each example, followed as printed, is valid and builds every value; a
+    block with no value a field takes gets no example.
+  - A list for a parameter that takes one menu word or one text of operator names, where
+    the build writes it as the Python text `"['over']"`, is warned of by both tools in one
+    sentence (the owner's ruling of 24 December: only warn). The build goes ahead. The
+    sentence says what the file holds and gives the form to write, `{"operand": "over"}`;
+    followed, it is said no more. Several names in one text only where the KB says the
+    parameter takes several (#337's `MenuIndex.takes_several`); a Select TOP's `top` takes
+    one operator, in #337's words. The builder's own warning for a list written as text
+    (`list_left_as_text`, #337) is silent where this one is said. Names the build writes
+    as one text (`"chops": ["a", "b"]` -> `"a b"`, #337) are right and get no sentence. A
+    list with `null` or an object in it is written by no build and stays refused, as on
+    `main`; its sentence now gives the form the parameter takes.
+    `"operand": ["over"]` ended the build in an internal error.
+  - `td_validate` no longer ends in a Python error on an operator whose parameters are named
+    like the keys of a value object (an Examine DAT's `"params": {"expression": ...}`), and
+    the schema it prints offers the modes `constant` and `expression` only.
 - **`null` and short lists in a design get one answer from `td_validate` and the build**
   (ticket 207). `td_validate` called these designs valid; the build ended on them with an
   internal error, or wrote the word `None` into the file.

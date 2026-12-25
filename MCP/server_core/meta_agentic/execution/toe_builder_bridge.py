@@ -1416,9 +1416,10 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
                 self._note_named_file(owner, td_type, td_param_name, td_value)
-            if isinstance(param_value, (list, tuple)) and not expression:
-                self._warn(_MENU.list_left_as_text(name, param_name, td_type, td_param_name,
-                                                   td_value))
+            listed = (_MENU.list_left_as_text(name, param_name, td_type, td_param_name, td_value)
+                      if isinstance(param_value, (list, tuple)) and not expression else None)
+            if listed:      # None where both tools say list_for_one (ticket 253)
+                self._warn(listed)
             # another name, or the parameter's own in another letter case (ticket 156)
             renamed = str(td_param_name) != str(param_name)
             revalued = (not expression and not isinstance(param_value, bool)

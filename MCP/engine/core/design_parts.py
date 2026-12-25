@@ -1095,7 +1095,9 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
     So is ``null``, for a parameter or in a list of components, and a list that has too few
     values for a parameter of several fields (tickets 207 and 213), or too many (ticket 242:
     ``menu_values.left_over``; where that is a warning, the sentence goes to ``left_over``),
-    or no list at all for the size of a TOP (ticket 290).
+    or no list at all for the size of a TOP (ticket 290). So is a value object that says
+    more than a build reads, a block given as one, and a list for a parameter that takes one
+    word of a menu or one text of operator names (ticket 253).
 
     ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
     rest a value is left alone where the build does not write the parameter from it: a
@@ -1132,12 +1134,20 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
             rest, items = ((left, items) if not faults else
                            ({k: v for k, v in renamed.items()
                              if not item_lists.is_item(token, str(k))}, []))
+        given_lower = {str(k).lower() for k in params}
         for pname, given in [(k, v) for k, v in rest.items() if k not in own] + list(items):
+            block = menu_values.block_fields(token, pname) if _values.unread_keys(given) else ()
+            twice = _values.two_expressions(node.name, pname, given)
+            if twice:
+                left_over.append(twice)
             try:
-                value, expr, _promote = _values.value_and_expr(node.name, pname, given)
+                value, expr, _promote = _values.value_and_expr(node.name, pname, given, block)
             except ValueError as e:
                 said.append(str(e))
                 continue
+            unread = _values.object_warning(node.name, pname, given, block)
+            if unread:
+                left_over.append(unread)
             if not isinstance(value, (list, tuple)):
                 one = None if _values.is_raw(given) else menu_values.size_in_one(pname, token)
                 if one:
@@ -1155,6 +1165,16 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                 if more[1]:
                     continue
             names = menu_values.component_names(pname, value, token)
+            # null or an object in the list: no build writes it, as on main (refused below);
+            # the sentence gives the form of the parameter
+            held = any(x is None or isinstance(x, dict) for x in value)
+            one = None if expr or names is not None else menu_values.list_for_one(
+                pname, value, token, menu_values.design_type(node), given_lower,
+                written=not held)
+            if one:     # a warning, the owner's ruling (24 Dec): the build goes ahead
+                (said if held else left_over).append(
+                    f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. {one}")
+                continue
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):
                 continue
@@ -1173,6 +1193,10 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                     _values.value_and_expr(node.name, name, one)
                 except ValueError as e:
                     said.append(str(e))
+                    continue
+                unread = _values.object_warning(node.name, name, one)
+                if unread:
+                    left_over.append(unread)
     return said
 
 

@@ -2067,13 +2067,17 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         return {"path": rel, "sync": _truthy(op.get("sync")),
                 "given": {k: v for k, v in taken.items() if k != "file" and v not in (None, "")}}
 
-    def _link_switches(self, name: str, link: dict) -> list:
+    def _link_switches(self, name: str, link: dict, only_source: bool) -> list:
         """The lines `syncfile` and `loadonstart` of a linked DAT. Each is written as the
         design gives it; one it leaves out is on when the DAT is synced, by `sync` or by
-        `syncfile`, and has no line otherwise (ticket 265)."""
+        `syncfile`, and has no line otherwise (ticket 265). A DAT that has its text from
+        nowhere else (``only_source``) loads its file: with neither switch on
+        TouchDesigner leaves it empty (ticket 287)."""
         lines, sync = [], link["sync"]
         for code in ("syncfile", "loadonstart"):
-            value, expr, promote = self._value_and_expr(name, code, link["given"].get(code, sync))
+            left_out = sync or (code == "loadonstart" and only_source)
+            value, expr, promote = self._value_and_expr(name, code,
+                                                        link["given"].get(code, left_out))
             if promote and isinstance(value, str) and _is_expression(value):
                 value, expr = 0, value
             on = bool(expr) or _truthy(value) or (code == "syncfile" and sync)
@@ -2116,9 +2120,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         table whose file says how they are cut (core/dat_files.rows_in).
 
         Linked build ("standalone": false): write `file` (+ `syncfile on`/`loadonstart
-        on` when synced) into the .parm, and hold the file for the output folder
-        (output_guard: it goes there once the built file exists) -- the design's text when
-        it has some, else an existing file is kept untouched, else an empty file is created.
+        on` when synced, `loadonstart on` alone when the design gives no text: ticket 287)
+        into the .parm, and hold the file for the output folder (output_guard: it goes there
+        once the built file exists) -- the design's text when it has some, else an existing
+        file is kept untouched, else an empty file is created.
         Standalone build (the default, ticket 72): nothing is linked or written; the
         design's text (or, failing that, the existing file's) is embedded in the DAT, and
         build_warnings says so; a DAT that gets no text either way is named when the build
@@ -2151,7 +2156,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             self.log(f"    {w}")
             return held
         parm_lines.append(_parm_line("file", 0, rel))
-        parm_lines.extend(self._link_switches(name, link))
+        parm_lines.extend(self._link_switches(name, link, only_source=text is None))
         if td_type in _DATS_WITH_READ_ENCODING and \
                 not any(ln.startswith("defaultreadencoding ") for ln in parm_lines):
             parm_lines.append(_parm_line("defaultreadencoding", 0, "utf8"))

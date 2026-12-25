@@ -43,11 +43,11 @@ health check needs a token. The component writes it to `~/.td_builder/api_token`
 starts, and the live server reads that file itself, so on one machine there is nothing to set.
 
 **Two projects at once.** Two open projects with the component both use port 9981, and TouchDesigner
-does not say so: the one whose component started first gets every call, whichever window is in front,
-and the other one gets them when the first closes. `get_td_info` names the project that answers, and
-on Windows it says when a second TouchDesigner listens on the port. To work in both, give the second
-project a port of its own: set **Port** on its `mcp_webserver_base` component to 9982, save the
-project and open it again. Then copy the `td-builder-live` entry of the config file under the name
+does not say so: only one of them gets the calls, whichever window is in front, and the other one
+gets them when that one closes. `get_td_info` names the project that answers, and on Windows it says
+when a second TouchDesigner listens on the port. To work in both, give the second project a port of
+its own: set **Port** on its `mcp_webserver_base` component to 9982. It counts at once; save the
+project to keep it. Then copy the `td-builder-live` entry of the config file under the name
 `td-builder-live-2`, with `"TD_API_URL": "http://127.0.0.1:9982"` in it (the token is the same one),
 and restart Claude Desktop. Claude then has every live tool twice: say which project you mean.
 

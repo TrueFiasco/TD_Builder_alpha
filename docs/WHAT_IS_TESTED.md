@@ -118,6 +118,16 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     with no error or warning and drew the colour the shader writes. The control, the linked build
     without its folder, showed the compile error. Pull request 134's own text says this run was
     still owed; it ran after the merge.
+  - A DAT that holds its text and is linked to a file with sync on (ticket 336), read in 2025.33550
+    for Text, Table and Execute DATs, callbacks, a Ramp's table and the shaders of a GLSL TOP, POP and
+    MAT. File there: it wins over the text inside, also when it is older or empty, in a `.toe` and in a
+    `.tox`. File missing: the text inside runs and every shader compiles, with no error and no window,
+    and the DAT warns "File not found for sync"; the first edit writes the file. A `.tox` looks beside
+    the open `.toe`. Then a `.toe` and a `.tox` as ticket 336 builds them were opened, with and without
+    their files: all 11 linked texts ran, no error, no window, and edits made on disk while the project
+    was closed were taken. A folder copied in after the opening was followed by some of the DATs only
+    (1 of 8 to 9 of 11), until the project was saved and opened again. Not read: `"standalone": false`
+    and `"sync": false`, a `.tox` dragged in or named in External .tox.
   - The 23 stored s06 and s07 builds of the second skills A/B round were loaded: 6 of the 19 booked
     PASS do not compile (pull request 159).
   - The value an operator starts with (ticket 92): every visible built-in parameter of 590

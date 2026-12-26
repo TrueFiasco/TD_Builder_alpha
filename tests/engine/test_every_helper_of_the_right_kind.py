@@ -231,14 +231,15 @@ def test_td_validate_says_nothing_of_a_name_the_build_makes(token, slot, spec):
 
 @pytest.mark.requires_kb
 @BOTH
-@pytest.mark.parametrize("token, suffix, param", [("CHOP:timer", "_callbacks", "callbacks"),
-                                                  ("TOP:glsl", "_pixel", "pixeldat"),
-                                                  ("TOP:ramp", "_keys", "dat")])
-def test_a_linked_build_links_the_helpers_file(tmp_path, can_pack, token, suffix, param, tox):
+@pytest.mark.parametrize("token, suffix, param, text", [
+    ("CHOP:timer", "_callbacks", "callbacks", {"callbacks": "def onDone(*a):\n    return\n"}),
+    ("TOP:glsl", "_pixel", "pixeldat", {"shader": "// a shader\n"}),
+    ("TOP:ramp", "_keys", "dat", {"keys": [["pos", "r"], ["0", "1"]]})])
+def test_a_linked_build_links_the_helpers_file(tmp_path, can_pack, token, suffix, param, text, tox):
     usual = "h1" + suffix
     named, where = _build(tmp_path / "named", _design(
-        _host(token, parameters={param: usual}), linked=True), tox)
-    plain, there = _build(tmp_path / "plain", _design(_host(token), linked=True), tox)
+        _host(token, parameters={param: usual}, **text), linked=True), tox)
+    plain, there = _build(tmp_path / "plain", _design(_host(token, **text), linked=True), tox)
     assert _values(where / f"{usual}.parm")["file"] == _values(there / f"{usual}.parm")["file"]
     assert sorted(named._linked_files) == sorted(plain._linked_files) != []
 

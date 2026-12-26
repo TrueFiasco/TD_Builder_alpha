@@ -765,15 +765,15 @@ def test_two_builds_under_one_name_follow_each_other(tmp_path, packs, monkeypatc
 # ---------------------------------------------------------------------------
 # "standalone"
 # ---------------------------------------------------------------------------
-YES = [None, True, 1, "true", "Yes", " ON ", "1"]
-NO = [False, 0, "false", "No", "OFF", "0"]
+YES = [True, 1, "true", "Yes", " ON ", "1"]
+NO = [None, False, 0, "false", "No", "OFF", "0"]
 NEITHER = ["", "embed", "t", 2, -1, 0.5, [], {}, ["yes"]]
 
 
 @KINDS
 @pytest.mark.parametrize("given, embeds", [(v, True) for v in YES] + [(v, False) for v in NO])
 def test_a_yes_and_a_no(tmp_path, packs, kind, given, embeds):
-    """``null`` is not given, so the text is embedded, as when the key is left out."""
+    """``null`` is not given, so the text is linked as well, as when the key is left out."""
     script = {"name": "t1", "type": "text", "family": "DAT", "text": "x", "file": "t1.py"}
     answer = _built(tmp_path, "p", kind, {"standalone": given, "operators": [script]})
     assert ("self-contained" in answer["files_needed"]) is embeds, answer
@@ -781,7 +781,7 @@ def test_a_yes_and_a_no(tmp_path, packs, kind, given, embeds):
 
 
 @KINDS
-@pytest.mark.parametrize("given, embeds", [(None, True), ("yes", True), (False, False), ("no", False)])
+@pytest.mark.parametrize("given, embeds", [(None, False), ("yes", True), (False, False), ("no", False)])
 def test_one_file_named_twice_stops_only_a_build_that_writes_it(server, tmp_path, packs, kind, given, embeds):
     """Embedded, each of two DATs has its own text; linked, one file cannot hold both."""
     design = {"standalone": given, "operators": [
@@ -793,7 +793,7 @@ def test_one_file_named_twice_stops_only_a_build_that_writes_it(server, tmp_path
     assert verdict["valid"] is embeds, verdict
 
 
-@pytest.mark.parametrize("given, embeds", [(None, True), ("yes", True), (False, False), ("no", False)])
+@pytest.mark.parametrize("given, embeds", [(None, False), ("yes", True), (False, False), ("no", False)])
 def test_what_is_said_of_a_dats_file_fits_the_build(server, given, embeds):
     """Embedded, a table does not come out of its .dat, and no DAT writes the file of another."""
     def said(*operators):

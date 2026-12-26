@@ -1,7 +1,7 @@
 """Tickets 295 and 300: what a build writes for itself is never the file of a DAT, and an output
 folder or a name no build can use is refused in a sentence.
 
-A linked build (``"standalone": false``) puts the text of a DAT into the file the design names,
+A build that links its files (all but ``"standalone": true``) puts the text of a DAT into the file the design names,
 after the built file is there. A DAT with the file ``glow.toe`` in the project ``glow`` put its
 text in the place of the project, and the answer said SUCCESS.
 
@@ -53,6 +53,10 @@ def _dat(file, name="text1", **more):
 
 def _linked(*operators):
     return {"standalone": False, "operators": list(operators)}
+
+
+def _alone(*operators):
+    return {"standalone": True, "operators": list(operators)}
 
 
 def _for(kind, patterns):
@@ -219,8 +223,7 @@ def test_any_other_file_still_builds(tmp_path, packs, kind, route):
                     _linked(*(_dat(file, f"text{n}") for n, file in enumerate(files))), route)
     assert {(tmp_path / file).read_text(encoding="utf-8") for file in files} == {TEXT}
     assert Path(answer["output_file"]).read_bytes().startswith(b"STAND-IN"), "the built file"
-    # what every linked .tox is told
-    assert [w for w in answer.get("warnings", []) if not w.startswith("This .tox links")] == []
+    assert not answer.get("warnings")
 
 
 @KINDS
@@ -237,10 +240,10 @@ def test_a_name_with_a_blank_and_letters_outside_ascii(tmp_path, packs, kind):
 
 @KINDS
 def test_a_text_in_the_built_file_needs_no_file(tmp_path, packs, kind):
-    """The default: no file is linked and none is written, whatever its name."""
+    """``"standalone": true``: no file is linked and none is written, whatever its name."""
     files = _for(kind, ["glow.<k>", "glow.<k>.toc", "glow.components.md", RECORD])
     _built(tmp_path, "glow", kind,
-           {"operators": [_dat(file, f"text{n}") for n, file in enumerate(files)]})
+           _alone(*(_dat(file, f"text{n}") for n, file in enumerate(files))))
     assert sorted(os.listdir(tmp_path)) == sorted(
         [RECORD, f"glow.{kind}", f"glow.{kind}.dir", f"glow.{kind}.toc"])
     assert (tmp_path / f"glow.{kind}").read_bytes().startswith(b"STAND-IN")
@@ -303,7 +306,9 @@ def test_the_record_is_refused_by_both_tools_in_one_sentence(tmp_path, packs, ki
         refused, warned = _judged(_linked(_dat(file)))
         assert [_build(tmp_path, "glow", kind, _linked(_dat(file)))["message"]] == refused
         assert "project_name" not in refused[0] and not warned
-        assert _judged({"operators": [_dat(file)]}) == ([], {}), "embedded: no file is linked"
+        assert _judged({"operators": [_dat(file)]}) == (refused, warned), "the default links it"
+        refused, warned = _judged(_alone(_dat(file)))
+        assert not refused and list(warned) == ["FILE_NOT_LINKED"]
 
 
 @KINDS
@@ -318,7 +323,9 @@ def test_td_validate_names_the_build_that_refuses_the_design(tmp_path, packs, ki
         named = re.search(r"project_name '(.+?)'", said).group(1)
         assert named.lower() == "glow"
         assert _why_not(_build(tmp_path, named, kind, _linked(_dat(file))), file) is None
-        assert _judged({"operators": [_dat(file)]}) == ([], {}), "embedded: no file is linked"
+        assert _judged({"operators": [_dat(file)]}) == (refused, warned), "the default links it"
+        refused, warned = _judged(_alone(_dat(file)))
+        assert not refused and list(warned) == ["FILE_NOT_LINKED"]
     _built(tmp_path, "show", kind, _linked(*(_dat(f, f"text{n}") for n, f in enumerate(files))))
 
 
@@ -329,13 +336,14 @@ def test_td_validate_says_nothing_of_any_other_file():
 
 
 def test_standalone_given_as_null_is_like_leaving_it_out():
-    """Read as a linked build, where `a` would give the file its text, td_validate said nothing
-    of `b`, which the build leaves empty."""
+    """The default links, and `a` gives the file its text. In a build of one file nothing does,
+    and `b` comes out empty."""
     operators = [_dat("notes.txt", "a"), _dat("notes.txt", "b", content=None)]
-    refused, warned = _judged({"operators": operators})
-    assert not refused and list(warned) == ["TEXT_LEFT_TO_A_FILE"]
-    assert _judged({"standalone": None, "operators": operators}) == (refused, warned)
-    assert _judged(_linked(*operators)) == ([], {})
+    for design in ({"operators": operators}, {"standalone": None, "operators": operators},
+                   _linked(*operators)):
+        assert _judged(design) == ([], {})
+    refused, warned = _judged(_alone(*operators))
+    assert not refused and sorted(warned) == ["FILE_NOT_LINKED", "TEXT_LEFT_TO_A_FILE"]
 
 
 @KINDS

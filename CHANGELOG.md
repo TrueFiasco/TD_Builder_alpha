@@ -23,6 +23,50 @@
     its DATs stand by the older rule.
   - *No empty place* for a docked DAT that is not there, as where a design points an operator at
     a shader DAT of its own (`pixeldat`).
+- **A built DAT holds its text and is linked to its file, both** (ticket 336; behaviour change,
+  owner ruling of 26 December 2026, which corrects how ticket 72 below was read). In every
+  build, `.toe` and `.tox`, a shader, script or table DAT that the builder makes, and a Text,
+  Table or Execute DAT with a `"file"`, has its text inside and is linked to a file beside the
+  project, by relative path with sync on. The project opens without the files, on the text
+  inside. Where a file is there TouchDesigner follows it, and **the file wins over the text
+  inside, also when it is older or empty**. Read in 2025.33550: without its file such a DAT
+  shows the warning "File not found for sync", no error, and an edit of the DAT writes the file.
+  **To get one file and no links, put `"standalone": true` in the design.** `"standalone":
+  false` links as before, and now has the text inside too.
+  - `files_needed` lists the files and says that the built file opens without them.
+  - In a `.tox`, the files the builder names itself are under the component's name
+    (`shaders/<component>/<op>_pixel.glsl`): TouchDesigner looks for them beside the project that
+    loads the component, and two components with a `glsl1` would otherwise show one shader. Copy
+    the folder there before you load it: TouchDesigner follows a file that comes later for certain
+    only after the project is saved and opened again (read in 2025.33550). Two components of one name still meet in that folder. **A `"file"` the
+    design names keeps its path**, so every component that names `shaders/sim.glsl` has that one
+    file; the answer of a `.tox` says so.
+  - A DAT with a `"file"` is synced also without `"sync": true`; `"sync": false` stops it: the
+    project then opens with the text inside it. With no text in the design either, the DAT loads
+    the file once, on opening, and shows an error where the file is missing. `files_needed` says
+    which of the two it is. `loadonstart` is otherwise written only as the design gives it: beside
+    sync it does nothing.
+  - `p.toe` and `p.tox` in one folder are one project and share the files both link. A build that
+    puts another text in one now names the other built file, which shows that text from then on.
+  - A helper DAT that holds only its default text gets no file and no link, in any build, also
+    with `"standalone": false` (owner ruling): a design with no text of its own writes no
+    folder. A text that differs from the default only in line ends, or in white space at the end
+    of a line or of the text, is the default text.
+  - No build takes a text from a file the design does not name. Where such a helper has a file
+    in the output folder, from an earlier build or edited by hand, the file is left in place and
+    `warnings` names it. A build with `"standalone": false` used to link it.
+  - No build writes an empty file any more. A `"file"` that is not there, with no text in the
+    design, keeps its link, and `warnings` says that the DAT is empty. Where the file is there,
+    `warnings` says that the DAT has its text from it.
+  - Both tools refuse a `"file"` with the name of a Windows device (`NUL`, `aux/a.txt`,
+    `com1.glsl`) in one sentence; the build ended in a Python error.
+  - A rebuild that writes over a file edited by hand keeps a copy under `Backup/` and says so,
+    as a linked build did.
+  - Two DATs with two texts for one `"file"`, and a `.tsv` for cells with a tab or a line end,
+    are now refused in a default build too, with what works. A table the builder names itself
+    gets a `.csv` in that case.
+  - With `"standalone": true`, `td_validate` now names each `"file"` that is not linked, in the
+    build's words.
 - **`multiply` and `difference` stay what they are** (ticket 320; a fix in built files). The
   builder's table of menu words turned `"operand": "multiply"` into `mult` and `difference`
   into `diff`, on the eight TOPs with that parameter (Circle, Composite, Constant, Edge, Layer
@@ -1056,7 +1100,8 @@
   24,576-byte answer budget up to 159 errors (233 before). A longer list stops at the
   budget (ticket 150, under Fixed).
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
-  ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
+  ruling 2026-12-23: "Embed by default"; **ticket 336 above changes it: the text is embedded and
+  linked**). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table
   DATs hold their text, nothing is linked and no `shaders/` folder is written. Until now a
   `.toe` linked each shader by relative path (`shaders/<op>.glsl`, sync on), needed that

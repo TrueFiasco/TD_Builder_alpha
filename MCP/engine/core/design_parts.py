@@ -1945,17 +1945,17 @@ def _linked_file(parm: Path) -> Optional[str]:
 
 
 def _holds(text: Text, folder: Path, linked: dict) -> bool:
-    """The DAT ``text.dat`` holds ``text.value``: in every place it takes its content from,
-    and in one at least. That is its own file in the working folder, and the file its
-    ``.parm`` names, which TouchDesigner loads, when the build writes that one too
-    (``linked``: ``{file_key(path): bytes}``)."""
+    """The DAT ``text.dat`` holds ``text.value`` in every place it takes its content from: in
+    its own file in the working folder, always (ticket 336), and in the file its ``.parm``
+    names, which TouchDesigner loads, when the build writes that one too (``linked``:
+    ``{file_key(path): bytes}``)."""
     # (paths by text, as the builder makes them: a name is not checked or cleaned here)
     table = text.kind == "table"
     own = folder / (text.dat + (".table" if table else ".text"))
-    found = []
+    if not own.is_file():
+        return False
     try:
-        if own.is_file():
-            found.append(read_table_file(own) if table else read_text_file(own))
+        found = [read_table_file(own) if table else read_text_file(own)]
         named = _linked_file(folder / (text.dat + ".parm")) if linked else None
         beside = linked.get(file_key(named)) if named else None
         if beside is not None:
@@ -1971,9 +1971,9 @@ def _holds(text: Text, folder: Path, linked: dict) -> bool:
         return False
     if table:
         want = _cells_of(text.value)
-        return bool(found) and all(_trimmed(got) == want for got in found)
+        return all(_trimmed(got) == want for got in found)
     want = text.value.replace("\r\n", "\n")
-    return bool(found) and all(got.replace("\r\n", "\n") == want for got in found)
+    return all(got.replace("\r\n", "\n") == want for got in found)
 
 
 def missing(parts: Parts, folder, linked=None) -> List[str]:

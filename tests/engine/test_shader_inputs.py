@@ -33,7 +33,7 @@ pytestmark = pytest.mark.requires_kb
 
 @pytest.fixture(autouse=True)
 def _ends_with_its_folder(request):
-    """Only a linked build needs its packed file (``no_packing``)."""
+    """Only a build that says it is linked needs its packed file (``no_packing``)."""
     request.getfixturevalue("can_pack" if "linked" in request.node.name else "no_packing")
 
 
@@ -96,11 +96,13 @@ def ask(tmp_path, *operators, **design) -> Answer:
     assert design == before, "a build wrote to the design"
     got.said, got.adjusted = toe.build_warnings, toe.adjusted()
     assert tox.adjusted() == got.adjusted
-    if design.get("standalone", True):      # a linked .tox says more about its files
-        assert [w.replace(".tox", ".toe") for w in tox.build_warnings] == got.said
+    assert [w.replace(".tox", ".toe") for w in tox.build_warnings] == got.said
     got.parm, got.text = _files(tmp_path / "toe" / "p.toe.dir" / "project1")
-    boxed = _files(tmp_path / "tox" / "p.tox.dir" / "p")
-    assert boxed == (got.parm, got.text)
+    parm, text = _files(tmp_path / "tox" / "p.tox.dir" / "p")
+    for lines in parm.values():             # a .tox has its files in its component's folder
+        if "file" in lines:
+            lines["file"] = lines["file"].replace("/p/", "/")
+    assert (parm, text) == (got.parm, got.text)
     return got
 
 
@@ -221,7 +223,8 @@ def test_the_way_the_refusal_of_a_file_names_works(tmp_path):
     got = ask(tmp_path, dat, {"name": "g1", "type": "glsl", "family": "TOP",
                               "parameters": {"pixeldat": "g1_text"}})
     assert got.parm["g1"]["pixeldat"] == "0 g1_text"
-    assert "uTime * uGain" in got.text["g1_text"] and "embedded" in got.said[0]
+    assert "uTime * uGain" in got.text["g1_text"] and got.said == []
+    assert got.parm["g1_text"]["file"] == "0 shaders/plasma.frag"
 
 
 @pytest.mark.parametrize("op", [

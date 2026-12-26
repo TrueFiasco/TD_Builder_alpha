@@ -3546,8 +3546,8 @@ class TouchDesignerApiService(IApiService):
 			"nodeX": new_node.nodeX,
 			"nodeY": new_node.nodeY,
 			"placed": placed,
-			# Ticket 337 (MCP API 1.28.0): where its docked DATs lie, the one a person
-			# edits first; read back too.
+			# Ticket 337 (MCP API 1.28.0): where its docked DATs lie, in the order
+			# they are placed; read back too.
 			"dockedPlaces": _docked_places(new_node),
 			# Since MCP API 1.10.0 a taken name is refused before create(), so a name
 			# that differs from the one asked was changed for its characters only.

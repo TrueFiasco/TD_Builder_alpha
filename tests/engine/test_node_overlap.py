@@ -105,8 +105,8 @@ def test_two_glsl_tops_150_apart_name_the_helper_dats_that_collide():
     got = _advice(DESIGN_B)
     assert got == [
         "Advisory, the build goes ahead: nodes would sit on top of each other at the "
-        "top level (2 overlaps): 'glsl1_info' (docked to glsl1) and 'glsl2_pixel' (docked "
-        "to glsl2); 'glsl1_compute' (docked to glsl1) and 'glsl2_info' (docked to glsl2). "
+        "top level (2 overlaps): 'glsl1_compute' (docked to glsl1) and 'glsl2_info' (docked "
+        "to glsl2); 'glsl1_info' (docked to glsl1) and 'glsl2_pixel' (docked to glsl2). "
         "Docked DATs sit 120 below their operator, 160 apart. What clears them: 'glsl2' 480 "
         "to the right of 'glsl1'; or another row."], got
 

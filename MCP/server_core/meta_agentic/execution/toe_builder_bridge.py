@@ -312,9 +312,8 @@ COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
 # Live TD does this automatically; the offline builder didn't (F6 was a partial,
 # info-only stop-gap). The full per-op spec, read from live operators, lives in the KB
 # at KB/docked_dats.json; this table (the GLSL TOP only) is the
-# fallback used if that file is missing. Content DATs embed their shader/script text by
-# default (ticket 72); with "standalone": false they are file-backed (file + syncfile +
-# loadonstart) and the text lives on disk beside the built file. Table and loader live
+# fallback used if that file is missing. Content DATs hold their shader/script text and are
+# linked to a file beside the built one too (ticket 336). Table and loader live
 # in core/node_layout.py: the layout planner reads the same answer, so td_validate
 # leaves room for exactly the helpers the build docks.
 DOCKED_DATS = _LAYOUT.BUILT_IN_DOCKED_DATS
@@ -606,13 +605,14 @@ def _py_str_literal(s: str) -> str:
 _is_expression = _VALUES.is_expression
 
 
-# Where shader/script text goes. Owner ruling, ticket 72 (2026-12-23, "Embed by
-# default"), replacing ticket 17's rule that a .toe links its files: EVERY build is
-# STANDALONE by default (.toe and .tox alike) -- the text lives inside the DAT (its
-# .text/.table in the archive) and nothing is linked on disk, so the built file is the
-# whole project. Design-level "standalone": false links each file RELATIVELY with
-# syncfile + loadonstart instead; TD resolves a relative `file` against the folder of
-# the OPEN project. Never an absolute path from either (ticket 17, still in force).
+# Where shader/script text goes. Owner ruling, ticket 336 (2026-12-26), which corrects how
+# ticket 72 read "Embed by default": the text is embedded AND linked. In EVERY build (.toe
+# and .tox) it lives inside the DAT (its .text/.table in the archive), so the built file
+# opens alone. The DAT is linked to a file as well (`file`, a relative path, and `syncfile`),
+# which TouchDesigner takes in place of the text inside wherever it is there; design-level
+# "standalone": true leaves that out. What a design without the key gets is one constant,
+# core/design.LINKED_BY_DEFAULT. TD resolves a relative `file` against the folder of the
+# OPEN project. Never an absolute path from either (ticket 17, still in force).
 # The three link parameters of a DAT (file, syncfile, loadonstart) and the rule that
 # takes them out of its parameters are in core/param_names.py (take_file_link).
 
@@ -709,9 +709,9 @@ class ToeBuilderBridge:
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
         self.starting_values = 0       # starting values written for left-out parameters
         self._wires_normalized = False # set once _prepass_design_comps rebuilt self.connections
-        # Standalone = embed DAT text, link nothing; else link files relatively. Each build
-        # entry point sets it from the design: default True for .toe and .tox (ticket 72).
-        self.standalone = True
+        # Every build embeds the text of its DATs; these say which DATs it links to files too
+        # (core/design.linked). Each build entry point sets them from the design.
+        self._links_from(None)
         self._reset_file_tracking()
         self._unfinished = None        # the folder of a build that is not yet in place
         self._turn = None              # this build's turn (working_folder.take_turn)
@@ -945,10 +945,7 @@ class ToeBuilderBridge:
         # Extract design data
         network = self._design_itself(design)
         project_name = self._file_name(project_name, network, "untitled")
-        # Ticket 72 (owner ruling 2026-12-23, "Embed by default"): a .toe embeds its DAT
-        # text like a .tox, so the project is one file; "standalone": false links the
-        # files relatively instead.
-        self.standalone = _DESIGN.standalone(network)
+        self._links_from(network)
         self._reset_file_tracking()
         self._artifact = f"{project_name}.toe"
         # Ticket 78: one node for a component the design describes twice, and a stop,
@@ -1586,8 +1583,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 entry["path"] = f"{container_path}/{name}"
 
         # Ticket 17: a DAT's `file` (op field or parameters["file"]) is checked and taken
-        # out of the normal param flow; its text is embedded (standalone, the default) or
-        # it is linked relatively ("standalone": false) below.
+        # out of the normal param flow; below its text is embedded, and its link written
+        # unless the design is "standalone": true.
         file_link = (self._take_file_link(op, params, name, td_type)
                      if td_type.startswith("DAT:") else None)
 
@@ -1909,6 +1906,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                          else _parm_line(code, 67108928, value))
         return cparm, rest, lines
 
+    def _links_from(self, network):
+        """Which DATs this build links to files beside the built one, from the design."""
+        network = network if isinstance(network, dict) else {}
+        self._link_named = _DESIGN.linked(network, "named")
+        self._link_helpers = _DESIGN.linked(network, "helper")
+        self.standalone = _DESIGN.standalone(network)
+
     def _reset_file_tracking(self):
         """Start one build's record of the files it links or finds (ticket 72)."""
         self._output = None            # this build's OutputGuard, made when first asked for
@@ -1916,14 +1920,20 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # which _put_in_place writes; and whether it has: the project is there, packed or not.
         self._toc, self._summary, self.project_written = b"", None, False
         self._linked_files = []        # relative paths a linked build links (files_needed)
-        # Standalone builds: files on disk this build could have linked and did not use,
-        # and the ones a warning already names (_report_unused_files leaves those out).
+        self._without_sync = []        # of those DATs, the ones not synced: (path, file, whether
+                                       # it is loaded on opening)
+        # The DATs with nothing inside although their file is there: no UTF-8, (path, file).
+        self._only_in_file = []
+        # Files on disk this build could have linked and did not use, and the ones a warning
+        # already names (_report_unused_files leaves those out).
         self._unused_files = []
         self._files_spoken_for = set()
         # Ticket 237: the DATs whose text the design leaves to a file, (path, token, file,
-        # whether TouchDesigner is told to read it as UTF-8), and those of a standalone build
-        # that came out empty, (path, file).
+        # whether TouchDesigner is told to read it as UTF-8), and those that came out empty,
+        # (path, file). And the texts the design gives a file, by its file_key: a DAT that
+        # names the same file and has no text gets that one.
         self._left_to_a_file = []
+        self._texts_for_files = {}
         self._file_texts = {}          # the texts of such files, by path (_text_of_file)
         self._came_out_empty = []
         # Ticket 128: what the design's own constants name in a parameter of style File
@@ -1990,17 +2000,20 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         return {how: sorted(paths) for how, paths in found.items() if paths}
 
     def files_needed(self) -> str:
-        """Ticket 72, for the build answer: what must travel with the built file. A
-        standalone build (the default) needs nothing beyond component files the design
-        loads by path; a linked build ("standalone": false) lists every file it links.
+        """Ticket 72, for the build answer: what goes with the built file. Ticket 336: the
+        files its DATs are linked to, which it opens without, and follows where they are
+        there; "standalone": true links none.
         Ticket 128: and every file or folder a parameter of the design names (Movie File
         In TOP `file`, Folder DAT `rootfolder`), a path that is not relative apart; one
-        that ticket 72 already lists is not named twice. Ticket 237: and the file a DAT of a
-        standalone build should have had its text from, when it came out empty. Ticket 269:
+        that ticket 72 already lists is not named twice. Ticket 237: and the file a DAT should
+        have had its text from, when it came out empty. Ticket 269:
         a component of the user's own registry is named too, each component file with its
         place, and a file parameter on an expression is said not to be looked at."""
         art = self._artifact or "the built file"
-        linked = sorted(set(self._linked_files))
+        guard = self._guard()
+        linked = sorted({rel for rel in self._linked_files if guard.has(rel)})
+        loose = list(self._without_sync)
+        synced = len(self._linked_files) > len(loose)
         comps = self._component_files()
         listed = set(linked) | {p for paths in comps.values() for p in paths}
         named = {p: e for p, e in sorted(self._named_files.items()) if p not in listed}
@@ -2022,7 +2035,32 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if linked:
             folders = sorted({p.split("/")[0] + "/" if "/" in p else p for p in linked})
             parts.append(f"{', '.join(repr(f) for f in folders)} {where}, holding the "
-                         f"{len(linked)} file(s) it links by relative path: {', '.join(linked)}")
+                         f"{len(linked)} file(s) it links by relative path: {', '.join(linked)}"
+                         + ("" if art.endswith(".toe") else " (copy that there from the output folder "
+                                                         "before you load it)"))
+            named_so = sorted({rel for _dat, rel in self._dat_links} & set(linked))
+            if named_so and not art.endswith(".toe"):
+                parts.append(f"the design names {', '.join(repr(rel) for rel in named_so)} itself: "
+                             f"every component that names the same path has that one file there")
+            if synced:
+                alone = sorted({dat for dat, _file in self._only_in_file}
+                               - {dat for dat, _file, _loads in loose})
+                parts.append(
+                    f"{art} opens without them too, on the text inside it"
+                    + (f" (not {', '.join(alone)}, whose text is in the file alone)"
+                       if alone else "")
+                    + ", and such a DAT then shows the warning \"File not found for sync\"")
+                # (a folder that came later was followed by 1 to 9 of 11 DATs, read in 2025.33550)
+                parts.append("a file that is there before it is opened or loaded is followed, and "
+                             "wins over the text inside, also when it is older or empty; one that "
+                             "comes later is followed for certain only after the project is saved "
+                             "and opened again")
+        for dat, file, loads in loose:          # read in 2025.33550
+            parts.append(
+                f"'{dat}' is linked without sync"
+                + (f" and loads '{file}' once, on opening, in place of what it holds; where that "
+                   f"file is missing it shows the error \"File not found\"" if loads else
+                   f": it opens with the text in the project, also where '{file}' is there"))
         for how, paths in comps.items():
             parts.append(f"the component file(s) it loads {by[how]}: {', '.join(paths)}")
         for absolute, how in ((False, by["relative"]), (True, by["not relative"])):
@@ -2048,29 +2086,36 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         return "; ".join(parts)
 
     def _report_unused_files(self):
-        """Ticket 72: a standalone build over an earlier linked build's files says that it
-        no longer uses them, and leaves them in place. The files are the ones this design
-        would link, plus any the output folder's record says an earlier build of this same
-        file wrote (an operator renamed since); a file a warning already names is left out,
-        and so is one that another built file in the folder links (ticket 208)."""
-        if not self.standalone:
-            return
+        """Ticket 72: a build over an earlier linked build's files says which of them it no
+        longer uses, and leaves them in place. The files are the ones this design would link
+        in a linked build, plus any the output folder's record says an earlier build of this
+        same file wrote (an operator renamed since, a .tox whose files had the short names
+        before ticket 336); a file a warning already names is left out, and so is one that
+        another built file in the folder links (ticket 208)."""
         guard = self._guard()
         found = list(self._unused_files)
         found += [rel for rel in guard.recorded()
                   if rel != self._artifact and (self.output_dir / rel).is_file()]
+        links = {_PARTS.file_key(rel) for rel in self._linked_files}
         unused = sorted({r for r in found if r not in self._files_spoken_for
+                         and _PARTS.file_key(r) not in links
                          and not guard.linked_by(r, same_project=True)})
         if not unused:
             return
         folders = sorted({r.split("/")[0] + "/" if "/" in r else r for r in unused})
         is_, it = ("is", "it") if len(unused) == 1 else ("are", "them")
+        if not self.standalone:
+            self._warn(f"{', '.join(unused)} in the output folder, left by an earlier build of "
+                       f"{self._artifact or 'the built file'}, {is_} no longer used: this one "
+                       f"does not link {it}, so editing {it} changes nothing. Left in place, not "
+                       f"deleted.")
+            return
         self._warn(f"{', '.join(repr(f) for f in folders)} in the output folder "
                    f"{'is' if len(folders) == 1 else 'are'} no longer used: "
                    f"{self._artifact or 'the built file'} embeds its shader, script and "
                    f"table text, so {', '.join(unused)} (left by an earlier linked build) "
                    f"{is_} not read and editing {it} changes nothing. Left in place, not "
-                   f"deleted; build with \"standalone\": false to link {it} again.")
+                   f"deleted; build with \"standalone\": false to link its texts to files again.")
 
     def _take_file_link(self, op: dict, params: dict, name: str, td_type: str):
         """Ticket 17: pull a DAT's file link out of the design -- the op fields
@@ -2087,18 +2132,23 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             return None  # nothing to link (or an expression form)
         path = _NAMES.text_file(taken, op.get("file"), td_type)
         rel = _checked_relative_file(name, path, self.output_dir)
-        return {"path": rel, "sync": _truthy(op.get("sync")),
+        sync = op.get("sync")
+        return {"path": rel, "sync": None if sync in (None, "") else _truthy(sync),
                 "given": {k: v for k, v in taken.items() if k != "file" and v not in (None, "")}}
 
-    def _link_switches(self, name: str, link: dict, only_source: bool) -> list:
-        """The lines `syncfile` and `loadonstart` of a linked DAT. Each is written as the
-        design gives it; one it leaves out is on when the DAT is synced, by `sync` or by
-        `syncfile`, and has no line otherwise (ticket 265). A DAT that has its text from
-        nowhere else (``only_source``) loads its file: with neither switch on
-        TouchDesigner leaves it empty (ticket 287)."""
-        lines, sync = [], link["sync"]
+    def _link_switches(self, name: str, link: dict, only_source: bool) -> tuple:
+        """(the lines `syncfile` and `loadonstart` of a linked DAT, whether it is synced, whether
+        it is loaded on opening; one that runs on an expression counts as on.) Each is written as the
+        design gives it (ticket 265). Left out, `syncfile` is on, unless the design says
+        `"sync": false`: a linked DAT is a synced one (owner ruling, ticket 336).
+        `loadonstart` gets no line beside it: it changes nothing there, and is a red error
+        once someone switches Sync off and the file is gone (read on 2025.33550). Without
+        Sync, a DAT that has its text from nowhere else (``only_source``) loads its file: with
+        neither switch on TouchDesigner does not take it (ticket 287)."""
+        lines, sync, on = [], bool(link["sync"]), False
         for code in ("syncfile", "loadonstart"):
-            left_out = sync or (code == "loadonstart" and only_source)
+            left_out = (link["sync"] is not False if code == "syncfile"
+                        else only_source and not sync)
             value, expr, promote = self._value_and_expr(name, code,
                                                         link["given"].get(code, left_out))
             if promote and isinstance(value, str) and _is_expression(value):
@@ -2109,11 +2159,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 lines.append(_parm_line(code, 49, 0, expr))
             elif on or code in link["given"]:
                 lines.append(_parm_line(code, 0, on))
-        return lines
+        return lines, sync, on
 
     def _text_of_file(self, name: str, rel: str) -> str:
-        """The text of the file ``rel`` in the output folder for the DAT ``name`` of a
-        standalone build, read once, or a refusal. (Bytes to text with no newline
+        """The text of the file ``rel`` in the output folder for the DAT ``name`` of a build
+        that does not link it, read once, or a refusal. (Bytes to text with no newline
         translation: line ends and tabs survive as they are.)"""
         if rel not in self._file_texts:
             try:
@@ -2129,12 +2179,44 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 
     def _look_at_the_dat_files(self, parts):
         """Refuse what only the output folder shows of the files the DATs of the design name,
-        before anything is written: one no build can use, and in a standalone build one whose
-        text cannot be taken (ticket 265)."""
-        for node, _token, file, given in _DAT_FILES.files_named(parts):
+        before anything is written: one no build can use, and in a build that links none one
+        whose text cannot be taken (ticket 265)."""
+        for node, token, file, given in _DAT_FILES.files_named(parts):
             rel = _checked_relative_file(node.name, file, self.output_dir)
-            if self.standalone and given is None and (self.output_dir / rel).is_file():
+            if given is not None:
+                self._texts_for_files[_PARTS.file_key(rel)] = \
+                    _DAT_FILES.file_text(token, rel, given)
+            elif not self._link_named and (self.output_dir / rel).is_file():
                 self._text_of_file(node.name, rel)
+
+    def _text_left_to(self, name: str, rel: str, td_type: str):
+        """What the DAT ``name`` holds of the file ``rel`` when the design gives it none: the
+        text or the rows, or None. A linked build takes the text another DAT of the design
+        gives that file; it leaves a file that is no UTF-8 to TouchDesigner, with nothing
+        inside the DAT (``_say_what_the_dat_files_do`` has the sentence)."""
+        if not self._link_named:
+            if not (self.output_dir / rel).is_file():
+                return None
+            text = self._text_of_file(name, rel)
+        elif _PARTS.file_key(rel) in self._texts_for_files:
+            text = self._texts_for_files[_PARTS.file_key(rel)]
+        elif not self._guard().has(rel):
+            return None
+        else:
+            text, wrong = _DAT_FILES.linked_file_text(self._bytes_of_file(name, rel))
+            if wrong:
+                self._only_in_file.append((name, rel))
+                return None
+        return _DAT_FILES.held_text(td_type, rel, text)
+
+    def _bytes_of_file(self, name: str, rel: str) -> bytes:
+        """The bytes of the file ``rel`` as it will be: what this build holds for it, else what
+        is in the output folder; or a refusal."""
+        try:
+            return self._guard().held(rel) or (self.output_dir / rel).read_bytes()
+        except OSError as e:
+            raise ValueError(f"operator '{name}': the file '{rel}' in the output folder "
+                             f"could not be read ({e.strerror or e}).") from e
 
     def _apply_file_link(self, op: dict, name: str, link: dict, held, parm_lines: list,
                          td_type: str = ""):
@@ -2142,44 +2224,32 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         design gives the DAT, if any; returns what to embed in it: a text, or the rows of a
         table whose file says how they are cut (core/dat_files.rows_in).
 
-        Linked build ("standalone": false): write `file` (+ `syncfile on`/`loadonstart
-        on` when synced, `loadonstart on` alone when the design gives no text: ticket 287)
-        into the .parm, and hold the file for the output folder (output_guard: it goes there
-        once the built file exists) -- the design's text when it has some, else an existing
-        file is kept untouched, else an empty file is created.
-        Standalone build (the default, ticket 72): nothing is linked or written; the
-        design's text (or, failing that, the existing file's) is embedded in the DAT, and
-        build_warnings says so; a DAT that gets no text either way is named when the build
-        ends (_say_what_the_dat_files_do, ticket 237)."""
+        Every build embeds the design's text or, failing that, the one of the file; a DAT that
+        gets none either way is named when the build ends (_say_what_the_dat_files_do, ticket
+        237). A linked build also writes `file` and the switches (_link_switches) into the
+        .parm, and holds the design's text for the output folder (output_guard: it goes there
+        once the built file exists). A file the design gives no text for is left as it is, and
+        none is made: TouchDesigner takes an empty file too, over the text inside (ticket 336).
+        "standalone": true links nothing and writes no file."""
         rel = link["path"]
-        fpath = self.output_dir / rel
         table, text = td_type == "DAT:table", held or None
         if table and isinstance(text, str) and _DAT_FILES.is_csv(rel):
             held = _DAT_FILES.rows_beside(rel, text)
-        if text is not None and (table or isinstance(text, list)):
-            text = _DAT_FILES.linked_text(rel, text)
+        node = self._parts.design.node_of(op) if getattr(self, "_parts", None) else None
+        path = node.rel_path if node else name
         if text is None:
-            node = self._parts.design.node_of(op) if getattr(self, "_parts", None) else None
             as_utf8 = all(line.split()[-1] == "utf8" for line in parm_lines
                           if line.startswith("defaultreadencoding "))
-            self._left_to_a_file.append((node.rel_path if node else name, td_type, rel, as_utf8))
-        if self.standalone:
-            if text is None and fpath.is_file():
-                held = self._text_of_file(name, rel)
-                if table:
-                    held = (None if _DAT_FILES.holds_nothing(td_type, held)
-                            else _DAT_FILES.rows_in(rel, held))
-            self._files_spoken_for.add(rel)   # this warning names it already
-            if text is None and not held:
-                return held
-            w = (f"'{name}': text embedded in {self._artifact or 'the built file'} "
-                 f"(standalone build); file '{rel}' is not linked. Pass \"standalone\": "
-                 f"false to link it by relative path.")
-            self.build_warnings.append(w)
-            self.log(f"    {w}")
+            self._left_to_a_file.append((path, td_type, rel, as_utf8))
+            held = self._text_left_to(path, rel, td_type)
+        if not self._link_named:
+            self._files_spoken_for.add(rel)   # dat_files.not_linked names it
             return held
         parm_lines.append(_parm_line("file", 0, rel))
-        parm_lines.extend(self._link_switches(name, link, only_source=text is None))
+        lines, sync, loads = self._link_switches(name, link, only_source=text is None)
+        parm_lines.extend(lines)
+        if not sync:
+            self._without_sync.append((path, rel, loads))
         if td_type in _DATS_WITH_READ_ENCODING and \
                 not any(ln.startswith("defaultreadencoding ") for ln in parm_lines):
             parm_lines.append(_parm_line("defaultreadencoding", 0, "utf8"))
@@ -2187,13 +2257,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # another project links, is kept as a Backup/ copy first (output_guard), and the
         # build's warnings say where.
         if text is not None:
-            self._guard().plan(rel, text.encode("utf-8"))
-        elif self._guard().has(rel):
-            self.log(f"    {name}: keeping existing {rel} (design gives no text)")
+            self._guard().plan(rel, _DAT_FILES.file_text(td_type, rel, text).encode("utf-8"))
         else:
-            self._guard().plan(rel, b"")
-        node = self._parts.design.node_of(op) if getattr(self, "_parts", None) else None
-        self._dat_links.append((node.rel_path if node else name, rel))
+            self.log(f"    {name}: {rel} left as it is (design gives no text)")
+        self._dat_links.append((path, rel))
         self._linked_files.append(rel)
         return held
 
@@ -2208,8 +2275,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                                           the DMX Map DAT of a DMX Out POP, the Info CHOP
                                           of an Engine COMP
         What a helper is written as is core/node_layout.helper_token (ticket 280).
-        Content/table DATs embed their text (the default, ticket 72); with "standalone":
-        false they are file-backed (file + syncfile + loadonstart) and edited on disk. The
+        Content/table DATs hold their text and are linked to a file (file + syncfile) that
+        holds the same, unless the design is "standalone": true (ticket 336). The
         author-provided content (the expert's shader/script) goes to the matching role; every
         other child gets the spec's default stub. Returns {host_param: child} for the caller
         to wire the host's link params (written raw into the host .parm).
@@ -2293,55 +2360,26 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 # in the folder (ticket 208, output_guard).
                 rel = (parts.linked_as.get((id(op), spec.get("suffix", "")))
                        if parts is not None else None) or _PARTS.linked_name(spec, child)
-                if self.standalone:
-                    # A standalone build (the default, ticket 72) carries its text inside
-                    # the DAT, nothing linked. An on-disk file is NOT read here: the builder
-                    # picked this file name, and in a shared output folder it may belong to
-                    # an unrelated earlier build of an op with the same name.
-                    body = authored or spec.get("stub", "")
-                    found = self.output_dir / rel
-                    if found.is_file():
-                        self._unused_files.append(rel)
-                    if not authored and found.is_file() and \
-                            not self._guard().linked_by(rel, same_project=True):
-                        try:
-                            edited = found.read_bytes().decode("utf-8") != spec.get("stub", "")
-                        except (OSError, UnicodeDecodeError):
-                            edited = True
-                        if edited:
-                            w = (f"'{child}': found '{rel}' in the output folder (hand-edited?) and "
-                                 f"did NOT use it -- this standalone build embeds the stub. "
-                                 f"Put the text in the design (e.g. `{host_name}`'s "
-                                 f"`{spec.get('role') or 'shader'}` field), or build with "
-                                 f"\"standalone\": false to link the file.")
-                            self.build_warnings.append(w)
-                            self.log(f"    WARNING: {w}")
-                            self._files_spoken_for.add(rel)
-                    if body and dat == "text":
-                        self._write_binary_text(f"{child_rel}.text", body)
-                    elif body:
-                        self._write_binary_table(f"{child_rel}.table", body)
-                    parm = "?\n"
-                else:
-                    guard = self._guard()
-                    data = _PARTS.linked_bytes(authored or spec.get("stub", ""), dat == "table")
-                    # Design-authored content is the source of truth. When the design carries
-                    # none, an existing on-disk file is syncfile-authored work (a hand-edited
-                    # shader/script from a prior build) -- preserve it, never re-stub it.
-                    # Replacing a file the builder did not last write keeps a Backup/ copy
-                    # first (output_guard) and the build's warnings say where.
-                    if authored or not guard.has(rel):
-                        guard.plan(rel, data)
-                    else:
-                        self.log(f"    [docking] {host_name}: keeping existing {rel} "
-                                 f"(design authors no {spec.get('role') or dat} content; not re-stubbing)")
-                    # Relative path (ticket 17): TD resolves it against the open project's
-                    # folder. _parm_line still quotes it if the name carries a space.
+                body = authored or spec.get("stub", "")
+                parm = "?\n"
+                own = _PARTS.own_text(spec, authored)
+                if own and self._link_helpers:
+                    # Design-authored content is the source of truth. Replacing a file the
+                    # builder did not last write keeps a Backup/ copy first (output_guard) and
+                    # the build's warnings say where. Relative path (ticket 17): TD resolves it
+                    # against the open project's folder. _parm_line still quotes it if the name
+                    # carries a space.
+                    self._guard().plan(rel, _PARTS.linked_bytes(body, dat == "table", rel))
                     self._linked_files.append(rel)
-                    parm = ("?\n" + _parm_line("file", 0, rel) + "\n"
-                            + _parm_line("syncfile", 0, "on") + "\n"
-                            + _parm_line("loadonstart", 0, "on") + "\n"
-                            + _parm_line("defaultreadencoding", 0, "utf8") + "\n")
+                    parm += (_parm_line("file", 0, rel) + "\n"
+                             + _parm_line("syncfile", 0, "on") + "\n"
+                             + _parm_line("defaultreadencoding", 0, "utf8") + "\n")
+                else:
+                    self._leave_helper_file(child, rel, spec, host_name, own)
+                if body and dat == "text":
+                    self._write_binary_text(f"{child_rel}.text", body)
+                elif body:
+                    self._write_binary_table(f"{child_rel}.table", body)
                 if dat == "text":
                     parm += _parm_line("language", 0, spec.get("language") or "text") + "\n"
                     if spec.get("extension"):
@@ -2365,6 +2403,33 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 wiring[hp] = child
         self.log(f"    [docking] {host_name}: {[s['suffix'] for s in specs]}")
         return wiring
+
+    def _leave_helper_file(self, child: str, rel: str, spec: dict, host_name: str, own: bool):
+        """``rel``, the file the helper DAT ``child`` would have, is not linked. It is NOT read
+        for a text: the builder picked its name, and it may belong to an unrelated earlier build
+        of an operator with the same name. One that is there is named: as no longer used
+        (``_report_unused_files``), or, when no build wrote what it holds and the design gives
+        the DAT no text of its own (``own``), as a possible edit by hand that is not used."""
+        found = self.output_dir / rel
+        if not found.is_file():
+            return
+        self._unused_files.append(rel)
+        guard = self._guard()
+        if own or guard.linked_by(rel, same_project=True):
+            return
+        try:
+            data = found.read_bytes()
+            text = data.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            text = None
+        if text is not None and (guard.wrote(rel, data) or
+                                 text and not _PARTS.own_text(spec, text)):
+            return
+        self._warn(f"'{child}': found '{rel}' in the output folder (hand-edited?) and did NOT "
+                   f"use it: the design gives '{child}' no text of its own, so it holds its "
+                   f"default text. If that file is meant for it, give its text as "
+                   f"\"{_PARTS.named_field(spec.get('role'))}\" of '{host_name}'.")
+        self._files_spoken_for.add(rel)
 
     def _authored_for_role(self, op: dict, role: str, allow_generic: bool = False,
                            in_callbacks: bool = False):
@@ -3157,7 +3222,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         for dat, td_type, rel, as_utf8 in self._left_to_a_file:
             there = (self.output_dir / rel).is_file()
             # (in a linked build another DAT of the design may give the file its text)
-            data = b"" if self.standalone else self._guard().held(rel, b"")
+            data = self._guard().held(rel, b"") if self._link_named else b""
             try:
                 data = data or ((self.output_dir / rel).read_bytes() if there else b"")
             except OSError:             # only a linked build comes here: it leaves the file be
@@ -3167,18 +3232,19 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 self._warn(_DAT_FILES.not_utf8_message(dat, td_type, rel, wrong))
                 continue
             if not _DAT_FILES.holds_nothing(td_type, text):
+                if there and not self._guard().held(rel):       # no other DAT gives that text
+                    self._warn(_DAT_FILES.taken_message(dat, td_type, rel))
                 fault = td_type == "DAT:table" and _DAT_FILES.table_fault(
-                    dat, rel, text, not self.standalone)
+                    dat, rel, text, self._link_named)
                 if fault:
                     self._warn(fault)
                 continue
-            if self.standalone:
-                self._came_out_empty.append((dat, rel))
-            self._warn(_DAT_FILES.empty_message(
-                dat, td_type, rel, there,
-                (self._artifact or "the built file") if self.standalone else ""))
+            self._came_out_empty.append((dat, rel))
+            self._warn(_DAT_FILES.empty_message(dat, td_type, rel, there,
+                                                self._artifact or "the built file",
+                                                linked=self._link_named))
         parts = getattr(self, "_parts", None)
-        for sentence in ((*_DAT_FILES.not_read(parts), *_DAT_FILES.by_expression(parts),
+        for sentence in ((*_DAT_FILES.not_linked(parts), *_DAT_FILES.not_read(parts), *_DAT_FILES.by_expression(parts),
                           *_DAT_FILES.table_faults(parts)) if parts is not None else ()):
             self._warn(sentence)
 

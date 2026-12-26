@@ -961,8 +961,8 @@ def test_compare_excludes_model_fields_for_replay_lane_only(tmp_path):
 
 
 # ===========================================================================
-# work_file_re (tickets 17, 72): a docked shader is a file beside a LINKED build,
-# or text embedded in the DAT of a STANDALONE one (the default) — either counts, and re /
+# work_file_re (tickets 17, 72, 336): a docked shader is text embedded in its DAT, and a file
+# beside the build too unless that is a STANDALONE one — either counts, and re /
 # not_re apply to whichever is found.
 # ===========================================================================
 _WF_SPEC = {"tox": "wf.tox", "work_file_re": [
@@ -1027,8 +1027,13 @@ def test_work_file_re_neither_place_fails_naming_both(tmp_path):
     assert "*_pixel.text" in fails[0]["detail"], fails
 
 
+ONE_FILE_OR_NOT = pytest.mark.parametrize("given", [{}, {"standalone": True}],
+                                          ids=["default", "standalone"])
+
+
 @pytest.mark.requires_toecollapse
-def test_work_file_re_real_standalone_build(tmp_path):
+@ONE_FILE_OR_NOT
+def test_work_file_re_real_tox_build(tmp_path, given):
     for p in (str(AGENT_EVAL_DIR.parents[1]),
               str(AGENT_EVAL_DIR.parents[1] / "MCP" / "server_core"),
               str(AGENT_EVAL_DIR.parents[1] / "MCP" / "engine")):
@@ -1037,15 +1042,16 @@ def test_work_file_re_real_standalone_build(tmp_path):
     from meta_agentic.execution.tox_builder import ToxBuilder
     ToxBuilder(tmp_path, verbose=False).build_tox(
         {"operators": [{"name": "glsl1", "type": "glsl", "family": "TOP",
-                        "shader": _AUTHORED}]}, "wf")
-    assert not (tmp_path / "shaders").exists()
+                        "shader": _AUTHORED}], **given}, "wf")
+    assert (tmp_path / "shaders").exists() is not bool(given)
     assert _wf_score(tmp_path) == []
 
 
 @pytest.mark.requires_toecollapse
-def test_work_file_re_real_default_toe_build(tmp_path):
-    # Ticket 72: a .toe embeds its shaders by default, so a scenario globbing
-    # **/shaders/*_pixel.glsl must find the text inside the expanded .toe.dir.
+@ONE_FILE_OR_NOT
+def test_work_file_re_real_toe_build(tmp_path, given):
+    # Every .toe embeds its shaders (ticket 72) and all but a standalone one link them too
+    # (ticket 336): a scenario globbing **/shaders/*_pixel.glsl finds the text in either.
     for p in (str(AGENT_EVAL_DIR.parents[1]),
               str(AGENT_EVAL_DIR.parents[1] / "MCP" / "server_core"),
               str(AGENT_EVAL_DIR.parents[1] / "MCP" / "engine")):
@@ -1054,8 +1060,8 @@ def test_work_file_re_real_default_toe_build(tmp_path):
     from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
     ToeBuilderBridge(tmp_path, verbose=False).build_from_design(
         {"operators": [{"name": "glsl1", "type": "glsl", "family": "TOP",
-                        "shader": _AUTHORED}]}, "wf")
-    assert not (tmp_path / "shaders").exists()
+                        "shader": _AUTHORED}], **given}, "wf")
+    assert (tmp_path / "shaders").exists() is not bool(given)
     res = S.ScoreResult(scenario_id="wf", lane="replay", verdict="PASS")
     S._score_artifact({"toe": "wf.toe", "work_file_re": _WF_SPEC["work_file_re"]},
                       None, tmp_path, res)

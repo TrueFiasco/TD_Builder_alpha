@@ -148,11 +148,12 @@ def test_a_helper_s_table_is_read_the_same(tmp_path, tox):
 
 @BOTH
 def test_a_linked_build_writes_a_helper_s_table_to_its_file(tmp_path, tox):
-    """Finding 30: the rows are in ``tables/ramp1_keys.tsv`` and the build's check looks
-    for them there. As a list they ended in a Python error."""
+    """Finding 30: the rows are in ``tables/ramp1_keys.tsv`` too, a .tox's in the folder of
+    its component, and the build's check looks for them there. As a list they ended in a Python error."""
     top, _b = run(tmp_path, {"standalone": False, **_ramps(SHAPES)}, tox)
     for i, shape in enumerate(SHAPES):
-        assert tsv(tmp_path / "tables" / f"r{i}_keys.tsv") == SHAPES[shape][1], shape
+        assert tsv(tmp_path / "tables" / ("p" if tox else "") / f"r{i}_keys.tsv") == \
+            SHAPES[shape][1], shape
         assert shown(top, f"r{i}_keys", tmp_path) == SHAPES[shape][1], shape
 
 
@@ -178,7 +179,8 @@ def test_the_check_reads_the_linked_file_and_not_the_writer_s_word_for_it(tmp_pa
     monkeypatch.setattr(output_guard.OutputGuard, "plan", spoiled)
     with pytest.raises(ValueError, match="the rows of 'ramp1_keys'"):
         run(tmp_path, {"standalone": False, "operators": [
-            {"name": "ramp1", "type": "ramp", "family": "TOP", "keys": KEYS}]}, False)
+            {"name": "ramp1", "type": "ramp", "family": "TOP",
+             "keys": KEYS + [["2", "0", "0", "0", "1"]]}]}, False)      # not the default rows
 
 
 def test_the_check_does_not_share_the_splitter_s_fault(tmp_path, monkeypatch):
@@ -329,14 +331,15 @@ def test_rows_given_as_objects_are_refused_with_the_form(tmp_path, place, tox):
 
 
 def test_a_cell_no_tsv_file_can_hold_is_refused_in_a_linked_build(tmp_path):
-    """A linked build keeps a table in a tab-separated file. The same table is embedded
-    as it is."""
+    """A build that links keeps the table in a tab-separated file too. A build of one file
+    embeds it as it is."""
     design = {"operators": [{"name": "table1", "type": "table", "family": "DAT",
                              "file": "tables/t.tsv", "rows": [["a\tb", "c"], ["d", "e\nf"]]}]}
-    top, _b = run(tmp_path / "embedded", design, False)
+    top, _b = run(tmp_path / "embedded", {"standalone": True, **design}, False)
     assert cells(top / "table1.table") == [["a\tb", "c"], ["d", "e\nf"]]
-    said = refusal(tmp_path / "linked", {"standalone": False, **design}, False)
-    assert "'table1'" in said and "standalone" in said, said
+    for given in ({}, {"standalone": False}):
+        said = refusal(tmp_path / "linked", {**given, **design}, False)
+        assert "'table1'" in said and "standalone" in said, said
 
 
 # ---------------------------------------------------------------------------

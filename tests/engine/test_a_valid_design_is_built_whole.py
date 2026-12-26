@@ -208,13 +208,15 @@ def test_expressions_that_are_no_list_get_one_warning(tmp_path, entries, tox):
 
 @BOTH
 def test_a_second_text_of_one_name_gets_a_file_under_its_component(tmp_path, tox):
-    """The first keeps the name it had. A shader that is the same is one file."""
+    """The first keeps the name it had, in a .tox in its component's folder. A shader that is
+    the same is one file."""
+    own = "p/" if tox else ""
     run(tmp_path / "two", _two({"shader": SHADER}, {"shader": OTHER}), tox)
     pixel = sorted(p for p in files_in(tmp_path / "two" / "shaders") if "pixel" in p)
-    assert pixel == ["c2/glsl1_pixel.glsl", "glsl1_pixel.glsl"]
+    assert pixel == [f"{own}c2/glsl1_pixel.glsl", f"{own}glsl1_pixel.glsl"]
     run(tmp_path / "one", _two({"shader": SHADER}, {"shader": SHADER}), tox)
     pixel = sorted(p for p in files_in(tmp_path / "one" / "shaders") if "pixel" in p)
-    assert pixel == ["glsl1_pixel.glsl"]
+    assert pixel == [f"{own}glsl1_pixel.glsl"]
 
 
 @BOTH

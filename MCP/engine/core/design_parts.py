@@ -60,7 +60,7 @@ What ``settle`` refuses:
       script that is one word ending in .frag or .py is no code (``_file_as_text``).
   two texts for one file
       two operators whose links name one DAT, two DATs of a linked build that name one
-      ``file``; a cell a linked table's file cannot hold.
+      ``file``; a cell the file a design names for a table cannot hold.
   a text beside a link that cannot be followed
       an operator that carries a shader and also sets the link parameter of the DAT the
       shader goes in (``pixeldat``, ``computedat``, ``callbacks`` ...). The text belongs
@@ -320,9 +320,16 @@ def table_file_text(value) -> str:
     return "".join("\t".join(row) + "\n" for row in table_rows(value))
 
 
-def linked_bytes(value, table: bool) -> bytes:
-    """What a linked build writes into the file of a DAT that holds ``value``."""
-    return (table_file_text(value) if table else value).encode("utf-8")
+def linked_bytes(value, table: bool, file: str = "") -> bytes:
+    """What a linked build writes into ``file``, the file of a helper DAT that holds ``value``."""
+    from . import dat_files                      # it reads this module
+    return (dat_files.linked_text(file, value) if table else value).encode("utf-8")
+
+
+def _tabs_in_cells(value) -> bool:
+    """Rows a tab-separated file cannot hold: a cell has a tab or a line end in it."""
+    return isinstance(value, list) and any(
+        c in cell for row in table_rows(value) for cell in row for c in "\t\n\r")
 
 
 def rows_problem(value, whose: str, where: str) -> Optional[str]:
@@ -358,6 +365,19 @@ def same_text(a, b) -> bool:
             a.replace("\r\n", "\n") == b.replace("\r\n", "\n"):
         return True
     return same_rows(a, b) if isinstance(a, list) or isinstance(b, list) else False
+
+
+def own_text(spec: dict, value) -> bool:
+    """``value`` is a text of the design's own for the helper DAT of ``spec``, and not the
+    default text the DAT has without one. Line ends, and white space at the end of a line or of
+    the text, make no other text. The one word on which helper DATs get a file (owner ruling,
+    ticket 336; ``design.LINKED_BY_DEFAULT`` says whether a build links any)."""
+    def plain(text):
+        rows = table_rows(text) if spec["dat"] == "table" else [
+            [line] for line in (text or "").replace("\r\n", "\n").split("\n")]
+        rows = ["\t".join(map(str, row)).rstrip() for row in rows]
+        return "\n".join(rows).rstrip()
+    return bool(value) and plain(value) != plain(spec.get("stub"))
 
 
 def same_rows(a, b) -> bool:
@@ -541,10 +561,13 @@ def holds_rows(op: dict, token: str, table_data, name) -> bool:
         for field, value in places)
 
 
-def linked_name(spec: dict, child: str) -> str:
+def linked_name(spec: dict, child: str, component: str = "") -> str:
     """The file a linked build keeps the text of the helper DAT ``child`` in, below the
-    output folder: ``shaders/glsl1_pixel.glsl``."""
-    return f"{spec['file_dir']}/{child}.{spec['file_ext']}"
+    output folder: ``shaders/glsl1_pixel.glsl``. For a .tox it is under the name of its
+    ``component``, ``shaders/glow/glsl1_pixel.glsl``: TouchDesigner looks for it beside the
+    project that loads the component, and takes whatever file of that name lies there (read on
+    2025.33550, ticket 336)."""
+    return "/".join(filter(None, (spec["file_dir"], component, f"{child}.{spec['file_ext']}")))
 
 
 def _table_data(tree) -> dict:
@@ -1075,9 +1098,8 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         half = half_letters.problem(parts)
         parts.problems.extend([half] if half else [])
         dat_files.cut_as_their_files(parts)
-        linked = not _design.standalone(tree.network)
-        if linked or place:
-            _settle_files(parts, specs, place, parts.problems if linked else [])
+        if place or not _design.standalone(tree.network):
+            _settle_files(parts, specs, place)
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
         pass
     if not parts.problems:
@@ -1789,31 +1811,31 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
     return [(scope, name, hosts[0][0].name) for (scope, name), hosts in made.items()]
 
 
-def _settle_files(parts: Parts, specs: dict, place, problems: List[str]) -> None:
-    """The files of a linked build (``"standalone": false``), which keeps the text of each
-    helper DAT, and of each DAT that names a ``file``, in the output folder and not in the
-    DAT. One file holds one text. Two components may each have a ``glsl1``: the first
-    keeps the usual name, ``shaders/glsl1_pixel.glsl``, and one with another text gets a
-    file under its component's path (``Parts.linked_as``). ``place`` (``settle``) has the
-    word on each name: another project's file in that folder is left to it (ticket 208).
+def _settle_files(parts: Parts, specs: dict, place) -> None:
+    """The files of a linked build (``design.linked``), which keeps the text of each helper DAT,
+    and of each DAT that names a ``file``, in the output folder too. One file holds one text.
+    Two components may each have a ``glsl1``: the first keeps the usual name,
+    ``shaders/glsl1_pixel.glsl``, and one with another text gets a file under its component's
+    path (``Parts.linked_as``). ``place`` (``settle``) has the word on each name: another
+    project's file in that folder is left to it (ticket 208).
 
-    An embedded build has none of these files. It asks for the names, to say which of an
-    earlier linked build it leaves unread; the ``problems`` are not its own."""
+    A build of one file has none of these. It asks for the names, to say which of an earlier
+    linked build it leaves unread; the refusals here are not its own."""
     from . import dat_files                      # it reads this module
     tree = parts.design
+    problems = parts.problems if _design.linked(tree.network, "named") else []
     texts = {t.dat: t for t in parts.texts}
     holds: Dict[str, tuple] = {}      # file_key(the file) -> (what is in it, whose)
 
     def content(text, csv=False):
         rows = text.kind == "table"
-        if rows and not csv and isinstance(text.value, list) and any(
-                c in cell for row in table_rows(text.value) for cell in row for c in "\t\n\r"):
+        if rows and not csv and _tabs_in_cells(text.value):
             name = text.dat.rpartition("/")[2]
             problems.append(
-                f"A cell in the rows of '{name}' holds a tab or a line end, and a build with "
-                f"\"standalone\": false keeps the table in a tab-separated file, which cannot "
-                f"hold it. Take it out of the cell, or leave \"standalone\" out: the table is "
-                f"then embedded as it is.")
+                f"A cell in the rows of '{name}' holds a tab or a line end, and the file that "
+                f"the DAT is linked to is tab-separated and cannot hold it. Give that file the "
+                f"ending .csv, or the design \"standalone\": true: the table is then in the "
+                f"built file alone.")
         return _trimmed(table_rows(text.value)) if rows else text.value.replace("\r\n", "\n")
 
     for node in tree.in_design_order():     # the files the design names itself
@@ -1835,10 +1857,12 @@ def _settle_files(parts: Parts, specs: dict, place, problems: List[str]) -> None
             if child in beside.get(node.scope, {}) or (link and link != child):
                 continue              # the design's own DAT: no helper is made
             text = texts.get("/".join((tree.root,) + node.scope + (child,)))
-            mine = content(text) if text is not None else ("default", spec.get("stub", ""))
+            csv = text is not None and text.kind == "table" and _tabs_in_cells(text.value)
+            named = {**spec, "file_ext": "csv"} if csv else spec    # its cells are in quotes there
+            mine = content(text, csv) if text is not None else ("default", spec.get("stub", ""))
             data = linked_bytes(spec.get("stub", "") if text is None else text.value,
-                                spec["dat"] == "table")
-            for name in _names_to_try(spec, child, node.scope):
+                                spec["dat"] == "table", linked_name(named, child))
+            for name in _names_to_try(named, child, node.scope, tree.root if tree.as_tox else ""):
                 path = place(name, data, authored=text is not None) if place else name
                 if holds.setdefault(file_key(path), (mine, child))[0] == mine:
                     break
@@ -1846,14 +1870,14 @@ def _settle_files(parts: Parts, specs: dict, place, problems: List[str]) -> None
                 parts.linked_as[(id(node.raw), suffix)] = path
 
 
-def _names_to_try(spec: dict, child: str, scope: tuple):
+def _names_to_try(spec: dict, child: str, scope: tuple, component: str):
     """The files a helper DAT may have: the usual one, one under its component's path, then
     numbered ones."""
-    yield linked_name(spec, child)
+    yield linked_name(spec, child, component)
     if scope:
-        yield linked_name({**spec, "file_dir": "/".join((spec["file_dir"],) + scope)}, child)
+        yield linked_name(spec, child, "/".join(filter(None, (component,) + scope)))
     for n in itertools.count(2):
-        yield linked_name(spec, f"{child}_{n}")
+        yield linked_name(spec, f"{child}_{n}", component)
 
 
 # --------------------------------------------------------------------------------------
@@ -1934,17 +1958,17 @@ def _linked_file(parm: Path) -> Optional[str]:
 
 
 def _holds(text: Text, folder: Path, linked: dict) -> bool:
-    """The DAT ``text.dat`` holds ``text.value``: in every place it takes its content from,
-    and in one at least. That is its own file in the working folder, and the file its
-    ``.parm`` names, which TouchDesigner loads, when the build writes that one too
-    (``linked``: ``{file_key(path): bytes}``)."""
+    """The DAT ``text.dat`` holds ``text.value`` in every place it takes its content from: in
+    its own file in the working folder, always (ticket 336), and in the file its ``.parm``
+    names, which TouchDesigner loads, when the build writes that one too (``linked``:
+    ``{file_key(path): bytes}``)."""
     # (paths by text, as the builder makes them: a name is not checked or cleaned here)
     table = text.kind == "table"
     own = folder / (text.dat + (".table" if table else ".text"))
-    found = []
+    if not own.is_file():
+        return False
     try:
-        if own.is_file():
-            found.append(read_table_file(own) if table else read_text_file(own))
+        found = [read_table_file(own) if table else read_text_file(own)]
         named = _linked_file(folder / (text.dat + ".parm")) if linked else None
         beside = linked.get(file_key(named)) if named else None
         if beside is not None:
@@ -1960,16 +1984,16 @@ def _holds(text: Text, folder: Path, linked: dict) -> bool:
         return False
     if table:
         want = _cells_of(text.value)
-        return bool(found) and all(_trimmed(got) == want for got in found)
+        return all(_trimmed(got) == want for got in found)
     want = text.value.replace("\r\n", "\n")
-    return bool(found) and all(got.replace("\r\n", "\n") == want for got in found)
+    return all(got.replace("\r\n", "\n") == want for got in found)
 
 
 def missing(parts: Parts, folder, linked=None) -> List[str]:
     """The parts of the design that are not in the files of ``folder``, the working
     folder of a build, one phrase each: an operator with no ``.n`` file or with another
     token on its first line, a text that is not in its DAT. ``linked`` are the files a
-    linked build (``"standalone": false``) writes beside the built one,
+    linked build (``design.linked``) writes beside the built one,
     ``{relative path: bytes}``: they go to disk after this check."""
     folder = Path(folder)
     linked = {file_key(path): data for path, data in (linked or {}).items()}

@@ -6,7 +6,7 @@ The first release that covers TouchDesigner 2025.33550, and a beta: what has bee
 not is in [docs/WHAT_IS_TESTED.md](docs/WHAT_IS_TESTED.md). This section is the short form. First
 what you will notice and what to do, then every change in one line. The full text of each, with the
 measurements behind it, is in
-[the changelog as it stood before it was shortened](https://github.com/TrueFiasco/TD_Builder_alpha/blob/f59b4b993df163312452279be972becc0cb3c3d5/CHANGELOG.md).
+[the changelog as it stood before it was shortened](https://github.com/TrueFiasco/TD_Builder_alpha/blob/ebfe198f61eb3f821c0c97bc11886724069f605d/CHANGELOG.md).
 Ticket numbers refer to the maintainers' own list.
 
 ### After updating

@@ -1,6 +1,6 @@
 # Can a new chunking be built and scored without TouchDesigner? (ticket 340)
 
-Read on `main` at `fdc8f8ad`, with the published knowledge base (KB) `kb-v0.2.2`, on 26 December 2026.
+Read on `main` at `fdc8f8a4`, with the published knowledge base (KB) `kb-v0.2.2`, on 26 December 2026.
 Investigation only: no code changed, nothing rebuilt for use, nothing published.
 
 ## Answer

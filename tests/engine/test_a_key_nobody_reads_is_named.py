@@ -262,7 +262,8 @@ def test_the_known_keys_are_the_ones_the_code_reads():
     it, and a key nothing takes any more has to leave it."""
     files = ["MCP/engine/core/design.py", "MCP/engine/core/design_parts.py",
              "MCP/engine/core/format_converter.py", "MCP/engine/core/node_layout.py",
-             "MCP/engine/core/wires.py", "MCP/server_core/design_build.py",
+             "MCP/engine/core/wires.py", "MCP/engine/core/unused_stages.py",
+             "MCP/server_core/design_build.py",
              "MCP/server_core/meta_agentic/execution/toe_builder_bridge.py",
              "MCP/server_core/meta_agentic/execution/tox_builder.py"]
     read = re.compile(r"\b(?:network|design|builder_json|network_design)\.get\(\s*\"(\w+)\"")

@@ -1096,7 +1096,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         from . import unused_stages                  # it reads this module
         refused, warned = unused_stages.emptied(tree)
         parts.problems.extend(refused)
-        parts.link_texts.extend(warned)
+        parts.link_texts.extend(warned + unused_stages.not_run(tree))
         parts.problems.extend(_same_name_problems(tree, helpers))
         from . import half_letters                   # it reads this module
         half = half_letters.problem(parts)

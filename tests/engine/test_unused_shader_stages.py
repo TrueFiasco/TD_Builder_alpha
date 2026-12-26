@@ -95,6 +95,66 @@ def test_the_rule_both_tools_read(op, token, docked):
     assert _docked(op, token, other) == docked | ({"g1_compute"} if token.startswith("TOP") else set())
 
 
+def _script(text):
+    return {"name": "s", "type": "execute", "family": "DAT", "text": text}
+
+
+@pytest.mark.parametrize("other", [_script(text) for text in (
+    "op('g1').par.computedat.eval().text = 'x'\n",
+    "op('g1').par['computedat'].eval().text = 'x'\n",
+    "for name in ('pixeldat', 'computedat'):\n\tprint(op('g1').par[name])\n",
+    "op('g1').par.mode = 'compute'\n",
+    "op('g1').par['mode'] = kind\n",
+    "setattr(op('g1').par, 'mode', kind)\n",
+    "op('g1').pars('mode')[0].val = kind\n",
+    "op(f'{n}_compute').text = ''\n",
+    "op(f'{n}_{stage}').text = ''\n",
+    "op(f\"{x['a']}_{stage}\").text = ''\n",
+    "op('%s_compute' % n).text = ''\n",
+    "op('{}_compute'.format(n)).text = ''\n",
+    "op(n + '_compute').text = ''\n",
+    "op('g1_' + stage).text = ''\n",
+    "op('_'.join([n, stage])).text = ''\n",
+    "op(me.name.replace('_info', '_compute')).text = ''\n",
+    "ops('g1_*')\n", "parent().findChildren(name='*_compute')\n", "ops('../g1_c*')\n",
+    "op('g1').docked[0].text = ''\n")] + [
+    {"name": "m", "type": "merge", "family": "DAT", "parameters": {"dat": "g1_comp*"}},
+    {"name": "m", "type": "merge", "family": "DAT", "parameters": {"dat": "a b g[1-5]_compute"}},
+    {"name": "m", "type": "select", "family": "DAT", "parameters": {"dat": "*_compute"}},
+    {"name": "m", "type": "merge", "family": "DAT", "parameters": {"dat": "g?_c*"}},
+    {"name": "m", "type": "text", "family": "DAT", "expressions": {
+        "file": "op('g1').par.computedat.eval().par.file"}},
+    {"name": "m", "type": "table", "family": "DAT", "rows": [["g1:mode", "1"]]},
+], ids=str)
+def test_a_stage_the_design_may_reach_another_way_stays(other):
+    """Our guidance says to find the DAT by the parameter, not by its name. In doubt it stays."""
+    assert _docked(_top(pixel_shader=PIXEL), "TOP:glsl", other) == ALL_TOP
+
+
+@pytest.mark.parametrize("other", [
+    _script("op('noise1').par.period = 2\nprint('it is 50% done', mode)\n"),
+    _script("op('g2_compute').text = ''\nmode = 'pixel art'\n"),
+    _script("for i in range(3):\n\top(f'noise{i}').bypass = True\n"),
+    {"name": "m", "type": "merge", "family": "CHOP", "parameters": {"chop": "*"}},
+    {"name": "m", "type": "select", "family": "CHOP", "parameters": {"channames": "noise* tx"}},
+    {"name": "g2", "type": "glsl", "family": "TOP", "pixel_shader":
+        "uniform float mode;\nout vec4 fragColor;\nvoid main() { float c=mode*2.; fragColor=vec4(c); }\n"},
+    {"name": "g2", "type": "glsl", "family": "TOP", "parameters": {"computedat": "other"}},
+    {"name": "s", "type": "switch", "family": "TOP", "parameters": {"mode": "compute"}},
+], ids=str)
+def test_a_design_that_says_nothing_of_the_stage_keeps_none(other):
+    assert _docked(_top(pixel_shader=PIXEL), "TOP:glsl", other) == ALL_TOP - {"g1_compute"}
+
+
+def test_a_method_or_a_dat_of_a_glsl_copy_pop_reached_by_a_parameter():
+    for text, stays in (("op('g1').par.vertcomputemethod = 'custom'", {"g1_vertCompute"}),
+                        ("op('g1').par.primcomputedat.eval()", {"g1_primCompute"}),
+                        ("op(n + '_vertCompute')", {"g1_vertCompute"}),
+                        ("op('g1').docked", {"g1_vertCompute", "g1_primCompute"})):
+        assert _docked(_copy(), "POP:glslcopy", _script(text)) == \
+            {"g1_ptCompute", "g1_info"} | stays, text
+
+
 @pytest.mark.requires_kb        # a build that writes a parameter asks for its name
 @KINDS
 @TOPS
@@ -234,8 +294,99 @@ def test_the_answer_names_them_once_and_its_two_ways_work(tmp_path):
     said = _build(tmp_path / "1", two).left_out()
     assert said.startswith("g1_compute, g2_compute: ") and said.count("g1_compute") == 1
     assert _build(tmp_path / "2", _top(pixel_shader=PIXEL, keep_helpers=True)).helpers == ALL_TOP
-    b = _build(tmp_path / "3", _top(pixel_shader=PIXEL, compute_shader=COMPUTE))
-    assert b.helpers == ALL_TOP and (b.folder / "g1_compute.text").is_file()
+    assert said.index("keep_helpers") < said.index('"mode"')        # the one that changes nothing
+
+
+@pytest.mark.requires_kb        # a build that writes a parameter asks for its name
+@KINDS
+@pytest.mark.parametrize("op, more, runs", [
+    (_top(compute_shader=COMPUTE), {"keep_helpers": True}, "compute"),
+    (_top(compute_shader=COMPUTE), {"pixel_shader": PIXEL, "parameters": {"mode": "vertexpixel"}},
+     "vertexpixel"),
+    (_top(pixel_shader=PIXEL), {"keep_helpers": True}, None),
+    (_top(pixel_shader=PIXEL), {"compute_shader": COMPUTE, "parameters": {"mode": "compute"}},
+     "compute"),
+])
+def test_the_ways_the_answer_names_do_what_it_says(tmp_path, kind, op, more, runs):
+    said = _build(tmp_path / "1", op, kind).left_out()
+    assert '"keep_helpers": true' in said and '"mode"' in said
+    b = _build(tmp_path / "2", {**op, **more}, kind)
+    assert b.helpers == ALL_TOP and b.left_out() == "" and b.build_warnings == []
+    assert b.parm.get("mode") == (f"0 {runs}" if runs else None)
+
+
+# --------------------------------------------------------------------------------------
+# A shader the design gives that does not run
+# --------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("op, set_it", [
+    (_top(pixel_shader=PIXEL, compute_shader=COMPUTE),
+     [{"mode": "compute"}, {"mode": "vertexpixel"}]),
+    (_top("glslmulti", shader=PIXEL, compute_shader=COMPUTE),
+     [{"mode": "compute"}, {"mode": "vertexpixel"}]),
+    (_copy(primCompute=COMPUTE),
+     [{"primcomputemethod": "custom"}, {"primcomputemethod": "default"}]),
+    (_copy(vertCompute=COMPUTE),
+     [{"vertcomputemethod": "custom"}, {"vertcomputemethod": "default"}]),
+])
+def test_a_shader_that_does_not_run_is_said_by_both_tools(op, set_it):
+    refused, said = _both_say(op)
+    assert refused == [] and len(said) == 1 and "does not run" in said[0], said
+    for params in set_it:                               # each way the sentence names ends it
+        assert all(f'"{key}": "{value}"' in said[0] for key, value in params.items()), said
+        assert _both_say({**op, "parameters": params}) == ([], [])
+    menu = next(iter(set_it[0]))
+    parts = design_parts.settle({"operators": [op, _script(f"op('g1').par.{menu} = 'custom'")]})
+    assert parts.link_texts == []                       # the design switches it itself
+
+
+@pytest.mark.parametrize("op", [
+    _top(pixel_shader=PIXEL), _top(compute_shader=COMPUTE), _top(), _copy(),
+    _top(pixel_shader=PIXEL, compute_shader=COMPUTE, params={"mode": {"expr": "me.digits"}}),
+    _copy(ptCompute=COMPUTE), {**_top(pixel_shader=PIXEL), "family": "MAT"},
+])
+def test_no_word_where_every_shader_given_runs(op):
+    assert _both_say(op) == ([], [])
+
+
+# --------------------------------------------------------------------------------------
+# keep_helpers for a component, and for the design
+# --------------------------------------------------------------------------------------
+
+def _box(*inside, name="box", **more):
+    return {"name": name, "type": "base", "family": "COMP", "operators": list(inside), **more}
+
+
+@KINDS
+@pytest.mark.parametrize("ops, more, helpers", [
+    ([_box(_top(pixel_shader=PIXEL), keep_helpers=True)], {}, ALL_TOP),
+    ([_box(_box(_top(pixel_shader=PIXEL), name="in"), keep_helpers="yes")], {}, ALL_TOP),
+    ([_top(pixel_shader=PIXEL)], {"keep_helpers": True}, ALL_TOP),
+    ([_box(_top(pixel_shader=PIXEL))], {"keep_helpers": True}, ALL_TOP),
+    # the nearest one counts
+    ([_box(_top(pixel_shader=PIXEL, keep_helpers=False), keep_helpers=True)], {},
+     ALL_TOP - {"g1_compute"}),
+    ([_box(_top(pixel_shader=PIXEL), keep_helpers=False)], {"keep_helpers": True},
+     ALL_TOP - {"g1_compute"}),
+    ([_box(name="a", keep_helpers=True), _box(_top(pixel_shader=PIXEL))], {},
+     ALL_TOP - {"g1_compute"}),
+    ([_box(_top(pixel_shader=PIXEL, keep_helpers=None), keep_helpers=True)], {}, ALL_TOP),
+])
+def test_keep_helpers_holds_for_everything_inside(tmp_path, kind, ops, more, helpers):
+    b = _build(tmp_path, ops, kind, **more)
+    assert b.helpers == helpers and (b.left_out() == "") == (helpers == ALL_TOP)
+    assert not [w for w in b.build_warnings if "keep_helpers" in w]
+    assert node_layout.design_layout({"operators": ops, **more}, as_tox=kind == "tox") == b._placed
+
+
+@pytest.mark.parametrize("design, where", [
+    ({"operators": [_top()], "keep_helpers": "all"}, "the design"),
+    ({"operators": [_box(_top(), keep_helpers=2)]}, "'box'"),
+    ({"containers": [_box(_top(), keep_helpers=[])]}, "'box'"),
+])
+def test_a_keep_helpers_around_it_is_a_yes_or_a_no_too(design, where):
+    said = [p for p in design_parts.settle(design).problems if "keep_helpers" in p]
+    assert len(said) == 1 and said[0].startswith(where) and "true or false" in said[0]
 
 
 def test_the_name_in_the_answer_is_a_path(tmp_path):
@@ -328,7 +479,8 @@ def test_an_empty_stage_that_does_not_run_is_fine(tmp_path, type, family, params
     op = {"name": "g1", "type": type, "family": family, "parameters": {**params, link: empty}}
     assert _both_say(op) == ([], [])
     b = _build(tmp_path, op)
-    assert b.parm[link] == '0 ""' and b.left_out().count(link[:4]) in (0, 1)
+    assert b.parm[link] == '0 ""' and not [
+        w for w in b.build_warnings if "unchecked" not in w]
 
 
 @EMPTY

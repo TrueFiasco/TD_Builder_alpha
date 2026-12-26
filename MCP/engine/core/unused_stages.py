@@ -6,14 +6,18 @@ TouchDesigner's example, stood beside the operator and said nothing. TouchDesign
 runs without it and gives no message, so a build leaves it out and writes its parameter empty.
 
 A stage is used when the operator runs it, or when the design has anything to do with its DAT: a
-text for it, a parameter that names a DAT, a DAT of its name, or that name anywhere in the design
-(a script, an expression, a wire). Where the build cannot tell which stage runs, both stay.
-``"keep_helpers": true`` on an operator keeps all it comes with.
+text for it, a parameter that names a DAT, a DAT of its name, that name anywhere in the design (a
+script, an expression, a wire), a pattern or a name put together that may be it, or the parameter
+that names it or switches the stage (core/design_words.py). Where the build cannot tell which
+stage runs, both stay. ``"keep_helpers": true`` on an operator, on a component around it or on the
+design keeps all it comes with.
 
 ``left_out(...)``   the helper DATs of one operator a build leaves out: node_layout's
                     ``docked_children`` asks, and with it both builders and the layout
 ``flags(...)``      {slot: the flags} of each helper DAT: one TouchDesigner makes hidden is shown
                     when its stage runs
+``not_run(tree)``   a warning for each shader the design gives that its operator does not run,
+                    because the design leaves out the menu that would run it
 ``emptied(tree)``   the stages a design leaves empty itself although the operator runs them:
                     (refusals, warnings), for ``design_parts.settle``, which both tools ask
 
@@ -31,6 +35,7 @@ from . import param_names as _names
 from . import param_values as _values
 
 KEEP = "keep_helpers"
+_KEEPS = "true keeps every helper DAT TouchDesigner makes with the operator."
 
 # {menu: {its token: the ways to write it: in the menu's words, as one word, and by its place}};
 # the first token is the one a new operator starts with. That a GLSL TOP runs its compute shader
@@ -43,6 +48,8 @@ _TOP = {"pixel": ("mode", _MODE, "vertexpixel"), "compute": ("mode", _MODE, "com
 _RUNS = {"TOP:glsl": _TOP, "TOP:glslmulti": _TOP,
          "POP:glslcopy": {"primCompute": ("primcomputemethod", _METHOD, "custom"),
                           "vertCompute": ("vertcomputemethod", _METHOD, "custom")}}
+
+_SHADER = {"compute": "compute", "primCompute": "primitive", "vertCompute": "vertex"}
 
 # {operator: {role: what TouchDesigner says when the stage runs and is empty}}
 _ERRORS = {
@@ -64,9 +71,10 @@ _QUIET = {
                        "shader\""}}
 
 
-def kept(op: dict) -> bool:
-    """The design asks for every helper DAT of ``op``."""
-    return _design.yes_or_no(op.get(KEEP)) is True
+def kept(op: dict, tree) -> bool:
+    """The design asks for every helper DAT of ``op``: there, on a component around it, or for
+    the whole design. The nearest one counts."""
+    return _design.yes_or_no(tree.said_around(op, KEEP)) is True
 
 
 def _chosen(params: dict, codes: dict, menu: str, words: Dict[str, tuple]) -> Optional[str]:
@@ -97,18 +105,21 @@ def left_out(op: dict, name: str, token: str, op_specs, params: dict, codes: dic
     """{slot: the usual name} of the helper DATs of ``op``, called ``name``, that a build leaves
     out. ``params`` and ``codes`` as ``design.merged_params`` and ``param_names.codes_given``
     have them, ``beside`` the names on its level, ``tree`` the design (``design.read``)."""
-    if token not in _RUNS or kept(op) or op.get("shader_dat") or "shader_dat" in params:
+    if token not in _RUNS or kept(op, tree) or op.get("shader_dat") or "shader_dat" in params:
         return {}
     beside, found = beside or (), {}
     compute = _parts.runs_compute(name, op, op_specs, params, codes, beside)
     has_pixel = any(spec.get("role") == "pixel" for spec in op_specs)
     for slot, spec in enumerate(op_specs):
         role, usual = spec.get("role"), f"{name}{spec.get('suffix', '')}"
-        given = _design.value_of(params, spec.get("host_param"), codes)
+        link = spec.get("host_param")
+        given = _design.value_of(params, link, codes)
         if (_runs(token, role, params, codes, compute) is False
                 and not _layout.link_value(given) and not _values.is_raw(given)
                 and not _parts.is_text(_parts.docked_text(op, role, not has_pixel)[1])
-                and usual not in beside and not tree.mentions(usual)):
+                and usual not in beside
+                and not tree.words.name(usual, spec.get("suffix", ""))
+                and not any(map(tree.words.parameter, (link, _RUNS[token][role][0])))):
             found[slot] = usual
     return found
 
@@ -130,6 +141,31 @@ def flags(op: dict, name: str, token: str, op_specs, params: dict, codes: dict,
     return found
 
 
+def not_run(tree) -> List[str]:
+    """One sentence for each shader the design gives an operator that starts at another stage,
+    where the design does not write the menu that says so. One that writes it, or sets it in a
+    script, has chosen."""
+    specs, said = _layout.load_docked_specs(), []
+    beside = {scope: {node.name for node in nodes} for scope, nodes in tree.scopes().items()}
+    for node in tree.in_design_order():
+        token = "" if node.is_container or node.is_palette else _parts.written_token(node)
+        params = (node.params_or_none() or {}) if token in _RUNS else {}
+        codes = _names.codes_given(params, token)
+        here = (node.name, node.raw)
+        for role, (menu, words, wanted) in _RUNS.get(token, {}).items():
+            rest = (specs[token], params, codes, beside.get(node.scope, ()))
+            starts = next(iter(words))
+            if (starts == wanted or menu in codes.values() or tree.words.parameter(menu)
+                    or not _parts._has_shader(*here, role, *rest)
+                    or _parts.runs_compute(*here, *rest)):
+                continue
+            said.append(f"'{node.rel_path}' ({token}): the design gives a {_SHADER[role]} shader and "
+                        f"no \"{menu}\", so the operator starts at \"{starts}\" and that shader "
+                        f"does not run. To run it, set \"{menu}\": \"{wanted}\". To keep it for "
+                        f"later, set \"{menu}\": \"{starts}\".")
+    return said
+
+
 def _is_emptied(given) -> bool:
     """The design writes the parameter empty; a plain "" is left to the build, which docks the
     helper (``param_values.is_empty``)."""
@@ -138,18 +174,24 @@ def _is_emptied(given) -> bool:
     return isinstance(given, dict) and _values.is_empty(given)
 
 
+def _is_no_answer(value) -> bool:
+    return value is not None and _design.yes_or_no(value) is None
+
+
 def emptied(tree) -> Tuple[List[str], List[str]]:
     """(refusals, warnings): one sentence for each stage the design leaves empty and the operator
     runs, and one for a ``keep_helpers`` that is neither yes nor no."""
     specs, refused, warned = _layout.load_docked_specs(), [], []
     beside = {scope: {node.name for node in nodes} for scope, nodes in tree.scopes().items()}
+    if _is_no_answer(tree.network.get("keep_helpers")):
+        refused.append(f"the design: \"{KEEP}\" must be true or false. {_KEEPS}")
     for node in tree.in_design_order():
+        op = node.raw
+        if _is_no_answer(op.get(KEEP)):
+            refused.append(f"'{node.rel_path}': \"{KEEP}\" must be true or false. {_KEEPS}")
         if node.is_container or node.is_palette:
             continue
-        op, token = node.raw, _parts.written_token(node)
-        if op.get(KEEP) is not None and _design.yes_or_no(op[KEEP]) is None:
-            refused.append(f"'{node.rel_path}': \"{KEEP}\" must be true or false. true keeps every "
-                           f"helper DAT TouchDesigner makes with the operator.")
+        token = _parts.written_token(node)
         if token not in _ERRORS and token not in _QUIET:
             continue
         params = node.params_or_none() or {}
@@ -181,6 +223,10 @@ def left_out_sentence(names) -> str:
     """What the build answer says of the DATs ``names`` (paths) that it left out."""
     shown = ", ".join(names[:20]) + (f" and {len(names) - 20} more" if len(names) > 20 else "")
     return (f"{shown}: the shader DAT(s) of a stage the operator does not run, which would hold "
-            f"TouchDesigner's example only. To have one, give the operator that shader, or "
-            f"\"{KEEP}\": true for all its helper DATs. Someone who switches the operator to that "
-            f"stage in TouchDesigner adds the DAT by hand: it is not made again.")
+            f"TouchDesigner's example only. To have one, put \"{KEEP}\": true on the operator, on "
+            f"a component around it or on the design: all helper DATs are made then, and the "
+            f"shader that runs stays the same. To give an operator another shader, write in "
+            f"\"parameters\" which one runs too: \"mode\" (\"vertexpixel\" or \"compute\") of a GLSL "
+            f"TOP, \"primcomputemethod\" or \"vertcomputemethod\" (\"custom\") of a GLSL Copy POP. "
+            f"Someone who switches to such a stage in TouchDesigner adds the DAT by hand: it is not "
+            f"made again.")

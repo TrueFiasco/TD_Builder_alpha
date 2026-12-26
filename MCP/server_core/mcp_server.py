@@ -2652,7 +2652,7 @@ async def list_tools() -> list[Tool]:
                 "`shader`/`pixel_shader`, `compute_shader` (a GLSL TOP runs it with `mode` "
                 "`compute`, set when it has no pixel shader), a GLSL MAT `vertex_shader` (unknown names "
                 "get the stub shader). The DAT of a stage that does not run is left out (`left_out` names it); "
-                "`\"keep_helpers\": true` on the operator keeps all its helper DATs. Custom parameters of a COMP go in `customPars`. A Text, Table or Execute DAT may take `\"file\": \"my_fx/sim.glsl\"` "
+                "`\"keep_helpers\": true` on the operator, a component around it or the design keeps all helper DATs. Custom parameters of a COMP go in `customPars`. A Text, Table or Execute DAT may take `\"file\": \"my_fx/sim.glsl\"` "
                 "(synced unless `\"sync\": false`; components that name one path share the file). The path "
                 "is relative to the output folder; with no text in the design the file has to be "
                 "there before the build. A Table DAT's `.csv` is cut at commas, any other file "

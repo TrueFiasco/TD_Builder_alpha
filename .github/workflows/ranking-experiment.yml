@@ -1,0 +1,139 @@
+# Ranking experiment — a branch's search against main's, started by hand
+# (docs/CI.md, "Ranking experiment"; ticket 339).
+#
+# Not a gate: nothing but a person starts it, and it is red only when it could
+# not measure, never because the branch is worse.
+#
+# main, the branch and main again run in ONE job, so the numbers come from one
+# machine, and the two runs of main show the noise. The committed baseline was
+# measured on another machine and is not used here.
+#
+# The checkout at the top is the workflow's own: it gives the scorer, the
+# questions, the knowledge base and the Python packages of BOTH sides. Only the
+# search code comes from sides/main and sides/branch.
+#
+# The job runs the branch's code with the rights of the branch it was started
+# from. So the token can only read and is not left in the checkouts, the branch
+# input is only ever a ref for checkout (refs/heads/: a branch of this
+# repository, not a pull request from a fork) and otherwise travels through
+# env:, and the caches are restored and never saved: a cache saved here would be
+# read by every other lane.
+name: Ranking experiment
+run-name: "Ranking experiment: ${{ inputs.branch }}, ${{ inputs.queries }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch of this repository to hold against main"
+        required: true
+        type: string
+      queries:
+        description: "Question file in eval/ (how long each takes: docs/CI.md)"
+        type: choice
+        default: labeled_queries
+        options:
+          - labeled_queries
+          - heldout_queries
+          - param_unnamed_queries
+          - heldout_param_unnamed
+          - sweet16_queries
+          - coverage_subset
+
+permissions:
+  contents: read
+
+jobs:
+  ranking-experiment:
+    runs-on: windows-latest        # as kb-full
+    timeout-minutes: 330
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+      BRANCH: ${{ inputs.branch }}
+      QUERIES: ${{ inputs.queries }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          path: sides/main
+          persist-credentials: false
+      - name: Checkout the branch
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/${{ inputs.branch }}
+          path: sides/branch
+          persist-credentials: false
+      # No `cache: pip`: it saves at the end of the job (see the top).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install full deps (pyproject + dev extra)
+        run: pip install ".[dev]"
+      # Key and path list as in kb-full.yml.
+      - name: Restore KB (release asset, keyed by the pinned sha256)
+        uses: actions/cache/restore@v4
+        with:
+          key: kb-v1-${{ hashFiles('scripts/vector_db_release.json') }}
+          path: |
+            KB/operators.json
+            KB/knowledge_graph_enhanced.gpickle
+            KB/vector_db
+            KB/lexical_index
+            KB/models
+            KB/sources.lock.json
+            KB/docked_contents.json
+      - name: Fetch KB on cache miss (sha256-verified before extract)
+        run: python scripts/fetch_vector_db.py
+      - name: HuggingFace model cache
+        uses: actions/cache/restore@v4
+        with:
+          key: hf-minilm-v1
+          path: ~/.cache/huggingface
+
+      - name: One scorer for both sides, and what differs between them
+        run: python eval/ranking_experiment.py prepare --sides sides --results "$RUNNER_TEMP/ranking"
+      # Online, unlike the eval: a model that is not in the cache is fetched here.
+      - name: Does the whole search run on both sides?
+        env:
+          HF_HUB_OFFLINE: "0"
+          TRANSFORMERS_OFFLINE: "0"
+        run: |
+          for side in main branch; do
+            python eval/ranking_experiment.py check --side "$side" --sides sides --kb KB \
+              --results "$RUNNER_TEMP/ranking"
+          done
+      # The command of kb-full, from each side's own folder, on one knowledge base. The three
+      # run side by side: the eval pins itself to one processor thread, and the runner has four.
+      # One that breaks leaves no result, and the summary step is red then.
+      - name: Retrieval eval of main, the branch, and main again (each the median of 3)
+        run: |
+          for run in main branch main_again; do
+            mkdir -p "$RUNNER_TEMP/ranking/$run"
+            python "sides/${run%_again}/eval/run_eval.py" --backend enhanced --repeats 3 \
+              --kb KB --queries "eval/$QUERIES.jsonl" \
+              --gt-types eval/ground_truth/operator_types.json \
+              --out "$RUNNER_TEMP/ranking/$run/result.json" --stage-dir "$RUNNER_TEMP/ranking/$run" \
+              > "$RUNNER_TEMP/ranking/$run/log.txt" 2>&1 &
+          done
+          wait
+          for run in main branch main_again; do
+            echo "::group::$run"; cat "$RUNNER_TEMP/ranking/$run/log.txt"; echo "::endgroup::"
+          done
+      - name: Summary
+        run: |
+          python eval/ranking_experiment.py report --results "$RUNNER_TEMP/ranking" \
+            --branch="$BRANCH" --queries "eval/$QUERIES.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ranking-experiment
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/ranking

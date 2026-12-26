@@ -108,9 +108,10 @@ repeats it; none of them is a promise about a later version.
 
 - **Build correctness**: every operator built offline, unpacked again with TouchDesigner's own
   `toeexpand` and compared with the same operator captured from a running TouchDesigner 2025.32820:
-  **the operator type was exact for all 636 that could be compared** (18 July 2026, before release
-  0.2.1). The check needs TouchDesigner, so no automatic job runs it, and no full run is recorded
-  since then or against a newer TouchDesigner.
+  **the operator type was exact for all 636 that could be compared** (26 December 2026, with the
+  builder and knowledge base of this release and the `toeexpand` of 2025.33550). With their
+  parameters 667 of 674 entries passed; the other seven are names TouchDesigner retired, which a
+  build refuses. The check needs TouchDesigner, so no automatic job runs it.
 - **Retrieval quality**: on the labeled questions the right entry is among the first five answers in
   **93%** of cases (knowledge base 0.2.2, 17 December 2026). A nightly job asks the same questions
   again and fails when the scores drop. Before release 0.2.0, hybrid retrieval (dense + BM25 +

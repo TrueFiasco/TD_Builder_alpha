@@ -31,7 +31,9 @@ Expected: structured results drawn from the canonical KB
 
 Use **`td_build_project`** with a small network spec (operators + connections +
 parameters). It writes the packed `.toe` or `.tox`, with its unpacked folder beside it —
-**no running TouchDesigner required**, only its `toecollapse` program.
+**no running TouchDesigner required**, only its `toecollapse` program. A design with a shader,
+script or table also gets the files those DATs are linked to; `files_needed` in the answer names
+them.
 
 Then validate and convert without TD:
 

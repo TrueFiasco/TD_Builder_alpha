@@ -19,11 +19,9 @@
 # env:, and the caches are restored and never saved: a cache saved here would be
 # read by every other lane.
 name: Ranking experiment
-run-name: "Ranking experiment: ${{ inputs.branch || github.ref_name }}, ${{ inputs.queries || 'labeled_queries' }}"
+run-name: "Ranking experiment: ${{ inputs.branch }}, ${{ inputs.queries }}"
 
 on:
-  push:                            # temporary, for the proof runs
-    branches: [claude/youthful-brown-yrx2o3]
   workflow_dispatch:
     inputs:
       branch:
@@ -54,8 +52,8 @@ jobs:
         shell: bash
     env:
       PYTHONUTF8: "1"
-      BRANCH: ${{ inputs.branch || github.ref_name }}
-      QUERIES: ${{ inputs.queries || 'labeled_queries' }}
+      BRANCH: ${{ inputs.branch }}
+      QUERIES: ${{ inputs.queries }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,7 +67,7 @@ jobs:
       - name: Checkout the branch
         uses: actions/checkout@v4
         with:
-          ref: refs/heads/${{ inputs.branch || github.ref_name }}
+          ref: refs/heads/${{ inputs.branch }}
           path: sides/branch
           persist-credentials: false
       # No `cache: pip`: it saves at the end of the job (see the top).

@@ -2,6 +2,7 @@
 on 26 December 2026 (ticket 337), and stand-ins for them. Shared by the tests of the offline
 build (``engine/test_docked_dats_placed.py``) and of the live side
 (``unit/test_docked_dats_one_rule.py``)."""
+import re
 import types
 from dataclasses import dataclass, field
 
@@ -98,3 +99,47 @@ def tiles(*hosts) -> dict:
         for d in one.docked:
             out[d.name] = (d.nodeX, d.nodeY, d.nodeWidth, d.nodeHeight, one.name)
     return out
+
+
+# Three rows on which the advice failed when it was followed word by word (the independent read
+# of pull request 426, and the live reading): (kind, name, x), "n" is a Null TOP.
+ROWS = {
+    "one between each two": [("g", "g1", 0), ("n", "n1", 150), ("g", "g2", 300), ("n", "n2", 450),
+                             ("g", "g3", 600), ("n", "n3", 750)],
+    "one where the second goes": [("g", "g1", 0), ("g", "g2", 150), ("n", "n1", 480)],
+    "eight": [("g", f"g{i}", 150 * (i - 1)) for i in range(1, 9)],
+}
+
+_STEP = re.compile(
+    r"'(?P<one>[^']+)' (?P<by>\d+) to the right of '(?P<left>[^']+)'"
+    r"|the row \((?P<row>[^)]+)\) each (?P<each>\d+) to the right of the one before"
+    r"|every operator to the right of '(?P<last>[^']+)' (?P<on>\d+) further right")
+
+
+def follow(at: dict, said: str) -> dict:
+    """Where the operators ``at`` {name: x} stand for somebody who does what the overlap advice
+    ``said`` says, word by word and in its order. Words this does not know fail."""
+    at = dict(at)
+    (steps,) = re.findall(r"What clears them[^:]*: (.*?); or another row\.", said)
+    rest = _STEP.sub("", steps).replace(", ", "")
+    assert not rest, rest
+    for m in _STEP.finditer(steps):
+        if m["one"]:
+            at[m["one"]] = at[m["left"]] + int(m["by"])
+        elif m["row"]:
+            row = re.findall(r"'([^']+)'", m["row"])
+            if "..." in m["row"]:
+                names = sorted(at, key=at.get)
+                row = names[names.index(row[0]):names.index(row[-1]) + 1]
+                assert f": {len(row)} operators in the order they stand" in m["row"]
+            for left, right in zip(row, row[1:]):
+                at[right] = at[left] + int(m["each"])
+        else:
+            x = at[m["last"]]
+            at = {n: v + int(m["on"]) if v > x else v for n, v in at.items()}
+    return at
+
+
+def moved(tiles_: dict, at: dict) -> dict:
+    """The tiles with their operators at ``at``; a docked DAT goes with its operator."""
+    return {n: (t[0] + at[t[4] or n] - tiles_[t[4] or n][0], *t[1:]) for n, t in tiles_.items()}

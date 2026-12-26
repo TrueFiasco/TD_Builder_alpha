@@ -106,17 +106,17 @@ def test_two_glsl_tops_150_apart_name_the_helper_dats_that_collide():
     got = _advice(DESIGN_B)
     assert got == [
         "Advisory, the build goes ahead: nodes would sit on top of each other at the "
-        "top level (2 overlaps): 'glsl1_pixel' (docked to glsl1) and 'glsl2_compute' "
-        "(docked to glsl2); 'glsl1_info' (docked to glsl1) and 'glsl2_pixel' (docked to "
-        "glsl2). Docked DATs sit 120 below their operator, 160 apart: leave 160 across "
-        "per docked DAT before the next operator, or use another row."], got
+        "top level (2 overlaps): 'glsl1_compute' (docked to glsl1) and 'glsl2_info' (docked "
+        "to glsl2); 'glsl1_info' (docked to glsl1) and 'glsl2_pixel' (docked to glsl2). "
+        "Docked DATs sit 120 below their operator, 160 apart. What clears them: 'glsl2' 480 "
+        "to the right of 'glsl1'; or another row."], got
 
 
 def test_one_operator_between_still_leaves_one_pair():
     assert _advice(DESIGN_C) == []          # no positions: placed for you, no advice
     got = _advice(DESIGN_C_150)
     assert len(got) == 1 and "(1 overlap)" in got[0]
-    assert "'glsl1_info' (docked to glsl1) and 'glsl2_compute' (docked to glsl2)" in got[0]
+    assert "'glsl1_compute' (docked to glsl1) and 'glsl2_pixel' (docked to glsl2)" in got[0]
 
 
 def test_many_nodes_on_one_spot_give_one_short_line():
@@ -144,7 +144,7 @@ def test_nested_container_names_its_path():
     assert len(got) == 1, got
     assert got[0].startswith("Advisory, the build goes ahead: nodes would sit on top of "
                              "each other in 'outer/inner' (2 overlaps)")
-    assert "'g1_pixel' (docked to g1) and 'g2_compute' (docked to g2)" in got[0]
+    assert "'g1_info' (docked to g1) and 'g2_pixel' (docked to g2)" in got[0]
 
 
 def test_a_comp_with_children_in_operators_is_a_container_tile():
@@ -158,20 +158,20 @@ def test_a_comp_with_children_in_operators_is_a_container_tile():
 def test_a_design_that_points_the_glsl_elsewhere_docks_no_helper_there():
     # glsl1 carries no shader: its pixel shader is the design's own DAT 'mine'.
     g1 = {"name": "glsl1", "type": "glsl", "family": "TOP", "position": [0, 0],
-          "parameters": {"pixeldat": "mine"}}
+          "keep_helpers": True, "parameters": {"pixeldat": "mine"}}
     mine = {"name": "mine", "type": "text", "family": "DAT", "position": [0, 900],
             "content": "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"}
     got = _advice({"operators": [g1, mine, _glsl("glsl2", position=[150, 0])]})
-    # glsl1 docks no _pixel (slot 1 stays empty), so only glsl1_info meets glsl2_pixel.
+    # glsl1 docks no _pixel and leaves no place for it: only its _compute meets a DAT.
     assert len(got) == 1 and "(1 overlap)" in got[0], got
-    assert "'glsl1_info' (docked to glsl1) and 'glsl2_pixel' (docked to glsl2)" in got[0]
+    assert "'glsl1_compute' (docked to glsl1) and 'glsl2_pixel' (docked to glsl2)" in got[0]
 
 
 def test_a_shader_beside_a_link_docks_its_helper_under_the_linked_name():
     # Ticket 78: glsl1 carries the shader and names the DAT it goes in. The builder docks
     # that DAT (it used to dock none and drop the text), so the planner counts it.
     g1 = _glsl("glsl1", parameters={"pixeldat": "mine"}, position=[0, 0])
-    got = _advice({"operators": [g1, _glsl("glsl2", position=[150, 0])]})
+    got = _advice({"operators": [g1, _glsl("glsl2", position=[-150, 0])]})
     assert len(got) == 1 and "(2 overlaps)" in got[0], got
     assert "'mine' (docked to glsl1)" in got[0]
 
@@ -258,9 +258,9 @@ def test_ticket_18_tiles_read_back_from_the_built_files(tmp_path):
              for p in root.glob("*.n")}
     # Placed for you (ticket 19): each GLSL TOP leaves 160 per docked DAT before the next.
     assert tiles == {"noise1": (0, 0), "glsl1": (150, 0), "glsl2": (630, 0), "null1": (1110, 0),
-                     "glsl1_compute": (150, -120), "glsl1_pixel": (310, -120),
-                     "glsl1_info": (470, -120), "glsl2_compute": (630, -120),
-                     "glsl2_pixel": (790, -120), "glsl2_info": (950, -120)}
+                     "glsl1_pixel": (150, -120), "glsl1_info": (310, -120),
+                     "glsl1_compute": (470, -120), "glsl2_pixel": (630, -120),
+                     "glsl2_info": (790, -120), "glsl2_compute": (950, -120)}
 
 
 def test_tox_build_names_the_overlap_too(tmp_path):

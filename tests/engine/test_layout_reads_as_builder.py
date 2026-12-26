@@ -425,7 +425,7 @@ def test_td_validate_says_what_the_build_says_for_glsl_without_a_family(tmp_path
     report = _validate(placed)
     b = _build(tmp_path / "placed", placed)
     assert _overlap_warnings(report) == _advisories(b) != []
-    assert "'g1_pixel' (docked to g1) and 'g2_compute' (docked to g2)" in _advisories(b)[0]
+    assert "'g1_info' (docked to g1) and 'g2_pixel' (docked to g2)" in _advisories(b)[0]
 
 
 @pytest.mark.requires_kb

@@ -13,7 +13,7 @@ Every op you create gets an explicit position the same call. If you create three
 - **Sibling of an existing op** (parallel chain, no connection): `new.nodeX = sibling.nodeX`, `new.nodeY = sibling.nodeY + 150`
 - **First op in an empty container**: set it to `(0, 0)` on purpose; the next one grows right or down from there. The rule "never (0,0)" means an op left where TouchDesigner drops it, not one you set there
 - **Sidecar ops** (Info DATs, callback DATs, helper Text DATs documenting an op): place ~150 below the op they document — they're not part of the data flow
-- **Ops with docked helpers** (GLSL ops, Script ops): the helpers sit 120 below their op and 160 apart to the right, which is where a row 150 below would go. Put the next row 300 below such an op, and when the op to its right has helpers too, step right 160 for each helper of the left op (a GLSL TOP has three: 480)
+- **Ops with docked DATs** (GLSL ops, Script ops): the DATs lie in one row under their op, 120 below it and 160 apart, which is where a row 150 below would go. Put the next row 300 below such an op. **The step to the right is 150 for an op with one docked DAT or none, and 160 for each docked DAT of an op with more**, hidden ones counted (a click shows them): GLSL POP, DMX Out POP, Blob Track TOP 320; GLSL TOP, GLSL Multi TOP, GLSL MAT 480; GLSL Copy POP 640. The DATs of a component made in TouchDesigner are as large as it, so there it is 190 each: GLSL COMP 380, Engine COMP 570. The answer of `create_td_node` names the DATs, their places and the `nodeX` from which the next op is clear
 
 Read direction in TD networks is **left → right** (data) with **control/ancillary ops below**. Don't break that.
 
@@ -59,23 +59,25 @@ their own positions and visibly separate. TD's network editor moves the group wh
 *drag*, but the Python API has **no group-move**: you only get `op.docked` (read the
 children) plus per-op `nodeX`/`nodeY`. So the unit of layout is **the op plus its docked
 helpers**, and you position it with one primitive. Every `execute_python_script` already
-has `place(host, x, y)`; it is the same code `create_td_node` uses. An older webserver
-component lacks it, so define it yourself if the name is missing:
+has `place(host, x, y)`; it is the same code `create_td_node` uses, and it puts the DATs
+where an offline build puts them: the shader that runs straight under the op, hidden DATs
+last. An older webserver component lacks it; if the name is missing, this comes close:
 
 ```python
 def place(host, x, y):
-    """Position an op AND its docked children as a group (children laid out below)."""
+    """Position an op AND its docked children as a group: one row below, hidden ones last."""
     host.nodeX, host.nodeY = x, y
-    for i, child in enumerate(host.docked):   # reads docking live — generic, no per-op data
-        child.nodeX, child.nodeY = x + i * 160, y - 120
+    for d in sorted(host.docked, key=lambda d: (not d.showDocked, d.type == 'info')):
+        d.nodeX, d.nodeY = x, y - d.nodeHeight - 30
+        x += d.nodeWidth + 30
 
 place(op('/project1/glsl1'), 0, 0)   # NOT `glsl1.nodeX = ...` directly when it has docked DATs
+place(op('/project1/glsl2'), 480, 0)   # a GLSL TOP docks three DATs: 3 * 160
 ```
 
 Prefer creating an op at its final position (the auto-docked children land correctly and
 you never move them); use `place()` for any *re-layout* of an existing group. (The offline
-builder already positions docked children at `host + offset` at build time — `place()` is
-the live-side equivalent.)
+builder already positions docked children by the same rule at build time.)
 
 **Anti-patterns to refuse:**
 

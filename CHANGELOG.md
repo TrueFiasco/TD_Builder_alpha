@@ -3,6 +3,21 @@
 ## Unreleased
 
 ### Changed
+- **Knowledge base 0.3.0, for TouchDesigner 2025.33550** (ticket 06; release `kb-v0.3.0`).
+  **After updating the code run `python scripts/fetch_vector_db.py` with the AI app closed**: a
+  0.3.0 server beside the 0.2.2 knowledge base says "incompatible". The download grows from
+  109 to 287 MiB, because it brings both search models in a second form (ONNX) and a vector for
+  each parameter. Nothing in 0.3.0 reads those: the files ship now, the code follows in 0.3.1. Entries below that say "takes effect at the
+  next KB rebuild" are in this one.
+  - It covers all 655 operators of 2025.33550 (674 entries, 19 of them retired names), with
+    parameter names, menus and starting values measured in that build, and 7,950 text chunks
+    (6,549 before).
+  - Menus the computer fills (fonts, cameras, sensors, screen sources) carry no list: what they
+    offer depends on the computer.
+  - On the search questions of the last release the right answer is among the first five as often
+    as before (93 %), and more often in first place (0.83 to 0.85). How-to nDCG@10 fell from 0.72 to
+    0.67: the top ten hold more right answers than before (29, were 22), but the knowledge base
+    holds more pages that count as right, and the score divides by those.
 - **`multiply` and `difference` stay what they are** (ticket 320; a fix in built files). The
   builder's table of menu words turned `"operand": "multiply"` into `mult` and `difference`
   into `diff`, on the eight TOPs with that parameter (Circle, Composite, Constant, Edge, Layer
@@ -2727,7 +2742,7 @@
 - **A search no longer leaves out chunks that lie nearest to the question** (ticket 06). Chroma's
   index looks at 100 chunks for each question unless told otherwise. On 111 of the 261 eval
   questions it left out one or more of the 40 nearest, and on 3 the nearest of all. The build now
-  stores 1,000 in the KB: 2 questions still miss one, none the nearest. A question takes about
+  stores 1,000 in the KB: 6 questions still miss one, none the nearest or one of the nearest five. A question takes about
   1 ms more, the server's start is the same. It takes a rebuilt KB. The index of a user's own
   components keeps Chroma's 100 for now.
 - **The widgets of a printed control panel no longer lie on one another, and the widget

@@ -223,7 +223,7 @@ artifact or HuggingFace model is already on disk; the fetch step fails if the
 public HTTPS download did not happen and verify (`SHA256 verified`) or if it
 needed the `gh` fallback. Weekly and by hand only (dispatch with `ref` set to a
 release tag to prove that tag installs), never on pull requests: it downloads
-the ~116 MB KB and the full ML stack. No secrets — the release asset is public.
+the ~287 MiB KB and the full ML stack. No secrets — the release asset is public.
 
 It first ran on 2026-12-21, on the Monday schedule, and passed: the KB came over HTTPS and printed
 `SHA256 verified`, and the acceptance + measure suite gave 49 passed, 5 skipped. It has not been

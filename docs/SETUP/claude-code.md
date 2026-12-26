@@ -150,7 +150,7 @@ Both lines should end in `Connected`. For the live server that means the server 
 not mean TouchDesigner answered.
 
 Then start a new Claude Code session and ask: **"Call get_server_info."** The answer's `version`
-should be `0.2.1`. With TouchDesigner open and the component in the project, ask for **`get_td_info`**
+should be `0.3.0`. With TouchDesigner open and the component in the project, ask for **`get_td_info`**
 to check the live side.
 
 ## 6. Remove

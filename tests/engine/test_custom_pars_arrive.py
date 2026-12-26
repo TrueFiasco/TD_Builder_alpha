@@ -34,6 +34,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 from core import custom_pars, design as design_reader, operator_flags  # noqa: E402
+from core import starting_values  # noqa: E402
 
 pytestmark = pytest.mark.requires_kb
 
@@ -116,6 +117,14 @@ def _built(tools, design, mode):
     assert (verdict["valid"], errors, warnings) == (True, [], []), verdict
     assert (answer["status"], built_warnings) == ("SUCCESS", []), answer
     return files, list(answer.get("adjusted") or [])
+
+
+def _of_the_design(lines, token, expected):
+    """``lines`` of a .parm file without those the build adds for a parameter the design
+    leaves out (``core/starting_values.py``; the KB has the values since 0.3.0). A line
+    under such a name that ``expected`` holds stays, so a wrong value there still shows."""
+    codes = starting_values.load().values.get(token, {})
+    return [x for x in lines if x in expected or x.split(" ", 1)[0] not in codes]
 
 
 def _refused(tools, design, mode):
@@ -358,6 +367,10 @@ GROUPS = {
 }
 
 
+TOKENS = {"geometry": "COMP:geo", "camera": "COMP:cam", "container": "COMP:container",
+          "base": "COMP:base"}
+
+
 @both_modes
 @pytest.mark.parametrize("label", list(GROUPS))
 def test_a_built_in_name_for_a_list_wins_too(tools, label, mode):
@@ -366,7 +379,8 @@ def test_a_built_in_name_for_a_list_wins_too(tools, label, mode):
     kind, pars, values, lines, renamed = GROUPS[label]
     files, adjusted = _built(tools, _panel(kind, pars, values), mode)
     asked = re.compile(r"[rt][xyz] |bg|[A-Z]")
-    assert sorted(x for x in files["ctl.parm"] if asked.match(x)) == sorted(lines)
+    got = [x for x in files["ctl.parm"] if asked.match(x)]
+    assert sorted(_of_the_design(got, TOKENS[kind], lines)) == sorted(lines)
     assert len(adjusted) == len(renamed) and all(a in b for a, b in zip(renamed, adjusted))
 
 
@@ -503,7 +517,8 @@ def test_the_guides_example_is_a_design_with_every_control(tools, mode):
         f'Active Active {NUMBER} 2 1 "" "" Controls 1',
         f'Mode Mode {NUMBER} 2 0 soft "" Controls 4097 2 soft Soft hard Hard 2']
     assert parm == ["Speed 64 2.5", "Mode 64 hard"]
-    assert files["lfo1.parm"][1:-1] == ["frequency 49 0 parent().par.Speed"]
+    lines = ["frequency 49 0 parent().par.Speed"]
+    assert _of_the_design(files["lfo1.parm"][1:-1], "CHOP:lfo", lines) == lines
 
 
 @both_modes

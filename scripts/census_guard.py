@@ -25,11 +25,10 @@ Six checks, five against the committed census snapshot and one on the KB alone:
 
 THE THREE NUMBERS, which must never be conflated (owner ruling):
     655 = operators in TouchDesigner   (this census, build 2025.33550)
-    650 = KB coverage                  (669 entries minus 19 fossils)
-    669 = KB entries                   -- and ONLY where it literally means that
-669 - 19 + 5 = 655: the five operators 2025.33550 added (KNOWN_HOLES) have no
-entry until the next KB rebuild adds them; then coverage is 655 again, the KB
-has 674 entries and KNOWN_HOLES is empty.
+    655 = KB coverage                  (674 entries minus 19 fossils)
+    674 = KB entries                   -- and ONLY where it literally means that
+Coverage and census are equal since KB 0.3.0, so KNOWN_HOLES is empty. They part
+again when a new TouchDesigner brings operators the KB has no entry for.
 
 Checkers are pure functions returning a list of finding strings, so the negative
 tests can doctor a snapshot in memory and assert the exact finding. `--self-test`
@@ -59,8 +58,8 @@ KB_OPERATORS_PATH = REPO / "KB" / "operators.json"
 
 EXPECTED_SCHEMA = "td_census/1"
 EXPECTED_BUILD = "099.2025.33550"
-EXPECTED_KB_ENTRIES = 669
-EXPECTED_KB_COVERAGE = 650
+EXPECTED_KB_ENTRIES = 674
+EXPECTED_KB_COVERAGE = 655
 
 # Owner ruling, live-verified 2026-07-17 and re-verified 2026-07-18 at 32820;
 # re-captured at 2025.33070 on 2026-12-16 (+glTF In/Out COMP, +Script POP) and at
@@ -72,14 +71,10 @@ FAMILY_PINS: dict[str, int] = {
 }
 EXPECTED_TOTAL = sum(FAMILY_PINS.values())  # 655
 
-# Real operators the KB has no entry for at all. The rebuild of 2026-12-17 added
-# the last ten; TouchDesigner 2025.33550 brought these five, which the corrections
-# for 2025.33550 add at the next rebuild. Remove them here in the change that
-# publishes that rebuild: once the KB has them, the anti-rot check below fails
-# until they leave this list.
-KNOWN_HOLES: frozenset[str] = frozenset({
-    "colormixPOP", "delaunayPOP", "nuitrackCHOP", "nuitrackTOP", "timefilterPOP",
-})
+# Real operators the KB has no entry for at all. Empty since KB 0.3.0. When a new
+# TouchDesigner brings operators, they stand here until the change that publishes the
+# KB with them: once the KB has them, the anti-rot check below fails until they leave.
+KNOWN_HOLES: frozenset[str] = frozenset()
 
 # KB entries that are not creatable in the pinned build -- deprecated classes and
 # pre-rename fossils. Keyed (family, name) because that is how the KB identifies
@@ -107,13 +102,13 @@ KNOWN_FOSSILS: frozenset[tuple[str, str]] = frozenset({
 # as it does EXPECTED_KB_ENTRIES: the guard prints every number that moved. Look at a
 # drop before you accept it.
 MENU_PINS: dict[str, dict[str, int]] = {
-    "CHOP": {"menus": 843, "without list": 0, "words": 3175, "unknown type": 141, "text + list": 8},
-    "TOP": {"menus": 1669, "without list": 148, "words": 10820, "unknown type": 476, "text + list": 0},
-    "SOP": {"menus": 269, "without list": 1, "words": 1058, "unknown type": 207, "text + list": 0},
-    "DAT": {"menus": 332, "without list": 0, "words": 2584, "unknown type": 57, "text + list": 3},
-    "COMP": {"menus": 864, "without list": 0, "words": 3848, "unknown type": 445, "text + list": 0},
-    "MAT": {"menus": 417, "without list": 0, "words": 2287, "unknown type": 37, "text + list": 0},
-    "POP": {"menus": 697, "without list": 11, "words": 3587, "unknown type": 260, "text + list": 6},
+    "CHOP": {"menus": 851, "without list": 1, "words": 3197, "unknown type": 141, "text + list": 9},
+    "TOP": {"menus": 1704, "without list": 152, "words": 10976, "unknown type": 478, "text + list": 0},
+    "SOP": {"menus": 272, "without list": 1, "words": 1067, "unknown type": 207, "text + list": 0},
+    "DAT": {"menus": 337, "without list": 0, "words": 2619, "unknown type": 54, "text + list": 0},
+    "COMP": {"menus": 883, "without list": 1, "words": 3914, "unknown type": 445, "text + list": 0},
+    "MAT": {"menus": 421, "without list": 0, "words": 2346, "unknown type": 37, "text + list": 0},
+    "POP": {"menus": 723, "without list": 3, "words": 3853, "unknown type": 272, "text + list": 12},
 }
 
 # Menus whose default, as the KB has it, is not a word on the KB's own list. Keyed
@@ -129,7 +124,10 @@ KNOWN_DEFAULTS_OFF_LIST: frozenset[tuple[str, str, str]] = frozenset({
     ("COMP", "glTF Out COMP", "instancerottoorder"),
     ("MAT", "GLSL MAT", "glslversion"), ("TOP", "GLSL Multi TOP", "glslversion"),
     ("TOP", "GLSL TOP", "glslversion"), ("TOP", "Movie File Out TOP", "videocodec"),
-    ("TOP", "Remap TOP", "interp"),
+    ("TOP", "Remap TOP", "interp"), ("TOP", "Text TOP", "antialias"),
+    ("SOP", "OpenVR SOP", "model"), ("TOP", "Point File In TOP", "red"),
+    ("TOP", "Point File In TOP", "green"), ("TOP", "Point File In TOP", "blue"),
+    ("TOP", "SICK TOP", "red"), ("TOP", "SICK TOP", "green"), ("TOP", "SICK TOP", "blue"),
 })
 
 

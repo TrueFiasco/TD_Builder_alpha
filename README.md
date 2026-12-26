@@ -1,4 +1,4 @@
-# TD Builder — v0.2.1
+# TD Builder — v0.3.0
 
 A **key-free** Python system for AI-driven generation, validation, and conversion of
 TouchDesigner networks, exposed to LLM clients as **two MCP servers**, plus live
@@ -53,7 +53,7 @@ py -3.11 -m venv .venv
 # 2. Install (single editable install + dev/test extras): the largest step, several minutes
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 
-# 3. Download the knowledge base (~108 MB zip) — public HTTPS, no GitHub account needed
+# 3. Download the knowledge base (~287 MiB zip) — public HTTPS, no GitHub account needed
 #    Run it again after updating the code: it fetches the KB only if the release changed.
 #    Close your AI app first when updating: its running server keeps the KB files in use.
 #    If the connection breaks off, it asks for the rest by itself; if it gives up, run it again.

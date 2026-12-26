@@ -23,10 +23,9 @@ REQUIRES THE KB, in two ways that must BOTH be respected:
 THE THREE NUMBERS, never to be conflated (owner ruling), all asserted here
 against the artifacts rather than quoted:
     655 = operators in TouchDesigner   (the census, build 2025.33550)
-    650 = KB coverage                  (669 entries minus 19 fossils)
-    669 = KB entries
-669 - 19 + 5 = 655: the five operators 2025.33550 added are KNOWN_HOLES until the
-next KB rebuild adds them (then 674 - 19 + 0 = 655).
+    655 = KB coverage                  (674 entries minus 19 fossils)
+    674 = KB entries
+674 - 19 + 0 = 655: KB 0.3.0 has every operator of 2025.33550, so KNOWN_HOLES is empty.
 """
 from __future__ import annotations
 
@@ -82,14 +81,12 @@ def test_kb_entries_absent_from_the_census_are_exactly_the_19_fossils():
 
 
 def test_the_owner_arithmetic_closes():
-    """669 KB entries - 19 fossils + 5 holes = 655 census, derived rather than
-    asserted -- this is the ruling reproduced from the artifacts. The holes are
-    the five operators TouchDesigner 2025.33550 added, until a rebuild adds them."""
+    """674 KB entries - 19 fossils + 0 holes = 655 census, derived rather than
+    asserted -- this is the ruling reproduced from the artifacts."""
     resolved, unresolved = G.resolve_kb_to_census(_kb_operators(), GT)
-    assert len(_kb_operators()) == 669
+    assert len(_kb_operators()) == 674
     assert len(unresolved) == 19
-    assert G.KNOWN_HOLES == {"colormixPOP", "delaunayPOP", "nuitrackCHOP", "nuitrackTOP",
-                             "timefilterPOP"}
+    assert G.KNOWN_HOLES == set()
     assert len(_kb_operators()) - len(unresolved) + len(G.KNOWN_HOLES) == 655
     assert CENSUS["total_operators"] == 655
 
@@ -113,25 +110,25 @@ def test_counts_are_clean():
 def test_kb_coverage_is_the_census_less_the_known_holes():
     census_types = {t for names in CENSUS["operators"].values() for t in names}
     resolved, _ = G.resolve_kb_to_census(_kb_operators(), GT)
-    assert len(census_types & resolved) == 650          # 655 once the rebuild adds the holes
+    assert len(census_types & resolved) == 655
 
 
 def test_len_kb_operators_is_the_only_honest_entry_count():
-    """STANDING TRAP PIN. `len(OperatorRegistry().operators)` is larger than 669 --
+    """STANDING TRAP PIN. `len(OperatorRegistry().operators)` is larger than 674 --
     the registry additionally keys every operator under its build_token alias
     (operator_registry.py:129-139). A count-truth check written against the
     registry would pin a fiction and pass while lying.
 
     This test exists so that "simplifying" the loader to use the registry turns
-    something red instead of silently changing what 669 means.
+    something red instead of silently changing what 674 means.
     """
     from engine.core.operator_registry import OperatorRegistry
 
     reg = OperatorRegistry()
-    assert len(_kb_operators()) == 669
+    assert len(_kb_operators()) == 674
     assert len(reg.operators) > len(_kb_operators()), (
         "the registry is expected to be alias-inflated; if this fails the alias "
-        "keying changed and the 669 number must be re-derived deliberately")
+        "keying changed and the 674 number must be re-derived deliberately")
     assert reg.get_statistics()["total_operators"] == len(reg.operators)
 
 

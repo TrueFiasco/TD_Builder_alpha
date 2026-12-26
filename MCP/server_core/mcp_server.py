@@ -1484,7 +1484,7 @@ _NON_NEGOTIABLES = load_instructions(
 app = Server("touchdesigner-mcp-server", instructions=_NON_NEGOTIABLES)
 
 SERVER_NAME = "touchdesigner-mcp-server"
-SERVER_VERSION = "0.2.1"
+SERVER_VERSION = "0.3.0"
 
 # Server <-> KB version-compat check (Wave 5). Computed here because it needs both
 # SERVER_VERSION (just defined) and the KB manifest version/td_build (loaded above).

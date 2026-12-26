@@ -46,7 +46,7 @@ absolute path, written with `/` (see below). **No API key is needed.**
 - Add **`td-builder-live`** only when TouchDesigner is open (it carries 24 extra tool schemas).
 
 ## 3. Restart Claude Desktop
-Fully quit and reopen. Confirm with **`get_server_info`** — `version` should be `0.2.1`.
+Fully quit and reopen. Confirm with **`get_server_info`** — `version` should be `0.3.0`.
 
 If the servers do not appear, the file is most likely not valid JSON. In PowerShell,
 `Get-Content "$env:APPDATA\Claude\claude_desktop_config.json" -Raw | ConvertFrom-Json` prints an error

@@ -1344,8 +1344,12 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             param_name, param_value = entry.given, entry.value
             if entry.kind == _MENU.BLOCKS or (
                     entry.kind in (_MENU.RESOLUTION, _MENU.VECTOR) and entry.written
-                    and str(entry.written) != str(param_name)):
-                # a list under a label, and a list of blocks (ticket 254)
+                    and str(entry.written) != str(param_name)
+                    and not _MENU.as_the_table_wrote(param_name, entry.names[:len(
+                        param_value) if isinstance(param_value, (list, tuple)) else None],
+                        td_type)):
+                # a list under a label, and a list of blocks (ticket 254); not where the
+                # old table wrote the same fields (translate: tx, ty, tz), as on main
                 self._adjusted[f"{name}: {param_name} written as "
                                f"{_short_list(entry.names)}"] = True
             if entry.kind == _MENU.BLOCKS:

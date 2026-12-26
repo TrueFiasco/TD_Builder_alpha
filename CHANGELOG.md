@@ -2672,9 +2672,14 @@
     warning in both tools that names the operator's place, its fields, the rest, and what
     to write instead (`'c/n1': parameter 'period' has 1 field, period, and the list gives 2
     values. Left over: 2. Give it one value: {"period": 1}.`). For a list of names under a
-    parameter that takes one operator (a Select TOP's `top`) the advice gives one name; under
-    one that takes texts (a Select CHOP's `channames`) also, where the parameter takes
-    several, one text with a space between (`{"channames": "chan1 chan2"}`). A list of
+    parameter that takes texts (a Select CHOP's `channames`) the advice gives one name, and,
+    where the parameter takes several, one text with a space between (`{"channames": "chan1
+    chan2"}`). A list for one word of a menu or one text of operator names (a Select TOP's
+    `top`, a Composite TOP's `operand`) is not split: ticket 253's rule stands, and it is
+    written as text with that warning, and null or an object in it is refused. Where the old
+    table wrote the same fields (`translate`: `tx`, `ty`, `tz`), no `adjusted` line says so,
+    as before; ticket 258 still asks the table which of a built-in list name and a declared
+    parameter is meant (`pivot` beside a declared `Pivot`). A list of
     operators for a parameter that takes several is ticket 251's: `split_list` asks
     `op_paths.names_as_text` first, and the list is written as one text, nothing warned
     (`geometry 0 "geo1 geo2"` on a Render TOP). The advice never

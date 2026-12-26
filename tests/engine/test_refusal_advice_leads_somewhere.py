@@ -206,9 +206,7 @@ ROWS = {
     "two names for the one operator of a Select TOP": (
         {"operators": [_op("a", "noise", "TOP"), _op("n2", "noise", "TOP"),
                        _op("sel1", "select", "TOP", parameters={"top": ["a", "n2"]})]},
-        # the first name is written, and both tools say what is left over (tickets 254, 245)
-        "'sel1': parameter 'top' has 1 field, top, and the list gives 2 values. Left over: "
-        "\"n2\". Give it one name: {\"top\": \"a\"}.", "both",
+        "'top' takes one operator: give it one name.", "build",
         {"operators": [_op("a", "noise", "TOP"), _op("n2", "noise", "TOP"),
                        _op("sel1", "select", "TOP", parameters={"top": "a"})]},
         lambda root: "top 0 a" in _text(root, "sel1.parm").splitlines()),

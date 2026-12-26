@@ -373,6 +373,23 @@ def _not_listed(param_name, value, names: tuple, token: str) -> Optional[str]:
 _ALPHA_ALONE = {"colora": "alpha", "bgcolora": "bgalpha"}
 
 
+def table_fields(param_name, token: str) -> tuple:
+    """The fields the old table splits a list under ``param_name`` into on the operator
+    ``token``, with a colour's alpha (``pivot``: pivotx, pivoty, pivotz), or () for a name it
+    does not have. Ticket 258 asks it whether a built-in list name or a declared parameter
+    is meant, as it did before ticket 254."""
+    lower = str(param_name).lower()
+    return _with_its_alpha(tuple(VECTOR_PARAMS[lower]), token) if lower in VECTOR_PARAMS else ()
+
+
+def as_the_table_wrote(param_name, names, token: str) -> bool:
+    """Whether a list under ``param_name`` goes to the fields ``names`` that the old table
+    wrote it to as well (``translate`` of a Geometry COMP: tx, ty, tz, also for two values;
+    a colour with its alpha): then the build says nothing of where it went, as before."""
+    table = table_fields(param_name, token)
+    return bool(table) and bool(names) and tuple(names) == table[:len(names)]
+
+
 def _with_its_alpha(names: tuple, token: str) -> tuple:
     """The names of a colour's components on the operator ``token``: a Constant TOP has
     ``colorr``, ``colorg``, ``colorb`` and ``alpha``, a Text TOP ``bgalpha`` behind
@@ -471,6 +488,14 @@ def split_list(param_name, value, token: str) -> Optional[Split]:
         # space between (op_paths.names_as_text, ticket 251): no list to split.
         if not value or _op_paths.names_as_text(token, found.code, value) is not None:
             return None
+        # One word of a menu or one text of operator names keeps ticket 253's rule: the list
+        # is written as text with a warning (list_for_one), and null or an object in it is
+        # refused. Only a field that holds a value is split here.
+        try:
+            if _one_of(token, found.code)[0] is not None:
+                return None
+        except Exception:  # noqa: BLE001 -- no KB, or a node no lookup can read
+            pass
         return Split(ONE, found.names, found.code)
     if found is not None:
         if found.names == ("resolutionw", "resolutionh"):

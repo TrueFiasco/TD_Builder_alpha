@@ -584,10 +584,12 @@ REAL_WARNED = [
     ("lag", "CHOP", {"lag": [0.1, 0.2, 7]}, "'n1': parameter 'lag' has 2 fields, lag1, lag2, and "
      "the list gives 3 values. Left over: 7. Give one value for each field: {\"lag\": [0.1, "
      "0.2]}.", ["lag1 0 0.1", "lag2 0 0.2"]),
-    # A parameter that takes one operator (a list for one that takes several is one text,
+    # A parameter that takes one operator keeps ticket 253's rule, as on main: the list is
+    # written as text, and both tools say so (a list for one that takes several is one text,
     # ticket 251: FOLLOWED)
-    ("select", "TOP", {"top": ["a", "b"]}, "'n1': parameter 'top' has 1 field, top, and the "
-     "list gives 2 values. Left over: \"b\". Give it one name: {\"top\": \"a\"}.", ["top 0 a"]),
+    ("select", "TOP", {"top": ["a", "b"]}, "'n1': parameter 'top' is ['a', 'b']. It is written "
+     "as the text \"['a', 'b']\", which names no operator. 'top' takes one operator: give it one "
+     "name. Write {\"top\": \"a\"}.", ['top 0 "[\'a\', \'b\']"']),
     ("select", "CHOP", {"channames": ["chan1", "chan2"]}, "'n1': parameter 'channames' has 1 "
      "field, channames, and the list gives 2 values. Left over: \"chan2\". Give one name, "
      "{\"channames\": \"chan1\"}; where the parameter takes several, give them in one text with "

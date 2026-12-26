@@ -358,17 +358,16 @@ def test_td_validate_refuses_a_child_key_given_as_an_object(key):
     assert not valid and _problems(design)[0] in said
 
 
-def test_the_parent_form_beside_a_list_of_its_own_is_refused_for_a_tox(tmp_path):
-    """A .tox build writes inside a parent only the operators that name it; what the
-    parent lists itself was dropped. A .toe build does not read ``"parent"`` and writes
-    the list."""
+@BOTH
+def test_the_parent_form_beside_a_list_of_its_own_is_one_component(tmp_path, tox):
+    """What the component lists and what names it as "parent" are both its inside, in both
+    modes (ticket 97, ``test_parent_form_has_one_reading.py``). A .tox build dropped the
+    one, so it was refused; a .toe build left the other at the top level."""
     design = {"operators": [_geo(operators=[_sphere("own")]), _sphere("s", parent="geo1")]}
-    problems = _problems(design, as_tox=True)
-    assert len(problems) == 1 and "'own'" in problems[0] and '"parent"' in problems[0]
-    assert problems[0] in _refusal(tmp_path / "tox", design, tox=True)
-    assert _problems(design, as_tox=False) == []
-    b, root = _build(tmp_path / "toe", design)
-    assert (b.project_dir / f"{root}/geo1/own.n").is_file()
+    assert _problems(design, as_tox=tox) == []
+    b, root = _build(tmp_path, design, tox)
+    assert sorted(p.name for p in (b.project_dir / root / "geo1").glob("*.n")) == ["own.n", "s.n"]
+    assert not (b.project_dir / root / "s.n").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -556,6 +555,15 @@ def test_td_validate_refuses_such_a_text_in_the_same_sentence(case):
     assert not valid and _problems(design)[0] in said
 
 
+KEYS = [["pos", "r", "g", "b", "a"], ["0", "0", "0", "0", "1"], ["1", "1", "1", "1", "1"]]
+KEYS_TEXT = "\n".join("\t".join(row) for row in KEYS)
+
+
+def _ramp(keys):
+    """The Table DAT with a Ramp TOP's keys is a helper the build docks to it."""
+    return {"name": "ramp1", "type": "ramp", "family": "TOP", "keys": keys}
+
+
 TEXT_KEPT = {
     "a shader and no link": {"operators": [_glsl(pixel_shader=SHADER)]},
     "the same text in two fields": {"operators": [_glsl(shader=SHADER, pixel_shader=SHADER)]},
@@ -573,6 +581,15 @@ TEXT_KEPT = {
     "a table as tab-separated text": {"operators": [
         {"name": "t", "type": "table", "family": "DAT", "content": "a\tb\n1\t2\n"}]},
     "a shader in a linked build": {"standalone": False, "operators": [_glsl(shader=SHADER)]},
+    "a ramp's keys as rows": {"operators": [_ramp(KEYS)]},
+    "a ramp's keys as text": {"operators": [_ramp(KEYS_TEXT)]},
+    "a ramp's keys as rows, linked": {"standalone": False, "operators": [_ramp(KEYS)]},
+    "a ramp's keys as text, linked": {"standalone": False, "operators": [_ramp(KEYS_TEXT)]},
+    "a table's rows, linked": {"standalone": False, "operators": [
+        {"name": "t", "type": "table", "family": "DAT", "rows": KEYS, "file": "tables/t.tsv"}]},
+    "a table as text, linked": {"standalone": False, "operators": [
+        {"name": "t", "type": "table", "family": "DAT", "content": KEYS_TEXT,
+         "file": "tables/t.tsv"}]},
     "a script CHOP's callbacks": {"operators": [
         {"name": "s", "type": "script", "family": "CHOP", "callbacks": "def onCook(op):\n\treturn\n"}]},
 }
@@ -710,11 +727,13 @@ def test_rows_given_twice_as_argument_and_in_the_design_are_refused(server, tmp_
     """``table_data`` is an argument of the tool and may also stand in the design: the
     same rows twice are one, two different sets are a refusal."""
     import asyncio
+
+    import design_tools
     table = {"name": "t", "type": "table", "family": "DAT"}
     design = {"operators": [table], "table_data": {"t": [["a"]]}}
-    same = asyncio.run(server._run_build(copy.deepcopy(design), None, {"t": [["a"]]}, "p",
-                                         str(tmp_path / "same"), "tox"))
-    assert same["status"] != "ERROR" or "table_data" not in same["message"], same
+    same = design_tools.build(server, tmp_path / "same", design, "tox", table_data={"t": [["a"]]})
+    assert same["status"] == "SUCCESS", same
+    assert design_tools.cells(tmp_path / "same" / "p.tox.dir" / "p" / "t.table") == [["a"]]
     other = asyncio.run(server._run_build(copy.deepcopy(design), None, {"t": [["b"]]}, "p",
                                           str(tmp_path / "other"), "tox"))
     assert other["status"] == "ERROR" and "'t'" in other["message"] \

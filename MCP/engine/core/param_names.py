@@ -361,19 +361,32 @@ def _does_not_fit(td_type: str, given, value, records: dict, code: str) -> Lead:
                       f"{advice}", tuple(carry) or (code,))
 
 
-def lead(td_type: str, given, value=ANY) -> Lead:
+def list_misfit(td_type: str, given, value) -> Lead:
+    """``lead`` for the list ``value`` given for a parameter of one field, which gets the
+    first of it (``menu_values.split_list``, ticket 254). What the label of a switch does not
+    take is left out whole, so the sentence shows the list."""
+    found = lead(td_type, given, value_to_judge(value[0]))
+    if not found.why or len(value) == 1:
+        return found
+    return found._replace(why=found.why.replace(_shown(value[0]), _shown(list(value)), 1))
+
+
+def lead(td_type: str, given, value=ANY, *, first=True) -> Lead:
     """Where the name ``given`` leads on the operator with build token ``td_type``.
 
     In this order: the table of words; a parameter's own name, in any letter case (ticket
     156: TouchDesigner does not read it under another), an old name it still takes, one the
-    KB is known to lack; the same without spaces, hyphens and underscores; a label, in one
-    word or as the dialog shows it ("Filter Size"); a label without its number ("Texture" for
-    the first of four). A name found nowhere comes back as given.
+    KB is known to lack; the same without spaces, hyphens and underscores, unless that is the
+    label of another ("Slider 1" of a Joystick CHOP is ``slider0``); a label, in one word or
+    as the dialog shows it ("Filter Size"); a label without its number ("Texture" for the
+    first of four; not with ``first`` off, for a list). A name found nowhere comes back as
+    given.
 
     ``value`` decides about a label (ticket 273). It leads to a switch or a menu only when the
     value is one of theirs: ``folder`` with a path is not the switch ``foldercol`` of a Folder
     DAT. Of several parameters with one label it leads to the one the value fits, else the
-    value is left out and all are named. An ``Unjudged`` value fits everywhere.
+    value is left out and all are named. An ``Unjudged`` value fits everywhere. A list is
+    judged by the rules for lists (``list_misfit``; ``menu_values.list_for_one`` for a menu).
 
     Raises what ``load_kb`` raises when there is no KB and the table does not know the word."""
     name, word = str(given).strip().lower(), _one_word(given)
@@ -386,11 +399,13 @@ def lead(td_type: str, given, value=ANY) -> Lead:
     codes = codes_of(td_type)
     records, former, numbered = _words_of(td_type)
     known = (*MEASURED_CODES.get(td_type, ()), *TAKEN_BUT_NOT_LISTED.get(td_type, ()))
-    for spelled in (name, word):
+    labelled = labels_of(td_type).get(word, ())
+    anothers = labelled and not set(codes.get(word, ())) & set(labelled)
+    for spelled in (name,) if anothers else (name, word):
         if spelled in codes:        # one that fits two parameters is not guessed
             return Lead(codes[spelled][0] if len(codes[spelled]) == 1 else given)
         if spelled in known or (
-                spelled in former and former[spelled] not in labels_of(td_type).get(word, ())):
+                spelled in former and former[spelled] not in labelled):
             return Lead(spelled)
     found = _label_codes(td_type, word)
     if len(found) > 1:              # a button beside another parameter is no place for a value
@@ -398,10 +413,11 @@ def lead(td_type: str, given, value=ANY) -> Lead:
         found = tuple(c for c in found if _fits(records[c], value)) or found
         if len(found) > 1:
             return _shared(given, value, records, found)
-    code = found[0] if found else numbered.get(word)
+    code = found[0] if found else numbered.get(word) if first else None
     if code is None:
         return Lead(given)
-    if records[code].get("type") in ("toggle", "menu") and not _fits(records[code], value):
+    if records[code].get("type") in ("toggle", "menu") \
+            and not isinstance(value, (list, tuple)) and not _fits(records[code], value):
         return _does_not_fit(td_type, given, value, records, code)
     return Lead(code)
 
@@ -523,14 +539,41 @@ DATS_WITH_OWN_TEXT_FILE = frozenset((
     "DAT:panelexec", "DAT:parexec", "DAT:pargroupexec"))
 
 
+def constant_file(value) -> Optional[str]:
+    """The path a value of ``file`` is, given as a text or as ``{"value": <text>}``; None for
+    an expression, for ``{"raw": X}``, which is written as it stands, and for what is no
+    text (ticket 265)."""
+    if isinstance(value, dict):
+        if _param_values.is_raw(value):
+            return None
+        try:
+            value, expr, _promote = _param_values.value_and_expr("", "file", value)
+        except ValueError:              # no value at all: the checks of the parameters say so
+            return None
+        if expr:
+            return None
+    return value if isinstance(value, str) else None
+
+
 def text_file(params: dict, op_file, token: str) -> Optional[str]:
     """The file the DAT of build token ``token`` has its own text in, as the design gives it:
-    the operator's own ``file`` field, else the parameter ``file``, each only as a text. None
-    for a DAT that keeps no text of its own in ``file`` and one that names none."""
+    the operator's own ``file`` field, else the parameter ``file``, each only as a constant
+    (``constant_file``). None for a DAT that keeps no text of its own in ``file`` and one that
+    names none."""
     if token not in DATS_WITH_OWN_TEXT_FILE:
         return None
     under = [value for key, value in params.items() if str(key).lower() == "file"]
-    return next((f for f in (op_file, *under[-1:]) if f and isinstance(f, str)), None)
+    return next(filter(None, map(constant_file, (op_file, *under[-1:]))), None)
+
+
+def file_expression(params: dict, op_file, token: str) -> bool:
+    """Whether the design gives the ``file`` of such a DAT as an expression, and no constant
+    path beside it: what it names is known only when it runs."""
+    if token not in DATS_WITH_OWN_TEXT_FILE or text_file(params, op_file, token):
+        return False
+    under = [value for key, value in params.items() if str(key).lower() == "file"]
+    return any(isinstance(value, dict) and not _param_values.is_raw(value)
+               and constant_file(value) is None for value in (op_file, *under[-1:]) if value)
 
 
 def take_file_link(params: dict, op_file, token: str) -> Optional[dict]:

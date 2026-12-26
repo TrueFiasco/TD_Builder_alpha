@@ -22,6 +22,7 @@ tier_policy module, loaded here by file path.
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib.util
 import json
 import sys
@@ -163,6 +164,15 @@ def test_load_tier_map_matches_json_classes():
 # --------------------------------------------------------------------------
 # 3. Read-only-mode decision matrix (tier_policy.read_only_denial)
 # --------------------------------------------------------------------------
+
+def test_the_committed_tox_carries_this_list():
+    """Ticket 196: read-only mode in the component goes by the copy in its .tox."""
+    hashes = REPO / "MCP" / "td-webserver" / "mcp_webserver_base.hashes.json"
+    embedded = json.loads(hashes.read_text(encoding="utf-8"))["files"]["live_tool_risk.json"]
+    ours = hashlib.sha256(RISK_JSON.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+    assert embedded == ours, (
+        "live_tool_risk.json changed: run py -3.11 MCP/td-webserver/build_standalone_tox.py")
+
 
 def test_read_only_denial_matrix():
     tm, _ = tier_policy.load_tier_map()

@@ -97,6 +97,23 @@ _HOW = {
 }
 
 
+def _free_attribute(params, told=None) -> int:
+    """The first attribute number neither the design uses (attr0name, attr1name, ...) nor
+    the advice has given another missing attribute (``told``: field -> number). Two missing
+    attributes get two numbers: one attribute holds one (ticket 251)."""
+    used = {int(m.group(1)) for m in (re.match(r"attr(\d+)", str(k), re.I) for k in params)
+            if m} | set((told or {}).values())
+    return next(i for i in range(len(used) + 1) if i not in used)
+
+
+def _how(field: str, params, told: dict) -> str:
+    if field in _ATTRIBUTES:
+        if field not in told:
+            told[field] = _free_attribute(params, told)
+        return f'give it an attribute: attr{told[field]}name "{field}"'
+    return _HOW[field]
+
+
 _EXPRESSION = "\0expression"
 # the setting's value -> whether it switches a field on; any other value (an expression, a
 # label) cannot be judged here, and the field then exists when the design uses it
@@ -228,6 +245,26 @@ def is_item(td_type: str, code) -> bool:
     return bool(base) and re.match(rf"{base}(\d|$)", str(code), re.I) is not None
 
 
+def _used(td_type: str, params, base: str) -> frozenset:
+    """The field names and value names the design gives its items (``point_fields``)."""
+    return frozenset(re.sub(rf"^{base}\d*", "", str(c).lower()) for c in params
+                     if is_item(td_type, c))
+
+
+def takes_number(td_type: str, params: Dict[str, Any], code) -> bool:
+    """Whether the value ``code`` of an item (``pt3posx``) takes a number under these
+    operator parameters: a position, a weight, a component of an attribute; not a toggle,
+    a menu, nor a layer's TOP (ticket 259). Asked of the fields themselves, since the KB
+    lists the first points only."""
+    m = re.match(r"pt\d+(.*)$", str(code), re.I | re.S)
+    if td_type not in POINT_POPS or m is None:
+        return False
+    fields, _unknown = point_fields(td_type, params, _used(td_type, params, "pt"))
+    end = m.group(1).lower()
+    return any(f + s == end and type(d) in (int, float)
+               for f, spec in fields.items() for s, d in zip(spec.suffixes, spec.defaults))
+
+
 def take(td_type: str, params: Dict[str, Any], owner: str):
     """Split the list items off an operator's parameters.
 
@@ -240,9 +277,8 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
     base = "lay" if layers else "pt"
     what = "layer" if layers else "point"
     rest, got, errors, warnings, count = {}, {}, [], [], 0
-    used = frozenset(re.sub(rf"^{base}\d*", "", str(c).lower()) for c in params
-                     if is_item(td_type, c))
-    fields, unknown = (_LAYER, []) if layers else point_fields(td_type, params, used)
+    fields, unknown = (_LAYER, []) if layers else point_fields(td_type, params,
+                                                               _used(td_type, params, base))
     for name in [] if layers else _taken_names(params, fields):
         errors.append(f"'{owner}': its attribute '{name}' and a setting of its points would both "
                       f"use the parameter pt0{name}; rename the attribute.")
@@ -258,6 +294,7 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
         ends.setdefault(f, (f, None))
     guess = any(re.match(r"attr\d", str(k), re.I) and _plain(v) == _EXPRESSION
                 for k, v in params.items())
+    told: dict = {}       # a missing attribute -> the number the advice gave it
 
     def give(item, field, suffix, value, code):
         if (item, field, suffix) in got:
@@ -299,10 +336,15 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
                 why = "only the points of a Line POP have it"
             elif known and (known != "pos" or td_type == "POP:point"):
                 why = (f"a {what} of this operator has it only once the operator is set up for "
-                       f"it: {_HOW[known]}")
+                       f"it: {_how(known, params, told)}")
             elif any(end.startswith(u) for u in unknown):
                 why = (f"the builder does not know how TouchDesigner stores the attribute '{end}' "
                        f"with this name or type")
+            elif layers:
+                why = (f"the build writes only {base}{item}top and {base}{item}bypass of a layer. "
+                       f"Its other fields (opacity, place, scale) come with a switch of the "
+                       f"operator such as enableopac, and the build does not know their names: "
+                       f"set them once the file is open")
             else:
                 why = (f"a {what} of this operator has no such field; it has "
                        + (", ".join(f"{base}{item}{e}" for e in ends) or "none"))
@@ -355,16 +397,14 @@ def cparm_text(base: str, fields: Dict[str, Field]) -> str:
 
 
 def design_item_list_findings(builder_json,
-                              token_of: Optional[Callable[[dict], Optional[str]]] = None,
-                              as_tox: bool = False):
+                              token_of: Optional[Callable[[dict], Optional[str]]] = None):
     """td_validate's half: [("error" | "warning", message)] for every list in a builder-shape
     design, at any depth, in the builder's words. The nodes are the ones the builder
-    writes, each with the parameters it merges and the token it writes (core/design.py;
-    ``as_tox`` reads the ``"parent"`` form as the .tox builder does). ``token_of(node)``
-    -> "POP:line" or None, when given, stands in for the token."""
+    writes, each with the parameters it merges and the token it writes (core/design.py).
+    ``token_of(node)`` -> "POP:line" or None, when given, stands in for the token."""
     from .param_names import item_list_names        # which asks this module for the fields
     findings = []
-    for node in _design.read(builder_json, as_tox=as_tox).in_design_order():
+    for node in _design.read(builder_json).in_design_order():
         params = node.params_or_none()     # None: the build refuses the node itself
         if params and not node.is_palette:
             name = str(node.raw.get("name") or node.raw.get("path") or "?")

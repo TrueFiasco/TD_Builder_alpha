@@ -906,7 +906,7 @@ def test_a_401_without_a_fault_in_the_file_keeps_its_sentence(token_file, call_t
     if raw:
         token_file.write_bytes(raw)
     text = call_tool()
-    assert "Either the token is wrong" in text and "cooking is switched off" in text
+    assert "The token is most likely wrong" in text and "cooking was switched off" in text
 
 
 def test_the_default_file_is_named_without_the_home_folder(client_mod, monkeypatch, tmp_path):

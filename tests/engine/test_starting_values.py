@@ -401,6 +401,13 @@ def test_a_name_the_file_already_has_is_never_written(line):
     assert starts.complete(text, {"timeslice": (True, None)}, _parm_line) == (text, 0)
 
 
+def test_the_second_line_of_a_text_is_no_parameter():
+    """A title of two lines whose second one begins like a parameter's name (ticket 260)."""
+    text, wrote = starts.complete('?\ntext 0 "one\nfont two"\n?\n', {"font": ("Arial", None)},
+                                  _parm_line)
+    assert (text, wrote) == ('?\ntext 0 "one\nfont two"\nfont 0 Arial\n?\n', 1)
+
+
 @pytest.mark.parametrize("text", ["", "?\n", "lag1 0 0.5\n", "?\nlag1 0 0.5\n", "?\r\n?\r\n"])
 def test_a_file_of_another_shape_is_left_alone(text):
     assert starts.complete(text, {"timeslice": (True, None)}, _parm_line) == (text, 0)
@@ -600,20 +607,17 @@ def test_nodes_the_build_makes_itself_are_not_touched(tmp_path, kb, tox):
     assert "zz_probe" not in _parm(top, "ramp1_keys")
     assert _parm(top, "ramp1")["dat"] == "0 ramp1_keys"
     assert "zz_probe" not in _parm(top.parent, top.name)
-    if tox:
-        assert _parm(top, "made_up") == {}
-        assert _parm(top, "made_up/lag1") == {"timeslice": "0 on", **SNAP}
-    else:
+    assert _parm(top, "made_up") == {}
+    assert _parm(top, "made_up/lag1") == {"timeslice": "0 on", **SNAP}
+    if not tox:
         assert "zz_probe" not in _parm(top.parent, "perform")
-        assert _parm(top, "lag1") == {"timeslice": "0 on", **SNAP}
     assert b.starting_values == 2
 
 
 @BOTH
 def test_every_depth_and_every_writer(tmp_path, kb, tox):
     """A container, an operator that is a component with children, an operator inside
-    each, and the parent of the "parent" form (a .tox reads it; a .toe leaves the
-    operator at the top)."""
+    each, and the parent of the "parent" form."""
     design = {
         "operators": [
             _node("cam1", "COMP:cam", operators=[_node("lag1", "CHOP:lag")]),
@@ -626,7 +630,7 @@ def test_every_depth_and_every_writer(tmp_path, kb, tox):
     assert _parm(top, "cam1") == {"tz": "0 5.0"}
     assert _parm(top, "cam1/lag1") == {"timeslice": "0 on", **SNAP}
     assert _parm(top, "pars1")["bgcolorr"] == f"49 0.0 {UI_RED}"
-    assert _parm(top, "pars1/exec1" if tox else "exec1") == {"language": "0 python"}
+    assert _parm(top, "pars1/exec1") == {"language": "0 python"}
     assert _parm(top, "box") == {"zz_probe": "0 1"}          # a design's own container
     assert _parm(top, "box/lag2") == {"timeslice": "0 on", **SNAP}
     assert _parm(top, "box/cam2") == {"tz": "0 5.0"}

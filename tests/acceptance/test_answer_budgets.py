@@ -78,8 +78,11 @@ def test_expand_summary_over_budget_is_an_overview_that_says_how(probe, tmp_path
     assert "operators" in full and "_truncated" not in full     # under budget: unchanged
     # Shrink the budget below this small network's summary to drive the over-budget path.
     size = len(json.dumps(full).encode("utf-8"))
-    assert size > 4000, size
-    monkeypatch.setattr(probe.mod, "ANSWER_MAX_BYTES", 1024 + 2500)
+    # Still room for some operators beside the overview's own hint, which grew with
+    # ticket 252 (at 2,500 no operator fitted any more).
+    room = 3500
+    assert size > room + 500, size
+    monkeypatch.setattr(probe.mod, "ANSWER_MAX_BYTES", 1024 + room)
     r = probe.call("expand_toe_file", {"toe_path": str(d)})
     env = r.json()
     assert env["ok"] is True and env["meta"].get("truncated") is True
@@ -213,8 +216,17 @@ def test_parameter_usage_returns_each_example_body_once(probe):
 @pytest.mark.parametrize("query", ["GLSL POP compute shader uniforms points",
                                    "Clip Blender CHOP character animation",
                                    "render pass with several lights and cameras"])
-def test_compact_search_fits_budget_and_points_to_the_full_example(probe, query):
-    r = probe.call("hybrid_search", {"query": query, "n_results": 3, "compact": True})
+def test_a_search_fits_the_budget_in_both_forms_and_points_to_the_full_example(probe, query):
+    # The default is the short form (ticket 324): no examples, and the call that gives them.
+    short = probe.call("hybrid_search", {"query": query, "n_results": 3})
+    assert short.ok, short.text[:300]
+    assert _size(short.text) < BUDGET, f"{query}: {_size(short.text)} bytes"
+    answer = json.loads(short.text)
+    assert "find_operator_examples" in answer["_short_form"]
+    assert all("sample_examples" not in rel for rel in answer["relationships"].values())
+    assert all("parameters" not in hit for hit in answer["semantic_results"])
+    # The long form on request: its examples in short, and it fits the same budget.
+    r = probe.call("hybrid_search", {"query": query, "n_results": 3, "compact": False})
     assert r.ok, r.text[:300]
     assert _size(r.text) < BUDGET, f"{query}: {_size(r.text)} bytes"
     rels = json.loads(r.text)["relationships"]

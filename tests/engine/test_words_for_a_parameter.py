@@ -432,6 +432,52 @@ def test_a_label_without_its_number_is_the_first_as_before(fake_kb):
     assert param_names.lead("MAT:phong", "texture", "a").code == "texture1"
 
 
+# A list goes to the fields its name has (tickets 254 and 245), whatever the name is
+@both
+@pytest.mark.parametrize("kind, family, given, lines", [
+    ("displace", "TOP", {"amplitude": [0.1, 0.2, 0.3]},
+     ["displaceweightx 0 0.1", "displaceweighty 0 0.2", "displaceweightz 0 0.3"]),
+    ("displace", "TOP", {"Displace Weight": [0.1, 0.2, 0.3]},
+     ["displaceweightx 0 0.1", "displaceweighty 0 0.2", "displaceweightz 0 0.3"]),
+    ("transform", "TOP", {"Scale": [2, 3]}, ["sx 0 2", "sy 0 3"]),
+    ("circle", "TOP", {"Background Color": [1, 0, 0]},
+     ["bgcolorr 0 1", "bgcolorg 0 0", "bgcolorb 0 0"]),
+    ("audiodevin", "CHOP", {"numchans": [2]}, ["numchan 0 2"]),
+    ("blur", "TOP", {"Filter Size": [9]}, ["size 0 9"]),
+    ("folder", "DAT", {"folder": [True]}, ["foldercol 0 on"]),
+])
+def test_a_list_under_a_word_or_a_label_goes_to_the_same_fields(tmp_path, fake_kb, mode, kind,
+                                                                family, given, lines):
+    design = _design(_op("op1", family, kind, parameters=given))
+    assert _checked(design) == []
+    root, b = _build(tmp_path, design, mode)
+    assert _parm(root, "op1") == lines and b.build_warnings == []
+
+
+@both
+@pytest.mark.parametrize("value, shown", [(["media/clips"], '"media/clips"'),
+                                          (["a", "b"], '["a", "b"]')])
+def test_a_list_for_the_label_of_a_switch_is_left_out_whole(tmp_path, fake_kb, mode, value,
+                                                            shown):
+    """The first of the list was written to the switch, past the rule for one value."""
+    design = _design(_op("f1", "DAT", "folder", parameters={"folder": value}))
+    root, b = _build(tmp_path, design, mode)
+    assert _parm(root, "f1") == []
+    assert _said(b.build_warnings) == _checked(design) == b.build_warnings
+    assert f"so {shown} was left out" in b.build_warnings[0]
+    assert "rootfolder" in b.build_warnings[0]
+
+
+@pytest.mark.requires_kb
+def test_a_label_in_one_word_that_is_another_parameters_name():
+    """"Slider 1" of a Joystick CHOP is ``slider0``; ``slider1`` is the parameter after it."""
+    assert param_names.lead("CHOP:joystick", "Slider 1", 1).code == "slider0"
+    assert param_names.lead("CHOP:joystick", "slider1", 1).code == "slider1"
+    assert param_groups.fields("CHOP:joystick", "Slider 1").code == "slider0"
+    said = param_names.lead("CHOP:oscin", "Sample Rate", 120)
+    assert said.code is None and "samplerate" in said.names
+
+
 # ---------------------------------------------------------------------------------------
 # The names under "params", and the first point of a Line POP
 # ---------------------------------------------------------------------------------------

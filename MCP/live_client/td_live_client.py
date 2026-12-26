@@ -61,6 +61,8 @@ def _load_beside(name: str):
 
 
 td_stall_probe = _load_beside("td_stall_probe")
+# Who is on the port: asked before a call goes out with the token.
+port_check = _load_beside("port_check")
 # What an older webserver component lacks (one row each, with its sentence) and what
 # each live tool is: see that module's docstring.
 bridge_contract = _load_beside("bridge_contract")
@@ -196,6 +198,8 @@ class TDClient:
         headers = {}
         token = _resolve_token()
         if token:
+            await port_check.check(self.base_url, self._read_timeout, verify=_tls_context(),
+                                   explain=_status_message)
             headers["Authorization"] = f"Bearer {token}"
         # trust_env=False: never through a proxy of the environment or the Windows
         # settings, which would receive the token and every script in plain text.
@@ -212,15 +216,23 @@ class TDClient:
         if self._client:
             await self._client.aclose()
 
+    async def _send(self, request: httpx.Request) -> httpx.Response:
+        try:
+            return _answered(await self._client.send(request))
+        except httpx.TransportError as exc:
+            if isinstance(exc, httpx.ConnectTimeout) or not isinstance(exc, httpx.TimeoutException):
+                port_check.forget(self.base_url)
+            raise
+
     async def get(self, endpoint: str, params: dict = None) -> httpx.Response:
-        return _answered(await self._client.get(endpoint, params=params))
+        return await self._send(self._client.build_request("GET", endpoint, params=params))
 
     async def _send_body(self, method: str, endpoint: str, body) -> httpx.Response:
         # httpx makes the bytes (how it writes text differs between its versions), then
         # they are counted, then those same bytes are sent.
         request = self._client.build_request(method, endpoint, json=body)
         _check_request_size(request.content)
-        return _answered(await self._client.send(request))
+        return await self._send(request)
 
     async def post(self, endpoint: str, json: dict = None) -> httpx.Response:
         return await self._send_body("POST", endpoint, json)
@@ -229,7 +241,7 @@ class TDClient:
         return await self._send_body("PATCH", endpoint, json)
 
     async def delete(self, endpoint: str, params: dict = None) -> httpx.Response:
-        return _answered(await self._client.delete(endpoint, params=params))
+        return await self._send(self._client.build_request("DELETE", endpoint, params=params))
 
 
 # The HTTP status of the last answer TouchDesigner gave in this call (None: no answer).
@@ -396,8 +408,8 @@ def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: b
     the stall check's answer (td_stall_probe.Diagnosis) when one was run; without
     it the text is the one from before the check existed.
     """
-    if isinstance(exc, RequestTooLarge):
-        return f"Error (RequestTooLarge): {exc}"
+    if isinstance(exc, (RequestTooLarge, port_check.NotSent)):
+        return f"Error ({type(exc).__name__}): {exc}"
     name = type(exc).__name__
     verdict = getattr(diagnosis, "verdict", None)
     said = getattr(diagnosis, "sentence", "") or ""
@@ -444,14 +456,20 @@ async def _failure_message(exc: BaseException, read_timeout: float = 20.0,
     (the server keeps serving) and name the reason. A failing check gives the old
     text."""
     diagnosis = None
+    waited = getattr(exc, "waited", None)       # set: the question before the call failed
+    if waited is not None:
+        read_timeout, script, edit = waited, False, None
     stage = _stall_stage(exc)
     if stage is not None:
         try:
             diagnosis = await asyncio.to_thread(td_stall_probe.diagnose, TD_API_URL, stage=stage)
         except Exception:
             diagnosis = None
-    return _exception_message(exc, read_timeout=read_timeout, script=script, diagnosis=diagnosis,
+    said = _exception_message(exc, read_timeout=read_timeout, script=script, diagnosis=diagnosis,
                               script_id=script_id, edit=edit)
+    if waited is not None and stage in ("timeout", "lost"):
+        said += " The call was not sent."
+    return said
 
 
 def _status_message(response: httpx.Response) -> str:
@@ -464,10 +482,10 @@ def _status_message(response: httpx.Response) -> str:
                 + fault + (f" Body: {body}" if body else ""))
     if code == 401:
         return (
-            "TD Error (401): TouchDesigner refused the request as unauthorized. Either the "
-            "token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one "
-            "TouchDesigner holds) or cooking is switched off in TouchDesigner, which "
-            "presents as a failed login."
+            "TD Error (401): TouchDesigner refused the request as unauthorized. The token is most "
+            "likely wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one "
+            "TouchDesigner holds). TouchDesigner 2025.32820 was also seen to answer so while "
+            "cooking was switched off (the power button)."
             + (f" Body: {body}" if body else "")
         )
     if code == 413:
@@ -781,11 +799,115 @@ def _other_project_note(data: dict) -> str:
             f"(then: `{before}`). This edit went into the open one: check that it belongs there.")
 
 
+# --- what an edit did that TouchDesigner does not say (ticket 227, MCP API 1.25.0) ---
+_NOTICED_MOST = 400     # characters an answer may grow by
+_NOTICED_PATHS = {"shadersNotRead", "cookingOff"}    # their entries are paths alone
+_SHADER_STATES = {
+    "compiled": "compiles",
+    "failed": "does NOT compile",
+    "missing": "has no shader (its DAT is not there or is empty)",
+    "cooking_off": "was not compiled: cooking is off on `{at}`",
+    "not_run": "does not run the changed DAT in its present `mode`",
+    "no_result": "gives no compile result",
+    "no_info_dat": "was not checked (no Info DAT)",
+}
+# (project, component, file) already said to be loaded from a file. One client process is
+# one session.
+_said_loaded: set = set()
+
+
+class _Entry(dict):
+    """One thing noticed. A field that is not there, or is no text, reads as ``?``: the edit
+    is done, and its answer must not be lost over a remark (ticket 227)."""
+
+    def __getitem__(self, field: str) -> str:
+        value = self.get(field)
+        return value if isinstance(value, str) and value else "?"
+
+
+def _noticed_entries(noticed: dict, kind: str) -> list:
+    """What was noticed of one kind: ``_Entry``s, or texts. Anything else is left out."""
+    entries = noticed.get(kind)
+    return [_Entry(entry) if isinstance(entry, dict) else entry
+            for entry in (entries if isinstance(entries, list) else [])
+            if entry and isinstance(entry, str if kind in _NOTICED_PATHS else dict)]
+
+
+def _noticed_parts(noticed: dict, most: int, project) -> list:
+    """One text per kind, the edit's own doing first, each naming at most ``most``."""
+    parts = []
+    left_out = noticed.get("more") if isinstance(noticed.get("more"), dict) else {}
+
+    def add(kind: str, head: str, shown, tail: str = "") -> None:
+        entries = _noticed_entries(noticed, kind)
+        if not entries:
+            return
+        more = len(entries) - most if len(entries) > most else 0
+        more += left_out[kind] if isinstance(left_out.get(kind), int) else 0
+        parts.append(head + "; ".join(shown(entry) for entry in entries[:most])
+                     + (f" and {more} more" if more else "") + tail)
+
+    add("noWire", "⚠️ `connect()` made no wire: ", lambda e: f"`{e['from']}` and `{e['to']}`", ".")
+    add("deadReferences", "⚠️ Finds no operator, and TouchDesigner does not say so: ",
+        lambda e: f"`{e['path']}` {e['parameter']} = `{e['value']}`", ".")
+    add("endedExpressions", "⚠️ A plain value ended what drove ",
+        lambda e: f"`{e['path']}` {e['parameter']} ({e['was']}"
+                  + (f" `{e['text']}`)" if e.get("text") else ")"), ".")
+    failed = any(e["state"] == "failed" for e in _noticed_entries(noticed, "shaders"))
+    add("shaders", "Shaders after a forced cook: ",
+        lambda e: f"`{e['path']}` " + _SHADER_STATES.get(
+            e["state"], "was not checked").format(at=e["at"]),
+        ". get_glsl_status gives the compiler's lines." if failed else ".")
+    add("shadersNotRead", "Shaders changed and not read, call get_glsl_status: ",
+        lambda path: f"`{path}`", ".")
+    fresh = [e for e in _noticed_entries(noticed, "loadedFromFile")
+             if (project, e["path"], e["file"]) not in _said_loaded]
+    if fresh:
+        parts.append("⚠️ Loaded from a file at every start, so this edit inside is gone then "
+                     "unless the file is saved too: " + "; ".join(
+                         f"`{e['path']}` ({e['file']})" for e in fresh[:most])
+                     + (f" and {len(fresh) - most} more" if len(fresh) > most else "") + ".")
+    add("cookingOff", "⚠️ Cooking is off on ", lambda path: f"`{path}`",
+        ": what is read inside is from the last cook, or black.")
+    if isinstance(noticed.get("lookedAt"), int):
+        parts.append(f"Only the first {noticed['lookedAt']} changes of the script were looked at.")
+    return parts
+
+
+def _noticed_note(data) -> str:
+    """What the component noticed about an edit, in at most ``_NOTICED_MOST`` characters:
+    fewer names first, then whole kinds left out and counted. A component before MCP API
+    1.25.0 sends nothing. That a component is loaded from a file is said once in a session,
+    and counts as said only when it stood in the answer."""
+    noticed = data.get("noticed") if isinstance(data, dict) else None
+    if not isinstance(noticed, dict):
+        return ""
+    project = str(data.get("openProject"))
+    for most in (5, 3, 2, 1):
+        parts = _noticed_parts(noticed, most, project)
+        text = "\n\n" + "\n".join(parts)
+        if len(text) <= _NOTICED_MOST:
+            break
+    left = 0
+    while len(text) > _NOTICED_MOST and parts:
+        parts.pop()
+        left += 1
+        text = "\n\n" + "\n".join(
+            parts + [f"({left} more {'remark' if left == 1 else 'remarks'} did not fit here.)"])
+    if not parts and not left:
+        return ""
+    for entry in _noticed_entries(noticed, "loadedFromFile"):
+        if f"`{entry['path']}` ({entry['file']})" in text:
+            _said_loaded.add((project, entry["path"], entry["file"]))
+    return text
+
+
 def _edit_notes(data) -> str:
     """What follows an edit's answer: a missing restore point, whether Ctrl+Z takes
-    it back, where the network editor moved, whether another project is open."""
+    it back, where the network editor moved, whether another project is open, and what the
+    edit did that TouchDesigner does not say."""
     return (_restore_point_note(data) + _undo_note(data) + _follow_note(data)
-            + _other_project_note(data))
+            + _other_project_note(data) + _noticed_note(data))
 
 
 def _wire_sources(wires) -> str:
@@ -1459,11 +1581,13 @@ def _engine_notes(payload: dict) -> dict:
 
 
 def _engine_note_lines(notes: dict) -> list:
-    """What these tools cannot see: one line when Engine COMPs are in scope, and one
-    when the shader of a GLSL COMP was not checked (MCP API 1.19.0)."""
+    """What these tools cannot see: one line when Engine COMPs are in scope, one when the
+    shader of a GLSL COMP was not checked (MCP API 1.19.0) and one when cooking is off
+    somewhere in scope (MCP API 1.25.0)."""
     lines = []
     for title, key, note in (("Engine COMP(s) here", "engine_comps", "engine_note"),
-                             ("GLSL COMP(s) not checked", "glsl_not_checked", "glsl_note")):
+                             ("GLSL COMP(s) not checked", "glsl_not_checked", "glsl_note"),
+                             ("Cooking is off on", "cooking_off", "cooking_off_note")):
         # A GLSL COMP comes with the reason it was not checked.
         paths = [f"{p.get('path')} ({p.get('why')})" if isinstance(p, dict) else p
                  for p in notes.get(key) or []]
@@ -1999,9 +2123,10 @@ def _project_rows(project) -> str:
                  f"{project.get('saveBuild') or '?'}{f', {when}' if when else ''} |\n")
     modified = project.get("modified")
     if modified is None:
-        unsaved = "unknown (TouchDesigner did not say)"
+        unsaved = "not known (TouchDesigner does not say what was changed by hand)"
     else:
-        unsaved = "yes" if modified else "no"
+        # TouchDesigner does not mark such a change either (read in 2025.33550, component 1.27.0).
+        unsaved = "yes" if modified else "no (a change the project makes by itself does not show here)"
     rows += f"| Unsaved changes | {unsaved} |\n"
     if project.get("api_dirty_since_snapshot"):
         rows += "| Edits through these tools since save_td_project | yes |\n"
@@ -2047,11 +2172,18 @@ def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
 """
     project = info.get("project")
     text += _project_rows(project)
+    file = None
     if isinstance(project, dict) and project.get("folder") and project.get("name"):
-        _remember_project(f"{project['folder']}/{project['name']}")
+        file = f"{project['folder']}/{project['name']}"
+        _remember_project(file)
     if bridge_contract.has("timeline", info):
         text += _timeline_rows(info["timeline"])
     text += _follow_row(info)
+    # Ticket 318: which project it is, before an edit goes into the wrong one.
+    shared = port_check.shared(TD_API_URL, file)
+    not_done = port_check.not_done(TD_API_URL)
+    if not_done and not shared:
+        text += f"| Port check | not done: {not_done} |\n"
     # Session restore point (pre-mutation safety copy). Surface it so the
     # AI can tell the user where rollback lives AND — critically — notice
     # when the best-effort copy did NOT happen (skipped/unavailable), i.e.
@@ -2071,6 +2203,8 @@ def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
                 "point (ask the artist to save once (Ctrl+S), then call "
                 "save_td_project to create a checkpoint).\n"
             )
+    if shared:
+        text += f"\n{shared}\n"
     return [TextContent(type="text", text=text)]
 
 
@@ -2924,6 +3058,10 @@ def _answer_execute_python_script(data: dict, arguments: dict, sent: dict):
         text += f"\n**Stdout**:\n```\n{result['stdout']}\n```\n"
     if result.get("stderr"):
         text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
+    if result.get("loading") is True:
+        text += ("\nTouchDesigner loads the project after this answer: it closes and starts again as "
+                 "a new process, which can take minutes. Call `get_td_info` then; \"Project file\" "
+                 "says what is open.\n")
     text += _edit_notes(result)
     return [TextContent(type="text", text=_cut_answer(text))]
 
@@ -2942,8 +3080,8 @@ def _answer_exec_node_method(data: dict, arguments: dict, sent: dict):
     note = _restore_point_note(payload)
     if note:
         payload = {k: v for k, v in payload.items() if k != "restorePoint"}
-    # `undo` and `openProject` are said in words, only when there is something to say.
-    payload = {k: v for k, v in payload.items() if k not in ("undo", "openProject")}
+    # These are said in words, only when there is something to say.
+    payload = {k: v for k, v in payload.items() if k not in ("undo", "openProject", "noticed")}
     text = json.dumps(payload, indent=2)
     if payload.get("resultError"):
         text += ("\nThe method ran, so what it changed is in the project: do not call it "
@@ -3279,10 +3417,57 @@ def _method_scope(args: dict):
     return _parent_scope(args.get("node_path")), False
 
 
+def _may_close_the_project(script, methods=("quit", "load")) -> bool:
+    """Whether a script reads one of ``methods`` of ``project``, or of something else while
+    it hands ``project`` around under another name. Only decides whether the component is asked
+    something; what is held back is the component's own rule (``utils/unsaved_work.py``)."""
+    try:
+        nodes = list(ast.walk(ast.parse(script)))
+    except (SyntaxError, TypeError, ValueError):
+        return False
+
+    def is_project(node) -> bool:
+        return (isinstance(node, ast.Name) and node.id == "project"
+                or isinstance(node, ast.Attribute) and node.attr == "project"
+                or isinstance(node, ast.ImportFrom)
+                and any(a.name == "project" and a.asname for a in node.names))
+    asked_of = [node.value for node in nodes if isinstance(node, ast.Attribute)]
+    closes = [node.value for node in nodes
+              if isinstance(node, ast.Attribute) and node.attr in methods]
+    handed_on = any(is_project(node) and node not in asked_of for node in nodes)
+    return any(map(is_project, closes)) or bool(closes) and handed_on
+
+
+async def _script_ask_first(arguments: dict) -> Optional[str]:
+    """Ticket 195: a script that closes or replaces the project goes to an older component only
+    with the statement that unsaved work may be lost. It would close at once, and whoever
+    tried it to see the list of unsaved work has lost that work. Ticket 326: with the
+    statement a load does not go to a component that takes it for one."""
+    stated = arguments.get("unsaved_work_is_lost") is True
+    if not _may_close_the_project(arguments.get("script"), ("load",) if stated else ("quit", "load")):
+        return None
+    try:
+        async with TDClient(read_timeout=_ASK_FIRST_SECONDS) as client:
+            response = await client.get("/api/td/server/td")
+        if response.status_code == 200:
+            info = response.json().get("data") or {}
+            looks = bridge_contract.has("closing_over_unsaved_work", info)
+            if not stated:
+                return None if looks else bridge_contract.sentence("closing_over_unsaved_work")
+            return bridge_contract.note_for("load_waits_for_a_save", info) if looks else None
+        why = _status_message(response)
+    except Exception as e:  # noqa: BLE001 - whatever it is, the script is not sent
+        why = await _failure_message(e, read_timeout=_ASK_FIRST_SECONDS)
+    return ("The script was NOT sent: it closes or replaces the project, and TouchDesigner could "
+            f"not be asked whether its component looks for unsaved work first. {why}")
+
+
 def _script_scope(args: dict):
     where = args.get("check_path")
     return (where.rstrip("/") or _PROJECT_SCOPE) if where else _PROJECT_SCOPE, False
 
+
+_ASK_FIRST_SECONDS = 5.0
 
 # Every live tool, declared once. To add an argument, add its Arg line here (see
 # bridge_contract.py for what an Arg says); the tool list a session sees, the
@@ -3535,7 +3720,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
         name="get_td_info",
         risk="READ_ONLY",
         operation="get_td_info", method="GET", route="/api/td/server/td",
-        description="The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open, its save number, whether it has unsaved changes, and the timeline (frame, rate, playing or paused) with the cook rate. After a timeout, call it once: it says why TouchDesigner does not answer.",
+        description="The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open (also when a second TouchDesigner listens on the same port), its save number, whether it has unsaved changes, and the timeline (frame, rate, playing or paused) with the cook rate. After a timeout, call it once: it says why TouchDesigner does not answer.",
         answer=_answer_get_td_info,
         read_timeout=5.0,
     ),
@@ -3805,10 +3990,15 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                 "type": "string",
                 "description": "The component the script changes, e.g. /project1/comp. The error check after the script reads only there. Without it the whole project is checked (TouchDesigner's own /ui and /sys left out)."
             }, wire=None),
+            Arg("unsaved_work_is_lost", {
+                "type": "boolean",
+                "description": "Only for repeating a held-back script with project.quit(). With component 1.26.0 or newer, one with project.quit() or project.load(path) does not run over unsaved work, and the answer lists that work; right after save_td_project(mode=\"increment\") it runs at once. To an older component such a script is not sent without this, since it would close at once and list nothing. true says you know unsaved work will be lost, for this call only. It does not cover project.load: save first."
+            }, send="truthy"),
         ),
         error_check=_script_scope,
         answer=_answer_execute_python_script,
         read_timeout=120.0,
+        ask_first=_script_ask_first,
         refused=_script_refused,
         script=True, keeps_result=True,
     ),
@@ -4048,6 +4238,8 @@ async def _run_tool(row: LiveTool, arguments: dict):
     script_id = None
     try:
         said = row.refuse(arguments) if row.refuse is not None else None
+        if not said and row.ask_first is not None:
+            said = await row.ask_first(arguments)
         if said:
             return _fail(said)
         request = bridge_contract.build_request(row, arguments)

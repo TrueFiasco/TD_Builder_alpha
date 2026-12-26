@@ -639,6 +639,33 @@ def designs() -> dict:
     out["files/a .tox beside name of a component with an inside"] = {"operators": [
         {"name": "c1", "type": "base", "family": "COMP", "file": "a.tox", "operators": [
             {"name": "n1", "type": "null", "family": "DAT"}]}]}
+    cells = [["name", "text"], ["a, b", 'say "x"'], ["", "1"]]
+    for standalone in (True, False):            # what a table's file brings (ticket 265)
+        end = "" if standalone else ", linked"
+        for label, more in (("rows, .csv", {"file": "t.csv", "rows": cells}),
+                            ("commas as text, .csv", {"file": "t.csv", "text": "a,b\n1,2"}),
+                            ("tabs as text, .csv", {"file": "t.csv", "text": "a\tb\n1\t2"}),
+                            ("semicolons as text, .csv", {"file": "t.csv", "text": "a;b\n1;2"}),
+                            ("tabs in cells, .csv", {"file": "t.csv", "text": "a,b\n1\t2,3\n"}),
+                            ("tabs and commas, .csv", {"file": "t.csv", "text": "a\tb,c\n1\t2,3"}),
+                            ("commas in cells, .csv", {"file": "t.csv", "text": "a, b\tc\n1\t2"}),
+                            ("an expression", {"file": {"expr": "me.name + '.csv'"}}),
+                            ("rows, .dat", {"file": "t.dat", "rows": cells})):
+            out[f"files/{label}{end}"] = {"standalone": standalone, "operators": [
+                {"name": "t1", "type": "table", "family": "DAT", **more}]}
+    for label, more in (("loadonstart alone", {"loadonstart": True}),
+                        ("syncfile without loadonstart", {"syncfile": True, "loadonstart": False}),
+                        ("syncfile as an object that is off", {"syncfile": {"value": False}})):
+        out[f"files/{label}, linked"] = {"standalone": False, "operators": [
+            dict(left["text"], text="x", parameters={"file": "a.txt", **more})]}
+    for label, more in (("nothing else", {}), ("loadonstart off", {"loadonstart": False}),
+                        ("syncfile off", {"syncfile": False})):
+        out[f"files/{label} beside a linked file and no text"] = {
+            "standalone": False,
+            "operators": [dict(left["text"], parameters={"file": "a.txt", **more})]}
+    for label, path in (("an address", "https://a.b/c"), ("a drive", "C:/x/a.txt")):
+        out[f"files/{label} as an object"] = {"operators": [
+            dict(left["text"], file={"value": path}, text="x")]}
     out["files/two on one file, linked"] = {"standalone": False, "operators": [
         dict(left["text"], text="void main(){}"), dict(left["text"], name="d2")]}
     for kind in ("text", "filein"):
@@ -1184,8 +1211,10 @@ def designs() -> dict:
     out.update(_component_wire_shapes())
     out.update(_raw_values())
     out.update(_object_values())
+    out.update(_one_meaning())
     out.update(_two_spellings())
     out.update(_scripts_for_a_callbacks_dat())
+    out.update(_helpers_of_the_right_kind())
     return out
 
 
@@ -1206,6 +1235,112 @@ def _object_values():
                 ("in a list that is not split", ("noise", "TOP"), {"period": [1, expr]})):
             out[f"object/{label}, under {key}"] = {"operators": [
                 {"name": "n1", "type": kind[0], "family": kind[1], key: params}]}
+    return out
+
+
+def _one_meaning():
+    """Ticket 97: what a table's rows are, a design that says a thing twice, a name in a
+    text field, two names that are one file, and the "parent" form beside another one."""
+    out = {}
+
+    def op(name, kind, **kw):
+        family, _, type_ = kind.partition(":")
+        return {"name": name, "type": type_, "family": family, **kw}
+    table, ramp = op("t", "DAT:table"), op("ramp1", "TOP:ramp")
+    base, a, b = op("g", "COMP:base"), op("a", "TOP:noise"), op("b", "TOP:null")
+    text = "name\tvalue\na\t1\nb\t2"
+    shapes = {"a flat list": ["a", "b", "c"], "a flat list of one": ["a"],
+              "a flat list of numbers": [1, 2.5, 3], "a list of rows": [["a", "b"], ["1", "2"]],
+              "one row": [["a", "b", "c"]], "one column": [["a"], ["b"], ["c"]],
+              "rows of unequal length": [["a", "b", "c"], ["1"]],
+              "among rows, one that is not a list": [["a", "b"], "cd"],
+              "text": text, "text with Windows line ends": text.replace("\n", "\r\n"),
+              "text with old Mac line ends": text.replace("\n", "\r"),
+              "a cell of 300 bytes": [["k", "x" * 300]],
+              "300 rows": [[str(i), "v"] for i in range(300)],
+              "objects": [{"name": "a", "value": 1}]}
+    for label, value in shapes.items():
+        out[f"row shapes/{label}"] = {"operators": [{**table, "rows": value},
+                                                    {**ramp, "keys": value}]}
+        out[f"row shapes/{label}, linked"] = {"standalone": False, "operators": [
+            {**table, "rows": value, "file": "tables/t.tsv"}, {**ramp, "keys": value}]}
+    flat = shapes["a flat list"]
+    for field in ("data", "tableData", "content"):
+        out[f"row shapes/a flat list, in \"{field}\""] = {"operators": [{**table, field: flat}]}
+    out["row shapes/a flat list, in table_data"] = {
+        "operators": [table], "table_data": {"t": flat}}
+    out["row shapes/a flat list, in a component"] = {
+        "operators": [{**base, "operators": [{**table, "rows": flat}]}]}
+    out["row shapes/a flat list and its one row, given twice"] = {
+        "operators": [{**table, "rows": ["a", "b"]}], "table_data": {"t": [["a", "b"]]}}
+    out["row shapes/a flat list and a column, given twice"] = {
+        "operators": [{**table, "rows": ["a", "b"]}], "table_data": {"t": [["a"], ["b"]]}}
+    out["row shapes/a flat list beside the same row as text"] = {
+        "operators": [{**table, "rows": ["a", "b"], "content": "a\tb"}]}
+    out["row shapes/table_data under the name of a docked table"] = {
+        "operators": [ramp], "table_data": {"ramp1_keys": [["pos"], ["0"]]}}
+
+    def two(first, second, **more):
+        return {**more, "containers": [
+            {"name": "c1", "operators": [op("glsl1", "TOP:glsl", **first)]},
+            {"name": "c2", "operators": [op("glsl1", "TOP:glsl", **second)]}]}
+    other = FRAG.replace("1.0", "0.5")
+    for label, second in (("two shaders", {"shader": other}), ("one shader", {"shader": FRAG}),
+                          ("a shader and none", {})):
+        out[f"one file/{label} for one name"] = two({"shader": FRAG}, second)
+        out[f"one file/{label} for one name, linked"] = two({"shader": FRAG}, second,
+                                                            standalone=False)
+    for label, second in (("one text", "x"), ("two texts", "y")):
+        out[f"one file/{label} for one file of two DATs"] = {"standalone": False, "operators": [
+            op("t1", "DAT:text", content="x", file="scripts/a.txt"),
+            op("t2", "DAT:text", content=second, file="scripts/a.txt")]}
+    out["one file/two operators, other capitals"] = {
+        "operators": [op("Noise1", "TOP:noise"), op("noise1", "CHOP:noise")]}
+    out["one file/two containers, other capitals"] = {"containers": [
+        {"name": "Box", "operators": [a]}, {"name": "box", "operators": [b]}]}
+    out["one file/an operator and a helper DAT, other capitals"] = {
+        "operators": [_glsl("g"), op("G_Pixel", "TOP:noise")]}
+
+    out["a name/a DAT in a shader field"] = {"operators": [
+        op("g", "TOP:glsl", pixel_shader="frag"), op("frag", "DAT:text", content=FRAG)]}
+    out["a name/a DAT in a callbacks field"] = {"operators": [
+        op("timer1", "CHOP:timer", callbacks="cb"), op("cb", "DAT:text", content="x = 1")]}
+    out["a name/the operator itself as its link"] = {"operators": [
+        op("g", "TOP:glsl", pixel_shader=FRAG, parameters={"pixeldat": "g"})]}
+    out["a name/children given as names"] = {
+        "operators": [{**base, "children": ["a", "b"]}, a, b]}
+
+    inner = [{"name": "inner", "operators": [a]}]
+    out["said twice/one list under two keys"] = {
+        "operators": [{**base, "operators": [a, b], "children": [dict(a), dict(b)]}]}
+    out["said twice/an operator whose inside is containers"] = {
+        "operators": [{**base, "containers": inner}]}
+    out["said twice/an operator and an entry that holds containers"] = {
+        "operators": [base], "containers": [{"name": "g", "containers": inner}]}
+    out["external/a containers entry"] = {"containers": [{"name": "e", "external_tox": "x.tox"}]}
+    out["external/a containers entry with operators"] = {"containers": [
+        {"name": "e", "external_tox": "x.tox", "operators": [a]}]}
+
+    def inside(node, parent="g"):
+        return {**node, "parent": parent}
+    wire = [{"from": "a", "to": "b"}]
+    out["parent/the root"] = {"operators": [inside(a, "/project1"), inside(b, "project1")],
+                              "connections": wire}
+    out["parent/a chain"] = {"operators": [op("o", "COMP:base"), inside(base, "o"), inside(a)]}
+    out["parent/beside an entry"] = {
+        "operators": [inside(a)], "containers": [{"name": "g", "operators": [b]}]}
+    out["parent/beside a list of its own"] = {
+        "operators": [{**base, "operators": [b]}, inside(a)]}
+    out["parent/an entry that names the root"] = {"operators": [base, inside(a)], "containers": [
+        {"name": "g", "parent": "/project1", "operators": [b]}]}
+    out["parent/a wire out"] = {"operators": [base, inside(a), b], "connections": wire}
+    out["parent/a wire in"] = {"operators": [base, a, inside(b)], "connections": wire}
+    out["parent/no component"] = {"operators": [b, inside(a, "b")]}
+    out["parent/below the top level"] = {"operators": [
+        {**base, "operators": [inside(a, "h")]}, op("h", "COMP:base")]}
+    out["parent/one name in two components"] = {"operators": [
+        base, op("h", "COMP:base"), inside(a), inside(b), inside(a, "h"), inside(b, "h")],
+        "connections": wire}
     return out
 
 
@@ -1526,8 +1661,7 @@ def _component_wire_shapes():
             out[f"alias word/{word}, {family} as {label}"] = {"operators": [node]}
             out[f"alias word/{word}, {family} as {label}, one level down"] = {
                 "operators": [comp("c", [node])]}
-    # one name in two parents of the "parent" form: two operators in a .tox, one name
-    # twice at the top level in a .toe (ticket 217)
+    # one name in two parents of the "parent" form: two operators (tickets 217 and 97)
     two = [{"name": "p", "type": "base", "family": "COMP"},
            {"name": "q", "type": "base", "family": "COMP"}]
     for mode in ("tox", "toe"):
@@ -1650,6 +1784,25 @@ def _component_wire_shapes():
     out["extension/two levels down"] = {"operators": [comp("outer", [
         {"name": "c1", "type": "container", "family": "COMP", "parameters": {"ext0object": call},
          "operators": held}])]}
+    # texts a parameter file writes in another form: backslashes, quotation marks, letters
+    # outside ASCII, two lines (ticket 260); the last stands as a file has it
+    out["letters/in parameters"] = {"operators": [
+        {"name": "videos", "type": "folder", "family": "DAT",
+         "parameters": {"rootfolder": "C:\\My Videos\\", "extensions": "mov mp4"}},
+        *({"name": f"t{n}", "type": "text", "family": "TOP",
+           "parameters": {"text": text, "fontsizex": 20}} for n, text in enumerate((
+               '"Hello World"', '"Hello"', 'say "hi" to me', "10 °C, Größe", "Größe",
+               "C:\\media\\new.mov", "Line one\nLine two", {"expr": "'10 °C ' + me.name"},
+               {"expr": 'str("a") + "b"'}, {"raw": "C:\\my x\\"},
+               '"op(\\"n\\").name + me.name"')))]}
+    out["letters/in custom parameters"] = {"operators": [
+        {"name": "c1", "type": "base", "family": "COMP", "operators": [op("n")],
+         "customPars": [
+             {"name": "Title", "type": "str", "label": "Größe", "page": "Übersicht",
+              "default": 'C:\\a "b"\\'},
+             {"name": "Mode", "type": "menu", "menuNames": ["a", "b"], "page": "Übersicht",
+              "menuLabels": ["Größe eins", '"zwei"']}],
+         "parameters": {"Title": "10 °C\nzwei"}}]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [
@@ -1826,10 +1979,193 @@ def _scripts_for_a_callbacks_dat():
             op("u1", kind, family, callbacks=script)]}
     out["no helper/content on a UDP Out DAT"] = {"operators": [
         op("u1", "udpout", "DAT", content=script)]}
+    # ... which keep no text of their own at all (ticket 296)
+    for kind in ("oscout", "udpout", "artnet"):
+        for what, more in (("text", {"text": script}), ("script", {"script": script}),
+                           ("rows as text", {"content": "a\tb\n1\t2\n"}),
+                           ("rows", {"rows": [["a", "b"], ["1", "2"]]}), ("nothing", {})):
+            out[f"keeps no text/{kind} with {what}"] = {"operators": [
+                op("u1", kind, "DAT", **more)]}
+        out[f"keeps no text/{kind} with content, in a component"] = {"operators": [
+            op("box", "base", "COMP", operators=[op("u1", kind, "DAT", content=script)])]}
+        out[f"keeps no text/{kind} with rows in table_data"] = {
+            "operators": [op("u1", kind, "DAT")], "table_data": {"u1": [["a"], ["1"]]}}
+        out[f"keeps no text/{kind} named for a shader"] = {"operators": [
+            op("g1", "glsl", "TOP", pixel_shader="void main() {}",
+               parameters={"pixeldat": "u1"}), op("u1", kind, "DAT")]}
     out["no helper/content on a Clip CHOP"] = {"operators": [
         op("u1", "clip", "CHOP", content=script)]}
     out["no helper/a Text DAT named in the parameter"] = {"operators": [
         op("cb", "text", "DAT", content=script),
         op("u1", "udpout", "DAT", parameters={"callbacks": "cb"}),
         op("m1", "moviefilein", "TOP", parameters={"callbacks": "cb"})]}
+    return out
+
+
+# One operator for each parameter that a helper DAT hangs on (KB/docked_dats.json): the
+# operator, the parameter, and what the build calls the helper after the operator's name.
+LINKED_HELPERS = (
+    ("ableton", "CHOP", "callbacks", "_callbacks"),
+    ("audiobinaural", "CHOP", "mappingtable", "_mappingtable"),
+    ("dmxin", "CHOP", "filterdat", "_filterdat"),
+    ("dmxout", "CHOP", "routingtable", "_routingtable"),
+    ("sequencer", "CHOP", "datlist", "_list"),
+    ("glsl", "COMP", "pixeldat", "_pixel"),
+    ("glsl", "MAT", "pdat", "_pixel"), ("glsl", "MAT", "vdat", "_vertex"),
+    ("glsl", "POP", "computedat", "_compute"),
+    ("glslcopy", "POP", "primcomputedat", "_primCompute"),
+    ("glslcopy", "POP", "vertcomputedat", "_vertCompute"),
+    ("glslcopy", "POP", "ptcomputedat", "_ptCompute"),
+    ("lsystem", "SOP", "rules", "_rules"),
+    ("convolve", "TOP", "dat", "_coefficients"),
+    ("ndiin", "TOP", "grouptable", "_grouptable"),
+    ("glsl", "TOP", "pixeldat", "_pixel"), ("ramp", "TOP", "dat", "_keys"),
+    ("timer", "CHOP", "callbacks", "_callbacks"))
+
+
+def _helpers_of_the_right_kind():
+    """Ticket 280: a link that is the helper's own name, and the operators whose helper
+    was written as another kind than TouchDesigner makes, or with a parameter the operator
+    does not have."""
+    def op(name, kind, family, **kw):
+        return {"name": name, "type": kind, "family": family, **kw}
+
+    script = "def onDone(timerOp, segment, interrupt):\n    return\n"
+    shader = ("void main() {\n\tconst uint id = TDIndex();\n\tif (id >= TDNumElements())\n"
+              "\t\treturn;\n\tP[id] = TDIn_P();\n}\n")
+    out = {}
+    for kind, family, param, suffix in LINKED_HELPERS:
+        out[f"own name/{family}:{kind}, {param} names the helper's own name"] = {"operators": [
+            op("h1", kind, family, parameters={param: "h1" + suffix})]}
+    own = {"callbacks": "timer1_callbacks"}
+    out["own name/under params"] = {"operators": [op("timer1", "timer", "CHOP", params=own)]}
+    out["own name/one level down"] = {"operators": [op("b1", "base", "COMP", operators=[
+        op("timer1", "timer", "CHOP", parameters=own)])]}
+    out["own name/in a container"] = {"containers": [{"name": "c1", "operators": [
+        op("timer1", "timer", "CHOP", parameters=own)]}]}
+    out["own name/in a linked build"] = {"standalone": False, "operators": [
+        op("timer1", "timer", "CHOP", parameters=own)]}
+    out["own name/both shaders of a GLSL MAT"] = {"operators": [
+        op("m1", "glsl", "MAT", parameters={"pdat": "m1_pixel", "vdat": "m1_vertex"})]}
+    out["own name/with a node after it"] = {"operators": [
+        op("glsl1", "glsl", "TOP", parameters={"pixeldat": "glsl1_pixel",
+                                               "computedat": "glsl1_compute"}),
+        op("null1", "null", "TOP")], "connections": [{"from": "glsl1", "to": "null1"}]}
+    # what was right before and stays
+    out["own name/no link at all"] = {"operators": [op("timer1", "timer", "CHOP")]}
+    out["own name/the design's own DAT of that name"] = {"operators": [
+        op("timer1", "timer", "CHOP", parameters=own),
+        op("timer1_callbacks", "text", "DAT", content=script)]}
+    out["own name/the text beside the link"] = {"operators": [
+        op("timer1", "timer", "CHOP", callbacks=script, parameters=own)]}
+    shared = [op("timer1", "timer", "CHOP", parameters=own),
+              op("timer2", "timer", "CHOP", callbacks=script, parameters=own)]
+    out["own name/shared with an operator that brings the text"] = {"operators": shared}
+    out["own name/shared, the operator with the text first"] = {"operators": shared[::-1]}
+    out["own name/an operator of that name that is no DAT"] = {"operators": [
+        op("timer1", "timer", "CHOP", parameters=own),
+        op("timer1_callbacks", "noise", "CHOP")]}
+    for label, value in (("another name", "mine"), ("with ./", "./timer1_callbacks"),
+                         ("a full path", "/project1/timer1_callbacks"),
+                         ("in capitals", "TIMER1_CALLBACKS"),
+                         ("an expression", {"expr": "op('timer1_callbacks')"})):
+        out[f"own name/a link that is {label}"] = {"operators": [
+            op("timer1", "timer", "CHOP", parameters={"callbacks": value})]}
+
+    # A node of the helper's name on another level: the link means that one, the build
+    # docks no second DAT, and both tools go on saying which path finds it.
+    def timer(**kw):
+        return op("timer1", "timer", "CHOP", parameters=dict(own), **kw)
+
+    def dat(**kw):
+        return op("timer1_callbacks", "text", "DAT", content=script, **kw)
+
+    def box(name, *ops):
+        return op(name, "base", "COMP", operators=list(ops))
+
+    out["own name/elsewhere, one level up"] = {"operators": [box("fx", timer()), dat()]}
+    out["own name/elsewhere, one level down"] = {"operators": [timer(), box("fx", dat())]}
+    out["own name/elsewhere, two levels up"] = {"operators": [
+        box("a", box("b", timer())), dat()]}
+    out["own name/elsewhere, out of a container"] = {
+        "containers": [{"name": "c1", "operators": [timer()]}], "operators": [dat()]}
+    out["own name/elsewhere, parent, the timer inside"] = {"operators": [
+        op("fx", "base", "COMP"), timer(parent="fx"), dat()]}
+    out["own name/elsewhere, parent, the script inside"] = {"operators": [
+        op("fx", "base", "COMP"), timer(), dat(parent="fx")]}
+    out["own name/elsewhere, an operator that is no DAT"] = {"operators": [
+        box("fx", timer()), op("timer1_callbacks", "noise", "CHOP")]}
+    out["own name/elsewhere, in another box"] = {"operators": [
+        box("a", timer()), box("b", dat())]}
+    # one value written three ways
+    for label, value in (("raw", {"raw": "timer1_callbacks"}),
+                         ("a value", {"value": "timer1_callbacks"}),
+                         ("a constant value", {"value": "timer1_callbacks",
+                                               "mode": "constant"}),
+                         ("a value that is an expression", {"value": "op('timer1_callbacks')",
+                                                            "mode": "expression"})):
+        out[f"own name/written as {label}"] = {"operators": [
+            op("timer1", "timer", "CHOP", parameters={"callbacks": value})]}
+    for label, value in (("a value", {"value": "mine"}), ("raw", {"raw": "mine"}),
+                         ("an empty constant", {"value": "", "mode": "constant"})):
+        out[f"own name/another name as {label}, beside the text"] = {"operators": [
+            op("timer1", "timer", "CHOP", callbacks=script, parameters={"callbacks": value})]}
+    out["own name/an empty constant"] = {"operators": [
+        op("timer1", "timer", "CHOP",
+           parameters={"callbacks": {"value": "", "mode": "constant"}})]}
+    out["own name/written as raw, the name elsewhere"] = {"operators": [
+        box("fx", op("timer1", "timer", "CHOP",
+                     parameters={"callbacks": {"raw": "timer1_callbacks"}})), dat()]}
+    out["own name/written as raw beside the text"] = {"operators": [
+        op("timer1", "timer", "CHOP", callbacks=script,
+           parameters={"callbacks": {"raw": "timer1_callbacks"}})]}
+    out["own name/written as a value beside the text"] = {"operators": [
+        op("timer1", "timer", "CHOP", callbacks=script,
+           parameters={"callbacks": {"value": "timer1_callbacks"}})]}
+
+    out["helper kind/a DMX Out POP"] = {"operators": [op("dmxout1", "dmxout", "POP")]}
+    out["helper kind/a DMX Out POP one level down"] = {"operators": [
+        op("b1", "base", "COMP", operators=[op("dmxout1", "dmxout", "POP")])]}
+    out["helper kind/a DMX Out POP with its own map"] = {"operators": [
+        op("dmxout1", "dmxout", "POP"), op("dmxout1_dmxmap", "dmxmap", "DAT")]}
+    out["helper kind/a DMX Map POP, which does not exist"] = {"operators": [
+        op("x1", "dmxmap", "POP")]}
+    out["helper kind/an Engine COMP"] = {"operators": [op("engine1", "engine", "COMP")]}
+    out["helper kind/an Engine COMP with its own Info CHOP"] = {"operators": [
+        op("engine1", "engine", "COMP"),
+        op("engine1_info1", "info", "CHOP", parameters={"op": "engine1",
+                                                        "infotype": "enginestatus"})]}
+    out["helper kind/a GLSL Select POP"] = {"operators": [
+        op("g1", "glsl", "POP", shader=shader), op("sel1", "glslselect", "POP")]}
+    # a DAT of another kind under the name of a helper that holds no text
+    out["helper kind/an Engine COMP with an Info DAT of that name"] = {"operators": [
+        op("engine1", "engine", "COMP"),
+        op("engine1_info1", "info", "DAT", parameters={"op": "engine1"})]}
+    out["helper kind/an Engine COMP with a Text DAT of that name"] = {"operators": [
+        op("engine1", "engine", "COMP"), op("engine1_info1", "text", "DAT", content="x")]}
+    out["helper kind/a DMX Out POP with a Text DAT of that name"] = {"operators": [
+        op("dmxout1", "dmxout", "POP"), op("dmxout1_dmxmap", "text", "DAT", content="x")]}
+    out["helper kind/a Timer CHOP with a palette component of that name"] = {"operators": [
+        op("timer1", "timer", "CHOP"),
+        {"name": "timer1_callbacks", "palette": "audioAnalysis"}]}
+    out["helper kind/an Engine COMP with a palette component of that name"] = {"operators": [
+        op("engine1", "engine", "COMP"),
+        {"name": "engine1_info1", "palette": "audioAnalysis"}]}
+    out["helper kind/a GLSL TOP with a Text DAT named as its Info DAT"] = {"operators": [
+        op("g1", "glsl", "TOP"), op("g1_info", "text", "DAT", content="x")]}
+
+    out["glsl pop output/a GLSL Advanced POP"] = {"operators": [op("g1", "glsladv", "POP")]}
+    out["glsl pop output/a GLSL Advanced POP with a shader"] = {"operators": [
+        op("grid1", "grid", "POP"), op("g1", "glsladvanced", "POP", shader=shader)],
+        "connections": [{"from": "grid1", "to": "g1"}]}
+    for param in ("ptoutputattrs", "primoutputattrs", "vertoutputattrs", "outputattrs"):
+        out[f"glsl pop output/a GLSL Advanced POP with {param}"] = {"operators": [
+            op("g1", "glsladv", "POP", parameters={param: "Cd"})]}
+    out["glsl pop output/a GLSL POP"] = {"operators": [op("g1", "glsl", "POP")]}
+    out["glsl pop output/a GLSL POP with outputattrs"] = {"operators": [
+        op("g1", "glsl", "POP", parameters={"outputattrs": "P N"})]}
+    out["glsl pop output/a GLSL Copy POP"] = {"operators": [op("g1", "glslcopy", "POP")]}
+    for field in ("ptCompute", "vertCompute", "primCompute", "shader", "compute_shader"):
+        out[f"glsl pop output/a GLSL Copy POP with {field}"] = {"operators": [
+            op("g1", "glslcopy", "POP", **{field: shader})]}
     return out

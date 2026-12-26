@@ -22,7 +22,8 @@ and prefer advisory over blocking so a VALID, buildable design is never rejected
   * ``external_tox`` component             → its interface lives in an external .tox the
                                              build reads (toeexpand); td_validate cannot, so
                                              its wires draw one WARNING naming what was not
-                                             checked (the builder owns that fail-loud).
+                                             checked, at every depth (the builder owns that
+                                             fail-loud).
 "Unambiguous" multi-output = a live-harvested ``palette`` entry whose connector order IS
 index-truth (``harvest.method != "offline_manifest"`` → the builder binds index 0
 deterministically). An in-design container or a name-authority registration has no
@@ -58,10 +59,15 @@ defines stays the reference stage's, PR #57):
   * an unknown palette name        → ERROR with the nearest names (the build refuses it,
                                      wired or not);
   * parameter values on a palette  → WARNING: the builder does not apply them.
+  * ... on an ``external_tox``     → WARNING: the file's saved values replace them (which ones,
+                                     core/loaded_component.py; ticket 264), and the same for
+                                     a COMP that names the file in its own ``externaltox``.
+  * a registration older than its file, or left out → WARNING, the build's own
+                                     (core/component_registry.py ``registry_notes``).
   * a COMP one of its own parameters fills (``externaltox``, ``clone``), at any depth → one
     WARNING for the wires out of it, the build's own (core/wires.py ``not_checked``).
-Those two hold at every depth, as in the build (ticket 217): a palette reference inside a
-component is judged by them too, with the path the build gives it as the location
+Those hold at every depth, as in the build (ticket 217): a reference inside a component is
+judged by them too, with the path the build gives it as the location
 (``FormatConverter.from_builder`` keeps them as ``nested_palettes``). Its wires are judged
 by the converter, at every depth, by the build's rules (core/wires.py).
 
@@ -76,17 +82,18 @@ from __future__ import annotations
 
 import re
 import sys
-from collections import Counter
 from pathlib import Path as _Path
 
 sys.path.insert(0, str(_Path(__file__).parent.parent))
 
 from core import design as _design  # noqa: E402
+from core import loaded_component as _loaded  # noqa: E402
 from core.component_registry import (  # noqa: E402
-    connectors, load_registry, palette_param_drop_message, unknown_component_message)
+    connectors, load_registry, palette_param_drop_message, registry_notes,
+    unknown_component_message)
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
 from core.wires import (  # noqa: E402
-    below_root, connection_place, into_loaded, out_of_loaded, two_wires)
+    below_root, connection_place, into_loaded, node_at, out_of_loaded, two_wires)
 
 _OUT_ALNUM = "out"
 _INPUT_CODES = {"no_inputs": "COMPONENT_HAS_NO_INPUTS", "unknown": "UNKNOWN_COMPONENT_INPUT",
@@ -170,11 +177,14 @@ class ComponentSourceValidator:
             if spec is None:
                 return {**base, "known": False,
                         "unknown_message": unknown_component_message(pal, self._doc(), name)}
-            return {**base, "known": True,
+            return {**base, "known": True, "notes": registry_notes(pal, name, self._doc()),
                     "tox": str(spec.get("tox_path") or f"{pal}.tox").replace("\\", "/"),
                     **connectors(spec)}
         if kind == "external_tox":
-            return {"kind": "external_tox", "known": False, "tox": desc.get("tox") or ""}
+            return {"kind": "external_tox", "known": False, "tox": desc.get("tox") or "",
+                    "link_off": bool(desc.get("link_off")),
+                    "dropped_params": desc.get("dropped_params") or [],
+                    "undeclared": desc.get("undeclared") or []}
         return {"kind": "comp", "known": True, "index_authority": False,
                 "inputs": [{"name": n, "family": ""} for n in desc.get("in_ops") or [] if n],
                 "outputs": [{"name": n, "family": ""} for n in desc.get("out_ops") or [] if n]}
@@ -195,15 +205,10 @@ class ComponentSourceValidator:
 
         if isinstance(network_json, TDNetwork):
             root = (network_json.metadata.root_comp or "").strip("/")
-            count = Counter(self._norm_identity(op.path, root) for op in network_json.operators)
             for op in network_json.operators:
                 cd = getattr(op, "custom_data", None) or {}
                 cio = cd.get("component_io")
                 if not cio:
-                    continue
-                # One name in two parents of the "parent" form has one path here, so a wire
-                # does not say which it means: the converter has judged it (core/wires.py).
-                if cio.get("kind") == "comp" and count[self._norm_identity(op.path, root)] > 1:
                     continue
                 # key by FULL normalized IDENTITY, never basename: two same-basename comps at
                 # different paths stay distinct, and an explicit inner ref can never collide
@@ -231,9 +236,8 @@ class ComponentSourceValidator:
                 dropped = sorted({str(k) for key in ("parameters", "params", "expressions")
                                   if isinstance(o.get(key), dict) for k in o[key]})
                 desc = {"kind": "palette", "palette": o["palette"], "dropped_params": dropped}
-            elif o.get("external_tox") or o.get("externaltox"):
-                desc = {"kind": "external_tox",
-                        "tox": str(o.get("external_tox") or o.get("externaltox"))}
+            elif _loaded.path_of(o):
+                desc = self._loaded_desc(o)
             elif str(o.get("family") or "").upper() == "COMP":
                 inner = [c for c in (o.get("operators") or o.get("children") or []) if isinstance(c, dict)]
                 desc = {"kind": "comp",
@@ -248,8 +252,44 @@ class ComponentSourceValidator:
                                     self._norm_identity(c.get("to") or c.get("target"), root)))
         return components, connections
 
+    def _families(self, network_json) -> dict:
+        """{identity: family} of the operators of a design, where the design says it."""
+        if isinstance(network_json, TDNetwork):
+            root = (network_json.metadata.root_comp or "").strip("/")
+            return {self._norm_identity(op.path, root): getattr(op.family, "value", "")
+                    for op in network_json.operators}
+        root = str((network_json.get("metadata") or {}).get("root_comp") or "project1")
+        return {self._norm_identity(o.get("path") or o["name"], root):
+                str(o.get("family") or "").upper()
+                for o in network_json.get("operators") or []
+                if isinstance(o, dict) and o.get("name")}
+
+    @staticmethod
+    def _loaded_desc(node: dict, listed: dict | None = None) -> dict:
+        """The descriptor of an ``external_tox`` node of a builder dict."""
+        try:
+            given = _design.merged_params(node, listed)
+        except ValueError:          # a parameter key that is no object: refused elsewhere
+            given = {}
+        return {"kind": "external_tox", "tox": _loaded.path_of(node),
+                "link_off": _loaded.link_off(given),
+                "dropped_params": _loaded.lost_values(given, node),
+                "undeclared": _loaded.undeclared(given, node)}
+
+    @staticmethod
+    def _loaded_by_parameter(network_json) -> list:
+        """``loaded_component.said_by_parameter`` of the design: as ``from_builder`` kept it on
+        a converted network, else read here; none for a dict no reader can walk."""
+        if isinstance(network_json, TDNetwork):
+            return getattr(network_json, "loaded_by_parameter", None) or []
+        try:
+            return _loaded.said_by_parameter(_design.read(network_json))
+        except Exception:  # noqa: BLE001 -- the build names what is wrong with it
+            return []
+
     def _nested_palettes(self, network_json) -> list:
-        """(path, name, interface) for every palette reference below the top level: the ones
+        """(path, name, interface) for every reference to a component (``palette`` or
+        ``external_tox``) below the top level: the ones
         ``from_builder`` kept on a converted network, else the builder dict's own, read
         the way the build reads it (core/design.py). A dict no reader can walk has none
         here; the build names what is wrong with it."""
@@ -258,17 +298,21 @@ class ComponentSourceValidator:
                     for p in getattr(network_json, "nested_palettes", None) or []]
         if not isinstance(network_json, dict):
             return []
-        meta = network_json.get("meta") if isinstance(network_json.get("meta"), dict) else {}
         root = str((network_json.get("metadata") or {}).get("root_comp") or "project1")
         top = {id(o) for key in ("operators", "containers")
                for o in (network_json.get(key) or []) if isinstance(network_json.get(key), list)}
         try:
-            as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
-                      and _design.uses_parent_form(network_json))
             found = []
-            for node in _design.read(network_json, as_tox=as_tox, root=root).in_design_order():
+            for node in _design.read(network_json, root=root).in_design_order():
                 raw = node.raw
-                if id(raw) in top or not isinstance(raw, dict) or not raw.get("palette"):
+                if id(node.given) in top or not isinstance(raw, dict):
+                    continue
+                if _loaded.path_of(raw) and not raw.get("palette"):
+                    found.append(("/" + node.path, node.name, dict(self._interface(
+                        self._loaded_desc(raw, node.listed), node.name),
+                        rel_path=node.rel_path)))
+                    continue
+                if not node.is_palette:
                     continue
                 dropped = sorted({str(k) for key in ("parameters", "params", "expressions")
                                   if isinstance(raw.get(key), dict) for k in raw[key]})
@@ -353,17 +397,31 @@ class ComponentSourceValidator:
         components, connections = self._components_and_connections(network_json)
 
         # Per component, at every depth: a palette name nobody registered, parameters the
-        # build drops.
-        for ident, name, iface in [*((i, i, f) for i, f in components.items()),
-                                   *self._nested_palettes(network_json)]:
+        # build drops. One of the design's own list that names a "parent" is inside that
+        # component: it is told there, once.
+        inside = self._nested_palettes(network_json)
+        told = {path.split("/", 2)[-1] for path, _name, _iface in inside}
+        for ident, name, iface in [*((i, i, f) for i, f in components.items() if i not in told),
+                                   *inside]:
+            said = iface.get("kind") == "external_tox" and _loaded.said_of(
+                iface.get("rel_path") or name, iface.get("tox") or "",
+                iface.get("dropped_params") or [], iface.get("link_off", False),
+                iface.get("undeclared") or [])
+            if said:
+                add("warning", "EXTERNAL_TOX_VALUES_LOST", said, ident)
             if iface.get("kind") != "palette":
                 continue
+            for note in iface.get("notes") or []:
+                add("warning", "COMPONENT_REGISTRATION", note, ident)
             if not iface.get("known"):
                 add("error", "UNKNOWN_COMPONENT", iface.get("unknown_message")
                     or f"Unknown palette component '{iface.get('palette')}'.", ident)
             if iface.get("dropped_params"):
                 add("warning", "PALETTE_PARAMETERS_DROPPED", palette_param_drop_message(
                     iface.get("palette"), name, iface["dropped_params"]), ident)
+
+        for path, said in self._loaded_by_parameter(network_json):
+            add("warning", "EXTERNAL_TOX_VALUES_LOST", said, "/" + path)
 
         unchecked: dict[str, list[str]] = {}
         into: dict[str, dict] = {}
@@ -385,9 +443,9 @@ class ComponentSourceValidator:
                     if found:
                         sev, msg, sugg = found
                         add(sev, "COMPONENT_AS_SOURCE", msg, place(i, "from"), sugg)
-            elif src and "/" in src:
-                head, rest = src.split("/", 1)
-                iface = components.get(head)
+            else:
+                head, below = node_at(components, src)
+                iface, rest = components.get(head), "/".join(below)
                 if iface is not None and iface.get("kind") == "external_tox":
                     unchecked.setdefault(head, []).append(label)
                 elif iface is not None and iface.get("kind") == "palette" and iface.get("known"):
@@ -398,10 +456,8 @@ class ComponentSourceValidator:
                         add("error", "UNKNOWN_COMPONENT_OUTPUT", problem, place(i, "from"),
                             f"{head}/{outs[0]}" if outs else None)
             # TARGET: a wire into a palette / external_tox component.
-            if not dst:
-                continue
-            head, _, rest = dst.partition("/")
-            iface = components.get(head)
+            head, below = node_at(components, dst)
+            iface, rest = components.get(head), "/".join(below)
             if iface is None or iface.get("kind") not in ("palette", "external_tox"):
                 continue
             if iface.get("kind") == "external_tox":
@@ -413,18 +469,27 @@ class ComponentSourceValidator:
             else:
                 slot["bare"].append((i, src))
 
+        def family_of(source):      # of a component: of the Out op the wire takes
+            head, _, inner = (source or "").partition("/")
+            outs = (components.get(head) or {}).get("outputs") if head in components else None
+            if outs is None:
+                return families.get(source) or ""
+            return next((o.get("family") or "" for o in outs
+                         if not inner or o.get("name") == inner), "")
+
+        families = self._families(network_json) if into else {}
         for head, slot in into.items():
-            self._check_inputs(head, components[head], slot, add, place)
+            self._check_inputs(head, components[head], slot, add, place, family_of)
 
         for head, labels in unchecked.items():
+            if head in told:        # with the wires of the design, below
+                continue
             iface = components[head]
             add("warning", "EXTERNAL_TOX_NOT_CHECKED",
-                f"'{head}' loads the external .tox '{iface.get('tox')}', whose In/Out ops "
-                f"td_validate cannot read, so {len(labels)} wire(s) were not checked: "
-                f"{', '.join(labels[:5])}{' ...' if len(labels) > 5 else ''}. The build reads "
-                f"the .tox and stops with a clear error if a wire does not fit (the file must "
-                f"exist then); register it with register_component to have them checked here.",
-                head)
+                _loaded.not_read(head, iface.get("tox") or "", labels), head)
+        # ... below the top level, found by the walk over the design's wires (core/wires.py)
+        for found in getattr(network_json, "unread_components", None) or []:
+            add("warning", "EXTERNAL_TOX_NOT_CHECKED", found["sentence"], found["location"])
 
         # A component one of its own parameters fills, at any depth: the sentence the build
         # says too (core/wires.py, ticket 236).
@@ -440,9 +505,10 @@ class ComponentSourceValidator:
         return StageReport(stage="component_wiring", status=status, errors=errors, warnings=warnings)
 
     @staticmethod
-    def _check_inputs(comp: str, iface: dict, slot: dict, add, place) -> None:
+    def _check_inputs(comp: str, iface: dict, slot: dict, add, place, family_of) -> None:
         """Wires INTO a registered palette component, judged exactly as the builder's
-        _write_palette_network_file judges them, in its words."""
+        _write_palette_network_file judges them, in its words. ``family_of``: a source to
+        the family it carries, "" when it is not known."""
         if not iface.get("known"):
             return  # unknown name: already one error for the component
         tox = iface.get("tox") or ""
@@ -452,6 +518,8 @@ class ComponentSourceValidator:
         # written twice is one there; two sources on one In op are said here.
         wires = [{"in_op": suffix, "source": src, "at": i} for i, suffix, src in explicit]
         wires += [{"in_op": None, "source": src, "at": i} for i, src in bare]
+        for w in wires:
+            w["family"] = family_of(w["source"])
         by_in_op: dict = {}
         for w in wires:
             if w["in_op"] in in_names:
@@ -460,9 +528,10 @@ class ComponentSourceValidator:
             if len(srcs) > 1:
                 add("error", "TWO_WIRES_ON_ONE_INPUT", two_wires(
                     comp, f"In op '{suffix}'",
-                    [{"label": f"'{s}' -> '{comp}/{suffix}'"} for s in srcs]),
+                    [{"label": f"'{s}' -> '{comp}/{suffix}'"} for s in srcs], loaded=True),
                     place(list(srcs.values())[1], "to"))
-        for kind, sentence, w, in_op in into_loaded(comp, tox, in_names,
-                                                    bool(iface.get("index_authority")), wires)[1]:
+        for kind, sentence, w, in_op in into_loaded(
+                comp, tox, in_names, bool(iface.get("index_authority")), wires,
+                families={d["name"]: d.get("family") for d in iface.get("inputs") or []})[1]:
             add("error", _INPUT_CODES[kind], sentence, place(w["at"], "to"),
                 f"{comp}/{in_op}" if in_op else None)

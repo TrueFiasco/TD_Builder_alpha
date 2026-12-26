@@ -9,7 +9,7 @@ lines set nothing (both read live on 24 December 2026).
 Nineteen operators are like that (``core/one_plane.py`` finds them in the knowledge base):
 
   a list    ``[x, y, z]`` is written as the one angle, z. x and y other than 0 are named
-  a name    ``rz`` and ``rotatez`` are the angle; ``rx``, ``ry``, ``rotatex``, ``rotatey`` are
+  a name    ``rz``, ``rotatez``, ``rotate`` and ``r`` are the angle; ``rx``, ``ry``, ``rotatex``, ``rotatey`` are
             left out and named
 
 in the same words by td_validate and both builders, and no line under another name is written.
@@ -96,6 +96,16 @@ TURNS = {
     "rotatez": ({"rotatez": 45}, ["rotate 0 45"], []),
     "rz": ({"rz": 45}, ["rotate 0 45"], []),
     "rz as an expression": ({"rz": {"expr": EXPR}}, [f"rotate 49 0 {EXPR}"], []),
+    "a list of one under rz": ({"rz": [45]}, ["rotate 0 45"], []),
+    "a list under rz": ({"rz": [0, 0, 45]}, ["rotate 0 45"], []),
+    "a list under rotatez that turns round x too": (
+        {"rotatez": [10, 0, 45]}, ["rotate 0 45"],
+        [_list(TRANSFORM, "rotatez", "45", "10 (x)")]),
+    "r": ({"r": 45}, ["rotate 0 45"], []),
+    "R": ({"R": 45}, ["rotate 0 45"], []),
+    "r as an expression": ({"r": {"expr": EXPR}}, [f"rotate 49 0 {EXPR}"], []),
+    "r as an expression in a text": ({"r": EXPR}, [f"rotate 49 0 {EXPR}"], []),
+    "r unchecked": ({"r": {"raw": 45}}, ["rotate 0 45"], []),
     "rotate": ({"rotate": 45}, ["rotate 0 45"], []),
 }
 # "rotate" alone is an ordinary name, and no build finds the name of one without a KB.
@@ -137,9 +147,11 @@ def _checked(design, mode):
 
 
 def _placed(said, place):
-    """A name's sentence begins with the operator's place below the root."""
+    """A sentence begins with the operator's place below the root: a list's, as every warning
+    of a list does since tickets 254 and 245, and a name's."""
     at = "c/t1" if place == "in a component" else "t1"
-    return [s if s.startswith("'") else f"'{at}': {s}" for s in said]
+    return [f"'{at}': {s[len(chr(39) + 't1' + chr(39) + ': '):]}" if s.startswith("'t1': ")
+            else f"'{at}': {s}" for s in said]
 
 
 # ---------------------------------------------------------------------------
@@ -187,12 +199,24 @@ def test_the_expressions_of_a_design_are_read_the_same_way(tmp_path):
     assert _turn_lines(files) == [f"rotate 49 0 {EXPR}"] and len(_about_turns(warnings)) == 1
 
 
-def test_the_angle_given_twice_is_written_once_and_named(tmp_path):
-    design = {"operators": [_op(parameters={"rotate": [0, 0, 45], "rz": 30})]}
-    files, warnings = _build(tmp_path / "out", design, "tox")
+TWICE = pytest.mark.parametrize("params", [
+    {"rotate": [0, 0, 45], "rz": 30}, {"rotate": [0, 0, 45], "r": 30},
+    pytest.param({"rotate": 45, "r": 30}, marks=pytest.mark.requires_kb),
+    pytest.param({"r": 45, "rotate": 30}, marks=pytest.mark.requires_kb),
+    {"r": 45, "rotate": [30]}, {"rz": 45, "R": 30}, {"r": 45, "rz": [0, 0, 30]},
+], ids=json.dumps)
+
+
+@BOTH_MODES
+@TWICE
+def test_the_angle_given_twice_is_written_once_and_named(tmp_path, params, mode):
+    design = {"operators": [_op(parameters=params)]}
+    files, warnings = _build(tmp_path / "out", design, mode)
     assert _turn_lines(files) == ["rotate 0 30"]
     twice, = [w for w in warnings if "is given more than once" in w]
-    assert "the parameter rotate" in twice and 'Only the last, "rz"' in twice
+    assert "the parameter rotate" in twice and f'Only the last, "{list(params)[1]}"' in twice
+    settled = design_parts.settle(copy.deepcopy(design), as_tox=mode == "tox")
+    assert menu_values.given_twice(settled.design) == [twice]
 
 
 @pytest.mark.parametrize("params,said", [
@@ -203,6 +227,14 @@ def test_the_angle_given_twice_is_written_once_and_named(tmp_path):
     ({"r": []}, "'t1': parameter 'r' is []. TOP:transform turns in one plane: write its one "
                 "angle without the list: {\"rotate\": 45}."),
     ({"rotate": [0, 0, None]}, None),
+    ({"rz": []}, "'t1': parameter 'rz' is []. TOP:transform turns in one plane: write its one "
+                 "angle without the list: {\"rotate\": 45}."),
+    ({"rz": [0, 0, 45, 1]}, "'t1': parameter 'rz' is [0, 0, 45, 1]. TOP:transform turns in one "
+                            "plane: write its one angle without the list: {\"rotate\": 45}."),
+    *[({name: value}, f"'t1': parameter '{name}' is {value}. TOP:transform turns in one plane: "
+                      "write its one angle without the list: {\"rotate\": 45}.")
+      for name, value in [("rotate", [0, 0, [45]]), ("r", [[45]]), ("rz", [[0, 0, 45]]),
+                          ("rotate", [0, 0, {"value": [45]}])]],
 ])
 def test_a_list_no_build_can_use_is_refused_with_the_one_name(params, said):
     parts = design_parts.settle({"operators": [_op(parameters=params)]}, as_tox=True,
@@ -249,7 +281,8 @@ def test_each_of_them_gets_its_angle_and_no_other_line(tmp_path, token):
     code = ONE_ANGLE[token]
     for i, (params, count) in enumerate([
             ({"rotate": [0, 0, 45]}, 0), ({"r": [0, 0, 45]}, 0), ({"rz": 45}, 0),
-            ({"rotatez": 45}, 0), ({"r": [1, 2, 45]}, 1), ({"rx": 1, "rotatey": 2, "rz": 45}, 2)]):
+            ({"rotatez": 45}, 0), ({"r": 45}, 0), ({"R": 45}, 0), ({"rotate": 45}, 0),
+            ({"rz": [45]}, 0), ({"r": [1, 2, 45]}, 1), ({"rx": 1, "rotatey": 2, "rz": 45}, 2)]):
         design = {"operators": [_op(token, parameters=params)]}
         files, warnings = _build(tmp_path / str(i), design, "tox")
         assert _turn_lines(files) == [f"{code} 0 45"], params
@@ -298,3 +331,50 @@ def test_both_tools_say_the_same(server, tmp_path, monkeypatch, label, key, plac
     files = {p.relative_to(folder).as_posix(): p.read_bytes().decode()
              for p in folder.rglob("*.parm")}
     assert _turn_lines(files) == lines
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("token", ["TOP:transform", "TOP:circle", "TOP:comp"])
+def test_a_list_and_one_expression_is_said_of_by_neither_tool(server, tmp_path, monkeypatch,
+                                                               token):
+    """The expression is the one angle's, and written: no sentence of either tool says it was
+    lost. Every warning is read, not only those about turns (the sentence for a list and one
+    expression that is split is ``design_parts``'s, from ``main``)."""
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+
+    def packed(self, name):
+        path = Path(self.output_dir) / f"{name}.toe"
+        path.write_bytes(b"packed " * 60)
+        return path
+
+    monkeypatch.setattr(ToeBuilderBridge, "_collapse", packed)
+    code = ONE_ANGLE[token]
+    # one wire in, as a Transform TOP needs, so that no warning is left about its input
+    design = {"operators": [_op("TOP:noise", "n1"),
+                            _op(token, parameters={code: {"expr": EXPR, "value": [0, 0, 45]}})],
+              "connections": [{"from": "n1", "to": "t1"}]}
+
+    def ask(tool, **arguments):
+        return json.loads(asyncio.run(
+            server.call_tool(tool, copy.deepcopy(arguments)))[0].text)
+
+    verdict = ask("td_validate", network=design)
+    assert verdict["valid"] is True and verdict["warnings"] == [], verdict["warnings"]
+    folder = tmp_path / "out"
+    answer = ask("td_build_project", design=design, project_name="p", output_dir=str(folder),
+                 mode="toe")
+    assert answer["status"] == "SUCCESS" and not answer.get("warnings"), answer
+    files = {p.relative_to(folder).as_posix(): p.read_bytes().decode()
+             for p in folder.rglob("*.parm")}
+    assert _turn_lines(files) == [f"{code} 49 45 {EXPR}"]
+
+
+@BOTH_MODES
+@pytest.mark.parametrize("name", [pytest.param("rotate", marks=pytest.mark.requires_kb), "r"])
+def test_the_angle_s_own_expression_comes_before_one_for_the_whole_list(tmp_path, mode, name):
+    """As on ``main`` (``inline_expression or for_all``): an expression in the list, in the
+    place of the angle, is the angle's, before one given for all of the list."""
+    design = {"operators": [_op(parameters={name: [0, 0, {"expr": "me.digits"}]},
+                                expressions={name: EXPR})]}
+    files, _warnings = _build(tmp_path / "out", design, mode)
+    assert _turn_lines(files) == ["rotate 49 0 me.digits"]

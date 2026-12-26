@@ -29,6 +29,7 @@ from unittest import mock
 
 import httpx
 import pytest
+from live_fakes import neighbours_of_the_handlers
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MODULES_DIR = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules")
@@ -225,6 +226,7 @@ def _load_handlers(monkeypatch, seen):
         for k, v in attrs.items():
             setattr(m, k, v)
         monkeypatch.setitem(sys.modules, name, m)
+    neighbours_of_the_handlers()
     spec = importlib.util.spec_from_file_location("td_generated_handlers_class_modes", _HANDLERS_PY)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

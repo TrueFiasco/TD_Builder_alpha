@@ -69,16 +69,18 @@ TOO_MANY = {
                                 "tx, ty, tz", 4, '{"expr": "me.digits"}'),
     "in an object": (("noise", "TOP"), {"t": {"value": [1, 2, 3, 4]}}, "t", "tx, ty, tz", 4, "4"),
 }
-# The same, for more values than this one operator has fields, and the lines written.
+# The same, for more values than this one operator has fields, the lines written, and what
+# the warning says to write instead (ticket 254).
 MORE_THAN_THIS_ONE_HAS = {
     "fromrange of a Math CHOP": (("math", "CHOP"), {"fromrange": [0, 1, 7]}, "fromrange",
                                  "fromrange1, fromrange2", 3, "7",
-                                 ("fromrange1 0 0", "fromrange2 0 1")),
+                                 ("fromrange1 0 0", "fromrange2 0 1"),
+                                 '{"fromrange": [0, 1]}'),
     "t of a Transform TOP": (("transform", "TOP"), {"t": [0.5, 2, 3]}, "t", "tx, ty", 3, "3",
-                             ("tx 0 0.5", "ty 0 2")),
+                             ("tx 0 0.5", "ty 0 2"), '{"t": [0.5, 2]}'),
     "an alpha nobody has": (("cregion", "SOP"), {"color": [1, 0, 0, 0.5]}, "color",
                             "colorr, colorg, colorb", 4, "0.5",
-                            ("colorr 0 1", "colorg 0 0", "colorb 0 0")),
+                            ("colorr 0 1", "colorg 0 0", "colorb 0 0"), '{"color": [1, 0, 0]}'),
 }
 # More values than any operator has fields, on operators whose fields are not those of the
 # table: the parameter named, its fields there, how many values, what is left over.
@@ -110,36 +112,46 @@ FITS = {
     "a record without fields": (("svg", "TOP"), {"t": [1, 2]}),
 }
 # A list the build splits into names the knowledge base does not list for the operator: the
-# operator, the parameter, the list, the names written, and what the warning says to do.
+# operator, the parameter, the list, the names written, and what the warning says to do. Only
+# the table splits so since ticket 254: for a name the KB has no record of on the operator.
+# (The Transform TOP's rotate is its one angle since ticket 291: tests/engine/test_one_plane.py.)
 OWN_NAME = "Give each value under its own name: "
-CONST_BLOCKS = ("'const' is the number of blocks of a sequence there. Give the field meant its own "
-                "value: block 0 has const0name and const0value; block 1 is const1name and so on.")
 NOT_LISTED = {
-    "one field": ("TOP:blur", "size", [1, 2, 3], "sizex, sizey, sizez",
-                  "Its one field is size: give it one value, not a list."),
-    "one field, two of three": ("TOP:blur", "size", [1, 2], "sizex, sizey",
-                                "Its one field is size: give it one value, not a list."),
-    "fields of other names": ("POP:plane", "size", [1, 2], "sizex, sizey",
-                              OWN_NAME + '{"sizeu": 1, "sizev": 2}.'),
-    "one value too many as well": ("POP:plane", "size", [1, 2, 3], "sizex, sizey, sizez",
-                                   OWN_NAME + '{"sizeu": 1, "sizev": 2}. Left over: 3.'),
-    "a number behind the name": ("TOP:edge", "offset", [1, 2], "offsetx, offsety",
-                                 OWN_NAME + '{"offset1": 1, "offset2": 2}.'),
-    "a label": ("SOP:sphere", "center", [0, 1, 0], "centerx, centery, centerz",
-                OWN_NAME + '{"tx": 0, "ty": 1, "tz": 0}.'),
-    "a label of two": ("COMP:geo", "pivot", [0, 1, 0], "pivotx, pivoty, pivotz",
-                       "Its fields for it are px, py, pz or ppx, ppy, ppz: give each value "
-                       "under its own name."),
-    "the number of blocks": ("CHOP:constant", "const", [0.5, 2], "const1, const2",
-                             CONST_BLOCKS),
-    "a long numbered list": ("CHOP:constant", "const", list(range(9)),
-                             "const1, const2, const3, const4, const5 and 4 more",
-                             CONST_BLOCKS),
     "a name it knows nothing of": ("TOP:null", "t", [1, 2, 3], "tx, ty, tz",
                                    "get_operator_info names the parameters it has."),
-    "an expression in it": ("POP:plane", "size", [1, {"expr": "me.digits"}], "sizex, sizey",
-                            OWN_NAME + '{"sizeu": 1, "sizev": {"expr": "me.digits"}}.'),
 }
+# Rows of ticket 242 whose name the KB has a record of: since ticket 254 the list goes to
+# the operator's own fields (the operator, the parameter, the list, the lines written, and the
+# end of the warning about the list, or None for no warning).
+BLOCKS_ADVICE = ("Give a list of blocks, one object for each, as in [{\"name\": ..., \"value\": "
+                 "...}], or give the field meant its own value: block 0 has const0name and "
+                 "const0value; block 1 is const1name and so on.")
+OWN_FIELDS_NOW = {
+    "one field": ("TOP:blur", "size", [1, 2, 3], ["size 0 1"],
+                  "parameter 'size' has 1 field, size, and the list gives 3 values. Left over: "
+                  "2, 3. Give it one value: {\"size\": 1}."),
+    "fields of other names": ("POP:plane", "size", [1, 2], ["sizeu 0 1", "sizev 0 2"], None),
+    "one value too many as well": ("POP:plane", "size", [1, 2, 3], ["sizeu 0 1", "sizev 0 2"],
+                                   "parameter 'size' has 2 fields, sizeu, sizev, and the list "
+                                   "gives 3 values. Left over: 3. Give one value for each "
+                                   "field: {\"size\": [1, 2]}."),
+    "a number behind the name": ("TOP:edge", "offset", [1, 2], ["offset1 0 1", "offset2 0 2"],
+                                 None),
+    "a label": ("SOP:sphere", "center", [0, 1, 0], ["tx 0 0", "ty 0 1", "tz 0 0"], None),
+    "a label of two": ("COMP:geo", "pivot", [0, 1, 0], ["px 0 0", "py 0 1", "pz 0 0"], None),
+    "the number of blocks": ("CHOP:constant", "const", [0.5, 2], [],
+                             "\"const\" is the number of blocks of a sequence (Constant), and "
+                             "[0.5, 2] is no whole number, so it was left out. " + BLOCKS_ADVICE),
+    "a long numbered list": ("CHOP:constant", "const", list(range(9)), [],
+                             "\"const\" is the number of blocks of a sequence (Constant), and "
+                             "[0, 1, 2, 3, 4, 5, 6, 7, 8] is no whole number, so it was left "
+                             "out. " + BLOCKS_ADVICE),
+    "an expression in it": ("POP:plane", "size", [1, {"expr": "me.digits"}],
+                            ["sizeu 0 1", "sizev 49 0 me.digits"], None),
+}
+# ``"const": [1, 2, 3, 4, 5]`` on a Constant CHOP was here, as a list whose names the KB does
+# not have: it wrote const1 to const5. The KB lists ``const`` as a sequence: ticket 254's
+# tests (test_lists_split_by_the_operators_fields.py).
 PLACES = {
     "parameters": lambda kind, params: _one(kind=kind[0], family=kind[1], parameters=params),
     "params": lambda kind, params: _one(kind=kind[0], family=kind[1], params=params),
@@ -209,14 +221,21 @@ def test_the_sentence_names_the_fields_this_operator_has(label):
 
 @pytest.mark.requires_kb
 def test_a_field_named_in_the_sentence_is_in_the_knowledge_base():
-    """Every operator with a parameter of one of these names, with one value too many."""
-    from core import param_names
+    """Every operator with a parameter of one of these names, with one value more than the
+    table and the operator have fields (the Blur TOP's ``offset`` has three, the table two).
+    A sequence of that name (the Phong MAT's ``color``) has no fields to count (ticket 254)."""
+    from core import param_groups, param_names
     tokens, seen = param_names._by_token()[0], 0
     for token, codes in tokens.items():
         for name, table in menu_values.VECTOR_PARAMS.items():
             if name not in codes:
                 continue
-            said, refuses = menu_values.left_over(name, [1] * (len(table) + 1), token)
+            fields = menu_values.component_names(name, [1] * 9, token) or ()
+            found = menu_values.left_over(name, [1] * (max(len(table), len(fields)) + 1), token)
+            if found is None:
+                assert param_groups.fields(token, name).kind == param_groups.COUNTER, token
+                continue
+            said, refuses = found
             assert refuses is True
             if said.startswith("has "):
                 seen += 1
@@ -228,14 +247,16 @@ def test_a_field_named_in_the_sentence_is_in_the_knowledge_base():
 
 
 @pytest.mark.requires_kb
-def test_a_list_with_a_field_for_each_value_that_no_build_splits():
-    """Three values for the three fields of a Texture Map POP: none is left over, and the
-    build knows two fields of other names."""
-    problem, = _refused(_one(kind="texturemap", family="POP",
-                             parameters={"offset": [0.1, 0.2, 0.3]}))
-    assert problem == ("'n1': parameter 'offset' has 3 fields, offsetu, offsetv, offsetw, and "
-                       "no build splits a list into them. Give each value under its own name: "
-                       "{\"offsetu\": 0.1, \"offsetv\": 0.2, \"offsetw\": 0.3}.")
+def test_a_list_with_a_field_for_each_value_is_split_into_them(tmp_path):
+    """Three values for the three fields of a Texture Map POP. It was refused, since the
+    table splits ``offset`` into two fields of other names; the KB's fields split it now
+    (ticket 254)."""
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    design = _one(kind="texturemap", family="POP", parameters={"offset": [0.1, 0.2, 0.3]})
+    assert len(_converted(design).operators) == 1
+    ToxBuilder(str(tmp_path), verbose=False).build_tox(copy.deepcopy(design), "p")
+    parm = (tmp_path / "p.tox.dir" / "p" / "n1.parm").read_text().splitlines()
+    assert {"offsetu 0 0.1", "offsetv 0 0.2", "offsetw 0 0.3"} <= set(parm)
 
 
 def test_without_a_knowledge_base_no_field_is_claimed(monkeypatch):
@@ -307,10 +328,12 @@ def _about_lists(sentences):
 @pytest.mark.parametrize("label", list(MORE_THAN_THIS_ONE_HAS))
 def test_both_tools_warn_of_what_this_operator_has_no_field_for(
         server, tmp_path, monkeypatch, label, place, mode):
-    kind, params, named, fields, values, left, lines = MORE_THAN_THIS_ONE_HAS[label]
+    kind, params, named, fields, values, left, lines, advice = MORE_THAN_THIS_ONE_HAS[label]
     verdict, answer, files = _through_the_tools(
         server, monkeypatch, tmp_path / "out", PLACES[place](kind, params), mode)
-    want = f"'n1': {_said(named, fields, values, left)}"
+    where = "c/n1" if place == "inside a component" else "n1"
+    want = (f"'{where}': {_said(named, fields, values, left)} Give one value for each field: "
+            f"{advice}.")
     assert verdict["valid"] is True, verdict
     found, = [w for w in verdict["warnings"] if "and the list gives" in w["message"]]
     assert found["message"] == want and found["location"] == "parameters"
@@ -321,10 +344,11 @@ def test_both_tools_warn_of_what_this_operator_has_no_field_for(
         assert line in parm
 
 
-def _not_listed(label):
+def _not_listed(label, place="parameters"):
     token, named, values, written, advice = NOT_LISTED[label]
-    return (f"'n1': parameter '{named}' is written as {written}, and the knowledge base lists "
-            f"no such parameter for {token}. {advice}")
+    where = "c/n1" if place == "inside a component" else "n1"
+    return (f"'{where}': parameter '{named}' is written as {written}, and the knowledge base "
+            f"lists no such parameter for {token}. {advice}")
 
 
 # Under "params" td_validate refuses a name that is no parameter, a label among them.
@@ -342,12 +366,40 @@ def test_both_tools_warn_of_a_list_written_under_names_the_operator_lacks(
     verdict, answer, files = _through_the_tools(server, monkeypatch, tmp_path / "out", design, mode)
     assert verdict["valid"] is True, verdict
     found, = [w for w in verdict["warnings"] if "the knowledge base lists" in w["message"]]
-    assert found["message"] == _not_listed(label) and found["location"] == "parameters"
+    assert found["message"] == _not_listed(label, place) and found["location"] == "parameters"
     assert answer["status"] == "SUCCESS", answer
-    assert _about_lists(answer["warnings"]) == [_not_listed(label)]
+    assert _about_lists(answer["warnings"]) == [_not_listed(label, place)]
     # written as before: the knowledge base may be behind TouchDesigner
     parm = next(v for k, v in files.items() if k.endswith("n1.parm")).decode()
     assert f"\n{written.split(',')[0]} " in "\n" + parm
+
+
+def _about_this_list(sentences):
+    return [s for s in sentences if "and the list gives" in s or "the knowledge base lists" in s
+            or "number of blocks" in s]
+
+
+@pytest.mark.requires_kb
+@BOTH_MODES
+@pytest.mark.parametrize("label,place", [(label, place) for label in OWN_FIELDS_NOW
+                                         for place in PLACES
+                                         if place != "params" or label not in _NO_PARAMETER])
+def test_a_list_once_written_under_names_the_operator_lacks_goes_to_its_own_fields(
+        server, tmp_path, monkeypatch, label, place, mode):
+    """Ticket 242 warned of these and wrote the table's names; the operator's record in the
+    KB names its fields, and they are written (ticket 254)."""
+    token, named, values, lines, said = OWN_FIELDS_NOW[label]
+    design = PLACES[place]((token, token.partition(":")[0]), {named: values})
+    verdict, answer, files = _through_the_tools(server, monkeypatch, tmp_path / "out", design, mode)
+    where = "c/n1" if place == "inside a component" else "n1"
+    want = [] if said is None else [f"'{where}': {said}"]
+    assert verdict["valid"] is True, verdict
+    assert _about_this_list(w["message"] for w in verdict["warnings"]) == want
+    assert answer["status"] == "SUCCESS", answer
+    assert _about_this_list(answer.get("warnings") or []) == want
+    parm = next(v for k, v in files.items() if k.endswith("n1.parm")).decode().splitlines()
+    assert [ln for ln in parm if ln.split(" ", 1)[0] in {x.split(" ", 1)[0] for x in lines}
+            or ln.startswith(named + " ")] == lines
 
 
 @pytest.mark.requires_kb
@@ -371,7 +423,11 @@ def test_a_name_it_is_told_to_write_is_in_the_knowledge_base():
                 assert set(shown) <= set(codes) and shown, (token, name, more[0])
                 assert list(shown.values()) == values[:len(shown)]
                 said_of.setdefault(name, []).append(token)
-    assert len(said_of["pivot"]) > 25 and len(said_of["center"]) > 10, said_of
+    # Since ticket 254 a name the operator's record has goes to its own fields (pivot to px,
+    # center to tx on 25 and 10 operators and more): none of them is advised so here.
+    assert said_of == {}, said_of
+    assert menu_values.split_list("pivot", [0, 1, 0], "COMP:geo").names == ("px", "py", "pz")
+    assert menu_values.split_list("center", [0, 1, 0], "SOP:sphere").names == ("tx", "ty", "tz")
 
 
 @pytest.mark.requires_kb
@@ -422,15 +478,22 @@ def test_the_fourth_value_of_a_colour_is_the_alpha_the_operator_has(
 @pytest.mark.requires_kb
 def test_every_operator_with_an_alpha_of_its_own_gets_it():
     """No operator the knowledge base lists is left with an alpha it does not have, where it
-    has one under the other name."""
-    from core import param_names
+    has one under the other name. A name of one field there, or of a sequence, is no colour
+    of four values (ticket 254)."""
+    from core import param_groups, param_names
     tokens, changed = param_names._by_token()[0], []
     for token, codes in tokens.items():
         for name, own in (("color", "alpha"), ("bgcolor", "bgalpha")):
-            last = menu_values.component_names(name, [1, 0, 0, 1], token)[3]
+            found = param_groups.fields(token, name)
+            if found is not None and found.kind != param_groups.GROUP:
+                continue
+            names = menu_values.component_names(name, [1, 0, 0, 1], token)
+            last = names[3] if len(names) > 3 else None
             if f"{name}r" in codes and f"{name}a" not in codes and own in codes:
                 assert last == own, token
                 changed.append(token)
+            elif found is not None:     # the KB's parts: a fourth, or none (left over)
+                assert last == (f"{name}a" if f"{name}a" in codes else None), token
             else:
                 assert last == f"{name}a", token
     assert {"TOP:constant", "MAT:constant", "TOP:text"} <= set(changed)

@@ -206,7 +206,7 @@ def test_the_resolver_keeps_its_public_names():
 def test_the_value_maps_stay_where_they_were():
     """Ticket 104 moves the steps before the menu step. The menu step itself
     (``resolve_menu_value`` and the two value maps) is not touched until ticket 107."""
-    assert resolver.MENU_VALUE_MAP["operand"]["multiply"] == "mult"
+    assert resolver.MENU_VALUE_MAP["operand"]["mult"] == "multiply"
     assert resolver.resolve_menu_value("wavetype", "Sine") == "sin"
     assert tb.MENU_VALUE_MAP["perlin"] == "perlin2d"
     assert tb.resolve_menu_value is resolver.resolve_menu_value
@@ -367,8 +367,8 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
      ["frequency 0 2", "wavetype 0 sin"], [],
      ["n1: freq written as frequency",
       "n1: type written as wavetype with value 'Sine' written as 'sin'"]),
-    ({"Operation": "multiply"}, "TOP:comp", "composite", ["operand 0 mult"], [],
-     ["n1: Operation written as operand with value 'multiply' written as 'mult'"]),
+    ({"Operation": "mult"}, "TOP:comp", "composite", ["operand 0 multiply"], [],
+     ["n1: Operation written as operand with value 'mult' written as 'multiply'"]),
     ({"Monochrome": True}, "TOP:noise", "noise", ["mono 0 on"], [],
      ["n1: Monochrome written as mono"]),
     ({"Monochrome": True, "mono": False}, "TOP:noise", "noise",
@@ -386,21 +386,22 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
       "seed": {"value": "me.digits", "mode": "constant"}}, "TOP:noise", "noise",
      ["type 0 sparse", "period 0 7", "amp 49 0 absTime.seconds", "harmon 49 0 me.digits",
       "seed 0 me.digits"], [], []),
+    # ticket 254: a parameter of one field gets the first value (the rest is named before
+    # the build, by design_parts' left_over)
     ({"resolution": [1280, 720], "t": [1, 2, 3], "fromrange": [0, 1], "period": [1, 2]},
      "TOP:noise", "noise",
      ["resolutionw 0 1280", "resolutionh 0 720", "tx 0 1", "ty 0 2", "tz 0 3",
-      "fromrange1 0 0", "fromrange2 0 1", 'period 0 "[1, 2]"'],
-     ["'n1': 'period' was given a list, which the builder cannot split for this parameter; "
-      "it was written as the text '[1, 2]'. Set each component by its own name."], []),
+      "fromrange1 0 0", "fromrange2 0 1", "period 0 1"], [], []),
     ({"No Such Label": 3, "mono": True}, "TOP:noise", "noise", ["mono 0 on"],
      [_LEFT_OUT.format("No Such Label")], []),
     ({"Group Name": "a"}, "POP:group", "group", [], [_LEFT_OUT.format("Group Name")], []),
     ({"externaltox": "me.tox", "file": "ext.assets/x.tox"}, "COMP:base", "base",
      ["externaltox 0 me.tox", "file 49 0 ext.assets/x.tox"], [], []),
-    ({"t": [1, {"expr": "me.digits"}, "op('a')[0]"], "const": [{"value": 2}, "me.digits"]},
+    # ``const`` wrote const1, which no operator has (ticket 254): a numbered list of the table
+    ({"t": [1, {"expr": "me.digits"}, "op('a')[0]"], "torange": [{"value": 2}, "me.digits"]},
      "TOP:noise", "noise",
-     ["tx 0 1", "ty 49 0 me.digits", "tz 49 0 op('a')[0]", "const1 0 2",
-      "const2 49 0 me.digits"], [], []),
+     ["tx 0 1", "ty 49 0 me.digits", "tz 49 0 op('a')[0]", "torange1 0 2",
+      "torange2 49 0 me.digits"], [], []),
 ])
 def test_the_writer_writes_what_it_wrote_before_the_move(params, td_type, op_type, lines,
                                                          warnings, adjusted):
@@ -455,7 +456,13 @@ def test_no_parameter_of_a_palette_node_reaches_the_writer():
 
 
 def test_parameters_that_are_no_object_give_none():
-    assert _given({"name": "n1", "type": "noise", "family": "TOP", "parameters": [1]}) == {}
+    """The design is refused with a sentence (ticket 97); a caller that writes all the same
+    is handed no parameters."""
+    parts = design_parts.settle({"operators": [
+        {"name": "n1", "type": "noise", "family": "TOP", "parameters": [1]}]})
+    (said,) = parts.problems
+    assert said.startswith("'n1': \"parameters\" must be an object of parameter names")
+    assert design_parts.writer_params(parts.design.top[0], parts) == {}
 
 
 def test_subcompname_of_an_external_component_is_taken_out():
@@ -490,10 +497,12 @@ def test_a_components_own_custom_values_are_taken_out():
     assert _given(comp) == {"w": 300}
     assert _given(dict(comp, operators=[{"name": "n1", "type": "null", "family": "TOP"}])) \
         == {"w": 300}
-    # custom parameters have no effect on an operator that is no component: nothing is taken
+    # custom parameters have no effect on an operator that is no component: their values are
+    # left out too, as the warning says (ticket 258: written, they are lines for a parameter
+    # that is not there)
     top = {"name": "n1", "type": "noise", "family": "TOP", "customPars": _ALIGN,
            "parameters": {"Align": "left", "period": 2}}
-    assert _given(top) == {"Align": "left", "period": 2}
+    assert _given(top) == {"period": 2}
     # a declaration or a value the build refuses: the parameters as they are
     bad = dict(comp, parameters={"Align": "nowhere", "w": 300})
     parts = design_parts.settle({"operators": [bad]})
@@ -522,8 +531,9 @@ def test_the_links_of_a_glsl_top_with_uniforms_are_taken_out():
                                        "resolution": [64, 64]}
     assert _given(glsl, linked=["computedat"]) == _given(glsl)
     # a link the design sets to the name of a DAT is the design's own and is written
+    # (and with no pixel shader beside it, its shader is the one that runs: ticket 276)
     named = dict(glsl, parameters={"computedat": "my_compute", "seed": 1})
-    assert _given(named) == {"computedat": "my_compute", "seed": 1}
+    assert _given(named) == {"computedat": "my_compute", "seed": 1, "mode": "compute"}
     # the design's own DAT of the helper's name is linked wherever it stands (ticket 160)
     dat = {"name": "g1_compute", "type": "text", "family": "DAT"}
     for both in ((dat, glsl), (glsl, dat)):
@@ -575,17 +585,18 @@ def test_what_the_build_adds_at_write_time_comes_before_its_own_values():
     assert list(_given(sopto).items()) == [("attribscope", "P")]
 
 
-def test_a_parent_of_the_parent_form_is_written_by_the_tox_builder():
+@pytest.mark.parametrize("as_tox", [False, True])
+def test_a_parent_of_the_parent_form_is_a_component_like_another(as_tox):
     parent = {"name": "c1", "type": "container", "customPars": _ALIGN,
               "parameters": {"Align": "right", "w": 300}}
     child = {"name": "n1", "type": "noise", "family": "TOP", "parent": "c1",
              "parameters": {"period": 2}}
-    parts, nodes = _settled(parent, child, as_tox=True)
-    assert nodes["c1"].parent_form
+    parts, nodes = _settled(parent, child, as_tox=as_tox)
+    assert nodes["n1"].scope == ("c1",)
     assert design_parts.writer_params(nodes["c1"], parts) == {"w": 300}
     assert design_parts.writer_params(nodes["n1"], parts) == {"period": 2}
     # a parent nobody defines has no parameters
-    parts, nodes = _settled(child, as_tox=True)
+    parts, nodes = _settled(child, as_tox=as_tox)
     assert design_parts.writer_params(nodes["c1"], parts) == {}
 
 
@@ -642,9 +653,15 @@ def test_the_type_the_name_step_is_asked_with_is_the_designs_own():
                             containers=[{"name": "c2"}])
     assert [menu_values.design_type(nodes[n]) for n in ("o1", "l1", "c1", "c2")] == [
         "null", "lfoCHOP", "base", "container"]
-    parent = {"name": "p1", "parameters": {"w": 1}}
-    parts, nodes = _settled(parent, {"name": "x", "type": "null", "parent": "p1"}, as_tox=True)
-    assert menu_values.design_type(nodes["p1"]) == "base"
+    parent = {"name": "p1", "type": "geometry", "family": "COMP", "parameters": {"w": 1}}
+    child = {"name": "x", "type": "null", "parent": "p1"}
+    parts, nodes = _settled(parent, child, as_tox=True)
+    assert menu_values.design_type(nodes["p1"]) == "geometry"
+    # Without a type the parent is what any operator is without one, a CHOP:null: it holds
+    # nothing, as in the design that lists "x" inside "p1" (ticket 97).
+    del parent["type"], parent["family"]
+    (said,) = design_parts.settle({"operators": [parent, child]}, as_tox=True, root="p").problems
+    assert said.startswith("'p1' is a CHOP:null, not a component")
 
 
 # ---------------------------------------------------------------------------------------
@@ -685,7 +702,7 @@ def test_the_four_calls_of_the_parameter_writer_take_its_dictionary(tmp_path, mo
         {"name": "p1", "type": "base", "family": "COMP", "parameters": {"w": 5}},
         {"name": "k1", "type": "null", "family": "TOP", "parent": "p1"},
     ]
-    design = {"operators": ops if as_tox else ops[:3]}
+    design = {"operators": ops}
     if as_tox:
         b = ToxBuilder(str(tmp_path), verbose=False)
         b._collapse_tox = lambda n: None
@@ -695,8 +712,11 @@ def test_the_four_calls_of_the_parameter_writer_take_its_dictionary(tmp_path, mo
         b._collapse = lambda n: None
         b.build_from_design(design, "p")
     root = "p" if as_tox else "project1"
-    wanted = ["n1", "g1", "c1", "c1/s1"] + (["p1", "p1/k1"] if as_tox else [])
+    wanted = ["n1", "g1", "c1", "c1/s1", "p1", "p1/k1"]
     assert sorted(path for path, _ in got) == sorted(f"{root}/{w}" for w in wanted)
+    # The builder's own calls name what it links and sets itself; a check that reads the
+    # same dictionary during the build (menu_values.text_findings, ticket 259) names neither.
+    handed = [h for h in handed if h[2]]
     assert len(handed) == len(got)
     for path, params in got:
         assert any(params is out and path == at for at, out, _ in handed), path
@@ -964,13 +984,17 @@ def test_a_components_custom_values_are_names_it_declares():
                 params = node.params_or_none()
                 if problems or params is None:
                     continue
-                _entries, rest, problems = custom_pars.value_entries(pars, params, node.name)
+                # the operator's own names count (ticket 258): "opacity" beside a declared
+                # "Opacity" is the built-in one of a Container COMP
+                _entries, rest, problems = custom_pars.value_entries(
+                    pars, params, node.name, node.token)
                 if problems:
                     continue
                 components += 1
                 taken = set(params) - set(rest)
                 taken_out += len(taken)
-                assert taken <= custom_pars.declared_names(raw), (label, node.path, taken)
+                assert taken <= custom_pars.declared_names(raw, params, node.token), \
+                    (label, node.path, taken)
                 if node.token.startswith("COMP:") and not node.is_palette:
                     assert not taken & set(design_parts.writer_params(node, parts)), label
     print(f"\ncomponents with custom parameters: {components}; values taken out: {taken_out}")

@@ -254,6 +254,7 @@ HELPERS = [(token, spec) for token, specs in
            for spec in specs if spec.get("stub")]
 
 
+@pytest.mark.requires_kb                    # some of these hosts are built from it
 @pytest.mark.parametrize("token, spec", HELPERS, ids=[t + s["suffix"] for t, s in HELPERS])
 def test_the_default_text_given_by_the_design_is_no_text_of_its_own(tmp_path, token, spec):
     """For each helper DAT there is: line ends and white space at the end of a line or of the

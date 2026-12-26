@@ -1027,7 +1027,7 @@
   "content": [
    {
     "type": "text",
-    "text": "## Network Layout: /project1\n**Operators**: 4 | **Connections**: 4\n\n### Operators\n- `noise1` (TOP/noiseTOP) at (0, 0)\n- `level1` (TOP/levelTOP) at (10, 10)\n- `glsl1` (TOP/glslTOP) at (1000, 0)\n- `glsl1_pixel` (DAT/textDAT) at (1000, -10)\n\n### Overlapping nodes\n- in `/project1` (2): 'noise1' and 'level1'; 'glsl1' and 'glsl1_pixel' (docked to glsl1)\nDocked DATs sit 120 below their operator, 160 apart: leave 160 across per docked DAT before the next operator, or use another row; move a host and its docked DATs together."
+    "text": "## Network Layout: /project1\n**Operators**: 4 | **Connections**: 4\n\n### Operators\n- `noise1` (TOP/noiseTOP) at (0, 0)\n- `level1` (TOP/levelTOP) at (10, 10)\n- `glsl1` (TOP/glslTOP) at (1000, 0)\n- `glsl1_pixel` (DAT/textDAT) at (1000, -10)\n\n### Overlapping nodes\n- in `/project1` (2): 'noise1' and 'level1'; 'glsl1' and 'glsl1_pixel' (docked to glsl1)\nDocked DATs, hidden ones too, lie in a row under their operator. What clears them: 'level1' 160 to the right of 'noise1'; or another row. Move an operator with place(op('<path>'), x, y) in execute_python_script: its docked DATs go with it, clear of it and of each other."
    }
   ]
  },
@@ -4209,7 +4209,7 @@
   ]
  },
  "create.placed": {
-  "input": "a86eba4918e615ff",
+  "input": "594d48f78f54b1e1",
   "events": [
    {
     "method": "POST",
@@ -4227,7 +4227,7 @@
   ]
  },
  "create.no_name_no_position": {
-  "input": "65a5837378d26153",
+  "input": "28f2e4d329d36cf7",
   "events": [
    {
     "method": "POST",
@@ -4245,7 +4245,7 @@
   ]
  },
  "create.position_not_applied": {
-  "input": "bfb767cd73a982e0",
+  "input": "710b5b0146a41c1f",
   "events": [
    {
     "method": "POST",
@@ -4263,7 +4263,7 @@
   ]
  },
  "create.parameters_set": {
-  "input": "beb2c1856600a536",
+  "input": "7c710b4ddac4ea23",
   "events": [
    {
     "method": "POST",
@@ -4281,7 +4281,7 @@
   ]
  },
  "create.one_parameter_set": {
-  "input": "2e643e5cd6cd2ff6",
+  "input": "aa2c69b60d8a3025",
   "events": [
    {
     "method": "POST",
@@ -4299,7 +4299,7 @@
   ]
  },
  "create.parameters_read_back_differs": {
-  "input": "244efe42b6e0f2b2",
+  "input": "ff9e52e2e5b3753a",
   "events": [
    {
     "method": "POST",
@@ -4317,7 +4317,7 @@
   ]
  },
  "create.parameters_failed": {
-  "input": "4cdccda7d6afe1f0",
+  "input": "7536fe09b390cab1",
   "events": [
    {
     "method": "POST",
@@ -4335,7 +4335,7 @@
   ]
  },
  "create.one_parameter_failed_none_set": {
-  "input": "0b8efdd15fb3534a",
+  "input": "9e5744fd75147c07",
   "events": [
    {
     "method": "POST",
@@ -4353,6 +4353,42 @@
   ]
  },
  "create.glsl_sidecars_ok": {
+  "input": "8979f04224caeef5",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"glslTOP\",\"nodeName\":\"glsl1\",\"nodeX\":0,\"nodeY\":0,\"parameters\":{\"outputresolution\":\"custom\"}}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: glsl1 (glslTOP) at /project1/glsl1\n1 parameter set, read back as asked.\nPlaced at (0, 0); docked helpers moved with it.\nDocked DATs: glsl1_pixel (0, -120), glsl1_info (160, -120), glsl1_compute (320, -120, hidden). The next operator in this row is clear of them from nodeX 480 on.\n  docked: glsl1_pixel (textDAT) — write shader code here\n  docked: glsl1_info (infoDAT) — compile errors/log\n  docked: ? (?) — write shader code here\n  wired shader-source pars: pixeldat=glsl1_pixel\n\n✅ GLSL compile OK on `/project1/glsl1`."
+   }
+  ]
+ },
+ "create.older_no_glsl_sidecars": {
+  "input": "829815056a8fbbab",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"glslTOP\",\"nodeName\":\"glsl1\",\"nodeX\":0,\"nodeY\":0,\"parameters\":{\"outputresolution\":\"custom\"}}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: glsl1 (glslTOP) at /project1/glsl1\n1 parameter set, read back as asked.\nPlaced at (0, 0); docked helpers moved with it.\nDocked DATs: glsl1_pixel (0, -120), glsl1_info (160, -120), glsl1_compute (320, -120, hidden). The next operator in this row is clear of them from nodeX 480 on.\n\n✅ GLSL compile OK on `/project1/glsl1`."
+   }
+  ]
+ },
+ "create.older_docked_places": {
   "input": "8d1266b1022c02ba",
   "events": [
    {
@@ -4366,30 +4402,12 @@
   "content": [
    {
     "type": "text",
-    "text": "Created node: glsl1 (glslTOP) at /project1/glsl1\n1 parameter set, read back as asked.\nPlaced at (0, 0); docked helpers moved with it.\n  docked: glsl1_pixel (textDAT) — write shader code here\n  docked: glsl1_info (infoDAT) — compile errors/log\n  docked: ? (?) — write shader code here\n  wired shader-source pars: pixeldat=glsl1_pixel\n\n✅ GLSL compile OK on `/project1/glsl1`."
-   }
-  ]
- },
- "create.older_no_glsl_sidecars": {
-  "input": "31f65e62aac22a6d",
-  "events": [
-   {
-    "method": "POST",
-    "url": "/api/nodes",
-    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"glslTOP\",\"nodeName\":\"glsl1\",\"nodeX\":0,\"nodeY\":0,\"parameters\":{\"outputresolution\":\"custom\"}}",
-    "read_timeout": 60.0
-   }
-  ],
-  "failure": false,
-  "content": [
-   {
-    "type": "text",
-    "text": "Created node: glsl1 (glslTOP) at /project1/glsl1\n1 parameter set, read back as asked.\nPlaced at (0, 0); docked helpers moved with it.\n\n✅ GLSL compile OK on `/project1/glsl1`."
+    "text": "Created node: glsl1 (glslTOP) at /project1/glsl1\n1 parameter set, read back as asked.\nPlaced at (0, 0); docked helpers moved with it.\n⚠️ Its docked DATs stand where an older webserver component puts them (MCP API before 1.28.0): the one to edit can stand behind the others, with nothing to see under the operator, and on a GLSL COMP or an Engine COMP the first one lies on the operator. Swap in the current mcp_webserver_base.tox.\n  docked: glsl1_pixel (textDAT) — write shader code here\n  docked: glsl1_info (infoDAT) — compile errors/log\n  docked: ? (?) — write shader code here\n  wired shader-source pars: pixeldat=glsl1_pixel\n\n✅ GLSL compile OK on `/project1/glsl1`."
    }
   ]
  },
  "create.older_no_glsl_receipt": {
-  "input": "e36e5c25e1c7706f",
+  "input": "7aedabfb1e86ab77",
   "events": [
    {
     "method": "POST",
@@ -4402,12 +4420,12 @@
   "content": [
    {
     "type": "text",
-    "text": "Created node: glsl1 (glslTOP) at /project1/glsl1\n1 parameter set, read back as asked.\nPlaced at (0, 0); docked helpers moved with it.\n  docked: glsl1_pixel (textDAT) — write shader code here\n  docked: glsl1_info (infoDAT) — compile errors/log\n  docked: ? (?) — write shader code here\n  wired shader-source pars: pixeldat=glsl1_pixel"
+    "text": "Created node: glsl1 (glslTOP) at /project1/glsl1\n1 parameter set, read back as asked.\nPlaced at (0, 0); docked helpers moved with it.\nDocked DATs: glsl1_pixel (0, -120), glsl1_info (160, -120), glsl1_compute (320, -120, hidden). The next operator in this row is clear of them from nodeX 480 on.\n  docked: glsl1_pixel (textDAT) — write shader code here\n  docked: glsl1_info (infoDAT) — compile errors/log\n  docked: ? (?) — write shader code here\n  wired shader-source pars: pixeldat=glsl1_pixel"
    }
   ]
  },
  "create.glsl_no_shader": {
-  "input": "7f62f2a24dce86be",
+  "input": "d785eedce768e910",
   "events": [
    {
     "method": "POST",
@@ -4425,7 +4443,7 @@
   ]
  },
  "create.glsl_compile_failed": {
-  "input": "a14ebb29a1487942",
+  "input": "422897be4d8222eb",
   "events": [
    {
     "method": "POST",
@@ -4443,7 +4461,7 @@
   ]
  },
  "create.follow_moved": {
-  "input": "df975a0b65b53658",
+  "input": "63f8a8d2aa680f18",
   "events": [
    {
     "method": "POST",
@@ -4461,7 +4479,7 @@
   ]
  },
  "create.restore_point_skipped": {
-  "input": "ef7c3aaa8d377046",
+  "input": "2911ed7f881c6ec3",
   "events": [
    {
     "method": "POST",
@@ -4479,7 +4497,7 @@
   ]
  },
  "create.restore_point_unavailable": {
-  "input": "f4e32a3210543b67",
+  "input": "472a46e646892ed7",
   "events": [
    {
     "method": "POST",
@@ -4497,7 +4515,7 @@
   ]
  },
  "create.older_no_follow_note": {
-  "input": "86609fd7113f46cd",
+  "input": "81f187139d154831",
   "events": [
    {
     "method": "POST",
@@ -4515,7 +4533,7 @@
   ]
  },
  "create.older_no_restore_point": {
-  "input": "2b6ddc0b41a978a9",
+  "input": "f568bc8701171e2b",
   "events": [
    {
     "method": "POST",
@@ -4533,7 +4551,7 @@
   ]
  },
  "create.name_cleaned": {
-  "input": "a875882a081810ed",
+  "input": "4d625ec5808a02ca",
   "events": [
    {
     "method": "POST",
@@ -4551,7 +4569,7 @@
   ]
  },
  "create.alias_name_and_properties": {
-  "input": "66107bb1280a2426",
+  "input": "8dc213ef1ca23233",
   "events": [
    {
     "method": "POST",
@@ -4569,7 +4587,7 @@
   ]
  },
  "create.alias_same_value_twice": {
-  "input": "24d239fa43e56f50",
+  "input": "aac6d933c7db34aa",
   "events": [
    {
     "method": "POST",
@@ -4722,7 +4740,7 @@
   ]
  },
  "create.older_no_position_asked": {
-  "input": "97b65e0e9557b7d7",
+  "input": "b0167455e181e80f",
   "events": [
    {
     "method": "POST",
@@ -4740,7 +4758,7 @@
   ]
  },
  "create.older_no_position_not_asked": {
-  "input": "5b34d7efd014a805",
+  "input": "3f1e83b8591053fc",
   "events": [
    {
     "method": "POST",
@@ -4758,7 +4776,7 @@
   ]
  },
  "create.older_no_position_only_parameters_asked": {
-  "input": "f26c46871f40f28c",
+  "input": "e39b9160d81ec824",
   "events": [
    {
     "method": "POST",
@@ -4776,7 +4794,7 @@
   ]
  },
  "create.older_numbered_name": {
-  "input": "32c9e1d356885b90",
+  "input": "8c21be67b2973ae3",
   "events": [
    {
     "method": "POST",
@@ -4794,7 +4812,7 @@
   ]
  },
  "create.older_no_parameter_report": {
-  "input": "5835b99aed0712cf",
+  "input": "7d5cb3d489a8e805",
   "events": [
    {
     "method": "POST",
@@ -4812,7 +4830,7 @@
   ]
  },
  "create.older_report_without_read_back_count": {
-  "input": "96dfa6aa5c2014fe",
+  "input": "c960287e55504dcc",
   "events": [
    {
     "method": "POST",
@@ -4830,7 +4848,7 @@
   ]
  },
  "create.older_no_undo": {
-  "input": "bb52219ef0abe959",
+  "input": "6b47dc912a19317c",
   "events": [
    {
     "method": "POST",
@@ -4884,7 +4902,7 @@
   ]
  },
  "create.menu_word_listed": {
-  "input": "5415f4cc4132fb08",
+  "input": "6288fd3d56a95618",
   "events": [
    {
     "method": "POST",
@@ -4902,7 +4920,7 @@
   ]
  },
  "create.menu_repaired": {
-  "input": "f46b4e27f010cbce",
+  "input": "68d42262c5df24e5",
   "events": [
    {
     "method": "POST",
@@ -4920,7 +4938,7 @@
   ]
  },
  "create.menu_value_refused": {
-  "input": "8d7b0b2af4728064",
+  "input": "c934e6989c55e28d",
   "events": [
    {
     "method": "POST",
@@ -4938,7 +4956,7 @@
   ]
  },
  "create.menu_raw_and_hints": {
-  "input": "a65c4be5f05da070",
+  "input": "b82d53beadaae86e",
   "events": [
    {
     "method": "POST",
@@ -4956,7 +4974,7 @@
   ]
  },
  "create.older_no_menu_check": {
-  "input": "902ada56d24706bf",
+  "input": "529a91214e90fe43",
   "events": [
    {
     "method": "POST",
@@ -4974,7 +4992,7 @@
   ]
  },
  "create.older_no_menu_check_no_word_written": {
-  "input": "c937aeadff8207b2",
+  "input": "030cb9db88bc8fea",
   "events": [
    {
     "method": "POST",
@@ -4992,7 +5010,7 @@
   ]
  },
  "create.older_menu_rule": {
-  "input": "41021d670d2da85a",
+  "input": "16e4ba2f8a1a4a80",
   "events": [
    {
     "method": "POST",
@@ -15853,7 +15871,7 @@
   ]
  },
  "check.create_nothing_new": {
-  "input": "17518413146a37f6",
+  "input": "cdc8b5b888fadd2d",
   "events": [
    {
     "method": "GET",
@@ -15899,7 +15917,7 @@
   ]
  },
  "check.create_clean": {
-  "input": "d76964dab2b36959",
+  "input": "f351d423e59ff8a5",
   "events": [
    {
     "method": "GET",
@@ -15945,7 +15963,7 @@
   ]
  },
  "check.create_problems_gone": {
-  "input": "9953514a06c1e724",
+  "input": "8b5fd7257f973aa1",
   "events": [
    {
     "method": "GET",
@@ -16049,7 +16067,7 @@
   ]
  },
  "check.timeline_paused": {
-  "input": "d9634da1ba9d90b1",
+  "input": "6f935366e61b16f2",
   "events": [
    {
     "method": "GET",
@@ -16095,7 +16113,7 @@
   ]
  },
  "check.timeline_stands_still": {
-  "input": "54b950eec3d754b2",
+  "input": "f951088c869d2b3a",
   "events": [
    {
     "method": "GET",
@@ -16159,7 +16177,7 @@
   ]
  },
  "check.timeline_plays": {
-  "input": "f2c92125e14c0257",
+  "input": "896594feff536b60",
   "events": [
    {
     "method": "GET",
@@ -16261,7 +16279,7 @@
   ]
  },
  "check.create_new_problems": {
-  "input": "e966ff3caf0bbd94",
+  "input": "92b06bd805f05509",
   "events": [
    {
     "method": "GET",
@@ -16307,7 +16325,7 @@
   ]
  },
  "check.create_one_new_problem": {
-  "input": "347cbc042c86f807",
+  "input": "0b25e4669fd44c96",
   "events": [
    {
     "method": "GET",
@@ -16353,7 +16371,7 @@
   ]
  },
  "check.create_more_than_shown": {
-  "input": "de1ad59a484ce5c6",
+  "input": "f92f37ddb18173dd",
   "events": [
    {
     "method": "GET",
@@ -16399,7 +16417,7 @@
   ]
  },
  "check.create_at_the_top_reads_project": {
-  "input": "417b463ee0471f8f",
+  "input": "4c39967654875f63",
   "events": [
    {
     "method": "GET",
@@ -16602,7 +16620,7 @@
   ]
  },
  "check.before_failed_http": {
-  "input": "b15dc0531d7b8878",
+  "input": "355c31ace391b906",
   "events": [
    {
     "method": "GET",
@@ -16636,7 +16654,7 @@
   ]
  },
  "check.before_failed_said_no": {
-  "input": "2e3c99728578a9d2",
+  "input": "c2cabac8055b4b04",
   "events": [
    {
     "method": "GET",
@@ -16697,7 +16715,7 @@
   ]
  },
  "check.after_failed_connection": {
-  "input": "7b8033db10ab2d1e",
+  "input": "b15d5bbc4a8fd760",
   "events": [
    {
     "method": "GET",
@@ -16743,7 +16761,7 @@
   ]
  },
  "check.after_failed_other": {
-  "input": "2ac4f10f998c040a",
+  "input": "2f117071dbac9893",
   "events": [
    {
     "method": "GET",

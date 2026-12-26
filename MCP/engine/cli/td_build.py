@@ -88,10 +88,11 @@ def _build_design(design, output: Path, mode: str, verbose: bool) -> int:
         toc = folder / f"{project_name.without_ending(output.name)[0]}.{mode}.toc"
         linked = answer.get("files_not_written")      # ticket 208: not without the packed file
         print(f"The project is written but not packed: {toc.with_suffix('.dir')}\n"
-              + (f"Packing it by hand is not enough: the files it links were not written "
-                 f"({', '.join(linked)}). Build it again when toecollapse works, or leave "
-                 f"out \"standalone\": false to have their text inside." if linked else
-                 f"To pack it by hand: toecollapse \"{toc}\""), file=sys.stderr)
+              + f"To pack it by hand: toecollapse \"{toc}\""
+              + (f"\nThe files it links were not written ({', '.join(linked)}): their text is "
+                 f"inside, and TouchDesigner writes such a file when its DAT is edited. Build it "
+                 f"again when toecollapse works to have them all." if linked else ""),
+              file=sys.stderr)
         packed = toc.with_suffix("")
         if packed.is_file():
             print(f"The {packed.name} in that folder is from before this run."

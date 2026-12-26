@@ -997,12 +997,12 @@ def _score_artifact(spec, run: NormalizedRun, work_dir: Path, res: ScoreResult) 
                   "block/pattern absent")
 
     for req in spec.get("work_file_re") or []:
-        # Docked content DATs live in one of two places (tickets 17, 72): a LINKED
-        # build ("standalone": false) writes them as files beside the artifact
-        # (shaders/<host>_pixel.glsl, glob the whole run work dir); a STANDALONE
-        # build, the default for a .toe and a .tox, embeds the text in the DAT
-        # itself (<any container>/<host>_pixel.text inside the expanded .dir).
-        # Either counts; re / not_re apply to whichever text is found.
+        # The text of a docked content DAT lives in one or two places (tickets 17, 72,
+        # 336): every build embeds it in the DAT itself (<any container>/
+        # <host>_pixel.text inside the expanded .dir), and all but a STANDALONE one
+        # link it as well, as a file beside the artifact (shaders/<host>_pixel.glsl of
+        # a .toe; glob the whole run work dir). Each that is found counts; re / not_re
+        # apply to whichever text is found.
         texts = [(h.name, h.read_text(encoding="utf-8", errors="replace"))
                  for h in sorted(work_dir.rglob(req["file_glob"]))]
         texts += _embedded_dat_texts(artifacts, req["file_glob"])

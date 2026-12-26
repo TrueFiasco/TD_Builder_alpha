@@ -117,6 +117,16 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     with no error or warning and drew the colour the shader writes. The control, the linked build
     without its folder, showed the compile error. Pull request 134's own text says this run was
     still owed; it ran after the merge.
+  - A DAT that holds its text and is linked to a file with sync on (ticket 336), read in 2025.33550
+    for Text, Table and Execute DATs, callbacks, a Ramp's table and the shaders of a GLSL TOP, POP and
+    MAT. File there: it wins over the text inside, also when it is older or empty, in a `.toe` and in a
+    `.tox`. File missing: the text inside runs and every shader compiles, with no error and no window,
+    and the DAT warns "File not found for sync"; the first edit writes the file. A `.tox` looks beside
+    the open `.toe`. Then a `.toe` and a `.tox` as ticket 336 builds them were opened, with and without
+    their files: all 11 linked texts ran, no error, no window, and edits made on disk while the project
+    was closed were taken. A folder copied in after the opening was followed by some of the DATs only
+    (1 of 8 to 9 of 11), until the project was saved and opened again. Not read: `"standalone": false`
+    and `"sync": false`, a `.tox` dragged in or named in External .tox.
   - The 23 stored s06 and s07 builds of the second skills A/B round were loaded: 6 of the 19 booked
     PASS do not compile (pull request 159).
   - The value an operator starts with (ticket 92): every visible built-in parameter of 590
@@ -255,6 +265,16 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     such a one opens the dialog is not tried. Not run: GLSL MATs that the next script deletes, and
     a GLSL TOP made and given its text in one script. Read too: an expression that raises is not
     named by the check after the edit while nothing cooks its operator.
+  - MCP API 1.28.0 (ticket 337: where docked DATs are placed) ran in TouchDesigner 2025.33550 on
+    2026-12-26, beside 1.27.0 in an empty project. The ten operators with two or more docked DATs
+    stood as the rule says, made live and loaded from a built file; with the distance the advice
+    names nothing overlapped; `place()` gave a DAT the same place in the row on a built operator
+    and on one made live; and Mode Compute, a pixel DAT of the design's own and
+    `create_td_node` without a place were read. With 1.27.0 the client made all ten and said its sentence at
+    the eight that component places differently. Not read: whether the shaders compile after
+    placing (the operators hardly cooked), undo, operators made live after a save and reopen,
+    1.28.0 in the place of 1.27.0, and the advice for long and mixed rows in its present words,
+    which tests follow word by word with stand-ins.
   - MCP API 1.27.0 (tickets 218 and 321: the address the bridge listens on) was rebuilt offline and
     has not run in TouchDesigner. Not read: that the expression on the Web Server DAT's Local
     Address counts before its server starts, that an address typed into the component's Local

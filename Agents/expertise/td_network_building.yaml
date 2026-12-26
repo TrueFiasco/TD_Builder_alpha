@@ -8,7 +8,8 @@ build_rules:
 - rule: 'Docked DATs are builder-owned -- never hand-create them. When get_operator_info
     lists a docked_dats block, the builder creates, docks and wires the helper DATs, their
     text embedded (GLSL *_pixel/*_compute/*_vertex/*_info, *_callbacks script DATs,
-    table DATs). Supply only the content (shader -> shader, callbacks -> callbacks/script,
+    table DATs). The DAT of a shader stage the operator does not run is left out (a GLSL
+    TOP with a pixel shader has no *_compute); "keep_helpers" true keeps it. Supply only the content (shader -> shader, callbacks -> callbacks/script,
     table data); do NOT add the DATs as separate operators or set their link params
     (pixeldat/computedat/callbacks/dat).'
   confidence: 1.0

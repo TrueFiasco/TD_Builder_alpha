@@ -104,7 +104,7 @@ def problem(parts) -> Optional[str]:
     tree = parts.design
     if _cut(tree.network) is None:
         return None
-    linked = not _design.standalone(tree.network)
+    linked = _design.linked(tree.network, "named")
     texts = {}
     for text in parts.texts:
         texts.setdefault(id(text.node), []).append(text)

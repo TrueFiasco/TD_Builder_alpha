@@ -1006,6 +1006,23 @@ _ROWS = (
         key="local_address_parameter", since="1.27.0", kind="cannot_tell", tools=ALL_TOOLS,
         shows="nothing: no answer says which address the server listens on",
         readme="has no **Local Address** parameter of its own"),
+    # ---- 1.28.0 --------------------------------------------------------------
+    Capability(
+        key="docked_places", since="1.28.0", kind="says", tools=("create_td_node",),
+        shows='the node was placed, its type docks DATs that an older component puts '
+              'elsewhere, and the reply has no "dockedPlaces"',
+        present=_has_key("dockedPlaces"),
+        sentence=("⚠️ Its docked DATs stand where an older webserver component puts them (MCP "
+                  "API before 1.28.0): the one to edit can stand behind the others, with "
+                  "nothing to see under the operator, and on a GLSL COMP or an Engine COMP the "
+                  "first one lies on the operator. Swap in the current mcp_webserver_base.tox."),
+        readme="puts docked DATs in the order TouchDesigner lists them",
+        has_example={"placed": True, "dockedPlaces": []}, lacks_example={"placed": True}),
+    Capability(
+        key="docked_places_in_scripts", since="1.28.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: a script's place() says nothing about the docked DATs",
+        readme="So does its `place()` in a script"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

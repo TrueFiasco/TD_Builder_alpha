@@ -27,7 +27,9 @@ takes three things from the builder's own rules and nothing from a second copy:
 
 Measured on TouchDesigner 2025.33070 (ticket 18): a node tile is 130 wide and 90 high; the
 docked helper DATs sit 120 below their operator, 160 apart, so two GLSL TOPs 150 apart get
-helper DATs that overlap by 120 x 90.
+helper DATs that overlap by 120 x 90. That is their own tile and 30 (``DOCK_GAP``): the DATs
+TouchDesigner docks to a component it makes are 160 x 130 like the component, and sit 160
+below it, 190 apart (2025.33550, ticket 337). Their order is ``dock_rank``.
 
 Overlaps are ADVICE: they never fail validation and never stop a build. With no overlap
 nothing is said.
@@ -56,12 +58,23 @@ CONTAINER_HOME = (0, 0)
 # next (so plain rows are ROW_STEP apart, the same step as plain columns).
 COL_GAP = ROW_STEP - TILE_W
 ROW_GAP = ROW_STEP - TILE_H
-# Docked helper DATs: this far below their operator, this far apart, in the order the
-# docked_dats KB lists them (slot 0 straight under the operator).
-DOCK_DROP = 120
-DOCK_STEP = 160
-# The slot of the Info DAT the builder adds to a GLSL op that has no docked_dats entry.
-INFO_FALLBACK_SLOT = 1
+# Docked helper DATs lie in one row under their operator, in the order of ``dock_rank``,
+# with this much free above and between them (``docked_places``). A DAT is a plain tile in a
+# built file, so there it is DOCK_DROP below its operator and DOCK_STEP from the next.
+# The webserver component places by the same rule, in its own copy (modules/utils/docked.py
+# of MCP/td-webserver, held to this one by tests/unit/test_docked_dats_one_rule.py).
+DOCK_GAP = 30
+DOCK_DROP = TILE_H + DOCK_GAP
+DOCK_STEP = TILE_W + DOCK_GAP
+# The kinds of helper in the order they are placed: the text a person writes, any other
+# DAT (1), a table, and last what only tells about the operator.
+DOCK_KINDS = {"DAT:text": 0, "DAT:table": 2, "DAT:info": 3, "CHOP:info": 4}
+# The parameters that point at a shader DAT, in the order of the stages.
+DOCK_STAGES = ("vdat", "vertexdat", "pdat", "pixeldat", "gdat", "computedat",
+               "ptcomputedat", "vertcomputedat", "primcomputedat")
+# The place in the row of the Info DAT the builder adds to a GLSL op that has no
+# docked_dats entry: it is the only one.
+INFO_FALLBACK_SLOT = 0
 # The operators with "glsl" in their type that TouchDesigner makes without an Info DAT.
 NO_INFO_DAT = frozenset(("POP:glslselect",))
 # The tiles of the nodes every build writes above the design: /project1 and /perform of a
@@ -98,6 +111,10 @@ BUILT_IN_DOCKED_DATS = {
 # How many overlapping groups one advisory names, and how many names a big group shows.
 _MOST_GROUPS = 5
 _MOST_NAMES = 3
+# How many steps that clear docked DATs it names; a longer row gets one for all of it
+# (``clearing_steps``).
+_MOST_STEPS = 5
+_ROW_NAMES = 12             # a row of more operators is named by its first and its last
 
 
 def tile_line(x, y, w=TILE_W, h=TILE_H) -> str:
@@ -136,10 +153,52 @@ def row_position(idx: int) -> list:
     return [idx * ROW_STEP, 0]
 
 
-def docked_position(host_position, slot: int) -> list:
-    """Where the builder puts docked helper number ``slot`` of an operator at ``host_position``."""
+def dock_rank(kind: str, link: Optional[str], hidden: bool, in_use: bool, name: str) -> tuple:
+    """What orders the helper DATs of one operator, the smallest straight under it: the DAT
+    of the shader stage that runs, then the ones TouchDesigner shows, then the hidden ones.
+    Within each, the text a person writes comes before a table and an Info DAT comes last,
+    and shaders follow the order of their stages.
+
+    ``kind`` is the token ("DAT:text"), ``link`` the parameter of the operator that names
+    the DAT, ``hidden`` that its ``showDocked`` is off, ``in_use`` that it is the
+    shader the operator's Mode runs. Nothing here depends on the order of ``op.docked``,
+    which a built file and an operator made live do not have in common (ticket 337).
+
+    It is the order TouchDesigner's own ``create()`` gives the ten operators with two or
+    more helpers, read in 2025.33550. Two of them it puts to the LEFT of the operator, where
+    the operator before it has its own: the Info DAT of a GLSL Copy POP and the callbacks
+    DAT of an Engine COMP. Here they take their place in the row."""
+    stage = DOCK_STAGES.index(link) if link in DOCK_STAGES else len(DOCK_STAGES)
+    return not in_use, bool(hidden), DOCK_KINDS.get(kind, 1), stage, str(name)
+
+
+def docked_places(host_position, sizes) -> List[list]:
+    """[x, y] of each docked helper of an operator at ``host_position``, for their sizes
+    [(width, height), ...] in the order they are placed: one row, the first one straight
+    under the operator, ``DOCK_GAP`` free above each and between them. ``y`` is the lower
+    edge of a tile, so it is the height of the DAT that counts, not the operator's."""
     x, y = host_position or [0, 0]
-    return [x + DOCK_STEP * slot, y - DOCK_DROP]
+    out = []
+    for w, h in sizes:
+        out.append([x, y - h - DOCK_GAP])
+        x += w + DOCK_GAP
+    return out
+
+
+def docked_position(host_position, slot: int) -> list:
+    """Where the builder puts the helper at place ``slot`` in the row of an operator at
+    ``host_position`` (``docked_places``, each helper a plain tile)."""
+    return docked_places(host_position, [(TILE_W, TILE_H)] * (slot + 1))[-1]
+
+
+def dock_row(docked, beside=None) -> Dict[int, int]:
+    """{slot: place in the row} for the answer of ``docked_children``. Only the helpers
+    that are there count, so the row has no empty place: one the design points elsewhere,
+    or leaves out, is not in ``docked``, and one that is a node of the design's own
+    (``beside``: the names on the operator's level) stands where the design puts it."""
+    docked = dict(docked)
+    here = [slot for slot, name in docked.items() if name not in (beside or ())]
+    return {slot: here.index(slot) if slot in here else len(here) for slot in docked}
 
 
 NOTE = "COMP:annotate"      # the one operator that is laid round others, and sized for it
@@ -383,9 +442,11 @@ def split_family(node: dict) -> Tuple[str, str]:
 
 def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
                     listed: Optional[dict] = None, beside=None, *,
-                    room: bool = False, anywhere=None) -> List[Tuple[int, str]]:
+                    anywhere=None, tree=None) -> List[Tuple[int, str]]:
     """(slot, name) of each helper DAT the builder docks to ``op``, which is called
-    ``name``. A helper is called ``<name><suffix>``.
+    ``name``, in the order they are placed (``dock_rank``). ``slot`` is the helper's number
+    in the docked_dats entry; ``dock_row`` gives its place. A helper is called
+    ``<name><suffix>``.
 
     A design that sets a helper's link parameter (``pixeldat``, ``callbacks`` ...) points
     the operator at a DAT of its own, and the builder docks none for that role. Unless
@@ -402,10 +463,12 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     the names of all its nodes; left out, the design is taken to have no node of a
     helper's name. The text an operator carries
     for a helper goes in the design's own DAT of the helper's name when there is one
-    (core/design_parts.py: the DAT takes it), so none is docked then. ``room`` asks for
-    the room the helpers need (``docked_slots``): that one still counts there, as it did
-    before the layout knew the names beside. ``listed`` is the node's share of the
-    expressions listed apart from their operators."""
+    (core/design_parts.py: the DAT takes it), so none is docked then. ``listed`` is the
+    node's share of the expressions listed apart from their operators.
+
+    ``tree`` is the design (``design.read``): with it the DAT of a shader stage that the
+    operator does not run and the design does not mention is left out, as a build leaves it
+    out (core/unused_stages.py, ticket 337). Without it every helper is named."""
     specs = _specs_for(op_type, docked_specs)
     if not specs:
         return [(INFO_FALLBACK_SLOT, f"{name}_info")] if info_fallback(op_type) else []
@@ -418,8 +481,13 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     codes = names.codes_given(params, op_type)
     has_pixel = any(s.get("role") == "pixel" for s in specs)
     in_callbacks = parts.script_in_callbacks(op_type, docked_specs)
+    stages = _sibling("unused_stages")
+    unused = stages.left_out(
+        op, name, op_type, specs, params, codes, beside, tree) if tree is not None else ()
     out = []
     for slot, spec in enumerate(specs):
+        if slot in unused:
+            continue
         link_par = spec.get("host_param")
         given = design.value_of(params, link_par, codes) if link_par else None
         if no_link(name, spec, given, beside, anywhere):
@@ -431,22 +499,34 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
         child = link if link else usual
         if (link or values.is_raw(given)) and not (carries and parts.plain_name(link)):
             continue                    # the link is the design's own business
-        if carries and beside is not None and child in beside and not room:
+        if carries and beside is not None and child in beside:
             continue                    # the design's DAT of that name takes the text
         out.append((slot, child))
-    return out
+    runs = parts.runs_compute(name, op, specs, params, codes, beside or ()) \
+        if len(out) > 1 else False
+    flags = stages.flags(op, name, op_type, specs, params, codes, beside)
+
+    def rank(entry):
+        spec = specs[entry[0]]
+        return dock_rank(helper_token(spec), spec.get("host_param"),
+                         "showDocked off" in flags[entry[0]],
+                         runs and spec.get("role") == "compute", spec.get("suffix", ""))
+
+    return sorted(out, key=rank)
 
 
 def docked_slots(op: dict, op_type: str, docked_specs: dict,
                  listed: Optional[dict] = None, name: Optional[str] = None,
-                 beside=None, anywhere=None) -> List[int]:
-    """The slots the builder docks helper DATs in for ``op`` (``docked_children``): the
-    room the layout leaves under it. ``name`` is the operator's name where it is not its
-    ``"name"``, ``beside`` the names of the nodes on its level, ``anywhere`` those of all
-    nodes of the design."""
+                 beside=None, anywhere=None, tree=None) -> List[int]:
+    """The slots of the helper DATs that stand in the row of ``op`` (``docked_children``): as
+    many places as the layout leaves room for. One the design has as a node of its own, or a
+    build leaves out (``tree``), takes none, as in ``dock_row``. ``name`` is the operator's
+    name where it is not its ``"name"``, ``beside`` the names of the nodes on its level,
+    ``anywhere`` those of all nodes of the design."""
     name = str(op.get("name") or "") if name is None else name
-    return [slot for slot, _name in docked_children(op, name, op_type, docked_specs, listed,
-                                                    beside, room=True, anywhere=anywhere)]
+    return [slot for slot, child in docked_children(op, name, op_type, docked_specs, listed,
+                                                    beside, anywhere=anywhere, tree=tree)
+            if child not in (beside or ())]
 
 
 def _tox_placeholder(node: dict) -> bool:
@@ -457,21 +537,21 @@ def _tox_placeholder(node: dict) -> bool:
 
 def _footprint(node: dict, as_container: bool, docked_specs: dict, type_of, path: str,
                listed: Optional[dict] = None, name: Optional[str] = None, beside=None,
-               anywhere=None):
-    """(tile width, tile height, the last docked slot or -1) of a node in the container
-    at ``path``. ``listed`` is the whole map of listed expressions; ``name`` is the node's
-    name, ``beside`` are the names on its level and ``anywhere`` those of the whole design
-    (``docked_slots``)."""
+               anywhere=None, tree=None):
+    """(tile width, tile height, how many docked helpers stand under it) of a node in the
+    container at ``path``. ``listed`` is the whole map of listed expressions; ``name`` is the
+    node's name, ``beside`` are the names on its level, ``anywhere`` those of the whole design
+    and ``tree`` is the design (``docked_slots``)."""
     if node.get("palette"):
-        return TILE_W, TILE_H, -1
+        return TILE_W, TILE_H, 0
     if as_container:
-        return (*tile_size(node, type_of(node, path) or "", (COMP_TILE_W, COMP_TILE_H)), -1)
+        return (*tile_size(node, type_of(node, path) or "", (COMP_TILE_W, COMP_TILE_H)), 0)
     if _tox_placeholder(node):
-        return TILE_W, TILE_H, -1
+        return TILE_W, TILE_H, 0
     token = type_of(node, path) or ""
     slots = docked_slots(node, token, docked_specs, (listed or {}).get(id(node)),
-                         name, beside, anywhere)
-    return (*tile_size(node, token, (TILE_W, TILE_H)), max(slots) if slots else -1)
+                         name, beside, anywhere, tree)
+    return (*tile_size(node, token, (TILE_W, TILE_H)), len(slots))
 
 
 def _path(root: str, scope) -> str:
@@ -481,13 +561,10 @@ def _path(root: str, scope) -> str:
     return f"{root}/{below}" if below else root
 
 
-def _advance(w, last_slot) -> float:
+def _advance(w, helpers) -> float:
     """How far the next column starts after a node: its tile and a gap, and when it has
-    docked helpers, DOCK_STEP per helper slot (the helpers' row is that wide)."""
-    step = max(ROW_STEP, w + COL_GAP)
-    if last_slot >= 0:
-        step = max(step, DOCK_STEP * (last_slot + 1))
-    return step
+    docked helpers, DOCK_STEP for each (their row is that wide)."""
+    return max(ROW_STEP, w + COL_GAP, DOCK_STEP * helpers)
 
 
 def _endpoint(value, scope: tuple, local: set) -> Optional[tuple]:
@@ -532,7 +609,7 @@ def _ordered_nodes(ops, nested):
 def auto_positions(design: dict, docked_specs: Optional[dict] = None,
                    type_of: Optional[Callable[[dict, str], str]] = None,
                    root: str = PROJECT_ROOT,
-                   listed: Optional[dict] = None) -> Dict[str, Dict[str, list]]:
+                   listed: Optional[dict] = None, tree=None) -> Dict[str, Dict[str, list]]:
     """{scope: {name: [x, y]}} for every node of ``design`` that has no position. Scopes are
     as in ``design_layout`` ("" = the top level, "outer/inner" below it). Deterministic: the
     same design always gives the same places, by wiring and list order only.
@@ -542,7 +619,8 @@ def auto_positions(design: dict, docked_specs: Optional[dict] = None,
     ``root`` is the path the top level is written in; ``listed`` is the map of the
     expressions the design lists apart from their operators. Left out, the design is read
     here (core/design.py ``read``); a caller that has read it passes the network it is
-    built from and that map."""
+    built from, that map and the design as read (``tree``), which says what DATs a build
+    leaves out (``docked_children``)."""
     _design = _sibling("design")
     type_of = type_of or builder_type
     docked_specs = load_docked_specs() if docked_specs is None else docked_specs
@@ -592,23 +670,24 @@ def auto_positions(design: dict, docked_specs: Optional[dict] = None,
     anywhere = {name for nodes in scopes.values() for name, _node, _is_container in nodes}
     for scope, nodes in scopes.items():
         placed = _place_scope(nodes, edges.get(scope, []), docked_specs, type_of,
-                              _path(root, scope), listed, anywhere)
+                              _path(root, scope), listed, anywhere, tree)
         if placed:
             out["/".join(scope)] = placed
     return out
 
 
 def _place_scope(nodes, edges, docked_specs, type_of, path,
-                 listed: Optional[dict] = None, anywhere=None) -> Dict[str, list]:
+                 listed: Optional[dict] = None, anywhere=None, tree=None) -> Dict[str, list]:
     """Places for the nodes of one scope (written in the container at ``path``) that have
-    no position. ``anywhere`` are the names of the nodes of all scopes."""
+    no position. ``anywhere`` are the names of the nodes of all scopes, ``tree`` is the
+    design as read."""
     fixed, autos, size = [], [], {}
     beside = {name for name, _node, _is_container in nodes}
     for name, node, is_container in nodes:
         if name in size:
             continue                              # a second node of the same name
         size[name] = _footprint(node, is_container, docked_specs, type_of, path, listed,
-                                name, beside, anywhere)
+                                name, beside, anywhere, tree)
         pos = given_position(node)
         if pos is None:
             autos.append(name)
@@ -695,8 +774,8 @@ def _place_scope(nodes, edges, docked_specs, type_of, path,
                 stack.pop()
 
     def adv(n):
-        w, _, last = size[n]
-        return _advance(w, last)
+        w, _, helpers = size[n]
+        return _advance(w, helpers)
 
     width: Dict[int, float] = {}
     for n in lane:
@@ -721,7 +800,7 @@ def _place_scope(nodes, edges, docked_specs, type_of, path,
     for i, row in enumerate(rows):
         top = max(size[n][1] for n in row)
         y = 0 if y is None else y - below - ROW_GAP - top
-        below = DOCK_DROP if any(size[n][2] >= 0 for n in row) else 0
+        below = DOCK_DROP if any(size[n][2] for n in row) else 0
         if i < lanes:
             for n in row:
                 placed[n] = [col_x[rank[n]], y]
@@ -733,7 +812,7 @@ def _place_scope(nodes, edges, docked_specs, type_of, path,
 
     if fixed:                                     # below every node the design placed
         left = min(p[0] for _, p in fixed)
-        low = min(p[1] - (DOCK_DROP if size[n][2] >= 0 else 0) for n, p in fixed)
+        low = min(p[1] - (DOCK_DROP if size[n][2] else 0) for n, p in fixed)
         high = max(p[1] + size[n][1] for n, p in placed.items())
         dx, dy = left, low - ROW_GAP - high
         placed = {n: [_tidy(p[0] + dx), _tidy(p[1] + dy)] for n, p in placed.items()}
@@ -781,7 +860,7 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
         return placed
     tree = _design.read(design, as_tox=as_tox, root=root)
     root = tree.root
-    auto = auto_positions(tree.network, docked_specs, type_of, root, tree.listed)
+    auto = auto_positions(tree.network, docked_specs, type_of, root, tree.listed, tree)
     beside = {"/".join(scope): {n.name for n in nodes}
               for scope, nodes in tree.scopes().items()}
     anywhere = set().union(*beside.values())
@@ -798,11 +877,12 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
                 if not _tox_placeholder(op):    # (that one is written as a base COMP)
                     # the helper DATs the builder docks, written before the operator
                     here = placed.setdefault(scope, {})
-                    for slot, child in docked_children(op, name, op_type, docked_specs,
-                                                       node.listed, beside.get(scope),
-                                                       anywhere=anywhere):
+                    docked = docked_children(op, name, op_type, docked_specs, node.listed,
+                                             beside.get(scope), anywhere=anywhere, tree=tree)
+                    row = dock_row(docked, beside.get(scope))
+                    for slot, child in sorted(docked):      # in the order they are written
                         if child not in here:   # else the design wrote that DAT itself
-                            put(scope, child, docked_position(pos, slot),
+                            put(scope, child, docked_position(pos, row[slot]),
                                 (TILE_W, TILE_H), name)
             put_own(node, pos, (TILE_W, TILE_H))
     return placed
@@ -871,6 +951,162 @@ def _named(name: str, tile: Tile) -> str:
     return f"'{name}' (docked to {tile[4]})" if tile[4] else f"'{name}'"
 
 
+def _group_of(name: str, tiles: Dict[str, Tile]) -> str:
+    """The operator ``name`` moves with: the one it is docked to, or itself."""
+    host = tiles[name][4]
+    return host if host in tiles else name
+
+
+def _across(left: List[Tile], right: List[Tile], at: float) -> Optional[float]:
+    """The operator of the ``right`` tiles stands ``at`` to the right of the one of the
+    ``left`` tiles (each the operator first, then its docked DATs), and belongs there. None
+    when nothing of the one lies on the other and it is not to the left of it in one line,
+    else how far to the right it has to stand, with ``DOCK_GAP`` free."""
+    need, touched = 0, False
+    for a in left:
+        for b in right:
+            if min(a[1] + a[3], b[1] + b[3]) > max(a[1], b[1]):
+                ends, begins = a[0] + a[2] - left[0][0], b[0] - right[0][0]
+                need = max(need, ends - begins)
+                touched = touched or (at <= 0 and a is left[0] and b is right[0]) \
+                    or (begins + at < ends and a[0] - left[0][0] < begins + at + b[2])
+    return need + DOCK_GAP if touched else None
+
+
+def _steps_of(hosts: List[str], group: Dict[str, List[Tile]]
+              ) -> Tuple[List[str], Dict[str, float]]:
+    """(the steps that clear these operators in one round, where each stands then), from left
+    to right. They keep their order; one that is clear of those before it stays."""
+    at = {n: group[n][0][0] for n in hosts}
+    if len(hosts) > _MOST_STEPS + 1:
+        # A step for each would be long: one distance, wide enough for any two of them.
+        far = DOCK_GAP + max(t[0] + t[2] - group[n][0][0] for n in hosts for t in group[n]) \
+            - min(t[0] - group[n][0][0] for n in hosts for t in group[n])
+        names = [f"'{n}'" for n in hosts]
+        if len(hosts) > _ROW_NAMES:
+            names[_MOST_NAMES:] = [f"... '{hosts[-1]}': {len(hosts)} operators in the order they stand"]
+        return ([f"the row ({', '.join(names)}) each {_num(far)} to the right of the one before"],
+                {n: at[hosts[0]] + far * i for i, n in enumerate(hosts)})
+    steps = []
+    for i, right in enumerate(hosts):
+        step, moved = None, True
+        while moved:                # a move is always to the right, so this ends
+            moved = False
+            for left in hosts[:i]:
+                need = _across(group[left], group[right], at[right] - at[left])
+                if need is not None and at[left] + need > at[right]:
+                    at[right], moved = at[left] + need, True
+                    step = f"'{right}' {_num(need)} to the right of '{left}'"
+        if step:
+            steps.append(step)
+    return steps, at
+
+
+def _rows(groups: List[List[str]], tiles: Dict[str, Tile]) -> List[List[str]]:
+    """The operators that lie on each other, themselves or with their docked DATs, from left to
+    right: ``groups`` holds tiles, and two operators can meet in more than one of them. A DAT
+    on its own operator is in none: no distance cures that."""
+    first: Dict[str, str] = {}
+
+    def find(n):
+        while first.setdefault(n, n) != n:
+            first[n] = first[first[n]]
+            n = first[n]
+        return n
+
+    for g in groups:
+        for n in g:
+            first[find(_group_of(n, tiles))] = find(_group_of(g[0], tiles))
+    rows: Dict[str, List[str]] = {}
+    for host in list(first):
+        rows.setdefault(find(host), []).append(host)
+    return [sorted(row, key=lambda n: (tiles[n][0], -tiles[n][1]))
+            for row in rows.values() if len(row) > 1]
+
+
+def _band(hosts, group: Dict[str, List[Tile]]) -> Tuple[float, float]:
+    """The lowest and the highest edge of these operators and their docked DATs."""
+    return (min(t[1] for n in hosts for t in group[n]),
+            max(t[1] + t[3] for n in hosts for t in group[n]))
+
+
+def _with_those_between(hosts: List[str], rows: Dict[str, List[str]],
+                        group: Dict[str, List[Tile]]) -> List[str]:
+    """``hosts`` and every operator that stands between the first and the last of them, in
+    their way when they move; with one of another row (``rows``: {operator: its row}) that
+    whole row. A row too long to name each of them takes all that stand between, so that its
+    first and its last say which. From left to right."""
+    found = set(hosts)
+    while True:
+        low, high = _band(found, group)
+        start = min(group[n][0][0] for n in found)
+        end = max(group[n][0][0] for n in found)
+        more = {n for n in group.keys() - found if start <= group[n][0][0] <= end
+                and (len(found) > _ROW_NAMES
+                     or any(t[1] < high and t[1] + t[3] > low for t in group[n]))}
+        if not more:
+            return sorted((n for n in group if n in found),
+                          key=lambda n: (group[n][0][0], -group[n][0][1]))
+        found |= more.union(*(rows.get(n, ()) for n in more))
+
+
+def clearing_steps(tiles: Dict[str, Tile], groups: List[List[str]]) -> List[str]:
+    """What clears the ``overlap_groups`` of a container, when it is done once and in this
+    order: "'glsl2' 480 to the right of 'glsl1'"; nothing where no docked DAT is in one, since
+    there any other place will do. The operators keep the order they stand in: one that stands
+    between two of them moves too, and what stands further right makes room first where it
+    would be in the way. A long row is one step with one distance for all of it. Each step
+    counts on the ones before it. Up to ``_MOST_STEPS`` are named; the last words count the
+    places left out. The numbers are read from the tiles, hidden DATs included: a click on the
+    operator shows them."""
+    if not any(tiles[n][4] for g in groups for n in g):
+        return []
+    group: Dict[str, List[Tile]] = {}       # an operator's tile first, then its DATs'
+    for n in sorted(tiles, key=lambda n: _group_of(n, tiles) != n):
+        group.setdefault(_group_of(n, tiles), []).append(tiles[n])
+    rows = {n: row for row in _rows(groups, tiles) for n in row}
+    steps: List[str] = []
+    done: set = set()
+    named = left_out = 0
+    for host, row in rows.items():
+        if host in done:
+            continue
+        if named == _MOST_STEPS:
+            done.update(row)
+            left_out += 1
+            continue
+        hosts = _with_those_between(row, rows, group)
+        done.update(hosts)
+        own, at = _steps_of(hosts, group)
+        if named and named + len(own) > _MOST_STEPS:
+            left_out += 1
+            continue
+        named += len(own)
+        go = {n: at[n] - group[n][0][0] for n in hosts}
+        last, moved = hosts[-1], max(go.values())
+        end = max(t[0] + t[2] + go[n] for n in hosts for t in group[n])
+        low, high = _band(hosts, group)
+        after = [n for n in group if n not in go and group[n][0][0] > group[last][0][0]]
+        if moved > 0 and any(t[0] < end and t[1] < high and t[1] + t[3] > low
+                             for n in after for t in group[n]):
+            steps.append(f"every operator to the right of '{last}' {_num(moved)} further right")
+            go.update(dict.fromkeys(after, moved))
+        steps += own
+        for n, by in go.items():
+            group[n] = [(t[0] + by, *t[1:]) for t in group[n]]
+    if left_out:
+        steps.append(f"and the same at {left_out} more place{'s' if left_out != 1 else ''}")
+    return steps
+
+
+def clearing_words(tiles: Dict[str, Tile], groups: List[List[str]], where: str = "") -> str:
+    """``clearing_steps`` as a sentence, or "". The build, td_validate and the live client all
+    say this one; ``where`` names the container."""
+    steps = clearing_steps(tiles, groups)
+    order = ", in this order" if len(steps) > 1 else ""
+    return f"What clears them{where}{order}: {', '.join(steps)}; or another row." if steps else ""
+
+
 def overlap_advisories(placed: Dict[str, Dict[str, Tile]]) -> List[str]:
     """One line per container with overlapping nodes; none when nothing overlaps. A note
     (``Frame``) overlaps nothing."""
@@ -893,10 +1129,10 @@ def overlap_advisories(placed: Dict[str, Dict[str, Tile]]) -> List[str]:
         if len(groups) > _MOST_GROUPS:
             parts.append(f"and {len(groups) - _MOST_GROUPS} more")
         where = f"in '{scope}'" if scope else "at the top level"
-        docked = any(tiles[n][4] for g in groups for n in g)
-        hint = (f"Docked DATs sit {DOCK_DROP} below their operator, {DOCK_STEP} apart: leave "
-                f"{DOCK_STEP} across per docked DAT before the next operator, or use another row."
-                if docked else
+        clears = clearing_words(tiles, groups)
+        hint = (f"Docked DATs, hidden ones too, sit {DOCK_DROP} below their operator, "
+                f"{DOCK_STEP} apart. {clears}"
+                if clears else
                 f"A tile is {TILE_W} x {TILE_H} ({COMP_TILE_W} x {COMP_TILE_H} for a container): "
                 f"give each its own \"position\", or leave \"position\" out and the builder "
                 f"places the node for you.")

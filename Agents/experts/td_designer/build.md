@@ -121,7 +121,8 @@ The **Sweet 16** below are the most used operators, by name only: look up their 
 
 **Docked DATs (the `docked_dats` block in `get_operator_info`):** some ops carry helper DATs
 (GLSL `*_pixel`/`*_compute`/`*_info`, `*_callbacks` script DATs, table DATs, …). The builder
-creates, docks and wires these and embeds their text, so do **not** add them as separate operators
+creates, docks and wires these and embeds their text (not the DAT of a shader stage that does not
+run: a GLSL TOP with a pixel shader has no `*_compute`; `"keep_helpers": true` keeps it), so do **not** add them as separate operators
 or set their link params (`pixeldat`/`callbacks`/`dat`/…). Supply only the content: a shader in
 `shader`, a compute shader on a GLSL TOP in `compute_shader`, callbacks in `callbacks`/`script`.
 
@@ -410,7 +411,7 @@ Example: If plan matched `audio_reactive_visuals`, create:
 1. **Expand hierarchy FROM pattern typical_chain**
    - Each step in typical_chain becomes concrete operators
    - Assign unique names following TD conventions (op1, op2, etc.)
-   - Set positions for visual layout: a node is 130 wide and 90 tall, so step 150 across and 150 between rows. An op with docked helper DATs (GLSL ops, Script ops) has them 120 below it and 160 apart: leave 300 below such an op, and step right 160 per helper when the next op has helpers too
+   - Set positions for visual layout: a node is 130 wide and 90 tall, so step 150 across and 150 between rows. An op with docked helper DATs (GLSL ops, Script ops) has them 120 below it and 160 apart: leave 300 below such an op, and after an op with more than one step right 160 per helper (GLSL TOP 480, GLSL POP 320)
    - **Every container MUST have at least one child operator**
 
 2. **Resolve connections**

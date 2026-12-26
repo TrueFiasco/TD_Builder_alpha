@@ -18,6 +18,105 @@
     as before (93 %), and more often in first place (0.83 to 0.85). How-to nDCG@10 fell from 0.72 to
     0.67: the top ten hold more right answers than before (29, were 22), but the knowledge base
     holds more pages that count as right, and the score divides by those.
+- **A build leaves out the DAT of a shader stage nobody uses** (ticket 337, the offline half). A
+  GLSL TOP or GLSL Multi TOP with a pixel shader has no `<op>_compute` DAT, one that runs in
+  Compute mode has no `<op>_pixel`, and a GLSL Copy POP has no `<op>_primCompute` and
+  `<op>_vertCompute` while those methods are on Default. They held TouchDesigner's example only.
+  The parameter is written empty; read in 2025.33550, the operators then compile and show no
+  message. Nothing is left out on a GLSL MAT, COMP, POP or Advanced POP, and the Info DAT stays.
+  - A stage stays when the design gives it a text or a DAT, when the operator runs it, and when
+    `mode` is an expression. It also stays when the design may reach its DAT another way: by its
+    name anywhere (a script, a wire), by a pattern that fits it (`g1_comp*`), by a name put
+    together (`f'{n}_compute'`, or `base = 'g1_'` with the rest added later), by `par.computedat`
+    and the like, without a name (`.docked`, `.children`), or where a script sets `par.mode`.
+    Only the texts of the design are read, not a file that a DAT is linked to and not a
+    loaded component: if a script there needs the DAT, write `"keep_helpers": true`.
+  - *The shader DAT that runs is shown.* TouchDesigner hides the compute DAT of a GLSL TOP, in
+    Compute mode too, and the DAT of a GLSL Copy POP's custom method; a build wrote them hidden
+    as well. Without the unused pixel DAT the one shader would have been out of sight.
+  - *No room is kept for them.* The layout step counts the docked DATs that are there: two GLSL
+    TOPs with a pixel shader stand 320 apart, not 480, which is what the overlap advice names.
+    A DAT the design has as a node of its own, or points the operator at, takes no room either.
+  - The answer names what was left out in `left_out`. **`"keep_helpers": true` on the operator,
+    on a component around it or on the design keeps all helper DATs;** the nearest one counts.
+    Someone who switches the mode later in TouchDesigner needs it,
+    since TouchDesigner does not make the DAT again.
+  - A design that leaves a stage empty itself (`"computedat": {"value": ""}`) although the operator
+    runs it is refused by both tools where TouchDesigner shows an error, and warned of where it
+    shows a warning or, on a GLSL POP, nothing at all. `td_validate` said nothing.
+  - Both tools warn of a shader the design gives that does not run, because it leaves out the menu
+    that would run it: a compute shader beside a pixel shader without `mode`, and a primitive or
+    vertex shader of a GLSL Copy POP without `primcomputemethod` or `vertcomputemethod`. Such a
+    build looked right and ran another shader.
+- **Docked DATs are placed the same way live and in an offline build** (ticket 337;
+  MCP API 1.28.0). An operator's docked DATs lie in one row under it: first the shader
+  that runs, then the other ones TouchDesigner shows (shaders and scripts before an Info DAT),
+  hidden ones last. That is TouchDesigner's own order with three differences: it leaves the
+  compute DAT last in Mode Compute, and it puts the Info DAT of a GLSL Copy POP and the callbacks
+  DAT of an Engine COMP to the left of the operator, where ours stand in the row. A build put the
+  hidden compute DAT of a GLSL TOP straight under it and the pixel DAT 160 to the right, and a
+  GLSL MAT started with its Info DAT.
+  - *One rule.* `core/node_layout.py` (`dock_rank`, `docked_places`), and the same in the
+    webserver component for `create_td_node` with a position and `place()` in a script. It goes
+    by what a DAT is, not by the order TouchDesigner lists the DATs in, so a built operator
+    and one made live end with the same DAT in the same place.
+  - *No DAT on its own operator.* The DATs of a component made in TouchDesigner are 160 x 130;
+    placed 120 below it, the first DAT of a GLSL COMP or an Engine COMP lay 10 units over it.
+  - *The overlap advice names the distance* that clears two operators, read from the tiles:
+    "'glsl2' 480 to the right of 'glsl1'". `td_validate`, the build and
+    `capture_network_layout` say the same. Nothing is moved for you. The steps clear a row in
+    one round and keep its order: an operator between two others moves too, those further right
+    make room first, and a row of more than six operators gets one distance for all of it.
+  - *The answer of `create_td_node`* lists the docked DATs with their places, and from which
+    `nodeX` the next operator is clear of them. With an older component the client says that
+    its DATs stand by the older rule, and the overlap advice no longer promises that `place()`
+    clears the DATs of a GLSL COMP or an Engine COMP there.
+  - *No empty place* for a docked DAT that is not there, as where a design points an operator at
+    a shader DAT of its own (`pixeldat`).
+- **A built DAT holds its text and is linked to its file, both** (ticket 336; behaviour change,
+  owner ruling of 26 December 2026, which corrects how ticket 72 below was read). In every
+  build, `.toe` and `.tox`, a shader, script or table DAT that the builder makes, and a Text,
+  Table or Execute DAT with a `"file"`, has its text inside and is linked to a file beside the
+  project, by relative path with sync on. The project opens without the files, on the text
+  inside. Where a file is there TouchDesigner follows it, and **the file wins over the text
+  inside, also when it is older or empty**. Read in 2025.33550: without its file such a DAT
+  shows the warning "File not found for sync", no error, and an edit of the DAT writes the file.
+  **To get one file and no links, put `"standalone": true` in the design.** `"standalone":
+  false` links as before, and now has the text inside too.
+  - `files_needed` lists the files and says that the built file opens without them.
+  - In a `.tox`, the files the builder names itself are under the component's name
+    (`shaders/<component>/<op>_pixel.glsl`): TouchDesigner looks for them beside the project that
+    loads the component, and two components with a `glsl1` would otherwise show one shader. Copy
+    the folder there before you load it: TouchDesigner follows a file that comes later for certain
+    only after the project is saved and opened again (read in 2025.33550). Two components of one name still meet in that folder. **A `"file"` the
+    design names keeps its path**, so every component that names `shaders/sim.glsl` has that one
+    file; the answer of a `.tox` says so.
+  - A DAT with a `"file"` is synced also without `"sync": true`; `"sync": false` stops it: the
+    project then opens with the text inside it. With no text in the design either, the DAT loads
+    the file once, on opening, and shows an error where the file is missing. `files_needed` says
+    which of the two it is. `loadonstart` is otherwise written only as the design gives it: beside
+    sync it does nothing.
+  - `p.toe` and `p.tox` in one folder are one project and share the files both link. A build that
+    puts another text in one now names the other built file, which shows that text from then on.
+  - A helper DAT that holds only its default text gets no file and no link, in any build, also
+    with `"standalone": false` (owner ruling): a design with no text of its own writes no
+    folder. A text that differs from the default only in line ends, or in white space at the end
+    of a line or of the text, is the default text.
+  - No build takes a text from a file the design does not name. Where such a helper has a file
+    in the output folder, from an earlier build or edited by hand, the file is left in place and
+    `warnings` names it. A build with `"standalone": false` used to link it.
+  - No build writes an empty file any more. A `"file"` that is not there, with no text in the
+    design, keeps its link, and `warnings` says that the DAT is empty. Where the file is there,
+    `warnings` says that the DAT has its text from it.
+  - Both tools refuse a `"file"` with the name of a Windows device (`NUL`, `aux/a.txt`,
+    `com1.glsl`) in one sentence; the build ended in a Python error.
+  - A rebuild that writes over a file edited by hand keeps a copy under `Backup/` and says so,
+    as a linked build did.
+  - Two DATs with two texts for one `"file"`, and a `.tsv` for cells with a tab or a line end,
+    are now refused in a default build too, with what works. A table the builder names itself
+    gets a `.csv` in that case.
+  - With `"standalone": true`, `td_validate` now names each `"file"` that is not linked, in the
+    build's words.
 - **`multiply` and `difference` stay what they are** (ticket 320; a fix in built files). The
   builder's table of menu words turned `"operand": "multiply"` into `mult` and `difference`
   into `diff`, on the eight TOPs with that parameter (Circle, Composite, Constant, Edge, Layer
@@ -1051,7 +1150,8 @@
   24,576-byte answer budget up to 159 errors (233 before). A longer list stops at the
   budget (ticket 150, under Fixed).
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
-  ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
+  ruling 2026-12-23: "Embed by default"; **ticket 336 above changes it: the text is embedded and
+  linked**). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table
   DATs hold their text, nothing is linked and no `shaders/` folder is written. Until now a
   `.toe` linked each shader by relative path (`shaders/<op>.glsl`, sync on), needed that
@@ -2661,6 +2761,10 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The TCP/IP DAT is taken by the word the tools advise.** `"type": "tcp/ip"` was built by
+  `td_build_project` and refused by `td_validate` (`'DAT:tcp/ip' does not match ...`), and
+  both gave it as advice for a word near it. It is the one operator whose name holds a sign
+  no type may hold. Both tools now read it as `tcpip`, which works as before.
 - **A word or a label for a parameter leads to one the operator has, or the value is left out and
   said** (tickets 261 and 273). 19 of the 53 rows of the table of words led to a name TouchDesigner
   does not know, and `adjusted` reported each as a repair: `threshold` of a Bloom TOP became

@@ -198,19 +198,26 @@ float t = uPhase;
 > DAT — are created, **docked, filled, and wired by the BUILDER**, exactly as a live
 > `create()` would. **Do not hand-create them and do not set `pixeldat`/`computedat`
 > yourself.** Put your shader in the GLSL op's `shader` field; the builder embeds it in
-> `<op>_pixel`, so the built `.toe` or `.tox` is one self-contained file. A compute shader on a
+> `<op>_pixel`, so the built `.toe` or `.tox` opens alone. A compute shader on a
 > GLSL TOP goes in `compute_shader`; in `shader`, its pixel shader, it is refused. The build
 > sets `"mode": "compute"` when the design gives no pixel shader; with both, set it. A GLSL MAT
 > takes its vertex shader in `vertex_shader`; a GLSL TOP or COMP has no docked DAT for one: write
-> a Text DAT and name it in `vertexdat`. Only with design-level `"standalone": false` does it write
-> `shaders/<op>_pixel.glsl` and link it by relative path (the answer's `files_needed` lists
-> the files to keep beside the project):
+> a Text DAT and name it in `vertexdat`. The builder also writes
+> `shaders/<op>_pixel.glsl` (a `.tox`: `shaders/<component>/<op>_pixel.glsl`) and links it with
+> sync on: where the file is there, it wins over the text inside. `files_needed` lists the
+> files; design-level `"standalone": true` leaves them out:
 > ```json
 > { "name": "glsl1", "type": "glslTOP", "family": "TOP",
 >   "shader": "out vec4 fragColor;\nvoid main() { fragColor = vec4(1,0,0,1); }" }
 > ```
-> → the builder emits `glsl1_pixel` (holding the shader), `glsl1_compute`, and
-> `glsl1_info`, all docked to `glsl1`, with `pixeldat`/`computedat` set for you. The
+> → the builder emits `glsl1_pixel` (holding the shader) and `glsl1_info`, docked to `glsl1`, with
+> `pixeldat` set for you. The DAT of a stage that does not run (here `glsl1_compute`; in Compute
+> mode `glsl1_pixel`; on a GLSL Copy POP those of the methods on Default) is left out and named in
+> the answer's `left_out`. If `mode` is to be switched in the running project, or a
+> script in a linked file or a loaded component needs the DAT (neither is read), put
+> `"keep_helpers": true` on the operator, on a component around it or on the design: all helper
+> DATs are made then. A design that gives both shaders writes `mode` too; without it the pixel
+> shader runs. The
 > manual "separate Text DAT + `pixeldat`" pattern below still works (set `pixeldat` yourself
 > and the builder respects it, skipping its own pixel DAT), but prefer the `shader` field: the
 > design then holds the shader, and a rebuild puts it back.

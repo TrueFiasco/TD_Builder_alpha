@@ -128,11 +128,13 @@ def test_what_the_design_gives_beside_its_operators_is_read_too(server, tmp_path
 
 @pytest.mark.requires_kb
 def test_a_linked_file_is_written_by_its_name(server, tmp_path):
-    """Embedded, the name is only read: there is no such file, and the build says so."""
+    """In a build of one file the name is only read: there is no such file, and the build says
+    so."""
     design = {"operators": [_op("d", "text", "DAT", file=f"notes{HALF}.txt")]}
-    said = _refused(server, tmp_path, {**design, "standalone": False})
-    assert said.startswith("Half a letter (a lone surrogate) stands in 'd': \"file\" \"notes")
-    assert _ask(server, "td_validate", network=design)["valid"] is True
+    for given in ({}, {"standalone": False}):
+        said = _refused(server, tmp_path, {**design, **given})
+        assert said.startswith("Half a letter (a lone surrogate) stands in 'd': \"file\" \"notes")
+    assert _ask(server, "td_validate", network={**design, "standalone": True})["valid"] is True
 
 
 @pytest.mark.requires_kb

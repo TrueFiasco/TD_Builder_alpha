@@ -919,7 +919,7 @@ case("parameters.data_is_a_list", "get_td_node_parameters",
 # create_td_node
 # =============================================================================
 CREATED = plus(EDIT, name="noise1", type="noiseTOP", path="/project1/noise1", nodeX=200,
-               nodeY=-100, placed=True, nameChecked=True)
+               nodeY=-100, placed=True, nameChecked=True, dockedPlaces=[])
 _CREATE = {"parent_path": "/project1", "node_type": "noiseTOP"}
 
 case("create.placed", "create_td_node", {**_CREATE, "node_name": "noise1", "nodeX": 200,
@@ -960,12 +960,19 @@ _CREATED_GLSL = plus(
     glsl_sidecars={"docked": [{"name": "glsl1_pixel", "type": "textDAT"},
                               {"name": "glsl1_info", "type": "infoDAT"}, {}],
                    "shader_source_pars": {"pixeldat": "glsl1_pixel"}},
+    dockedPlaces=[{"name": f"glsl1_{role}", "type": kind, "nodeX": 160 * i, "nodeY": -120,
+                   "w": 130, "h": 90, "shown": role != "compute"}
+                  for i, (role, kind) in enumerate((("pixel", "textDAT"), ("info", "infoDAT"),
+                                                    ("compute", "textDAT")))],
     glslStatus={"checked_node": "/project1/glsl1", "is_glsl": True,
                 "compiled": True, "compile_failed": False})
 case("create.glsl_sidecars_ok", "create_td_node", _CREATE_GLSL, D(_CREATED_GLSL))
 case("create.older_no_glsl_sidecars", "create_td_node", _CREATE_GLSL,
      D(without(_CREATED_GLSL, "glsl_sidecars")),
      lacks="glsl_sidecars", twin="create.glsl_sidecars_ok")
+case("create.older_docked_places", "create_td_node", _CREATE_GLSL,
+     D(without(_CREATED_GLSL, "dockedPlaces")),
+     lacks="docked_places", twin="create.glsl_sidecars_ok")
 case("create.older_no_glsl_receipt", "create_td_node", _CREATE_GLSL,
      D(without(_CREATED_GLSL, "glslStatus")),
      lacks="glsl_receipt_on_create", twin="create.glsl_sidecars_ok")

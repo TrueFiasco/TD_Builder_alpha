@@ -20,6 +20,10 @@ td_validate share (``core/menu_values.py``) asks it for every name it writes:
   ``block_zero(token, name)``
       ``vec0name`` for ``vec1name``: the name of block 0 for a name of block N, which is a
       parameter where block 0 has it (td_validate's check of names asks it)
+  ``fields(token, name)``
+      what a LIST given under ``name`` is split into (ticket 254): a ``Fields`` of a group,
+      a counter or a parameter of one field, or None where the KB has no record of the name
+      (``menu_values.split_list`` reads it)
 
 The rules, all read from the operator's own records in the KB:
 
@@ -40,9 +44,15 @@ The rules, all read from the operator's own records in the KB:
                that angle, ``rx`` and ``ry`` are left out. The one rule that also holds for
                a list, and for a Transform TOP without a knowledge base.
 
-A list is no value of this rule: ``menu_values.split_list`` splits it (ticket 254). Nor is an
-item of a list operator (``pt0pos`` of a Line POP), which ``core/item_lists.py`` judges. Without
-a knowledge base to ask nothing is placed.
+A list is no value of this rule: ``menu_values.split_list`` splits it by ``fields`` (ticket
+254), but for a list under a counter that is no list of blocks, which is left out here. Nor is
+an item of a list operator (``pt0pos`` of a Line POP), which ``core/item_lists.py`` judges.
+Without a knowledge base to ask nothing is placed.
+
+``fields`` finds the name as the design gives it, in any letter case, then as the name of
+block N (``vec1value``), then as a label in one word (``pivot`` is the Geometry COMP's ``p``).
+Of several groups under one label it takes the first in the dialog's order: ``p`` before
+``pp``, the pivot of the pre-transform.
 """
 from __future__ import annotations
 
@@ -56,6 +66,10 @@ from . import repeating_blocks as _blocks
 
 PARTS = "parts"           # written to each of the names
 NO_PLACE = "no_place"     # left out: both tools name the names
+
+GROUP = "group"           # ``fields``: a group, its parts
+COUNTER = "counter"       # the number of blocks of a sequence, the names of block 0
+ONE = "one"               # a parameter of one field
 
 # The labels of the groups whose one value means the same for every part, where the KB starts
 # the parts at one default: parts that start apart are different things (a torus and its ring).
@@ -81,6 +95,21 @@ class Place(NamedTuple):
     group: bool
     label: str
     axis: str = ""
+
+
+class Fields(NamedTuple):
+    """What a list given under a name is split into (``fields``).
+
+    ``kind``    ``GROUP``, ``COUNTER`` or ``ONE``
+    ``code``    the name the KB lists: the group's (``p`` for ``pivot``), the sequence's,
+                the parameter's; for block N its own name (``vec1value``)
+    ``names``   ``GROUP``: its parts in the dialog's order; ``COUNTER``: the names of block 0,
+                its fields and groups (``vec0name``, ``vec0value``, ``vec0valuex`` ...);
+                ``ONE``: the parameter alone
+    """
+    kind: str
+    code: str
+    names: tuple
 
 
 _index: dict = {}         # {token: (records, real codes, groups, counters)}
@@ -134,6 +163,53 @@ def block_zero(td_type: str, name) -> Optional[str]:
     return _zeros[(td_type, name)]
 
 
+def _says_one(records, code: str) -> bool:
+    """The KB says ``code`` is a parameter of one field: its record has a type. 185 records
+    of KB 0.2.2 have none (the SVG TOP's, the Scan CHOP's): there it does not say, and
+    the table splits as before (ticket 242 keeps quiet there too)."""
+    return any(c == code and not r.get("tuple_group") and r.get("type") for c, r in records)
+
+
+def _of_code(found: tuple, code: str) -> Optional[Fields]:
+    records, real, groups, counters = found
+    if code in counters:
+        return Fields(COUNTER, code, tuple(_blocks.sequences(records)[code]))
+    if code in groups:
+        return Fields(GROUP, code, groups[code][1])
+    return Fields(ONE, code, (code,)) if code in real and _says_one(records, code) else None
+
+
+def fields(td_type: str, name) -> Optional[Fields]:
+    """What a list given under ``name`` on the operator with build token ``td_type`` is split
+    into, as the KB lists the operator (the order of the search is in this module's text).
+    None for an item of a list operator, a name of two parameters that differ by case only,
+    a label of several parameters and no group, and without a KB."""
+    if not isinstance(name, str) or _items.is_item(td_type, name):
+        return None
+    found = _of(td_type)
+    if found is None:
+        return None
+    records, real, groups, _counters = found
+    try:
+        codes = _names.codes_of(td_type).get(name.lower(), ())
+        labelled = _names.labels_of(td_type).get(_names._one_word(name), ())
+    except (OSError, ValueError):
+        return None
+    if codes:
+        return _of_code(found, name if name in codes else codes[0]) if (
+            name in codes or len(codes) == 1) else None
+    zero = block_zero(td_type, name)
+    if zero is not None:
+        block = _blocks.block_of(records, name)
+        if zero in groups:
+            return Fields(GROUP, name, tuple(block.rename(part) for part in groups[zero][1]))
+        return Fields(ONE, name, (name,)) if _says_one(records, zero) else None
+    among = [code for code in labelled if code in groups and len(groups[code][1]) > 1]
+    if among:
+        return _of_code(found, among[0])
+    return _of_code(found, labelled[0]) if len(labelled) == 1 else None
+
+
 def _whole(value) -> bool:
     """A number of blocks: a whole number, also as a text of digits."""
     if isinstance(value, bool):
@@ -153,8 +229,7 @@ def place(td_type: str, name, value, expression: Optional[str] = None) -> Option
     if axis and not (axis == "z" and isinstance(value, (list, tuple, dict))):
         return Place(PARTS if axis == "z" else NO_PLACE, (_one_plane.code_of(td_type),),
                      False, td_type, axis)
-    if not isinstance(name, str) or isinstance(value, (list, tuple, dict)) \
-            or _items.is_item(td_type, name):
+    if not isinstance(name, str) or isinstance(value, dict) or _items.is_item(td_type, name):
         return None
     found = _of(td_type)
     if found is None:
@@ -162,10 +237,12 @@ def place(td_type: str, name, value, expression: Optional[str] = None) -> Option
     _records, real, groups, counters = found
     if name in counters:
         label, fields = counters[name]
+        if isinstance(value, (list, tuple)):        # no list of blocks (menu_values.split_list)
+            return Place(NO_PLACE, fields, False, label)
         if expression is None and _whole(value):
             return None
         return Place(PARTS if len(fields) == 1 else NO_PLACE, fields, False, label)
-    if name in real:
+    if isinstance(value, (list, tuple)) or name in real:
         return None
     group = groups.get(name)
     zero = None if group else block_zero(td_type, name)
@@ -226,6 +303,10 @@ def sentence(owner, given, written, value, expression, where: Place) -> str:
                 f"value has no one meaning for all of them, so {shown} was left out. Give "
                 f"each of them its own value.")
     sequence = f" ({where.label})" if where.label else ""
+    each = ", ".join(f'"{n[len(written) + 1:]}": ...' for n in where.names[:3]
+                     if n.startswith(f"{written}0"))
+    blocks = (f"Give a list of blocks, one object for each, as in [{{{each}}}], or give "
+              if isinstance(value, (list, tuple)) and each else "Give ")
     return (f"'{owner}': {named} is the number of blocks of a sequence{sequence}, and "
-            f"{shown} is no whole number, so it was left out. Give the field meant its own "
-            f"value: {_blocks_said(written, where.names)}")
+            f"{shown} is no whole number, so it was left out. {blocks}the field meant its "
+            f"own value: {_blocks_said(written, where.names)}")

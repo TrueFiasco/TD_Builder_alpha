@@ -147,9 +147,11 @@ def _checked(design, mode):
 
 
 def _placed(said, place):
-    """A name's sentence begins with the operator's place below the root."""
+    """A sentence begins with the operator's place below the root: a list's, as every warning
+    of a list does since tickets 254 and 245, and a name's."""
     at = "c/t1" if place == "in a component" else "t1"
-    return [s if s.startswith("'") else f"'{at}': {s}" for s in said]
+    return [f"'{at}': {s[len(chr(39) + 't1' + chr(39) + ': '):]}" if s.startswith("'t1': ")
+            else f"'{at}': {s}" for s in said]
 
 
 # ---------------------------------------------------------------------------
@@ -365,3 +367,14 @@ def test_a_list_and_one_expression_is_said_of_by_neither_tool(server, tmp_path, 
     files = {p.relative_to(folder).as_posix(): p.read_bytes().decode()
              for p in folder.rglob("*.parm")}
     assert _turn_lines(files) == [f"{code} 49 45 {EXPR}"]
+
+
+@BOTH_MODES
+@pytest.mark.parametrize("name", [pytest.param("rotate", marks=pytest.mark.requires_kb), "r"])
+def test_the_angle_s_own_expression_comes_before_one_for_the_whole_list(tmp_path, mode, name):
+    """As on ``main`` (``inline_expression or for_all``): an expression in the list, in the
+    place of the angle, is the angle's, before one given for all of the list."""
+    design = {"operators": [_op(parameters={name: [0, 0, {"expr": "me.digits"}]},
+                                expressions={name: EXPR})]}
+    files, _warnings = _build(tmp_path / "out", design, mode)
+    assert _turn_lines(files) == ["rotate 49 0 me.digits"]

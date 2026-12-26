@@ -66,7 +66,10 @@ NULLS = {
     "one entry of a vector": ({"t": [1, None, 0]}, "ty"),
     "one entry of a numbered list": ({"fromrange": [0, None]}, "fromrange2"),
     "one entry of a resolution": ({"resolution": [None, 720]}, "resolutionw"),
-    "a list the build does not split": ({"period": [1, None]}, "period"),
+    # A name the noise TOP has no record of: its list is written as one text, so a null in it
+    # would be the word None. ``period``'s list goes to its one field since tickets 254 and 245,
+    # and a null left over is named in a warning (test_lists_split_by_the_operators_fields.py)
+    "a list the build does not split": ({"nosuchpar": [1, None]}, "nosuchpar"),
     "a resolution": ({"resolution": None}, "resolution"),
 }
 SHORT = {"one number": [1280], "none": []}

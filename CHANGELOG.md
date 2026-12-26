@@ -28,8 +28,14 @@ Ticket numbers refer to the maintainers' own list.
     offer depends on the computer.
   - On the search questions of the last release the right answer is among the first five as often as
     before (93 %), and more often in first place (0.83 to 0.85). How-to nDCG@10 fell from 0.72 to
-    0.67: the top ten hold more right answers than before (29, were 22), but the knowledge base
-    holds more pages that count as right, and the score divides by those.
+    0.67. Its rule counts a page as right by the words in it, and this knowledge base holds more
+    such pages: of 12 that newly count, 11 only share a word with the question.
+  - So the results were also judged: two AI models graded them without knowing which knowledge
+    base they came from, for 60 how-to questions and 144 others. By a rule fixed before the first
+    search this one is not worse on any kind of question. It is better where it holds new recipes
+    and for parameters late on a long page, and about equal elsewhere. Small costs: a long guide
+    cut into finer pieces is graded a little lower, and a later part of a parameter page can stand
+    above its first part.
   - The download brings both search models in a second form (ONNX) and a vector for each parameter.
     Nothing in 0.3.0 reads those: the files ship now, the code follows in 0.3.1.
 - **A design is built whole, or you are told.** `td_validate` and `td_build_project` read a design by

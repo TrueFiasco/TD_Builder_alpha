@@ -205,8 +205,10 @@ gh workflow run ranking-experiment.yml -f branch=<your branch> -f queries=labele
   another machine.
 - **The noise** is the distance between the lowest and the highest value `main` gave in all trials
   of its two runs. The page shows it beside every difference. A difference that is not larger says
-  nothing about the branch. A larger one holds for these questions only: look at which ones moved,
-  and try `heldout_queries` before you believe it.
+  nothing about the branch. In the two runs of 2026-12-26 `main` gave one value every time, a noise
+  of 0, so there every difference came from the branch, however small. It still holds for these
+  questions only: look at how many moved and which, and try `heldout_queries` before you believe
+  it.
 - **nDCG@10** has the same ideal on both sides, because both search the same knowledge base. The
   page shows the number of right answers in the first ten beside it.
 - **Only the search is the branch's:** `MCP/server_core`, `Config` and `paths.py`. Questions,
@@ -217,10 +219,15 @@ gh workflow run ranking-experiment.yml -f branch=<your branch> -f queries=labele
 - **A side that lost its reranker or its keyword index** still answers, with other numbers. The job
   looks before it measures: without them on `main` there is no result, on the branch the page says
   so. A reranker the branch fetches from HuggingFace is downloaded in that step.
+- **How long it takes:** about 50 minutes for the 90 questions of `labeled_queries` (52 on
+  2026-12-26, 4 of them set-up; 35 for a branch that re-scores less). It grows with the number of
+  questions: by that measure `heldout_queries` (78) and `sweet16_queries` (76) take about 45
+  minutes and `coverage_subset` (240) a little over two hours.
 - **Not a gate, not a required check.** No pull request starts it, and a worse branch leaves it
   green. The token can only read.
 - **Not offered:** the advisory questions (no workflow runs them, see `eval/README.md`) and the two
-  largest coverage files, which take longer than a job may.
+  largest coverage files (771 and 1,114 questions): about seven and ten hours, and a hosted job
+  may take six.
 
 The page is written by `eval/ranking_experiment.py`; `tests/unit/test_ranking_experiment.py` tests
 it on files that `run_eval.py` writes, and reads the workflow for what it must never do.

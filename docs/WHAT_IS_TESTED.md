@@ -1,6 +1,6 @@
 # What is tested, and what is not
 
-Last updated 2026-12-24, for `main` after v0.2.1 (checked on `34c32f27`).
+Last updated 2026-12-26, for `main` after v0.2.1 (checked on `34c32f27`).
 
 This page says what TD Builder has been run on and what it has never been run on, so you can
 decide how far to rely on it. Every line comes from the test suite, the CI lanes in
@@ -36,7 +36,12 @@ decide how far to rely on it. Every line comes from the test suite, the CI lanes
 
 **What has run so far** (GitHub's run history, read on 2026-12-23):
 
-- Every job of the four workflows has run at least once.
+- Every job of `ci.yml`, `kb-full.yml`, `fresh-install.yml` and `retrieval-pr.yml` has run at least
+  once.
+- The ranking experiment has run three times, all on 2026-12-26: once with six questions, and twice
+  with the 90 of `eval/labeled_queries.jsonl`. With nothing changed in the search every difference
+  was 0; with a smaller re-scoring cut on purpose, 20 questions moved. A temporary trigger on its
+  own branch started all three; it has never been started by hand.
 - The weekly fresh install has run once: on 2026-12-21, on its Monday schedule. It passed: the
   knowledge base came over HTTPS and was verified, and the acceptance suite gave 49 passed,
   5 skipped. It has never been run by hand, so no release tag has been installed this way.

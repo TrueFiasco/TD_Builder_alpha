@@ -3,6 +3,31 @@
 ## Unreleased
 
 ### Changed
+- **Docked DATs are placed the same way live and in an offline build** (ticket 337;
+  MCP API 1.28.0). An operator's docked DATs lie in one row under it: first the shader
+  that runs, then the other ones TouchDesigner shows (shaders and scripts before an Info DAT),
+  hidden ones last. That is TouchDesigner's own order with three differences: it leaves the
+  compute DAT last in Mode Compute, and it puts the Info DAT of a GLSL Copy POP and the callbacks
+  DAT of an Engine COMP to the left of the operator, where ours stand in the row. A build put the
+  hidden compute DAT of a GLSL TOP straight under it and the pixel DAT 160 to the right, and a
+  GLSL MAT started with its Info DAT.
+  - *One rule.* `core/node_layout.py` (`dock_rank`, `docked_places`), and the same in the
+    webserver component for `create_td_node` with a position and `place()` in a script. It goes
+    by what a DAT is, not by the order TouchDesigner lists the DATs in, so a built operator
+    and one made live end with the same DAT in the same place.
+  - *No DAT on its own operator.* The DATs of a component made in TouchDesigner are 160 x 130;
+    placed 120 below it, the first DAT of a GLSL COMP or an Engine COMP lay 10 units over it.
+  - *The overlap advice names the distance* that clears two operators, read from the tiles:
+    "'glsl2' 480 to the right of 'glsl1'". `td_validate`, the build and
+    `capture_network_layout` say the same. Nothing is moved for you. The steps clear a row in
+    one round and keep its order: an operator between two others moves too, those further right
+    make room first, and a row of more than six operators gets one distance for all of it.
+  - *The answer of `create_td_node`* lists the docked DATs with their places, and from which
+    `nodeX` the next operator is clear of them. With an older component the client says that
+    its DATs stand by the older rule, and the overlap advice no longer promises that `place()`
+    clears the DATs of a GLSL COMP or an Engine COMP there.
+  - *No empty place* for a docked DAT that is not there, as where a design points an operator at
+    a shader DAT of its own (`pixeldat`).
 - **A built DAT holds its text and is linked to its file, both** (ticket 336; behaviour change,
   owner ruling of 26 December 2026, which corrects how ticket 72 below was read). In every
   build, `.toe` and `.tox`, a shader, script or table DAT that the builder makes, and a Text,

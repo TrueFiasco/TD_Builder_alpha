@@ -488,15 +488,17 @@ def split_list(param_name, value, token: str) -> Optional[Split]:
         # space between (op_paths.names_as_text, ticket 251): no list to split.
         if not value or _op_paths.names_as_text(token, found.code, value) is not None:
             return None
-        # One word of a menu or one text of operator names keeps ticket 253's rule: the list
-        # is written as text with a warning (list_for_one), and null or an object in it is
-        # refused. Only a field that holds a value is split here.
+        # One word of a menu or one text of operator names keeps main's rules: a name of the
+        # old table is split by it, as before, and any other list is ticket 253's (written as
+        # text with a warning, list_for_one; null or an object in it refused). Only a field
+        # that holds a value is split here.
         try:
-            if _one_of(token, found.code)[0] is not None:
-                return None
+            one_word = _one_of(token, found.code)[0] is not None
         except Exception:  # noqa: BLE001 -- no KB, or a node no lookup can read
-            pass
-        return Split(ONE, found.names, found.code)
+            one_word = False
+        if not one_word:
+            return Split(ONE, found.names, found.code)
+        found = None
     if found is not None:
         if found.names == ("resolutionw", "resolutionh"):
             return Split(RESOLUTION, found.names, found.code)

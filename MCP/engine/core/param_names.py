@@ -312,6 +312,14 @@ def _label_codes(td_type: str, word: str) -> tuple:
     return tuple(code for code in codes if code not in inside)
 
 
+def _the_wires_own(td_type: str, codes) -> bool:
+    """Whether one of ``codes`` is the parameter a wire sets on a conversion operator
+    (``input0top`` of a TOP to POP). The rules for wires know it by its own name alone (ticket
+    211), so a label it shares ("TOP") does not lead to it."""
+    from . import input_limits
+    return (input_limits.conversion_params().get(td_type) or {}).get("required") in codes
+
+
 def _all_parts(records: dict, codes) -> tuple:
     """``codes`` with the parameters of each row of several in its place."""
     return tuple(dict.fromkeys(part for code in codes for part in (
@@ -385,7 +393,7 @@ def lead(td_type: str, given, value=ANY, *, first=True) -> Lead:
     ``value`` decides about a label (ticket 273). It leads to a switch or a menu only when the
     value is one of theirs: ``folder`` with a path is not the switch ``foldercol`` of a Folder
     DAT. Of several parameters with one label it leads to the one the value fits, else the
-    value is left out and all are named. An ``Unjudged`` value fits everywhere. A list is
+    value is left out and all are named; so is one that a wire sets (``_the_wires_own``). An ``Unjudged`` value fits everywhere. A list is
     judged by the rules for lists (``list_misfit``; ``menu_values.list_for_one`` for a menu).
 
     Raises what ``load_kb`` raises when there is no KB and the table does not know the word."""
@@ -410,7 +418,8 @@ def lead(td_type: str, given, value=ANY, *, first=True) -> Lead:
     found = _label_codes(td_type, word)
     if len(found) > 1:              # a button beside another parameter is no place for a value
         found = tuple(c for c in found if records[c].get("type") != "pulse") or found
-        found = tuple(c for c in found if _fits(records[c], value)) or found
+        if not _the_wires_own(td_type, found):
+            found = tuple(c for c in found if _fits(records[c], value)) or found
         if len(found) > 1:
             return _shared(given, value, records, found)
     code = found[0] if found else numbered.get(word) if first else None

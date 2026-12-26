@@ -2657,6 +2657,9 @@
     named. Before, the first one got it. `scale: 2` of a Transform TOP sets both `sx` and `sy`.
   - A word beside the parameter's own name (`amplitude` and `amp`) is left out and named. Before,
     it was a line under a name TouchDesigner does not have.
+  - A list under a word or a label goes to the same fields as one under the parameter's own name
+    (tickets 254 and 245): `amplitude: [0.1, 0.2, 0.3]` of a Displace TOP is `displaceweightx`,
+    `displaceweighty` and `displaceweightz`. A list for the label of a switch is left out whole.
   - A script given to "Callbacks DAT" is refused as one given to `callbacks` is (ticket 270);
     its text was lost.
   - `td_validate` says all of this in the build's words, and under `params` it no longer refuses a

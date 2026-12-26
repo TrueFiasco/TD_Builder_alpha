@@ -101,6 +101,7 @@ _FAKE_KB = {"operators": [
                _p("prescale", "Pre-Shrink")),
     _op_record("Folder DAT", "DAT:folder", _p("rootfolder", "Folder Path", "string"),
                _p("foldercol", "Folder", "toggle"), _p("folders", "Include Folders", "toggle"),
+               _p("callbacks", "Callbacks DAT", "op"),
                _p("mindepth", "Minimum Depth", "int"), _p("maxdepth", "Maximum Depth", "int"),
                _p("depthcol", "Depth", "toggle")),
     _op_record("Timer CHOP", "CHOP:timer", _p("maxcycles", "Maximum Cycles", "int"),
@@ -430,6 +431,22 @@ def test_a_row_and_its_parts_are_one_label(fake_kb):
 
 def test_a_label_without_its_number_is_the_first_as_before(fake_kb):
     assert param_names.lead("MAT:phong", "texture", "a").code == "texture1"
+
+
+@pytest.mark.requires_kb
+@both
+@pytest.mark.parametrize("wire", [False, True], ids=["alone", "beside a wire"])
+def test_a_label_the_wires_parameter_shares_does_not_lead_to_it(tmp_path, mode, wire):
+    """"TOP" of a TOP to POP is ``input0top``, which a wire sets, and ``input``. The rules for
+    wires know the first by its own name alone (ticket 211), so nothing is guessed."""
+    design = _design(_op("noise1", "TOP", "noise"),
+                     _op("p1", "POP", "topto", parameters={"TOP": "noise1"}),
+                     connections=[{"from": "noise1", "to": "p1"}] if wire else [])
+    root, b = _build(tmp_path, design, mode)
+    assert _parm(root, "p1") == (["input0top 49 0 op('noise1')"] if wire else [])
+    assert _said(b.build_warnings) == _checked(design) == [
+        "'p1': \"TOP\" is the label of several parameters, input0top and input, so \"noise1\" "
+        "was left out. Give the value to the one meant, under its own name."]
 
 
 # A list goes to the fields its name has (tickets 254 and 245), whatever the name is

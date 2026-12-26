@@ -95,6 +95,8 @@ _BESIDE_THE_WRAPPER = DESIGN_LISTS + ("table_data", "expressions")
 # Every key td_validate or a build reads at the top of a design. Any other one is named
 # (``wrapper_problems``, ``unread_notes``): a misspelt "operators" was an empty design.
 TOP_KEYS = _BESIDE_THE_WRAPPER + ("resolution", "project", "standalone", "meta", "format_layer")
+# What a canonical file (td_convert's compact form) always has, an empty project's too.
+CANONICAL_LISTS = ("string_table", "compressed_nodes")
 # The keys that give a component its custom parameters (core/custom_pars.py).
 CUSTOM_KEYS = ("customPars", "custom_pars", "customPages")
 # Keys only an operator has: at the top of a design they are not a misspelling of another.
@@ -298,6 +300,28 @@ def is_parsed_file(value) -> bool:
     """A .toe or .tox read into JSON file by file (``core/lossless_json.py``): what
     ``td_fixture_pipeline.py`` writes and ``expand_toe_file`` answers. It is no design."""
     return isinstance(value, dict) and value.get("format_layer") == "lossless"
+
+
+def canonical_problems(given) -> List[str]:
+    """The refusal of what is no canonical file, or an empty list (ticket 274). Its two lists
+    were taken for empty ones when they are not there, so a builder design given as canonical
+    was a valid empty project whatever it held, and one with wires "a fault in the
+    validator". ``FormatConverter.from_canonical`` asks this, for td_validate, td_convert and
+    their command lines."""
+    if not isinstance(given, dict):
+        return [f'A canonical file must be an object with the lists "string_table" and '
+                f'"compressed_nodes"; it is {kind_of(given)}.']
+    lacks = [key for key in CANONICAL_LISTS if not isinstance(given.get(key), list)]
+    if not lacks:
+        return []
+    if is_parsed_file(given):
+        return wrapper_problems(given)
+    lists = " and no ".join(f'"{key}"' for key in lacks)
+    if len(lacks) == len(CANONICAL_LISTS) and any(
+            given.get(key) for key in ("operators", "containers", "network_design")):
+        return [f'This is a builder design, not a canonical file (it has no {lists}), and '
+                f'nothing of it would be read: give it as "builder".']
+    return [f'This is no canonical file, which td_convert writes: it has no {lists}.']
 
 
 def wrapper_problems(design) -> List[str]:
@@ -1183,6 +1207,16 @@ class Design:
         for node in self._order:
             out.setdefault(node.scope, []).append(node)
         return out
+
+
+def counted(design, *, as_tox: bool = False) -> Tuple[int, int]:
+    """(the operators, the wires) a design lists, at any depth: what a build's answer and the
+    report of td_validate.py count. A ``containers`` entry is not counted itself."""
+    tree = read(design, as_tox=as_tox)
+    nodes = list(tree.walk())
+    return (sum(1 for node in nodes if node.kind == "operator"),
+            sum(1 for level in (tree, *nodes) for wire in level.connections
+                if isinstance(wire, dict)))
 
 
 def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None,

@@ -363,8 +363,7 @@ def operator_count(design, as_tox: bool) -> int:
     not counted itself (as before), nor is a helper DAT the builder docks."""
     try:
         from core import design as design_reader
-        return sum(1 for node in design_reader.read(design, as_tox=as_tox).walk()
-                   if node.kind == "operator")
+        return design_reader.counted(design, as_tox=as_tox)[0]
     except Exception:  # noqa: BLE001 -- a count never fails a build that wrote its file
         ops = design.get("operators") if isinstance(design, dict) else None
         return len(ops) if isinstance(ops, list) else 0

@@ -30,6 +30,7 @@ for _root in (_ENGINE_ROOT, _ENGINE_ROOT.parent / "server_core", _ENGINE_ROOT.pa
 import design_build
 from api.validate import build_validation_stack
 from builders.toe_builder import TOEBuilder
+from cli import files
 from core import project_name
 from core.design import is_parsed_file
 from core.lossless_json import from_lossless_json_dict
@@ -82,29 +83,35 @@ def _build_design(design, output: Path, mode: str, verbose: bool) -> int:
         for line in log.getvalue().splitlines():
             if line.startswith("[ERROR]"):
                 print(line, file=sys.stderr)
+    base = project_name.without_ending(output.name)[0]
+    older = files.from_before(folder / f"{base}.{mode}")
     # Not whether a .toc lies there (ticket 185): after a refused design it is an earlier
     # run's, or that of a project the build gave up because a wire was missing.
     if design_build.not_packed(answer):
-        toc = folder / f"{project_name.without_ending(output.name)[0]}.{mode}.toc"
+        toc = folder / f"{base}.{mode}.toc"
         linked = answer.get("files_not_written")      # ticket 208: not without the packed file
         print(f"The project is written but not packed: {toc.with_suffix('.dir')}\n"
               + (f"Packing it by hand is not enough: the files it links were not written "
                  f"({', '.join(linked)}). Build it again when toecollapse works, or leave "
                  f"out \"standalone\": false to have their text inside." if linked else
                  f"To pack it by hand: toecollapse \"{toc}\""), file=sys.stderr)
-        packed = toc.with_suffix("")
-        if packed.is_file():
-            print(f"The {packed.name} in that folder is from before this run."
-                  + ("" if linked else " Packing by hand replaces it."), file=sys.stderr)
+        if older and not linked:
+            older += " Packing by hand replaces it."
+    if older:
+        print(older, file=sys.stderr)
     return 1
 
 
-def _build_lossless(network_json, output: Path, mode: str, verbose: bool) -> int:
+def _build_lossless(network_json, source: Path, output: Path, mode: str, verbose: bool) -> int:
     """Write a parsed file (td_fixture_pipeline.py's .lossless.json) back, byte for byte."""
     if not is_parsed_file(network_json):
         print("Error: --format lossless writes a parsed .toe or .tox back (\"format_layer\": "
               "\"lossless\"), and this file is none. To build a design, leave the option out.",
               file=sys.stderr)
+        return 2
+    refused = project_name.problem(output.name)
+    if refused:
+        print(f"Error: {refused}", file=sys.stderr)
         return 2
     try:
         network = from_lossless_json_dict(network_json)
@@ -114,6 +121,7 @@ def _build_lossless(network_json, output: Path, mode: str, verbose: bool) -> int
         import traceback
         traceback.print_exc(file=sys.stderr)
         return 2
+    print(f"Read: {source}, saved {files.saved(source)}{files.stamped(network.metadata)}")
     print("Success! Created:")
     print(f"  {toc_file}")
     print(f"  {toc_file.with_suffix('.dir')}")
@@ -122,11 +130,15 @@ def _build_lossless(network_json, output: Path, mode: str, verbose: bool) -> int
     print()
     print("To pack it, run:")
     print(f"  toecollapse \"{toc_file}\"")
+    older = files.from_before(toc_file.with_suffix(""))
+    if older:
+        print(f"{older} Packing replaces it.", file=sys.stderr)
     return 0
 
 
 def main(argv=None):
     """Main CLI entry point. Returns the exit code."""
+    files.any_letter()
     parser = argparse.ArgumentParser(
         description="Build a TouchDesigner .toe/.tox file from a network design (JSON), "
                     "with the build the td_build_project tool runs",
@@ -148,6 +160,7 @@ Output:
   are any.
   With --format lossless (the .lossless.json td_fixture_pipeline.py writes) the folder and
   the .toc are written, not packed.
+  A file or folder there that no build of this name wrote is kept under Backup/ beside it.
 
 Exit codes:
   0 - Built
@@ -173,24 +186,14 @@ Exit codes:
     # Infer mode from output extension if not specified
     mode = args.mode or ("tox" if args.output.suffix.lower() == ".tox" else "toe")
 
-    # Check input file exists
-    if not args.input.exists():
-        print(f"Error: File not found: {args.input}", file=sys.stderr)
-        return 2
-
-    # Load JSON
     try:
-        with open(args.input, 'r', encoding='utf-8') as f:
-            network_json = json.load(f)
-    except json.JSONDecodeError as e:
-        print(f"Error: Invalid JSON: {e}", file=sys.stderr)
-        return 2
-    except Exception as e:
-        print(f"Error: Failed to read file: {e}", file=sys.stderr)
+        network_json = files.read_json(args.input)
+    except files.Unreadable as e:
+        print(f"Error: {e}", file=sys.stderr)
         return 2
 
     if args.format == "lossless":
-        return _build_lossless(network_json, args.output, mode, args.verbose)
+        return _build_lossless(network_json, args.input, args.output, mode, args.verbose)
     return _build_design(network_json, args.output, mode, args.verbose)
 
 

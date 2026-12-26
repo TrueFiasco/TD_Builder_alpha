@@ -895,8 +895,10 @@ class ToeBuilderBridge:
             listed = _DESIGN.listed_expressions(network, self._listed_roots())[0]
         except Exception:  # noqa: BLE001 -- _sort_expressions names what is wrong
             listed = {}
+        parts = getattr(self, "_parts", None)       # it knows which DATs are left out
         self._auto = _LAYOUT.auto_positions(network, _load_docked_dats(),
-                                            _LAYOUT.builder_type, root, listed)
+                                            _LAYOUT.builder_type, root, listed,
+                                            parts.design if parts is not None else None)
         self._auto_root = root
 
     def _auto_default(self, node: dict, parent_path: str, name, fallback) -> list:

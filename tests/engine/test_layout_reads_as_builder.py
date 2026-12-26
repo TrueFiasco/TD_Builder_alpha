@@ -143,7 +143,7 @@ def test_the_reported_design_builds_without_overlap_and_validate_agrees(tmp_path
     top = b._placed[""]
     assert set(top) == {"g1", "g1_pixel", "g1_info", "g2", "g2_pixel", "g2_info"}
     assert top["g1_info"][:2] != top["g2_pixel"][:2]
-    assert top["g2"][0] == 3 * node_layout.DOCK_STEP       # room for three helpers
+    assert top["g2"][0] == 2 * node_layout.DOCK_STEP       # room for the two that are there
 
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])

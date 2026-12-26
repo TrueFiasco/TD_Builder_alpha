@@ -235,7 +235,8 @@ def test_the_layout_answer_clears_a_row_of_eight_in_one_step():
 @pytest.mark.parametrize("case", list(ROWS))
 def test_the_rows_on_which_the_live_advice_failed(case):
     """Followed word by word: the operators moved with ``place()``, their DATs with them."""
-    row = [docked.place(host("TOP:glsl", name), x, 0) if kind == "g" else
+    row = [docked.place(host("TOP:glsl", name, without=("_compute",) * (kind == "p")), x, 0)
+           if kind != "n" else
            types.SimpleNamespace(name=name, nodeX=x, nodeY=0, nodeWidth=130, nodeHeight=90,
                                  docked=[]) for kind, name, x in ROWS[case]]
     at = follow({one.name: one.nodeX for one in row}, _said(_capture("TOP:glsl", *row)))

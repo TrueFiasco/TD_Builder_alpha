@@ -102,12 +102,16 @@ def tiles(*hosts) -> dict:
 
 
 # Three rows on which the advice failed when it was followed word by word (the independent read
-# of pull request 426, and the live reading): (kind, name, x), "n" is a Null TOP.
+# of pull request 426, and the live reading): (kind, name, x), "n" is a Null TOP, "g" a GLSL TOP
+# with all its helper DATs, "p" one that has a pixel shader only and no compute DAT.
 ROWS = {
     "one between each two": [("g", "g1", 0), ("n", "n1", 150), ("g", "g2", 300), ("n", "n2", 450),
                              ("g", "g3", 600), ("n", "n3", 750)],
     "one where the second goes": [("g", "g1", 0), ("g", "g2", 150), ("n", "n1", 480)],
     "eight": [("g", f"g{i}", 150 * (i - 1)) for i in range(1, 9)],
+    "pixel shaders only": [("p", "p1", 0), ("p", "p2", 150), ("n", "n1", 300), ("p", "p3", 450)],
+    "a compute DAT here and there": [("p", "p1", 0), ("g", "g1", 150), ("p", "p2", 300)],
+    "eight pixel shaders": [("p", f"p{i}", 150 * (i - 1)) for i in range(1, 9)],
 }
 
 _STEP = re.compile(

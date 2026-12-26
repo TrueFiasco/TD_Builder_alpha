@@ -17,6 +17,9 @@
   - *The shader DAT that runs is shown.* TouchDesigner hides the compute DAT of a GLSL TOP, in
     Compute mode too, and the DAT of a GLSL Copy POP's custom method; a build wrote them hidden
     as well. Without the unused pixel DAT the one shader would have been out of sight.
+  - *No room is kept for them.* The layout step counts the docked DATs that are there: two GLSL
+    TOPs with a pixel shader stand 320 apart, not 480, which is what the overlap advice names.
+    A DAT the design has as a node of its own, or points the operator at, takes no room either.
   - The answer names what was left out in `left_out`. **`"keep_helpers": true` on the operator,
     on a component around it or on the design keeps all helper DATs;** the nearest one counts.
     Someone who switches the mode later in TouchDesigner needs it,

@@ -88,6 +88,7 @@ def _beside(folder):
 
 
 def _warnings(design):
+    """``td_validate``'s sentences about links left out (a test that asks needs the KB)."""
     from validation.td_rules_validator import TDRulesValidator
     network = FormatConverter().from_builder(copy.deepcopy(design))
     return [w.message for w in TDRulesValidator().validate(network).warnings
@@ -153,6 +154,7 @@ def test_one_file_when_the_design_asks_for_it(tmp_path, kind):
     assert b.files_needed().startswith(f"none: p.{kind} is self-contained")
 
 
+@pytest.mark.requires_kb                    # td_validate asks it
 def test_the_default_stands_in_one_place(tmp_path, monkeypatch):
     """Turned there, both tools follow, and what a design says for itself stays."""
     design = [GLSL, _dat(text="x", file="a.txt")]
@@ -381,6 +383,7 @@ def test_the_answer_says_what_the_files_are_for(tmp_path):
         + after.format("tox"))
 
 
+@pytest.mark.requires_kb
 @KINDS
 @pytest.mark.parametrize("dat", [_dat(text="x", file="a.txt"), _dat(file="a.txt", sync=True),
                                  _dat(parameters={"file": "a.txt", "syncfile": True})])

@@ -1910,9 +1910,10 @@
     component and an `external_tox` placeholder get none, and neither does a node the build
     makes itself (the root, a helper DAT).
   - *On the values of the KB half* (199 on 135 operators, measured on TouchDesigner
-    2025.33550): a design holding all 135 operators is built with 182 of them on 132
-    operators (CHOP 88, COMP 41, TOP 35, DAT 17, MAT 1), the same in both builders; 17 are
-    left out.
+    2025.33550): a design holding all 135 operators is built with 179 of them on 131
+    operators (CHOP 88, COMP 38, TOP 35, DAT 17, MAT 1), the same in both builders; 20 are
+    left out. An Annotate COMP gets none: they are lines TouchDesigner saves with a note, and
+    a file with nine such notes crashed it for a reason not known (ticket 282).
   - *The answer* of `td_build_project` says `starting_values_written` when the count is
     above 0. With a KB without the field it has the text it had, and so has every built
     file. `td_validate` is unchanged.

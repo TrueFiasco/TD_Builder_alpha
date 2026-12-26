@@ -2036,7 +2036,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             folders = sorted({p.split("/")[0] + "/" if "/" in p else p for p in linked})
             parts.append(f"{', '.join(repr(f) for f in folders)} {where}, holding the "
                          f"{len(linked)} file(s) it links by relative path: {', '.join(linked)}"
-                         + ("" if art.endswith(".toe") else " (copy that from the output folder)"))
+                         + ("" if art.endswith(".toe") else " (copy that there from the output folder "
+                                                         "before you load it)"))
             named_so = sorted({rel for _dat, rel in self._dat_links} & set(linked))
             if named_so and not art.endswith(".toe"):
                 parts.append(f"the design names {', '.join(repr(rel) for rel in named_so)} itself: "
@@ -2049,8 +2050,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                     + (f" (not {', '.join(alone)}, whose text is in the file alone)"
                        if alone else "")
                     + ", and such a DAT then shows the warning \"File not found for sync\"")
-                parts.append("a file that is there is followed, and wins over the text inside, "
-                             "also when it is older or empty")
+                # (a folder that came later was followed by 1 to 9 of 11 DATs, read in 2025.33550)
+                parts.append("a file that is there before it is opened or loaded is followed, and "
+                             "wins over the text inside, also when it is older or empty; one that "
+                             "comes later is followed for certain only after the project is saved "
+                             "and opened again")
         for dat, file, loads in loose:          # read in 2025.33550
             parts.append(
                 f"'{dat}' is linked without sync"

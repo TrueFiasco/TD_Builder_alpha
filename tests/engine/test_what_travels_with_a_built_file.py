@@ -169,8 +169,9 @@ def test_a_linked_build_names_its_registered_component_too(tmp_path, register):
         "'shaders/' beside p.toe, holding the 1 file(s) it links by relative path: "
         "shaders/g_pixel.glsl; p.toe opens without them too, on the "
         "text inside it, and such a DAT then shows the warning \"File not found for sync\"; a "
-        "file that is there is followed, and wins over the text inside, also when it is older "
-        "or empty; the component file(s) it loads by relative path, beside p.toe: "
+        "file that is there before it is opened or loaded is followed, and wins over the text "
+        "inside, also when it is older or empty; one that comes later is followed for certain only "
+        "after the project is saved and opened again; the component file(s) it loads by relative path, beside p.toe: "
         "assets/myfx.tox")
 
 

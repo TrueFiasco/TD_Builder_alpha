@@ -33,8 +33,10 @@ def _build(server, out: Path, mode: str, **extra):
 
 
 OPENS_ALONE = (" opens without them too, on the text inside it, and such a DAT then shows the "
-               "warning \"File not found for sync\"; a file that is there is followed, and wins "
-               "over the text inside, also when it is older or empty")
+               "warning \"File not found for sync\"; a file that is there before it is "
+               "opened or loaded is followed, and wins over the text inside, also when it is older "
+               "or empty; one that comes later is followed for certain only after the project is "
+               "saved and opened again")
 
 
 def test_standalone_toe_answer_says_self_contained(server, tmp_path):
@@ -76,5 +78,5 @@ def test_tox_answers_carry_it_too(server, tmp_path, network):
     assert r.get("status") == "SUCCESS", r
     assert r["files_needed"] == (
         "'shaders/' beside the .toe that loads clock.tox, holding the 1 file(s) it links by "
-        "relative path: shaders/clock/glsl1_pixel.glsl (copy "
-        "that from the output folder); clock.tox" + OPENS_ALONE), r
+        "relative path: shaders/clock/glsl1_pixel.glsl (copy that "
+        "there from the output folder before you load it); clock.tox" + OPENS_ALONE), r

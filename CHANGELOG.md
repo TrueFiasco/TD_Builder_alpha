@@ -17,7 +17,8 @@
   - In a `.tox`, the files the builder names itself are under the component's name
     (`shaders/<component>/<op>_pixel.glsl`): TouchDesigner looks for them beside the project that
     loads the component, and two components with a `glsl1` would otherwise show one shader. Copy
-    the folder there. Two components of one name still meet in that folder. **A `"file"` the
+    the folder there before you load it: TouchDesigner follows a file that comes later for certain
+    only after the project is saved and opened again (read in 2025.33550). Two components of one name still meet in that folder. **A `"file"` the
     design names keeps its path**, so every component that names `shaders/sim.glsl` has that one
     file; the answer of a `.tox` says so.
   - A DAT with a `"file"` is synced also without `"sync": true`; `"sync": false` stops it: the

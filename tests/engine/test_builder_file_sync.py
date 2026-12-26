@@ -404,8 +404,10 @@ def test_text_inside_alone_gets_no_file_settings(tmp_path):
 # ---------------------------------------------------------------------------
 GLSL_TOP = {"name": "st", "type": "glsl", "family": "TOP", "shader": SHADER}
 OPENS_ALONE = (" opens without them too, on the text inside it, and such a DAT then shows the "
-               "warning \"File not found for sync\"; a file that is there is followed, and wins "
-               "over the text inside, also when it is older or empty")
+               "warning \"File not found for sync\"; a file that is there before it is "
+               "opened or loaded is followed, and wins over the text inside, also when it is older "
+               "or empty; one that comes later is followed for certain only after the project is "
+               "saved and opened again")
 
 
 def test_standalone_toe_embeds_the_shader_and_writes_no_folder(tmp_path):

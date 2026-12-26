@@ -410,20 +410,24 @@ def test_a_named_tsv_with_a_tab_in_a_cell_is_refused_and_the_advice_works(tmp_pa
 
 def test_the_answer_says_what_the_files_are_for(tmp_path):
     after = ("p.{0} opens without them too, on the text inside it, and such a DAT then shows the "
-             "warning \"File not found for sync\"; a file that is there is followed, and wins over "
-             "the text inside, also when it is older or empty")
+             "warning \"File not found for sync\"; a file that is there before it is opened "
+             "or loaded is followed, and wins over the text inside, also when it is older or empty; "
+             "one that comes later is followed for certain only after the project is saved and "
+             "opened again")
     assert _build(tmp_path / "1", [CHOP]).files_needed() == (
         "'scripts/' beside p.toe, holding the 1 file(s) it links by relative path: "
         "scripts/s1_callbacks.py; " + after.format("toe"))
     assert _build(tmp_path / "2", [CHOP], "tox").files_needed() == (
         "'scripts/' beside the .toe that loads p.tox, holding the 1 file(s) it links by relative "
-        "path: scripts/p/s1_callbacks.py (copy that from the output folder); "
+        "path: scripts/p/s1_callbacks.py (copy that there from the output folder before you load it); "
         + after.format("tox"))
 
 
 OPENS = ("p.toe opens without them too, on the text inside it, and such a DAT then shows the "
-         "warning \"File not found for sync\"; a file that is there is followed, and wins over the "
-         "text inside, also when it is older or empty")
+         "warning \"File not found for sync\"; a file that is there before it is opened "
+         "or loaded is followed, and wins over the text inside, also when it is older or empty; "
+         "one that comes later is followed for certain only after the project is saved and "
+         "opened again")
 PROJECTS_OWN = ("'t' is linked without sync: it opens with the text in the project, also where "
                 "'a.txt' is there")
 ON_OPENING = ("'t' is linked without sync and loads 'a.txt' once, on opening, in place of what it "

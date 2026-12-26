@@ -451,6 +451,9 @@ def resolve_param_name(op_type: str, op_family: str, user_param: str) -> str:
     return lead(_token_of(op_type, op_family), user_param).code or user_param
 
 
+resolve_param_name.asks_the_engine = True       # name_step knows it for its own
+
+
 def get_all_aliases(op_type: str, op_family: str) -> Dict[str, str]:
     """{word: the parameter} for every word that leads to one on an operator: its parameters'
     names, their labels in one word, the words of the table."""
@@ -469,10 +472,14 @@ def name_step(op_type: str, td_type: str, given: str, given_lower, resolve=None,
     and said: the own name counts, and a second line for it would be the one TouchDesigner
     reads.
 
-    ``resolve`` stands in for ``resolve_param_name`` (a test hands its own over): what it
-    changes is its answer. The builder's own (``asks_the_engine``) is this step."""
+    ``resolve`` stands in for ``resolve_param_name`` (a test hands its own over, or puts it in
+    that one's place): what it changes is its answer. The builder's own (``asks_the_engine``)
+    is this step."""
     found = None
-    if resolve is not None and not getattr(resolve, "asks_the_engine", False):
+    if resolve is None or getattr(resolve, "asks_the_engine", False):
+        resolve = resolve_param_name
+    its_own = getattr(resolve, "asks_the_engine", False)
+    if not its_own:
         family = td_type.split(":")[0] if ":" in td_type else ""
         name = resolve(op_type.split(":")[-1], family, given)
         if name != given:
@@ -481,7 +488,7 @@ def name_step(op_type: str, td_type: str, given: str, given_lower, resolve=None,
         try:
             found = lead(td_type, given, value)
         except (OSError, ValueError):
-            if resolve is None or getattr(resolve, "asks_the_engine", False):
+            if its_own:
                 raise
             found = Lead(given)     # no KB, and the stand-in knows no better
     code = str(found.code).lower()

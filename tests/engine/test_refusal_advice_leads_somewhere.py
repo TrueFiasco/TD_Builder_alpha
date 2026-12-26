@@ -367,11 +367,13 @@ def test_a_list_of_operators_is_written_as_touchdesigner_writes_several(
 
 
 def test_a_list_for_a_parameter_of_one_value_is_told_so(server, tmp_path):
+    """The first value is written, as if given alone, and the warning gives the one value
+    (tickets 254 and 245: the KB says ``period`` has one field)."""
     design = {"operators": [_op("n1", "noise", "TOP", parameters={"period": [1, 2]})]}
-    answer, _root = _build(server, tmp_path / "list", design)
-    assert ("'n1': 'period' was given a list, which the builder cannot split for this "
-            "parameter; it was written as the text '[1, 2]'. 'period' takes one value: give "
-            "it one.") in answer["warnings"], answer
+    answer, root = _build(server, tmp_path / "list", design)
+    assert ("'n1': parameter 'period' has 1 field, period, and the list gives 2 values. Left "
+            "over: 2. Give it one value: {\"period\": 1}.") in answer["warnings"], answer
+    assert "period 0 1" in _text(root, "n1.parm").splitlines()
     followed = {"operators": [_op("n1", "noise", "TOP", parameters={"period": 2})]}
     answer, root = _build(server, tmp_path / "followed", followed)
     assert answer["status"] == "SUCCESS" and not answer.get("warnings"), answer

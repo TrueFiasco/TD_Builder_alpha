@@ -20,6 +20,15 @@ as one. So the walk is here once (ticket 104), moved as it is out of the builder
       the warning for a value given under a name that stands for several parameters and
       left out (``core/param_groups.py``, ticket 248): the build says it as it walks the
       parameters, td_validate for every node beforehand, in the same words
+  ``split_list(name, value, token)``
+      where a list goes (ticket 254), as the KB lists the operator: a group's list to its
+      parts (``"lag": [0.05, 0.6]`` is ``lag1``, ``lag2``), also under its label
+      (``"pivot"`` is ``p`` of a Geometry COMP), a colour's fourth value to the alpha the
+      operator has (``fontalpha``); a list of blocks under the name of a sequence to the
+      fields of each block (``"const": [{"name": "speed", "value": 0.5}]`` is
+      ``const0name``, ``const0value``); a list for a parameter of one field to it, the
+      first value (the rest is named by ``left_over``). The table below is for a name the
+      operator has no record of, and for every name without a KB.
 
 This module judges nothing. The menu step itself and the two value maps are where they
 were, in the builder.
@@ -78,15 +87,16 @@ VECTOR_PARAMS = {
     'uv': ['u', 'v'],
     'offset': ['offsetx', 'offsety'],
 }
-# Indexed params: fromrange, torange, const, fills -> fromrange1/2, torange1/2, etc.
+# Indexed params: fromrange, torange -> fromrange1/2, torange1/2. ``const`` and ``fills``
+# were here and wrote ``const1``, which no Constant CHOP has: they are sequences, whose
+# blocks the KB lists (ticket 254).
 INDEXED_PARAMS = {
     'fromrange': 'fromrange',
     'torange': 'torange',
-    'const': 'const',
-    'fills': 'fills',
 }
-# ``rotate: [0, 0, 45]`` on an operator with one angle (core/one_plane.py, ticket 291): the
-# walk goes on as if that one value had been given alone. No ``Entry`` has this kind.
+BLOCKS = "blocks"            # ``const: [{"name": "a"}]`` -> const0name ... (``split_list``)
+# ``period: [2]``: the one field, written as if given alone; ``rotate: [0, 0, 45]`` on an
+# operator with one angle (core/one_plane.py, ticket 291): the one value that list gives.
 ONE = "one"
 
 
@@ -98,7 +108,9 @@ class Entry(NamedTuple):
     ``written``     the name it is written under (``STEP``, ``RAW``, ``TWICE``; for
                     ``NO_LABEL`` the name that was refused; for ``PARTS`` and ``NO_PLACE``
                     the group's or the counter's own name, ``rad`` for ``radius``, under
-                    which nothing is written), else ""
+                    which nothing is written; for ``RESOLUTION``, ``VECTOR`` and ``BLOCKS``
+                    the name the KB lists the list under, ``p`` for ``pivot``, and "" where
+                    the table splits it), else ""
     ``value``       its value, read (``param_values.value_and_expr``). ``STEP``: what the
                     menu step gets, which beside an expression is the constant written
                     with it (0 unless the design gives one). ``PARTS``, ``NO_PLACE``: one
@@ -109,8 +121,11 @@ class Entry(NamedTuple):
     ``names``       ``RESOLUTION``, ``VECTOR``: the names of its components, in order;
                     ``INDEXED``: the name the numbers are put behind; ``PARTS``: the
                     parameters the one value is written to; ``NO_PLACE``: the parameters
-                    to give values instead
+                    to give values instead; ``BLOCKS``: the fields of every block, which
+                    come after it, each as an entry of its own (``whole`` says whose)
     ``raw``         ``PARTS``: given as ``{"raw": X}``, so written as it is
+    ``whole``       for an entry of one field of a list of blocks: the name of the list as
+                    the design gives it (``const``), else ""
     """
     kind: str
     given: Any
@@ -119,6 +134,7 @@ class Entry(NamedTuple):
     expression: Optional[str]
     names: tuple = ()
     raw: bool = False
+    whole: str = ""
 
 
 def is_resolution(param_name) -> bool:
@@ -133,19 +149,25 @@ _ALSO_ONE_FIELD = ("size", "rotate", "offset")
 
 def list_needs(param_name, value, token: str = "") -> Optional[str]:
     """What a list given for a parameter of several fields has too few values for, as the
-    end of a sentence, or None. A vector takes two values and more: ``t`` of a Transform TOP
-    has two fields, and a colour may leave its alpha out. With fewer the build would write
-    the list as text under a name that is no parameter (ticket 213). An operator (``token``)
-    with one angle takes a list of one for it (ticket 291)."""
+    end of a sentence, or None. A vector of the table takes two values and more: ``t`` of a
+    Transform TOP has two fields, and a colour may leave its alpha out. With fewer the build
+    would write the list as text under a name that is no parameter (ticket 213). The fields
+    named are the operator's ``token`` where the KB lists them (``split_list``); a list of one
+    value for a parameter of one field there is no fault. An operator (``token``) with one angle
+    takes a list of one for it (ticket 291)."""
     lower = str(param_name).lower()
     unusable = _one_plane.unusable(token, param_name, value)
     if unusable or _one_plane.turn(token, param_name, value):
         return unusable
+    split = split_list(param_name, value, token) if value else None
+    if split is not None and split.kind in (ONE, BLOCKS, _groups.NO_PLACE):
+        return None
     if is_resolution(param_name) and len(value) < 2:
         return "It needs two numbers, the width and the height: [1280, 720]."
     if lower in VECTOR_PARAMS and len(value) < 2:
-        fields = VECTOR_PARAMS[lower]
-        alone = (f"without the list: {{\"{lower}\": 5}}" if lower in _ALSO_ONE_FIELD else
+        fields = split.names if split is not None and split.code else VECTOR_PARAMS[lower]
+        alone = (f"without the list: {{\"{lower}\": 5}}" if lower in _ALSO_ONE_FIELD
+                 and not (split is not None and split.code) else
                  f"without the list, under its own name: {{\"{fields[0]}\": 5}}")
         return (f"A list for it needs {len(fields)} values, one for each of "
                 f"{', '.join(fields)}. Write a single value {alone}.")
@@ -167,11 +189,21 @@ def size_in_one(param_name, token: str) -> Optional[str]:
             "also the place for an expression.")
 
 
+def _limit(param_name) -> Optional[int]:
+    """How many values the table splits a list of this name into at most, None for no limit
+    (a numbered list) and for a name it does not have."""
+    lower = str(param_name).lower()
+    if is_resolution(param_name):
+        return 2
+    return len(VECTOR_PARAMS[lower]) if lower in VECTOR_PARAMS else None
+
+
 def _fields_here(param_name, names, token: str) -> tuple:
     """(those of ``names`` the operator ``token`` has, all its fields for the parameter), as
     the KB lists them: twice ``tx`` and ``ty`` for ``t`` of a Transform TOP; none and
     ``size`` for ``size`` of a Blur TOP. Both empty where the KB does not say, or lists
-    only a later one of the names (``v`` of the Point SOP)."""
+    only a later one of the names (``v`` of the Point SOP). Asked only for a list the table
+    splits (``split_list``)."""
     if str(param_name).lower() in _one_plane.LISTS and _one_plane.code_of(token):
         return (), (_one_plane.code_of(token),)
     try:
@@ -186,25 +218,39 @@ def _fields_here(param_name, names, token: str) -> tuple:
 
 def left_over(param_name, value, token: str) -> Optional[tuple]:
     """(the end of a sentence, whether it refuses the design) for a list with more values
-    than the parameter has fields, or None (ticket 242). More than it has on any operator:
-    no build writes the rest, so the design is refused, as with too few (``list_needs``).
-    More than the operator ``token`` has, which only the KB says: a warning, since the KB's
-    lists of parameters do not refuse a design yet (ruling of 23 December 2026, ticket 83).
-    So is a list that fits but is written under names the KB does not list for the operator
+    than the parameter has fields, or None (ticket 242). More than the table gives the name
+    on any operator: no build writes the rest, so the design is refused, as with too few
+    (``list_needs``). More than the operator ``token`` has, which only the KB says: a warning,
+    since the KB's lists of parameters do not refuse a design yet (ruling of 23 December
+    2026, ticket 83); the build writes the fields there are. So is a list the table splits
+    that fits but is written under names the KB does not list for the operator
     (``_not_listed``). The sentence names the fields this operator has, or says how the build
-    splits the list where the KB does not know them. A list for a turn on an operator with one
-    angle has a sentence of its own (``core/one_plane.py``, ticket 291): a warning."""
+    splits the list where the KB does not know them. A list under the name of a sequence has
+    no fields to count (``split_list``). A list for a turn on an operator with one angle has
+    a sentence of its own (``core/one_plane.py``, ticket 291): a warning."""
     turn = _one_plane.turn(token, param_name, value)
     if turn is not None:
         return (_one_plane.list_sentence(token, turn), False) if turn.left else None
+    split = split_list(param_name, value, token)
+    if split is None or split.kind in (BLOCKS, _groups.NO_PLACE):
+        return None
+    short = _too_short(param_name, value, split)
+    if short:
+        return short, False
     names = component_names(param_name, value, token)
     if names is None:
         return None
-    here, fields = _fields_here(param_name, names, token)
-    refuses = len(value) > len(names)
-    if not refuses and not (here and len(value) > len(here)):
-        said = _not_listed(param_name, value, names[:len(value)], token)
-        return said and (said, False)
+    if split.code:          # the KB's fields
+        limit = _limit(param_name)
+        fields, refuses = names, limit is not None and len(value) > limit
+        if len(value) <= len(fields):
+            return None
+    else:
+        here, fields = _fields_here(param_name, names, token)
+        refuses = len(value) > len(names)
+        if not refuses and not (here and len(value) > len(here)):
+            said = _not_listed(param_name, value, names[:len(value)], token)
+            return said and (said, False)
     has = "has" if fields else "is split into"
     fields = fields or names
     said = f"{has} {len(fields)} field{'s' if len(fields) > 1 else ''}, {', '.join(fields)}, and "
@@ -213,9 +259,77 @@ def left_over(param_name, value, token: str) -> Optional[tuple]:
         each = ", ".join(f'"{name}": {_short(one)}' for name, one in zip(fields, value))
         return said + ("no build splits a list into them. Give each value under its own name: "
                        f"{{{each}}}."), refuses
-    return said + (f"the list gives {len(value)} values. Left over: "
-                   f"{', '.join(_short(one) for one in rest[:5])}"
-                   + (f" and {len(rest) - 5} more." if len(rest) > 5 else ".")), refuses
+    said += (f"the list gives {len(value)} values. Left over: "
+             f"{', '.join(_short(one) for one in rest[:5])}"
+             + (f" and {len(rest) - 5} more." if len(rest) > 5 else "."))
+    return (said if refuses else said + _what_to_write(param_name, value, fields, token)), refuses
+
+
+def _too_short(param_name, value, split) -> Optional[str]:
+    """The end of a warning for an empty list given for a group of fields the KB lists, or
+    None: nothing is written for it. Only for a name the old table does not have: its names
+    (``VECTOR_PARAMS``, ``INDEXED_PARAMS``) keep their rule (``list_needs``, ticket 213). A
+    list with fewer values than the fields says nothing, as before: the values given are
+    written, and the rest keep theirs (a vec3 in a GLSL TOP's ``vec0value`` of four fields is
+    the normal form). Which groups may not be shorter is ticket 334's. A warning, as the KB
+    alone says it (the ruling of 24 December)."""
+    lower = str(param_name).lower()
+    if split.kind != VECTOR or not split.code or lower in VECTOR_PARAMS \
+            or lower in INDEXED_PARAMS or is_resolution(param_name) or value:
+        return None
+    return "is an empty list: nothing is written for it."
+
+
+# The KB's types of a parameter that takes names: of operators (a Render TOP's "geometry", a
+# Select CHOP's "chops") or of channels and the like (a Select CHOP's "channames").
+_NAMES = ("op", "string")
+
+
+def _what_to_write(param_name, value, fields, token: str) -> str:
+    """The advice of a warning for a list with more values than the operator has fields: the
+    list of what the build wrote, or the one value. For a list of names under a parameter
+    that takes one operator (a Select TOP's "top"), one name; under one of the KB's type
+    ``string`` (a Select CHOP's "channames"), also the one text the names go in where it
+    takes several, with a space between: the build joins no such list itself, as nobody has
+    read whether every such parameter wants the joined text. (Several operators for a
+    parameter that takes them never come here: ``op_paths.names_as_text`` joins them,
+    ticket 251.) Each form builds as it reads, and none gives back a value the build refuses
+    (null, an object nothing reads): that one keeps its own refusal."""
+    shown = lambda one: json.dumps(one, ensure_ascii=False, default=str)  # noqa: E731
+    if len(fields) > 1:
+        if not all(_builds(one) for one in value[:len(fields)]):
+            return (f" Give one value for each field, {', '.join(fields[:-1])} and "
+                    f"{fields[-1]}, in one list.")
+        return (f" Give one value for each field: {{\"{param_name}\": "
+                f"{shown(list(value[:len(fields)]))}}}.")
+    try:
+        kind = next((r.get("type") for code, r in _names.records_of(token)
+                     if code == fields[0]), None)
+    except (OSError, ValueError):
+        kind = None
+    names = [one.strip() for one in value if isinstance(one, str) and one.strip()]
+    if kind in _NAMES and len(names) == len(value) and not any(" " in n for n in names):
+        if kind == "op" and not _menu_index.installed().takes_several(token, fields[0]):
+            return f" Give it one name: {{\"{param_name}\": {shown(names[0])}}}."
+        return (f" Give one name, {{\"{param_name}\": {shown(names[0])}}}; where the "
+                f"parameter takes several, give them in one text with a space between: "
+                f"{{\"{param_name}\": {shown(' '.join(names))}}}.")
+    one = value[0]
+    while isinstance(one, (list, tuple)) and one:     # followed, it must be no list again
+        one = one[0]
+    if isinstance(one, (list, tuple)) or not _builds(one):
+        return " Give it one value in place of the list."
+    return f" Give it one value: {{\"{param_name}\": {shown(one)}}}."
+
+
+def _builds(one) -> bool:
+    """Whether the build writes ``one`` as a parameter's value (``param_values.value_and_expr``,
+    the check that refuses null and an object nothing reads)."""
+    try:
+        _values.value_and_expr("", "", one)
+    except ValueError:
+        return False
+    return True
 
 
 def _not_listed(param_name, value, names: tuple, token: str) -> Optional[str]:
@@ -259,6 +373,23 @@ def _not_listed(param_name, value, names: tuple, token: str) -> Optional[str]:
 _ALPHA_ALONE = {"colora": "alpha", "bgcolora": "bgalpha"}
 
 
+def table_fields(param_name, token: str) -> tuple:
+    """The fields the old table splits a list under ``param_name`` into on the operator
+    ``token``, with a colour's alpha (``pivot``: pivotx, pivoty, pivotz), or () for a name it
+    does not have. Ticket 258 asks it whether a built-in list name or a declared parameter
+    is meant, as it did before ticket 254."""
+    lower = str(param_name).lower()
+    return _with_its_alpha(tuple(VECTOR_PARAMS[lower]), token) if lower in VECTOR_PARAMS else ()
+
+
+def as_the_table_wrote(param_name, names, token: str) -> bool:
+    """Whether a list under ``param_name`` goes to the fields ``names`` that the old table
+    wrote it to as well (``translate`` of a Geometry COMP: tx, ty, tz, also for two values;
+    a colour with its alpha): then the build says nothing of where it went, as before."""
+    table = table_fields(param_name, token)
+    return bool(table) and bool(names) and tuple(names) == table[:len(names)]
+
+
 def _with_its_alpha(names: tuple, token: str) -> tuple:
     """The names of a colour's components on the operator ``token``: a Constant TOP has
     ``colorr``, ``colorg``, ``colorb`` and ``alpha``, a Text TOP ``bgalpha`` behind
@@ -274,24 +405,155 @@ def _with_its_alpha(names: tuple, token: str) -> tuple:
         and own in listed else names
 
 
-def split_list(param_name, value, token: str) -> Optional[tuple]:
-    """How the build splits a list given for a parameter of the operator ``token``:
-    (``RESOLUTION``, ``VECTOR`` or ``INDEXED``, the names it goes by as ``Entry.names`` has
-    them; ``ONE``, the one name). None for a value that is no list, and for a list the build
-    writes as one text."""
+class Split(NamedTuple):
+    """How the build splits a list (``split_list``).
+
+    ``kind``    ``RESOLUTION``, ``VECTOR`` or ``INDEXED`` (as ``Entry.kind``); ``ONE``: a
+                parameter of one field, which gets the first value, or the one angle of an
+                operator that turns in one plane (ticket 291); ``BLOCKS``: a list of
+                blocks; ``NO_PLACE``: a list under the name of a sequence that is no list of
+                blocks, left out (``param_groups.place`` says why)
+    ``names``   as ``Entry.names`` has them; ``BLOCKS``: each block's names in turn, one for
+                each value ``block_values`` gives; ``NO_PLACE``: the fields of block 0
+    ``code``    the name the KB lists the list under (``p`` for ``pivot``); "" where the
+                table splits it
+    """
+    kind: str
+    names: tuple
+    code: str = ""
+
+
+def _with_alpha_of(code: str, parts: tuple, token: str) -> tuple:
+    """A colour group's parts and the alpha the operator has under a name of its own:
+    ``fontcolor`` of a Text COMP is ``fontcolorr``, ``fontcolorg``, ``fontcolorb`` and
+    ``fontalpha``, a Camera COMP's ``bgcolor`` has its ``bgcolora`` among its parts."""
+    own = code[:-len("color")] + "alpha"
+    if not code.lower().endswith("color") or not parts or parts[-1] != f"{code}b":
+        return parts
+    try:
+        listed = _names.codes_of(token)
+    except (OSError, ValueError):
+        return parts
+    return (*parts, own) if own in listed.get(own.lower(), ()) else parts
+
+
+def block_values(code: str, block_zero: tuple, value) -> Optional[list]:
+    """[(name, value)] for a list of blocks given under the sequence ``code``, whose block 0
+    has the names ``block_zero``: each block an object whose keys are names of block 0
+    without ``<code>0`` (``{"name": "speed", "value": 0.5}``), in any letter case. None for
+    any other list."""
+    if not isinstance(value, (list, tuple)) or not value:
+        return None
+    by_key = {name[len(code) + 1:].lower(): name for name in block_zero
+              if name.startswith(f"{code}0") and len(name) > len(code) + 1}
+    out = []
+    for number, block in enumerate(value):
+        if not isinstance(block, dict) or not block \
+                or not all(isinstance(k, str) and k.lower() in by_key for k in block):
+            return None
+        out += [(f"{code}{number}{by_key[k.lower()][len(code) + 1:]}", one)
+                for k, one in block.items()]
+    return out
+
+
+def block_pairs(param_name, value, token: str) -> Optional[list]:
+    """[(name, value)] for each field of each block of a list of blocks given under
+    ``param_name`` on the operator ``token`` (``block_values``), or None where it is none."""
+    found = _groups.fields(token, param_name)
+    if found is None or found.kind != _groups.COUNTER:
+        return None
+    return block_values(found.code, found.names, value)
+
+
+def split_list(param_name, value, token: str) -> Optional[Split]:
+    """How the build splits a list given for a parameter of the operator ``token`` (a
+    ``Split``), as this module's text says. None for a value that is no list, and for a list
+    the build writes as one text."""
     if not isinstance(value, (list, tuple)):
         return None
     lower = str(param_name).lower()
+    # an operator with one angle first: its list is that angle (core/one_plane.py, ticket
+    # 291), or a Circle TOP's [0, 0, 45] would get the first value, 0
     turn = _one_plane.turn(token, param_name, value)
     if turn is not None:
-        return ONE, (turn.code,)
+        return Split(ONE, (turn.code,), turn.code)
+    found = _groups.fields(token, param_name)
+    if found is not None and found.kind == _groups.COUNTER:
+        pairs = block_values(found.code, found.names, value)
+        if pairs is None:
+            return Split(_groups.NO_PLACE, found.names, found.code)
+        return Split(BLOCKS, tuple(name for name, _one in pairs), found.code)
+    if found is not None and found.kind == _groups.ONE:
+        # Several operators for a parameter that takes them are one text, the names with a
+        # space between (op_paths.names_as_text, ticket 251): no list to split.
+        if not value or _op_paths.names_as_text(token, found.code, value) is not None:
+            return None
+        # One word of a menu or one text of operator names keeps main's rules: a name of the
+        # old table is split by it, as before, and any other list is ticket 253's (written as
+        # text with a warning, list_for_one; null or an object in it refused). Only a field
+        # that holds a value is split here.
+        try:
+            one_word = _one_of(token, found.code)[0] is not None
+        except Exception:  # noqa: BLE001 -- no KB, or a node no lookup can read
+            one_word = False
+        if not one_word:
+            return Split(ONE, found.names, found.code)
+        found = None
+    if found is not None:
+        if found.names == ("resolutionw", "resolutionh"):
+            return Split(RESOLUTION, found.names, found.code)
+        return Split(VECTOR, _with_alpha_of(found.code, found.names, token), found.code)
     if is_resolution(param_name):
-        return RESOLUTION, ("resolutionw", "resolutionh")
+        return Split(RESOLUTION, ("resolutionw", "resolutionh"))
     if lower in VECTOR_PARAMS and len(value) > 1:
-        return VECTOR, _with_its_alpha(tuple(VECTOR_PARAMS[lower]), token)
+        return Split(VECTOR, _with_its_alpha(tuple(VECTOR_PARAMS[lower]), token))
     if lower in INDEXED_PARAMS:
-        return INDEXED, (INDEXED_PARAMS[lower],)
+        return Split(INDEXED, (INDEXED_PARAMS[lower],))
     return None
+
+
+def beside_one_expression(param_name, value, expression, token: str = "") -> str:
+    """The end of the sentence that refuses a list given with one expression for all of it
+    (``"t": {"expr": "...", "value": [1, 2, 3]}``, or the list with the expression under the
+    same name in ``expressions``): the build split the list and lost the expression, silently
+    (ticket 245). Both tools refuse it where the list goes to several fields
+    (``design_parts``). For a parameter of one field the expression is that field's
+    (``_walk``), as the build wrote it before. (A list of expressions beside the list is an
+    expression that is no text, refused before: ``param_values``, ticket 253.) For a list of
+    blocks of the operator ``token`` the advice puts the expression on a field of the first
+    block, beside its value, so that followed it builds (``_block_with_expression``)."""
+    shown = json.dumps(str(expression), ensure_ascii=False)
+    blocks = _block_with_expression(param_name, value, str(expression), token) if token else None
+    if blocks is not None:
+        return (f"is a list of blocks, {_short(list(value), 80)}, with one expression for all "
+                f"of it, {shown}, and no build writes both. Put the expression in a block, on "
+                f"the field it is for, as in {json.dumps(blocks, ensure_ascii=False)}, or leave "
+                f"out one of the two.")
+    example = [{"expr": str(expression)}, *list(value)[1:]]      # whole: followed, it builds
+    return (f"is a list, {_short(list(value), 80)}, with one expression for all of it, {shown}, "
+            f"and no build writes both. Put the expression in the list in the place of the "
+            f"field it is for, as in {json.dumps(example, ensure_ascii=False)}, or leave out "
+            f"one of the two.")
+
+
+def _block_with_expression(param_name, value, expression: str, token: str) -> Optional[list]:
+    """The list of blocks ``value`` with ``expression`` on one field of its first block: the
+    first whose value is a number, the expression beside it, else its last key. A key that
+    stands for a group of fields (``value`` of a GLSL TOP's ``vec``) gives way to the group's
+    first part (``valuex``). None where ``value`` is no list of blocks."""
+    pairs = block_pairs(param_name, value, token)
+    found = _groups.fields(token, param_name)
+    if not pairs or found is None:
+        return None
+    first = dict(value[0])
+    number = [k for k, v in first.items() if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    key = number[0] if number else list(first)[-1]
+    beside = first.pop(key)
+    group = _groups.fields(token, f"{found.code}0{key}")
+    if group is not None and group.kind == _groups.GROUP and group.names:
+        key = group.names[0][len(found.code) + 1:]
+    first[key] = ({"expr": expression, "value": beside} if number else {"expr": expression})
+    return [first, *list(value)[1:]]          # the whole list: followed, it builds
 
 
 # The last letter of a parameter that is one field of several (tx, colorr, fromrange1).
@@ -330,11 +592,11 @@ def component_names(param_name, value, token: str) -> Optional[tuple]:
     vector has as many as TouchDesigner gives it: a list with more is refused
     (``left_over``)."""
     split = split_list(param_name, value, token)
-    if split is None:
+    if split is None or split.kind == _groups.NO_PLACE:
         return None
-    kind, names = split
-    if kind == ONE:
-        return names * len(value)
+    kind, names, _code = split
+    if kind == ONE and _one_plane.turn(token, param_name, value) is not None:
+        return names * len(value)      # every value of the list is the one angle's
     return tuple(f"{names[0]}{i + 1}" for i in range(len(value))) if kind == INDEXED else names
 
 
@@ -444,7 +706,7 @@ def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=Non
 
 
 def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
-          strict: bool = True) -> Iterator[Entry]:
+          strict: bool = True, fed=None, whole: str = "") -> Iterator[Entry]:
     """Each parameter of ``params``, one after the other, as the design gives it.
 
     ``td_type`` is the operator's token (``"TOP:noise"``), ``op_type`` its type as the
@@ -457,14 +719,17 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
 
     The writer reads strictly: a value no build can write raises ``ValueError`` when the
     walk gets to it (``param_values.value_and_expr``). With ``strict`` off such a
-    parameter is passed over, and so is a name that is not text."""
+    parameter is passed over, and so is a name that is not text.
+
+    A list of blocks walks its fields after its ``BLOCKS`` entry, each as if the design gave
+    it by itself (``whole`` and ``fed`` hand on the list's name and the names given)."""
     # Sibling-collision guard: the set of codes the design fed verbatim. A fed code
     # whose KB alias remaps it onto ANOTHER fed sibling (e.g. Group POP `group` ->
     # `grname`, which is also fed) is a spurious remap -- emitting both writes the same
     # .parm line twice and TD's last-wins parse silently zeroes the real value. When
     # that happens we keep the code as-is (identity). Normal single-form aliasing
     # (only the display name fed, not the real code) is untouched.
-    fed_codes_lower = {str(k).lower() for k in params}
+    fed_codes_lower = fed if fed is not None else {str(k).lower() for k in params}
 
     for param_name, param_value in params.items():
         if not strict and not isinstance(param_name, str):
@@ -485,22 +750,36 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
                         inline_expression)
             continue
         split = split_list(param_name, param_value, td_type)
-        if split is not None and split[0] == ONE:
-            # The one angle the list gives, as if it had been given alone. What the list has
-            # besides is named by left_over.
-            angle = _one_plane.turn(td_type, param_name, param_value).value
-            raw = _values.is_raw(angle)
-            for_all = inline_expression
+        if split is not None and split.kind == ONE:
+            # a parameter of one field: the first value, as if given alone; on an operator
+            # with one angle the angle the list gives (core/one_plane.py, ticket 291). The
+            # rest is named by left_over. One expression for the list is the one field's,
+            # and that value is the constant beside it.
+            turn = _one_plane.turn(td_type, param_name, param_value)
+            first = turn.value if turn is not None else param_value[0]
+            beside = inline_expression
+            raw = _values.is_raw(first) and not isinstance(beside, str)
             try:
                 param_value, inline_expression, promote = _values.value_and_expr(
-                    owner, param_name, angle)
+                    owner, param_name, first)
             except ValueError:
                 if strict:
                     raise
                 continue
-            inline_expression = inline_expression or for_all
+            # the list's own expression in the place of the field comes first, as on main
+            if isinstance(beside, str) and inline_expression is None:
+                inline_expression, promote = beside, False
+        elif split is not None and split.kind == BLOCKS:
+            yield Entry(BLOCKS, param_name, split.code, param_value, inline_expression,
+                        split.names)
+            pairs = block_pairs(param_name, param_value, td_type)
+            yield from _walk(dict(pairs), td_type, op_type, owner, resolve=resolve,
+                             strict=strict, fed=fed_codes_lower | {n.lower() for n, _ in pairs},
+                             whole=str(param_name))
+            continue
         elif split is not None:
-            yield Entry(split[0], param_name, "", param_value, inline_expression, split[1])
+            yield Entry(split.kind, param_name, split.code, param_value, inline_expression,
+                        split.names)
             continue
 
         # The name it is written under: the KB-derived resolver, then the sibling rule
@@ -517,7 +796,8 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
 
         if re.search(r"\s", str(td_param_name)):
             # no parameter of TouchDesigner has a space in its name: the line would be junk
-            yield Entry(NO_LABEL, param_name, td_param_name, param_value, inline_expression)
+            yield Entry(NO_LABEL, param_name, td_param_name, param_value, inline_expression,
+                        whole=whole)
             continue
 
         # Several operators for a parameter that takes them: one text, as TouchDesigner
@@ -549,14 +829,15 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
         where = _groups.place(td_type, td_param_name, param_value, inline_expression)
         if where is not None:
             yield Entry(where.kind, param_name, td_param_name, param_value, inline_expression,
-                        where.names, raw)
+                        where.names, raw, whole)
             continue
 
         if raw:         # {"raw": X}: written as it is (ticket 105)
-            yield Entry(RAW, param_name, td_param_name, param_value, None)
+            yield Entry(RAW, param_name, td_param_name, param_value, None, whole=whole)
             continue
 
-        yield Entry(STEP, param_name, td_param_name, param_value, inline_expression)
+        yield Entry(STEP, param_name, td_param_name, param_value, inline_expression,
+                    whole=whole)
 
 
 def given_twice(design, *, resolve=None) -> List[str]:
@@ -587,9 +868,10 @@ def given_twice(design, *, resolve=None) -> List[str]:
                 names = (component_names(entry.given, entry.value, token)[:len(entry.value)]
                          if entry.kind in (RESOLUTION, VECTOR, INDEXED)
                          else entry.names if entry.kind == PARTS
-                         else () if entry.kind in (NO_LABEL, NO_PLACE) else (entry.written,))
-                for name in names:
-                    by_name.setdefault(name, []).append(entry.given)
+                         else () if entry.kind in (NO_LABEL, NO_PLACE, BLOCKS)
+                         else (entry.written,))
+                for name in names:      # a field of a list of blocks by the list's name
+                    by_name.setdefault(name, []).append(entry.whole or entry.given)
         except OSError:
             return said
         together: dict = {}         # tx, ty and tz of two lists are one sentence
@@ -700,7 +982,8 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
             continue
         params = node.params_or_none() or {}
         asked = [k for k, v in params.items()
-                 if any(_values.is_raw(x) for x in (v if isinstance(v, (list, tuple)) else [v]))]
+                 if any(_values.is_raw(x) or block_with_raw(x)
+                        for x in (v if isinstance(v, (list, tuple)) else [v]))]
         if not asked:
             continue
         token = _parts.written_token(node)
@@ -714,6 +997,13 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
                     if e.kind in (NO_LABEL, TWICE, NO_PLACE)}
         names += [f"{node.name}.{k}" for k in asked if k not in out]
     return names
+
+
+def block_with_raw(item) -> bool:
+    """A block of a list of blocks with a field given as ``{"raw": X}``: no value object
+    holds one inside it (``param_values.raw_problem``), so its fields are judged."""
+    return isinstance(item, dict) and not _values.is_raw(item) \
+        and any(_values.is_raw(one) for one in item.values())
 
 
 def unchecked_sentence(names, most: int = 8) -> Optional[str]:

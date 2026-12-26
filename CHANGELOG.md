@@ -2637,6 +2637,81 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A list goes to the fields the operator has** (tickets 254 and 245). One table of 20 names
+  split every list, for all operators (`menu_values.VECTOR_PARAMS`). A list under any other
+  name was written as one text under a name that is no parameter, and some names of the
+  table do not exist on the operator. So `"lag": [0.05, 0.6]` on a Lag CHOP, `"fontcolor"`,
+  the Sphere SOP's `"rad"`, the Phong MAT's `"diff"` and `"spec"` were lost; `"pivot"` on a
+  Geometry COMP wrote `pivotx`, which it does not have (its pivot is `px`), `"center"` on a
+  Sphere SOP `centerx` (its centre is `t`), `"radius"` on a Circle TOP one text, and
+  `"const"` on a Constant CHOP `const1`, `const2`. Both tools said SUCCESS. A list for the
+  Edge TOP's or the Texture SOP's `offset` was refused, though both have three fields. Now
+  `core/menu_values.py` splits a list by the operator's own records in the KB, for both
+  builds and `td_validate` (`split_list`, which asks `param_groups.fields`):
+  - A group: to its parts in the dialog's order, found by its name in any letter case, by
+    the name of block N (`vec1value`), or by its label in one word (`"pivot"` is `p`; of
+    two groups with one label the first, as the table did for `translate`). A colour's
+    fourth value goes to the alpha the operator has (`alpha`, `bgalpha`, `fontalpha`).
+    `adjusted` names the parts where the name given is another (`g1: pivot written as px,
+    py, pz`).
+  - A sequence (`const`, `fills`, a GLSL TOP's `vec`): a list of blocks, each an object
+    with the fields of block 0 without `<name>0`, goes to the fields of each block:
+    `[{"name": "speed", "value": 0.5}]` is `const0name`, `const0value`. Each field is then
+    written as if given by itself, and both tools say of it what they say of the same field
+    given by itself: null or a list with null in it is refused, a list too long for the
+    field is named. `td_validate` takes a list of blocks under `params` as under
+    `parameters`. Any other list is left out, and both tools name the fields of block 0
+    and the list of blocks in one warning.
+  - A parameter of one field: its first value, as if given alone; null or an object there
+    is refused as before. One expression given for the list is that field's, with the first
+    value beside it, as the build wrote it before. A null or an object among the values left
+    over is never written: the warning names it as the design gives it (`Left over: null.`).
+  - An empty list for a group of fields the KB lists, for a name the old table does not
+    have (`"lag": []`): one warning, that nothing is written for it. A shorter list says
+    nothing, as before: the values given are written (a vec3 in a GLSL TOP's `vec0value`).
+  - A list with more values than the operator has fields: the fields there are, and a
+    warning in both tools that names the operator's place, its fields, the rest, and what
+    to write instead (`'c/n1': parameter 'period' has 1 field, period, and the list gives 2
+    values. Left over: 2. Give it one value: {"period": 1}.`). For a list of names under a
+    parameter that takes texts (a Select CHOP's `channames`) the advice gives one name, and,
+    where the parameter takes several, one text with a space between (`{"channames": "chan1
+    chan2"}`). A list for one word of a menu or one text of operator names (a Select TOP's
+    `top`, a Composite TOP's `operand`) is not split: ticket 253's rule stands, and it is
+    written as text with that warning, and null or an object in it is refused. Where the old
+    table wrote the same fields (`translate`: `tx`, `ty`, `tz`), no `adjusted` line says so,
+    as before; ticket 258 still asks the table which of a built-in list name and a declared
+    parameter is meant (`pivot` beside a declared `Pivot`). A list of
+    operators for a parameter that takes several is ticket 251's: `split_list` asks
+    `op_paths.names_as_text` first, and the list is written as one text, nothing warned
+    (`geometry 0 "geo1 geo2"` on a Render TOP). The advice never
+    gives back a value the build refuses (`[null, 1]`: "Give it one value in place of the
+    list."). A warning and no
+    refusal: by the owner's ruling of 23 December (menu check, S1) a rule only the KB knows
+    refuses only on a KB marked as compared with TouchDesigner, and the KB in use is not.
+    More than the table gives the name on any operator stays refused (ticket 242), with the
+    operator's own fields named.
+  - The table is for a name the operator has no record of (`rgba` on a Constant TOP), for
+    a record that says no fields (185 records of KB 0.2.2 have no type, the SVG TOP's
+    among them), and for every name without a KB. `const` and `fills` are out of it.
+    Ticket 242 warned that the table wrote names the operator lacks (`pivotx` on a
+    Geometry COMP, `offsetx` on an Edge TOP, `sizex` on a Plane POP) and wrote them as
+    before; where the operator's record names the fields, they are written now. Its
+    warning stays for the table's names: a Null TOP's `t`.
+  - A list for an operator that turns in one plane (a Transform TOP's `rotate`) is
+    ticket 291's: `split_list` asks `one_plane.turn` first, and the list is that angle.
+  - A list given with one expression for all of it (`"t": [1, 2, 3]` with
+    `"expressions": {"t": "absTime.seconds"}`, or `{"expr": ..., "value": [1, 2, 3]}`) wrote
+    three constants and lost the expression, silently (ticket 245). Where the list goes to
+    several fields, both tools refuse it now, and say to put the expression in the list in
+    the place of its field. On a parameter of one field, and on an operator with one angle,
+    the expression is written with the value, and no sentence says it is lost. A loaded
+    component's file replaces the value, so nothing is refused there. For a list of blocks
+    the advice puts the expression on a field of the first block, beside its value. The
+    advice gives the whole list, so that followed word by word it builds. An
+    expression in the list itself comes before one given for the whole list, as before. A
+    list with no place is left out whole, with its own warning. A list of expressions
+    beside the list (`"expressions": {"t": ["absTime.seconds", "0", "0"]}`) is an expression
+    that is no text: refused in ticket 253's sentence.
 - **A search finds the same at every start** (ticket 06). The build left the last part of the
   vector index unsaved (782 of 7,949 chunks in the last build), and Chroma built that part anew
   at each start, a little differently: about 4 % of the questions got other candidates. The

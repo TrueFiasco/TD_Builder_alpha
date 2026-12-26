@@ -549,13 +549,13 @@ def test_a_uniform_inside_a_component_is_read_the_same(tmp_path):
     ("fromrange", [0, 1], "fromrange1, fromrange2", {"type": "math", "family": "CHOP"}),
     ("resolution", [640, 360], "resolutionw, resolutionh", {"type": "noise", "family": "TOP"})])
 def test_one_expression_for_a_list_of_numbers_is_named(tmp_path, name, value, fields, kind):
+    """Refused by both tools since tickets 254 and 245 (the build wrote the numbers and lost the
+    expression); the form the sentence names is quiet."""
     op = {"name": "a1", **kind, "parameters": {name: value}}
-    got = ask(tmp_path / "with", dict(op, expressions={name: SECONDS}))
-    said, = [w for w in got.said if "expression" in w]
-    assert said in got.warnings and f"'{name}'" in said and fields in said
-    # the numbers are written as before, and the form it names is quiet
+    said = refused(tmp_path / "with", dict(op, expressions={name: SECONDS}))
+    assert f"'{name}' is a list" in said and "with one expression for all of it" in said
+    assert f'[{{"expr": "{SECONDS}"}}, ' in said
     alone = ask(tmp_path / "without", op)
-    assert got.parm["a1"] == alone.parm["a1"]
     assert not [w for w in alone.said if "expression" in w]
     first = fields.split(",")[0]
     after = ask(tmp_path / "after", dict(op, expressions={first: SECONDS}))

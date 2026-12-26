@@ -93,8 +93,12 @@ def test_parameters_that_are_a_list_fail_in_words(key):
 
 
 def test_a_list_for_a_plain_parameter_is_said(tmp_path):
+    """The first value is written to the one field, and the rest is named (ticket 254)."""
     b = _build(tmp_path, _noise(parameters={"period": [1, 2]}))
-    assert len(b.build_warnings) == 1 and "'period' was given a list" in b.build_warnings[0]
+    assert b.build_warnings == ["'n1': parameter 'period' has 1 field, period, and the list "
+                                "gives 2 values. Left over: 2. Give it one value: "
+                                "{\"period\": 1}."]
+    assert _parm(tmp_path, "n1")["period"] == "0 1"
 
 
 @pytest.mark.parametrize("kind", ["glsl", "glslmulti"])

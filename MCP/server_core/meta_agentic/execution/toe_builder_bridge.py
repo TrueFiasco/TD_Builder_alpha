@@ -548,6 +548,12 @@ def _parm_line(code: str, mode, value, expr=None) -> str:
     return f"{code} {mode} {token}"
 
 
+def _short_list(names, most: int = 6) -> str:
+    """"a, b, c"; past ``most`` names "and N more"."""
+    names = list(names)
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+
 def _last_of_each(lines: list) -> list:
     """The .parm lines with only the last one of each parameter; every "?" stays."""
     last = {line.split(" ", 1)[0]: i for i, line in enumerate(lines)}
@@ -1342,6 +1348,19 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         # (param_name_resolver, which asks core/param_names.py).
         for entry in _MENU.entries(params, td_type, op_type, name, resolve=resolve_param_name):
             param_name, param_value = entry.given, entry.value
+            if entry.kind == _MENU.BLOCKS or (
+                    entry.kind in (_MENU.RESOLUTION, _MENU.VECTOR) and entry.written
+                    and str(entry.written) != str(param_name)
+                    and not _MENU.as_the_table_wrote(param_name, entry.names[:len(
+                        param_value) if isinstance(param_value, (list, tuple)) else None],
+                        td_type)):
+                # a list under a label, and a list of blocks (ticket 254); not where the
+                # old table wrote the same fields (translate: tx, ty, tz), as on main
+                self._adjusted[f"{name}: {param_name} written as "
+                               f"{_short_list(entry.names)}"] = True
+            if entry.kind == _MENU.BLOCKS:
+                # a list of blocks: its fields are the entries that follow (ticket 254)
+                continue
             # Handle resolution specially
             if entry.kind == _MENU.RESOLUTION:
                 for i, comp_name in enumerate(entry.names):
@@ -1463,8 +1482,9 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                       if isinstance(param_value, (list, tuple)) and not expression else None)
             if listed:      # None where both tools say list_for_one (ticket 253)
                 self._warn(listed)
-            # another name, or the parameter's own in another letter case (ticket 156)
-            renamed = str(td_param_name) != str(param_name)
+            # another name, or the parameter's own in another letter case (ticket 156); the
+            # fields of a list of blocks are named with the list (above)
+            renamed = str(td_param_name) != str(param_name) and not entry.whole
             revalued = (not expression and not isinstance(param_value, bool)
                         and str(td_value).lower() != str(param_value).lower())
             if renamed or revalued:

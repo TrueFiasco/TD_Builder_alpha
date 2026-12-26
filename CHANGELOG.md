@@ -1854,7 +1854,8 @@
     parent wire, and stays.
   - *Nothing is said* of one that lists something inside, that loads a `.tox`, or that clones a
     component of the design, which was not read. A Geometry, Camera or Light COMP is there to be
-    filled. An Annotate and a Bone COMP are built empty too, which neither tool says yet.
+    filled. A Bone COMP is built empty too, which neither tool says yet; an
+    Annotate COMP: ticket 282.
   - *The `control_panel` pattern* of the guidance showed such a slider and button. It shows the
     palette's widgets now, and a test asks the rule about every pattern.
 - **An FBX, glTF In or USD COMP that names a model file is said to be empty** (ticket 317). A
@@ -2919,6 +2920,29 @@
     right: a name of block N is a parameter where block 0 has that field, and the operator
     has the sequence (`core/repeating_blocks.py`, moved into the engine for it). The
     registry's own `const1name` to `const9value` for the Constant CHOP are gone with it.
+- **A note says what a build of it loses, and gets the size the design gives it** (ticket 282).
+  The KB lists `Titletext`, `Bodytext`, `Mode`, `Backcolorr` ... as parameters of the Annotate
+  COMP. TouchDesigner has them only with the inside it clones into a new one, and a build writes
+  no line that asks for it: the design was valid, the build said SUCCESS, and the note was empty
+  (read in 2025.33550; only its log had a line).
+  - Both tools warn in one sentence (`COMPONENT_BUILT_EMPTY`): which notes are empty, which values
+    are lost, and that the words go in a Text DAT or the note is made in TouchDesigner. A note
+    with TouchDesigner's `clone` and nothing else shows no text and has errors inside; with
+    `parentshortcut` as well, errors stay: said too. A name that is no parameter of a note
+    (`Tittletext`) is named as such, with the one it is a misspelling of.
+  - The build does not write the lines TouchDesigner saves with a note. A file with seven
+    notes was loaded and read, and the five that held these lines, and no `customPars`, came
+    whole. The next file, the same seven and two more, crashed TouchDesigner while it loaded,
+    and the cause is not known.
+  - The third and fourth number of `position` (`[x, y, width, height]`, the same in `tile`, or
+    `w` and `h`) are the size of an Annotate COMP in the built file; it was 130 x 90, or 200 x 150
+    with operators inside. Every other operator keeps its usual tile.
+  - A number of 400 digits in a `position` stopped the build with an `OverflowError`, on a design
+    `td_validate` called valid. As a size it is left out, as 0 is. As a place, of any operator,
+    both tools say that it is not `[x, y]`, and the node is placed.
+  - A note overlaps nothing: laid round nodes, it was reported with the advice to move it.
+  - The rules: `MCP/engine/core/annotate.py`; the size and the overlaps in
+    `MCP/engine/core/node_layout.py`.
 - **A name that starts with a digit is taken by both tools** (ticket 240, finding 87 of the
   review of 23 December). `1n` or `9` as an operator, a component or a palette component at
   the top level was refused by `td_validate` only, with the JSON schema's pattern as the whole

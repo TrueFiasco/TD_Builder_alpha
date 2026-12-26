@@ -1209,6 +1209,12 @@ class ToeBuilderBridge:
         """
         return "".join(f"{word} " for word in _FLAGS.tokens(td_type, node.get("flags")))
 
+    @staticmethod
+    def _tile_line(op: dict, td_type: str, position: list, w: int, h: int) -> str:
+        """The ``tile`` line of a node of the design. ``w`` and ``h`` are the size of its
+        tile, but for an Annotate COMP that gives its own (core/node_layout.py, ticket 282)."""
+        return _LAYOUT.tile_line(*position, *_LAYOUT.tile_size(op, td_type, (w, h)))
+
     def _write_container(self, container: dict, parent_path: str):
         """Write a container and its operators."""
         name = container.get("name", "container")
@@ -1254,7 +1260,7 @@ class ToeBuilderBridge:
 
         # Write container .n file (honor the container's render/display/... flags — BUG-2)
         self._write_file(f"{container_path}.n", f"""{td_type}
-tile {position[0]} {position[1]} {COMP_TILE_W} {COMP_TILE_H}
+{self._tile_line(container, td_type, position, COMP_TILE_W, COMP_TILE_H)}
 flags =  {self._flags_tokens(container, td_type)}parlanguage 0
 {self._parent_rows(parent_path, name)}end
 """)
@@ -1769,7 +1775,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
 
         # Build .n file content (honor the operator's render/display/... flags — BUG-2)
         n_content = f"""{td_type}
-tile {position[0]} {position[1]} {TILE_W} {TILE_H}
+{self._tile_line(op, td_type, position, TILE_W, TILE_H)}
 flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 """
 

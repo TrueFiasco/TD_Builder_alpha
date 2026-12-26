@@ -10,8 +10,10 @@ its place.
 ``KINDS`` says what a new one holds, read from components that TouchDesigner 2025.33550 made
 and saved. The palette widgets come from the palette list (``component_registry``). Not meant
 is a Geometry, Camera or Light COMP: a new one holds something too, but is there to be filled.
-An Annotate and a Bone COMP are built empty as well, which neither tool says yet. An Annotate
-COMP with TouchDesigner's own ``clone`` is filled when the file opens; without it, it stays empty.
+A Bone COMP is built empty as well, which neither tool says yet.
+
+The Annotate COMP is a case of its own (ticket 282): with its inside it loses the values given
+to it as well. What is said of one is in ``core/annotate.py``.
 
 An FBX, glTF In and USD COMP (``MODELS``, ticket 317) make what is inside them from the model
 file they name, and only when their Import parameter is pulsed. A build writes the name of the
@@ -24,7 +26,8 @@ also with Auto Import on. A pulse on Import fills each one, and saved, it stays 
   ``waits_for_import(node)``
       the same of a model component that names a file: it stays empty until Import is pulsed.
   ``findings(design)``
-      what both tools warn about: one sentence per type, which names the components.
+      what both tools warn about: one sentence per type, which names the components, and
+      what ``annotate.findings`` says.
   ``no_output(kind, ...)``
       the same about a wire out of one, for the sentence that refuses it (core/wires.py
       ``no_out_ops``). "Add an Out op inside it" is no help: that one carries nothing.
@@ -34,6 +37,7 @@ from __future__ import annotations
 import re
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
+from . import annotate as _annotate
 from . import component_registry as _registry
 from . import design as _design
 from . import operator_flags as _flags      # as a module: it loads this one (by way of wires)
@@ -200,7 +204,7 @@ def findings(design) -> List[str]:
             cloned.append(kind in KINDS
                           and clones_nothing(node.raw, _design.value_of(node.params, "clone")))
     return [_model_sentence(kind, paths) if kind in MODELS else _sentence(kind, paths, any(cloned))
-            for kind, (paths, cloned) in found.items()]
+            for kind, (paths, cloned) in found.items()] + _annotate.findings(design)
 
 
 def design_findings(builder_json, as_tox: bool = False) -> List[str]:

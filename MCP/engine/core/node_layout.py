@@ -956,9 +956,11 @@ def clearing_steps(tiles: Dict[str, Tile], groups: List[List[str]]) -> List[str]
             for right in hosts[i + 1:]:
                 need = _across(left, right, members, tiles)
                 if need is not None:
+                    step = f"'{right}' {_num(need)} to the right of '{left}'"
+                    if step not in steps:       # two of its DATs may each lie on another
+                        steps.append(step)
                     if len(steps) == _MOST_STEPS:
                         return steps
-                    steps.append(f"'{right}' {_num(need)} to the right of '{left}'")
                     break
     return steps
 

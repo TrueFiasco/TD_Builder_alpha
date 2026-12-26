@@ -69,9 +69,9 @@ nothing where the last column says so.
 
 | Place | What changes | What notices a miss |
 |---|---|---|
-| `scripts/vector_db_release.json` | `tag`, `asset`, `sha256`, `size_mb`, both `artifact_sha256` pins, and `contents` (add `operators.base.json.xz`, `param_lane/` and the two search models by name; step 5 makes this edit first and names them. `param_lane/` and the models come with pull request 416: until that is on `main` the build makes none, and they are not added) | `fetch_vector_db.py` refuses a wrong hash, a wrong size and a zip that lacks a listed file. `tests/unit/test_kb_build_base_registry.py` fails when a release after `kb-v0.2.2` does not list `operators.base.json.xz`. `tests/unit/test_compat.py` (`test_the_numbers_this_repository_ships_belong_together`) fails when its `tag` and `asset` are not those of `KB/manifest.json`, or its release does not fit the server version |
-| `KB/manifest.json` (tracked) | `version` to `0.3.0`, `release.tag`, `release.asset`, and the counts, `generated` and `td_build` of the built manifest | For a knowledge base built on the computer, the server reads `version` from this file. For a fetched one it reads the release named in the download's receipt (`KB/kb_receipt.json`), so a manifest that is ahead of the files is noticed. `get_server_info` shows it as `kb_version`. A build with `--version` (step 3, pull request 416) writes `name`, `version` and `release`; a build without it writes none of the three, and they are set by hand. The test of the row above compares them |
-| `.github/workflows/ci.yml`, `kb-full.yml`, `retrieval-pr.yml` | Add `KB/operators.base.json.xz` to the three cache path lists, and `KB/param_lane` when `contents` lists `param_lane/` | Nothing fails. Without them a restored cache is an incomplete copy and each run downloads the knowledge base again |
+| `scripts/vector_db_release.json` | `tag`, `asset`, `sha256`, `size_mb`, both `artifact_sha256` pins, and `contents` (add `operators.base.json.xz`, `param_lane/` and the two search models by name; step 5 makes this edit first and names them) | `fetch_vector_db.py` refuses a wrong hash, a wrong size and a zip that lacks a listed file. `tests/unit/test_kb_build_base_registry.py` fails when a release after `kb-v0.2.2` does not list `operators.base.json.xz`. `tests/unit/test_compat.py` (`test_the_numbers_this_repository_ships_belong_together`) fails when its `tag` and `asset` are not those of `KB/manifest.json`, or its release does not fit the server version |
+| `KB/manifest.json` (tracked) | `version` to `0.3.0`, `release.tag`, `release.asset`, and the counts, `generated` and `td_build` of the built manifest | For a knowledge base built on the computer, the server reads `version` from this file. For a fetched one it reads the release named in the download's receipt (`KB/kb_receipt.json`), so a manifest that is ahead of the files is noticed. `get_server_info` shows it as `kb_version`. A build with `--version` (step 3) writes `name`, `version` and `release`; a build without it writes none of the three, and they are set by hand. The test of the row above compares them |
+| `.github/workflows/ci.yml`, `kb-full.yml`, `retrieval-pr.yml` | Add `KB/operators.base.json.xz` and `KB/param_lane` to the three cache path lists. `KB/models` is in them already | Nothing fails. Without them a restored cache is an incomplete copy and each run downloads the knowledge base again |
 | `scripts/docs_lint_rules.json`, section `operator_counts`, and the pages its `claim_files` name | The numbers of knowledge base entries and of operators covered, when the build changed them | `python scripts/docs_lint.py` |
 | `README.md`, `KB/README.md`, `docs/KB_CONTENTS.md`, `docs/CI.md` | The file name, its size, the chunk and entry counts | Nothing |
 | `docs/WHAT_IS_TESTED.md` | Which TouchDesigner build the published knowledge base follows, and the date at the top | Nothing (the page's own rule, "When this page changes") |
@@ -165,6 +165,12 @@ the tag. The tag changes no file.
 - **Before:** steps 1 and 2. The build runs from the main tree on `main`, with the corpus in
   place and the TouchDesigner build the census names installed. The build checks all of this
   itself and refuses before it writes (`kb_build/README.md`).
+- **Note the commit it runs from** (`git rev-parse HEAD` in the main tree). The knowledge base
+  does not record it, and check 1 of step 4 asks for it. A knowledge base built before `main`
+  was ready serves only when nothing the build reads changed on `main` after that commit.
+  `git diff --name-only <that commit> origin/main` lists what changed. A changed file of
+  `kb_build/` other than its `README.md`, or one the build reads (under `Agents/expertise/`,
+  `eval/ground_truth/`, `KB/` or `MCP/`), means the build runs again.
 - **Do:**
 
   ```
@@ -172,15 +178,17 @@ the tag. The tag changes no file.
   ```
 
   `--version` makes the built manifest name its version and release (tag and file name) as
-  `KB/manifest.json` needs them. It comes with pull request 416: until that is on `main`, leave
-  it out, and step 6 sets those keys by hand.
+  `KB/manifest.json` needs them. A build without it writes none of them, and step 6 sets them
+  by hand.
 
 - **Worked when:** the exit code is 0 and no line reads `NOT COMPLETE`. The last lines read
   `[staged] <folder>`. That folder is the built knowledge base: `<built KB>` below. No line
   reads `REFUSED`, `[bm25] SKIPPED` or `[models] SKIPPED` (the build goes on after the last
-  two, and the knowledge base is then incomplete). `[staged]` alone is no proof: with pull
-  request 416 a failed search-file step still prints it, then `[build] NOT COMPLETE`, and
-  exits 1. With 416 on `main`, `<built KB>` holds `param_lane/`.
+  two, and the knowledge base is then incomplete). `[staged]` alone is no proof: a failed
+  search-file step still prints it, then `[build] NOT COMPLETE`, and exits 1. `<built KB>`
+  holds `param_lane/` and the two search models as `model.onnx` files (step 5 names them).
+  When Chroma did not save the whole vector index, or did not keep its search setting
+  (`ef_search` 1000), the build stops with an error before `[staged]`.
 
 ### 4. Gate checks on the built folder
 
@@ -189,6 +197,16 @@ the tag. The tag changes no file.
 
   1. **The retrieval stack is whole.** In `<built KB>/manifest.json`, `retrieval_stack.bm25_index`
      and `retrieval_stack.reranker` are both set, and `vectordb_count` equals `chunk_count`.
+     The commit the build ran from (step 3) holds pull request 422, and with it 419: the build
+     saves the whole vector index, and the index looks at 1,000 chunks for each question
+     (`ef_search`). This exits 0:
+
+     ```
+     git merge-base --is-ancestor c91149f0 <that commit>
+     ```
+
+     A knowledge base built before them may hold an index saved only in part, and searches
+     with Chroma's own setting, 100, which leaves out near chunks. It is built again.
   2. **The starting registry is in it.** `<built KB>/operators.base.json.xz` exists
      (`kb_build/README.md`, "What a publish must keep").
   3. **No value of the computer it was built on, anywhere in it.** TouchDesigner fills some
@@ -206,8 +224,6 @@ the tag. The tag changes no file.
      py -3.11 kb_build/scan_this_computer.py <built KB> --measured <measurement file>
      ```
 
-     **Not in the repository yet:** `kb_build/scan_this_computer.py` comes with pull request
-     417. Until it is on `main` this check cannot pass, and the release waits for it.
      - It reads this computer's values when it runs and holds none itself, so it runs on the
        Windows computer that built the knowledge base. It also applies the rule of
        `machine_menus.py` to every parameter record of the built JSON files.
@@ -250,12 +266,12 @@ the tag. The tag changes no file.
      needs the review `docs/CI.md` asks for ("Floors"), with the numbers in the pull request.
      Such a drop stops the release until the owner has accepted that named drop in writing.
 
-     **The two search weights** (pull request 412; until it is on `main` this trial cannot run,
-     and the weights stay at 3). `OP_PARAM_BOOST` and `CONCEPT_DEMOTE` ship at 3. The owner
-     takes 5 only if it is confirmed on this build's own gate run. Run the gate, and the
-     held-out questions, as shipped and with `RS_OP_PARAM_BOOST=5` and `RS_CONCEPT_DEMOTE=5`.
-     No rebuild is needed: the weights are search code only. These are trial runs: never with
-     `--write-baseline`. In PowerShell, after the two commands above:
+     **The two search weights.** `OP_PARAM_BOOST` and `CONCEPT_DEMOTE`
+     (`MCP/server_core/search/retrieval_stack.py`) ship at 3, and stay at 3 unless this trial
+     confirms 5. The owner takes 5 only if it is confirmed on this build's own gate run. Run
+     the gate, and the held-out questions, as shipped and with `RS_OP_PARAM_BOOST=5` and
+     `RS_CONCEPT_DEMOTE=5`. No rebuild is needed: the weights are search code only. These are
+     trial runs: never with `--write-baseline`. In PowerShell, after the two commands above:
 
      ```powershell
      py -3.11 eval/run_eval.py --backend enhanced --repeats 3 --kb <built KB> --gt-types eval/ground_truth/operator_types.json --queries eval/heldout_queries.jsonl --out <temp folder>/heldout.json --stage-dir <temp folder>/stage-heldout
@@ -299,11 +315,10 @@ the tag. The tag changes no file.
   1. Make the branch of step 6, a new branch from `main`, and begin it with one edit: add to
      `contents` in `scripts/vector_db_release.json` the entries this knowledge base brings:
      `operators.base.json.xz`, `param_lane/`, and the two search models by name,
-     `models/all-MiniLM-L6-v2/model.onnx` and `models/ms-marco-MiniLM-L-6-v2/model.onnx`
-     (pull request 416; until that is on `main`, only the first). By name, the fetch checks
-     that each file is there: `models/` alone only proves the folder. The zip is made from that
-     list, and refuses when `<built KB>` lacks an entry: a built folder without one of them is a
-     failed build (step 3).
+     `models/all-MiniLM-L6-v2/model.onnx` and `models/ms-marco-MiniLM-L-6-v2/model.onnx`. By
+     name, the fetch checks that each file is there: `models/` alone only proves the folder.
+     The zip is made from that list, and refuses when `<built KB>` lacks an entry: a built
+     folder without one of them is a failed build (step 3).
   2. Make the zip, in the checkout's folder, in PowerShell. It writes nothing when an entry is
      missing from `<built KB>`, and it does not overwrite a zip that exists:
 

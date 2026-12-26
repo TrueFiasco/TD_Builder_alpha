@@ -19,6 +19,14 @@
   and how to go back. It names what is the owner's alone and what is never done: no
   force-push, no moved or reused tag, no deleted release. `eval/agent_eval/README.md` points
   to it, and its release rule says what holds for 0.3.0.
+- **The release list after the pull requests it waited for** (ticket 322; docs only).
+  `docs/RELEASING.md` no longer waits for the search files and `--version`, the scan for values
+  of the computer a knowledge base was built on, or the switches for the two search weights:
+  all are on `main`. The weights stay at 3 unless the trial on the built knowledge base
+  confirms 5. The list now asks for the commit a knowledge base is built from, and for that
+  commit to hold the vector index saved whole and its search setting (`ef_search` 1000). A
+  knowledge base built before `main` was ready serves only when nothing the build reads
+  changed after that commit.
 - **The server says which knowledge base is really there, and what to do when it does not
   match** (ticket 313). `KB/manifest.json` comes with the code, the large files with the
   download: after a `git pull` alone the manifest names the new release, and the server

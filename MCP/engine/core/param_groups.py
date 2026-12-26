@@ -207,7 +207,9 @@ def fields(td_type: str, name) -> Optional[Fields]:
     among = [code for code in labelled if code in groups and len(groups[code][1]) > 1]
     if among:
         return _of_code(found, among[0])
-    return _of_code(found, labelled[0]) if len(labelled) == 1 else None
+    # a word or a label leads a list where it leads one value (tickets 261 and 273)
+    code = _names.lead(td_type, name, first=False).code
+    return fields(td_type, code) if code and code != name else None
 
 
 def _whole(value) -> bool:

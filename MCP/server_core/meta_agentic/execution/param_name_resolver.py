@@ -159,12 +159,8 @@ def __getattr__(name):
 
 def resolve_param_name(op_type: str, op_family: str, user_param: str) -> str:
     """
-    Resolve a user-provided parameter name to TD internal name.
-
-    This function uses multiple strategies:
-    1. Check user-friendly aliases (explicit overrides)
-    2. Check KB-derived mappings (display_name -> code)
-    3. Return original if no mapping found
+    Resolve a user-provided parameter name to TD internal name, as given where it leads to
+    none or to several (the engine's core/param_names.lead).
 
     Args:
         op_type: Operator type (e.g., "lfo", "level", "noise")
@@ -183,6 +179,10 @@ def resolve_param_name(op_type: str, op_family: str, user_param: str) -> str:
         'amp'
     """
     return _engine_names().resolve_param_name(op_type, op_family, user_param)
+
+
+# The engine's name step asked with this function knows its own (param_names.name_step).
+resolve_param_name.asks_the_engine = True
 
 
 def get_all_aliases(op_type: str, op_family: str) -> Dict[str, str]:

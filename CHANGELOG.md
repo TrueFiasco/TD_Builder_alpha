@@ -2645,6 +2645,40 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A word or a label for a parameter leads to one the operator has, or the value is left out and
+  said** (tickets 261 and 273). 19 of the 53 rows of the table of words led to a name TouchDesigner
+  does not know, and `adjusted` reported each as a repair: `threshold` of a Bloom TOP became
+  `bloomthresh` (it is `bloomthreshold`), `target` of a Feedback TOP stayed `target` (`top`),
+  `freq` in `"type": "lfoCHOP"` was not looked up at all. TouchDesigner drops such a line without
+  a word.
+  - Every row now leads to a parameter of its operator, found by the build token, so every
+    spelling of a type finds it. `top` and `input` of a Null TOP, `combine` of a Math CHOP and
+    `colormap` of a CHOP to TOP stand for none: the value is left out, and the warning says what
+    does the job. A test holds each row against the knowledge base.
+  - A label is read as the dialog shows it, spaces and hyphens and all: "Filter Size" of a Blur
+    TOP is `size`. Before, the answer was "no parameter with the label 'Filter Size' was found".
+  - The label of a switch or a menu takes only a value of its own. `folder` with a path set the
+    switch `foldercol` of a Folder DAT, `cycles: 3` the switch `outcycle` of a Timer CHOP. The
+    value is left out, and the warning names the parameters that can take it (`rootfolder`,
+    `maxcycles`). A number that is a place in the menu counts as its word, as under the
+    parameter's own name.
+  - An old name TouchDesigner still accepts is the parameter's own name, whatever the value and
+    whoever has it for a label (`incolorspace` of an OpenColorIO TOP).
+  - Of several parameters with one label the one the value fits is written (`maximumoperators: 8`
+    of a Replicator COMP is `maxops`); where more than one fits, the value is left out and all are
+    named. Before, the first one got it. `scale: 2` of a Transform TOP sets both `sx` and `sy`.
+  - A word beside the parameter's own name (`amplitude` and `amp`) is left out and named. Before,
+    it was a line under a name TouchDesigner does not have.
+  - A list under a word or a label goes to the same fields as one under the parameter's own name
+    (tickets 254 and 245): `amplitude: [0.1, 0.2, 0.3]` of a Displace TOP is `displaceweightx`,
+    `displaceweighty` and `displaceweightz`. A list for the label of a switch is left out whole.
+  - A script given to "Callbacks DAT" is refused as one given to `callbacks` is (ticket 270);
+    its text was lost.
+  - `td_validate` says all of this in the build's words, and under `params` it no longer refuses a
+    word or a label the build writes (`freq`, "Combine CHOPs", `Type`). A name that leads nowhere
+    is refused there as before. A point of a Line POP given by its label and by its name is
+    refused by both tools; `td_validate` had called it good.
+  - One place: `lead` and `name_step` in `MCP/engine/core/param_names.py`.
 - **A list goes to the fields the operator has** (tickets 254 and 245). One table of 20 names
   split every list, for all operators (`menu_values.VECTOR_PARAMS`). A list under any other
   name was written as one text under a name that is no parameter, and some names of the

@@ -124,6 +124,8 @@ class Entry(NamedTuple):
                     to give values instead; ``BLOCKS``: the fields of every block, which
                     come after it, each as an entry of its own (``whole`` says whose)
     ``raw``         ``PARTS``: given as ``{"raw": X}``, so written as it is
+    ``why``         ``NO_PLACE``: the end of its sentence where the name itself leads to no
+                    one parameter for this value (``param_names.name_step``), else ""
     ``whole``       for an entry of one field of a list of blocks: the name of the list as
                     the design gives it (``const``), else ""
     """
@@ -134,6 +136,7 @@ class Entry(NamedTuple):
     expression: Optional[str]
     names: tuple = ()
     raw: bool = False
+    why: str = ""
     whole: str = ""
 
 
@@ -234,6 +237,8 @@ def left_over(param_name, value, token: str) -> Optional[tuple]:
     split = split_list(param_name, value, token)
     if split is None or split.kind in (BLOCKS, _groups.NO_PLACE):
         return None
+    if split.kind == ONE and _names.list_misfit(token, param_name, value).why:
+        return None         # left out whole, and said (ticket 273)
     short = _too_short(param_name, value, split)
     if short:
         return short, False
@@ -734,7 +739,7 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
     for param_name, param_value in params.items():
         if not strict and not isinstance(param_name, str):
             continue
-        raw = _values.is_raw(param_value)
+        raw, as_given = _values.is_raw(param_value), param_value
         try:
             param_value, inline_expression, promote = _values.value_and_expr(
                 owner, param_name, param_value)
@@ -758,6 +763,12 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             turn = _one_plane.turn(td_type, param_name, param_value)
             first = turn.value if turn is not None else param_value[0]
             beside = inline_expression
+            if turn is None and not isinstance(beside, str):
+                found = _names.list_misfit(td_type, param_name, param_value)
+                if found.why:       # the label of a switch, and a value that is none of its
+                    yield Entry(NO_PLACE, param_name, param_name, param_value, None,
+                                found.names, raw, found.why)
+                    continue
             raw = _values.is_raw(first) and not isinstance(beside, str)
             try:
                 param_value, inline_expression, promote = _values.value_and_expr(
@@ -790,9 +801,14 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
         elif _one_plane.axis(td_type, param_name):
             td_param_name = param_name
         else:
-            td_param_name = _names.written_name(
-                td_type if op_type == _loaded.LOADED else op_type, td_type, param_name,
-                fed_codes_lower, resolve)
+            found = _names.name_step(td_type if op_type == _loaded.LOADED else op_type, td_type,
+                                     param_name, fed_codes_lower, resolve,
+                                     _names.value_to_judge(as_given))
+            if found.why:       # a word or a label with no one parameter for this value
+                yield Entry(NO_PLACE, param_name, param_name, param_value, inline_expression,
+                            found.names, raw, found.why)
+                continue
+            td_param_name = found.code
 
         if re.search(r"\s", str(td_param_name)):
             # no parameter of TouchDesigner has a space in its name: the line would be junk
@@ -893,7 +909,13 @@ def left_out_sentence(owner: str, td_type: str, entry: Entry) -> str:
     """The sentence for a ``NO_PLACE`` entry of the operator at ``owner``, its place below the
     root (``c/n1``; of the type ``td_type``), the words both builders say as they leave it out
     and td_validate says beforehand (``stands_for_several``), from ``param_groups.sentence``
-    (ticket 248)."""
+    (ticket 248) or ``param_names.lead`` (tickets 261 and 273). The same for a ``NO_LABEL``
+    entry."""
+    if entry.kind == NO_LABEL:
+        return (f"'{owner}': no parameter with the label '{entry.given}' was found, so it was "
+                f"left out. Use the parameter's own name (get_operator_info lists them).")
+    if entry.why:
+        return f"'{owner}': {entry.why}"
     where = _groups.place(td_type, entry.written, entry.value, entry.expression)
     return _groups.sentence(owner, entry.given, entry.written, entry.value, entry.expression,
                             where)
@@ -916,11 +938,31 @@ def stands_for_several(parts, *, resolve=None) -> List[str]:
         try:
             for entry in entries(_parts.writer_params(node, parts), token, op_type, node.name,
                                  resolve=resolve, strict=False):
-                if entry.kind == NO_PLACE:
+                if entry.kind in (NO_PLACE, NO_LABEL):
                     said.append(left_out_sentence(node.rel_path, token, entry))
         except OSError:
             return said
     return said
+
+
+def names_written(params: dict, td_type: str, op_type: str) -> dict:
+    """{name as given: the names a build writes it under} for the parameters of one operator:
+    () for a value it leaves out because it has no one place, which td_validate says
+    (``stands_for_several``); the name itself for a word that is no parameter at all. For the
+    check of names (``semantic_validator``), which judges what the build would write (ticket
+    273)."""
+    written = {}
+    for entry in entries(params, td_type, op_type, "", strict=False):
+        if entry.kind in (RESOLUTION, VECTOR, INDEXED):
+            names = component_names(entry.given, entry.value, td_type)[:len(entry.value)]
+        elif entry.kind == PARTS:
+            names = entry.names
+        elif entry.kind == NO_PLACE:
+            names = () if entry.names else (entry.given,)
+        else:
+            names = (entry.written,)
+        written[entry.given] = names
+    return written
 
 
 def _short(value, most: int = 60) -> str:

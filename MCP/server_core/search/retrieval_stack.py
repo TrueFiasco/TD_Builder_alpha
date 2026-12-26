@@ -228,7 +228,7 @@ class RetrievalConfig:
 
         self.dense_top = int(os.environ.get("RS_DENSE_TOP", "40"))
         self.bm25_top = int(os.environ.get("RS_BM25_TOP", "40"))
-        self.rerank_top = int(os.environ.get("RS_RERANK_TOP", "45"))
+        self.rerank_top = int(os.environ.get("RS_RERANK_TOP", "10"))
         # Most processor threads the models may use. Reranking is ~99% of a search:
         # on a 6-core machine one thread took 7 s, four took 3 s, more did not help.
         self.threads = int(os.environ.get("RS_THREADS", "4"))

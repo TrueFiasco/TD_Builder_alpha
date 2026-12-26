@@ -205,6 +205,18 @@ def test_values_beside_operators_inside_are_lost_and_named(tmp_path, tox):
     assert len(said) == 1 and '"Titletext"' in said[0] and EMPTY not in said[0]
 
 
+@BOTH
+def test_a_note_another_operator_names_as_its_parent(tmp_path, tox):
+    """The operator stands inside it in both builds (ticket 97), so it is not empty: its
+    values are lost all the same, and its size is taken."""
+    design = {"operators": [_note(parameters=TEXTS, position=[0, 0, 600, 400]),
+                            _noise(parent="note1")]}
+    said = _both_say(tmp_path, design, tox)
+    assert len(said) == 1 and '"Titletext"' in said[0] and EMPTY not in said[0]
+    _b, where = _build(tmp_path / "x", design, tox)
+    assert _tile(where, "note1") == "tile 0 0 600 400" and (where / "note1" / "n1.n").exists()
+
+
 def test_a_name_the_design_declares_is_its_own(tmp_path):
     """The value is in the component then, and only the sentence about its inside is left."""
     said = _both_say(tmp_path, {"operators": [_note(

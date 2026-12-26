@@ -266,11 +266,16 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     such a one opens the dialog is not tried. Not run: GLSL MATs that the next script deletes, and
     a GLSL TOP made and given its text in one script. Read too: an expression that raises is not
     named by the check after the edit while nothing cooks its operator.
-  - MCP API 1.28.0 (ticket 337: where docked DATs are placed) was rebuilt offline and has not run
-    in TouchDesigner. Read there on 2026-12-26, in 2025.33550 with component 1.27.0: the places,
-    sizes and hidden switches of the docked DATs of the ten operators with two or more, made by
-    `create()`, by `create_td_node` and built offline. The tests of the new rule use stand-ins
-    with those numbers.
+  - MCP API 1.28.0 (ticket 337: where docked DATs are placed) ran in TouchDesigner 2025.33550 on
+    2026-12-26, beside 1.27.0 in an empty project. The ten operators with two or more docked DATs
+    stood as the rule says, made live and loaded from a built file; with the distance the advice
+    names nothing overlapped; `place()` gave a DAT the same place in the row on a built operator
+    and on one made live; and Mode Compute, a pixel DAT of the design's own and
+    `create_td_node` without a place were read. With 1.27.0 the client made all ten and said its sentence at
+    the eight that component places differently. Not read: whether the shaders compile after
+    placing (the operators hardly cooked), undo, operators made live after a save and reopen,
+    1.28.0 in the place of 1.27.0, and the advice for long and mixed rows in its present words,
+    which tests follow word by word with stand-ins.
   - MCP API 1.27.0 (tickets 218 and 321: the address the bridge listens on) was rebuilt offline and
     has not run in TouchDesigner. Not read: that the expression on the Web Server DAT's Local
     Address counts before its server starts, that an address typed into the component's Local

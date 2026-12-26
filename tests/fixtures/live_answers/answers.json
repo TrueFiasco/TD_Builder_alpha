@@ -1027,7 +1027,7 @@
   "content": [
    {
     "type": "text",
-    "text": "## Network Layout: /project1\n**Operators**: 4 | **Connections**: 4\n\n### Operators\n- `noise1` (TOP/noiseTOP) at (0, 0)\n- `level1` (TOP/levelTOP) at (10, 10)\n- `glsl1` (TOP/glslTOP) at (1000, 0)\n- `glsl1_pixel` (DAT/textDAT) at (1000, -10)\n\n### Overlapping nodes\n- in `/project1` (2): 'noise1' and 'level1'; 'glsl1' and 'glsl1_pixel' (docked to glsl1)\nDocked DATs lie in a row under their operator. Move an operator with place(op('<path>'), x, y) in execute_python_script: its docked DATs go with it, clear of it and of each other."
+    "text": "## Network Layout: /project1\n**Operators**: 4 | **Connections**: 4\n\n### Operators\n- `noise1` (TOP/noiseTOP) at (0, 0)\n- `level1` (TOP/levelTOP) at (10, 10)\n- `glsl1` (TOP/glslTOP) at (1000, 0)\n- `glsl1_pixel` (DAT/textDAT) at (1000, -10)\n\n### Overlapping nodes\n- in `/project1` (2): 'noise1' and 'level1'; 'glsl1' and 'glsl1_pixel' (docked to glsl1)\nDocked DATs, hidden ones too, lie in a row under their operator. What clears them: 'level1' 160 to the right of 'noise1'; or another row. Move an operator with place(op('<path>'), x, y) in execute_python_script: its docked DATs go with it, clear of it and of each other."
    }
   ]
  },

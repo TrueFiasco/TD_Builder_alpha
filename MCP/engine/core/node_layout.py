@@ -950,24 +950,24 @@ def _group_of(name: str, tiles: Dict[str, Tile]) -> str:
 
 def _across(left: List[Tile], right: List[Tile], at: float) -> Optional[float]:
     """The operator of the ``right`` tiles stands ``at`` to the right of the one of the
-    ``left`` tiles (each the operator first, then its docked DATs). None when nothing of the
-    one lies on the other there, else how far to the right it has to stand, with
-    ``DOCK_GAP`` free."""
+    ``left`` tiles (each the operator first, then its docked DATs), and belongs there. None
+    when nothing of the one lies on the other and it is not to the left of it in one line,
+    else how far to the right it has to stand, with ``DOCK_GAP`` free."""
     need, touched = 0, False
     for a in left:
         for b in right:
             if min(a[1] + a[3], b[1] + b[3]) > max(a[1], b[1]):
                 ends, begins = a[0] + a[2] - left[0][0], b[0] - right[0][0]
                 need = max(need, ends - begins)
-                touched = touched or (begins + at < ends
-                                      and a[0] - left[0][0] < begins + at + b[2])
+                touched = touched or (at <= 0 and a is left[0] and b is right[0]) \
+                    or (begins + at < ends and a[0] - left[0][0] < begins + at + b[2])
     return need + DOCK_GAP if touched else None
 
 
 def _steps_of(hosts: List[str], group: Dict[str, List[Tile]]
               ) -> Tuple[List[str], Dict[str, float]]:
-    """(the steps that clear these operators in one round, where each stands then). They
-    keep their order; one that is clear of those before it stays."""
+    """(the steps that clear these operators in one round, where each stands then), from left
+    to right. They keep their order; one that is clear of those before it stays."""
     at = {n: group[n][0][0] for n in hosts}
     if len(hosts) > _MOST_STEPS + 1:
         # A step for each would be long: one distance, wide enough for any two of them.
@@ -995,8 +995,8 @@ def _steps_of(hosts: List[str], group: Dict[str, List[Tile]]
 
 def _rows(groups: List[List[str]], tiles: Dict[str, Tile]) -> List[List[str]]:
     """The operators that lie on each other, themselves or with their docked DATs, from left to
-    right: ``groups`` holds tiles, and two operators can meet in more than one of them. Only
-    groups with a docked DAT; a DAT on its own operator is in none, no distance cures that."""
+    right: ``groups`` holds tiles, and two operators can meet in more than one of them. A DAT
+    on its own operator is in none: no distance cures that."""
     first: Dict[str, str] = {}
 
     def find(n):
@@ -1006,9 +1006,8 @@ def _rows(groups: List[List[str]], tiles: Dict[str, Tile]) -> List[List[str]]:
         return n
 
     for g in groups:
-        if any(tiles[n][4] for n in g):
-            for n in g:
-                first[find(_group_of(n, tiles))] = find(_group_of(g[0], tiles))
+        for n in g:
+            first[find(_group_of(n, tiles))] = find(_group_of(g[0], tiles))
     rows: Dict[str, List[str]] = {}
     for host in list(first):
         rows.setdefault(find(host), []).append(host)
@@ -1016,42 +1015,87 @@ def _rows(groups: List[List[str]], tiles: Dict[str, Tile]) -> List[List[str]]:
             for row in rows.values() if len(row) > 1]
 
 
+def _band(hosts, group: Dict[str, List[Tile]]) -> Tuple[float, float]:
+    """The lowest and the highest edge of these operators and their docked DATs."""
+    return (min(t[1] for n in hosts for t in group[n]),
+            max(t[1] + t[3] for n in hosts for t in group[n]))
+
+
+def _with_those_between(hosts: List[str], rows: Dict[str, List[str]],
+                        group: Dict[str, List[Tile]]) -> List[str]:
+    """``hosts`` and every operator that stands between the first and the last of them, in
+    their way when they move; with one of another row (``rows``: {operator: its row}) that
+    whole row. A row too long to name each of them takes all that stand between, so that its
+    first and its last say which. From left to right."""
+    found = set(hosts)
+    while True:
+        low, high = _band(found, group)
+        start = min(group[n][0][0] for n in found)
+        end = max(group[n][0][0] for n in found)
+        more = {n for n in group.keys() - found if start <= group[n][0][0] <= end
+                and (len(found) > _ROW_NAMES
+                     or any(t[1] < high and t[1] + t[3] > low for t in group[n]))}
+        if not more:
+            return sorted((n for n in group if n in found),
+                          key=lambda n: (group[n][0][0], -group[n][0][1]))
+        found |= more.union(*(rows.get(n, ()) for n in more))
+
+
 def clearing_steps(tiles: Dict[str, Tile], groups: List[List[str]]) -> List[str]:
-    """What clears the ``overlap_groups`` that hold a docked DAT, done from the first step to
-    the last: "'glsl2' 480 to the right of 'glsl1'". A long row is one step with one distance
-    for all of it, and where the last operator would come to lie on what stands further right,
-    a step moves that on. Up to ``_MOST_STEPS`` are named; the last words count the
-    places left out. The numbers are read from the tiles, hidden DATs included: a click on
-    the operator shows them. Used by the build, td_validate and the live client, so all three
-    name the same distance."""
+    """What clears the ``overlap_groups`` of a container, when it is done once and in this
+    order: "'glsl2' 480 to the right of 'glsl1'"; nothing where no docked DAT is in one, since
+    there any other place will do. The operators keep the order they stand in: one that stands
+    between two of them moves too, and what stands further right makes room first where it
+    would be in the way. A long row is one step with one distance for all of it. Each step
+    counts on the ones before it. Up to ``_MOST_STEPS`` are named; the last words count the
+    places left out. The numbers are read from the tiles, hidden DATs included: a click on the
+    operator shows them."""
+    if not any(tiles[n][4] for g in groups for n in g):
+        return []
     group: Dict[str, List[Tile]] = {}       # an operator's tile first, then its DATs'
     for n in sorted(tiles, key=lambda n: _group_of(n, tiles) != n):
         group.setdefault(_group_of(n, tiles), []).append(tiles[n])
+    rows = {n: row for row in _rows(groups, tiles) for n in row}
     steps: List[str] = []
+    done: set = set()
     named = left_out = 0
-    for hosts in _rows(groups, tiles):
+    for host, row in rows.items():
+        if host in done:
+            continue
         if named == _MOST_STEPS:
+            done.update(row)
             left_out += 1
             continue
+        hosts = _with_those_between(row, rows, group)
+        done.update(hosts)
         own, at = _steps_of(hosts, group)
         if named and named + len(own) > _MOST_STEPS:
             left_out += 1
             continue
         named += len(own)
-        steps += own
-        # Does one further right come to lie among them? Then all that is there moves on.
-        last, moved = hosts[-1], max(at[n] - tiles[n][0] for n in hosts)
-        end = max(t[0] + t[2] + at[n] - tiles[n][0] for n in hosts for t in group[n])
-        low = min(t[1] for n in hosts for t in group[n])
-        high = max(t[1] + t[3] for n in hosts for t in group[n])
-        if moved > 0 and any(
-                tiles[n][0] > tiles[last][0]
-                and any(t[0] < end and t[1] < high and t[1] + t[3] > low for t in group[n])
-                for n in group.keys() - set(hosts)):
+        go = {n: at[n] - group[n][0][0] for n in hosts}
+        last, moved = hosts[-1], max(go.values())
+        end = max(t[0] + t[2] + go[n] for n in hosts for t in group[n])
+        low, high = _band(hosts, group)
+        after = [n for n in group if n not in go and group[n][0][0] > group[last][0][0]]
+        if moved > 0 and any(t[0] < end and t[1] < high and t[1] + t[3] > low
+                             for n in after for t in group[n]):
             steps.append(f"every operator to the right of '{last}' {_num(moved)} further right")
+            go.update(dict.fromkeys(after, moved))
+        steps += own
+        for n, by in go.items():
+            group[n] = [(t[0] + by, *t[1:]) for t in group[n]]
     if left_out:
         steps.append(f"and the same at {left_out} more place{'s' if left_out != 1 else ''}")
     return steps
+
+
+def clearing_words(tiles: Dict[str, Tile], groups: List[List[str]], where: str = "") -> str:
+    """``clearing_steps`` as a sentence, or "". The build, td_validate and the live client all
+    say this one; ``where`` names the container."""
+    steps = clearing_steps(tiles, groups)
+    order = ", in this order" if len(steps) > 1 else ""
+    return f"What clears them{where}{order}: {', '.join(steps)}; or another row." if steps else ""
 
 
 def overlap_advisories(placed: Dict[str, Dict[str, Tile]]) -> List[str]:
@@ -1076,10 +1120,10 @@ def overlap_advisories(placed: Dict[str, Dict[str, Tile]]) -> List[str]:
         if len(groups) > _MOST_GROUPS:
             parts.append(f"and {len(groups) - _MOST_GROUPS} more")
         where = f"in '{scope}'" if scope else "at the top level"
-        steps = clearing_steps(tiles, groups)
-        hint = (f"Docked DATs sit {DOCK_DROP} below their operator, {DOCK_STEP} apart. What "
-                f"clears them: {', '.join(steps)}; or another row."
-                if steps else
+        clears = clearing_words(tiles, groups)
+        hint = (f"Docked DATs, hidden ones too, sit {DOCK_DROP} below their operator, "
+                f"{DOCK_STEP} apart. {clears}"
+                if clears else
                 f"A tile is {TILE_W} x {TILE_H} ({COMP_TILE_W} x {COMP_TILE_H} for a container): "
                 f"give each its own \"position\", or leave \"position\" out and the builder "
                 f"places the node for you.")

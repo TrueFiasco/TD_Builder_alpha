@@ -12,9 +12,10 @@ import inspect
 import itertools
 import os
 import sys
+import types
 
 import pytest
-from docked_readings import TEN, host, tiles
+from docked_readings import ROWS, TEN, follow, host, moved, tiles
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MODULES = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules")
@@ -231,8 +232,30 @@ def test_the_layout_answer_clears_a_row_of_eight_in_one_step():
             "another row.") in text
 
 
+@pytest.mark.parametrize("case", list(ROWS))
+def test_the_rows_on_which_the_live_advice_failed(case):
+    """Followed word by word: the operators moved with ``place()``, their DATs with them."""
+    row = [docked.place(host("TOP:glsl", name), x, 0) if kind == "g" else
+           types.SimpleNamespace(name=name, nodeX=x, nodeY=0, nodeWidth=130, nodeHeight=90,
+                                 docked=[]) for kind, name, x in ROWS[case]]
+    at = follow({one.name: one.nodeX for one in row}, _said(_capture("TOP:glsl", *row)))
+    for one in row:
+        docked.place(one, at[one.name], 0)
+    after = tiles(*row)
+    assert layout.overlap_groups(after) == [] == live._overlap_lines(_capture("TOP:glsl", *row))
+    assert [one.name for one in sorted(row, key=lambda one: one.nodeX)] == \
+        [name for _k, name, _x in ROWS[case]]
+    assert after == moved(after, at)
+
+
 def test_steps_in_two_components_say_where():
     pair = [docked.place(host("TOP:glsl", f"h{i}"), 150 * i, 0) for i in (1, 2)]
     text = _said(_capture("TOP:glsl", *pair) + _capture("TOP:glsl", *pair, scope="/p/c"))
-    assert ("What clears them: in `/p`: 'h2' 480 to the right of 'h1'; in `/p/c`: 'h2' 480 to the "
-            "right of 'h1'; or another row.") in text
+    assert ("What clears them in `/p`: 'h2' 480 to the right of 'h1'; or another row. What clears "
+            "them in `/p/c`: 'h2' 480 to the right of 'h1'; or another row.") in text
+
+
+def test_the_layout_answer_says_that_hidden_dats_count():
+    text = _said(_capture("TOP:glsl", *(docked.place(host("TOP:glsl", f"h{i}"), 150 * i, 0)
+                                        for i in (1, 2))))
+    assert "Docked DATs, hidden ones too, lie in a row under their operator." in text

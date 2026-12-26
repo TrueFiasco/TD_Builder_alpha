@@ -10,12 +10,12 @@ The ten operators with two or more of them, read in TouchDesigner 2025.33550
     apart the two have to stand, and nothing is moved.
 The live side is held to the same rule by ``tests/unit/test_docked_dats_one_rule.py``.
 """
-import re
+import random
 import time
 
 import pytest
 from design_tools import BOTH, run
-from docked_readings import TEN
+from docked_readings import ROWS, TEN, follow, moved
 
 from core import node_layout as layout
 
@@ -233,54 +233,47 @@ def test_an_operator_in_the_row_below_is_named_too():
 # The advice, followed word by word (read live: a row of eight took five rounds and
 # ended in another order)
 # ---------------------------------------------------------------------------
-def _follow(tiles: dict, steps: list) -> dict:
-    """What somebody who does every step has then. A step in words this does not know fails."""
-    at = {n: t[0] for n, t in tiles.items() if not t[4]}
-    before = dict(at)
-    for step in steps:
-        if m := re.fullmatch(r"'(\w+)' (\d+) to the right of '(\w+)'", step):
-            at[m[1]] = at[m[3]] + int(m[2])
-        elif m := re.fullmatch(r"the row \((.+)\) each (\d+) to the right of the one before", step):
-            row = re.findall(r"'(\w+)'", m[1])
-            if "..." in m[1]:
-                names = sorted(before, key=lambda n: before[n])
-                row = names[names.index(row[0]):names.index(row[-1]) + 1]
-                assert f": {len(row)} operators in the order they stand" in m[1]
-            for left, right in zip(row, row[1:]):
-                at[right] = at[left] + int(m[2])
-        else:
-            m = re.fullmatch(r"every operator to the right of '(\w+)' (\d+) further right", step)
-            assert m, step
-            for n in at:
-                if before[n] > before[m[1]]:
-                    at[n] += int(m[2])
-    return {n: (t[0] + at[t[4] or n] - before[t[4] or n], *t[1:]) for n, t in tiles.items()}
-
-
-def _clears(ops) -> list:
-    """The steps for ``ops``, which clear them in one round and in the order they stood."""
-    tiles = layout.design_layout({"operators": ops})[""]
-    steps = layout.clearing_steps(tiles, layout.overlap_groups(tiles))
-    after = _follow(tiles, steps)
-    assert steps and layout.overlap_groups(after) == [], steps
-    hosts = [n for n in tiles if not tiles[n][4] and tiles[n][1] == 0]
-    assert sorted(hosts, key=lambda n: after[n][0]) == sorted(hosts, key=lambda n: tiles[n][0])
-    return steps
+def _clears(ops, in_order=None) -> str:
+    """The advice for ``ops``, which clears them in one round; those in ``in_order`` (all, when
+    left out) keep the order they stood in."""
+    design = {"operators": ops}
+    tiles = layout.design_layout(design)[""]
+    (said,) = layout.design_layout_findings(design)
+    before = {n: t[0] for n, t in tiles.items() if not t[4]}
+    at = follow(before, said)
+    assert layout.overlap_groups(moved(tiles, at)) == [], said
+    row = sorted(in_order or before, key=before.get)
+    assert row == sorted(row, key=at.get) and len({at[n] for n in row}) == len(row), said
+    return said.split("What clears them", 1)[1].split(": ", 1)[1].removesuffix("; or another row.")
 
 
 def _glsl_row(n, step=150, start=0, name="g", token="TOP:glsl") -> list:
     return [_op(token, f"{name}{i}", position=[start + step * i, 0]) for i in range(n)]
 
 
+@pytest.mark.parametrize("case", list(ROWS))
+def test_the_rows_on_which_the_advice_failed(case):
+    kinds = {"g": "TOP:glsl", "n": "TOP:null"}
+    steps = _clears([_op(kinds[k], name, position=[x, 0]) for k, name, x in ROWS[case]])
+    assert steps == {
+        "one between each two": "every operator to the right of 'g3' 360 further right, "
+                                "'g2' 480 to the right of 'g1', 'n2' 160 to the right of 'g2', "
+                                "'g3' 480 to the right of 'g2'",
+        "one where the second goes": "every operator to the right of 'g2' 330 further right, "
+                                     "'g2' 480 to the right of 'g1'",
+        "eight": "the row ('g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8') each 480 to the right "
+                 "of the one before"}[case]
+
+
 @pytest.mark.parametrize("n", (2, 3, 6, 7, 12, 13, 40))
 def test_one_round_clears_a_row_of_any_length(n):
     steps = _clears(_glsl_row(n))
     if n <= 6:
-        assert steps == [f"'g{i + 1}' 480 to the right of 'g{i}'" for i in range(n - 1)]
+        assert steps == ", ".join(f"'g{i + 1}' 480 to the right of 'g{i}'" for i in range(n - 1))
     else:
         row = ", ".join(f"'g{i}'" for i in range(n)) if n <= 12 else \
             f"'g0', 'g1', 'g2', ... 'g{n - 1}': {n} operators in the order they stand"
-        assert steps == [f"the row ({row}) each 480 to the right of the one before"]
+        assert steps == f"the row ({row}) each 480 to the right of the one before"
 
 
 @EACH
@@ -292,26 +285,47 @@ def test_the_long_row_in_the_words_of_the_tools():
     (said,) = layout.design_layout_findings({"operators": _glsl_row(40)})
     assert ("What clears them: the row ('g0', 'g1', 'g2', ... 'g39': 40 operators in the order "
             "they stand) each 480 to the right of the one before; or another row.") in said
+    assert "Docked DATs, hidden ones too, sit 120 below" in said
     assert len(said) < 700
 
 
 @pytest.mark.parametrize("n", (2, 3, 8))
 def test_what_stands_further_right_moves_on(n):
-    """Two operators moved apart would else land on the next one of the row."""
+    """Two operators moved apart would else land on the next one of the row. It goes first:
+    after that nothing is in the way."""
     after = _op("TOP:glsl", "after", position=[150 * n + 480, 0])
     steps = _clears(_glsl_row(n) + [after])
-    assert steps[-1] == f"every operator to the right of 'g{n - 1}' {330 * (n - 1)} further right"
+    assert steps.startswith(
+        f"every operator to the right of 'g{n - 1}' {330 * (n - 1)} further right, ")
 
 
 def test_far_enough_to_the_right_or_in_another_row_nothing_need_move():
     for place in ([5000, 0], [700, 600]):
-        assert _clears(_glsl_row(3) + [_op("TOP:glsl", "after", position=place)]) == \
-            ["'g1' 480 to the right of 'g0'", "'g2' 480 to the right of 'g1'"]
+        assert _clears(_glsl_row(3) + [_op("TOP:glsl", "after", position=place)],
+                       ["g0", "g1", "g2"]) == \
+            "'g1' 480 to the right of 'g0', 'g2' 480 to the right of 'g1'"
 
 
 def test_two_groups_in_one_row_are_cleared_together():
     _clears(_glsl_row(3) + _glsl_row(3, start=900, name="k"))
     _clears(_glsl_row(8) + _glsl_row(8, start=1700, name="k"))
+
+
+def test_rows_of_all_kinds_of_operators_are_cleared_in_one_round():
+    """Made up, always the same 300: one or two lines, 2 to 14 operators, uneven steps."""
+    pick, kinds = random.Random(337), [*TEN, "TOP:null", "TOP:null", "COMP:base", "DAT:text"]
+    seen = 0
+    for _ in range(300):
+        ops, x, lines = [], 0, pick.choice((1, 1, 2))
+        for i in range(pick.randint(2, 14)):
+            x += pick.choice((40, 150, 150, 200, 300, 500))
+            ops.append(_op(pick.choice(kinds), f"o{i}", position=[x, -300 * pick.randrange(lines)]))
+        said = "".join(layout.design_layout_findings({"operators": ops}))
+        if "What clears them" in said and "more place" not in said:
+            for y in (0, -300):
+                _clears(ops, [op["name"] for op in ops if op["position"][1] == y])
+            seen += 1
+    assert seen > 150
 
 
 def test_a_small_operator_between_two_wide_ones():

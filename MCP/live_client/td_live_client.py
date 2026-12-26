@@ -1782,12 +1782,10 @@ def _overlap_lines(nodes: list) -> list:
         lines.append(f"- in `{scope}` ({len(groups)}): " + "; ".join(parts))
     if any_docked:
         tiles = _tiles_by_scope(nodes)
-        steps = {scope: ", ".join(nl.clearing_steps(tiles[scope], groups))
-                 for scope, groups in found.items()}
-        steps = [f"in `{scope}`: {said}" if len(found) > 1 else said
-                 for scope, said in steps.items() if said]
-        lines.append("Docked DATs lie in a row under their operator. "
-                     + (f"What clears them: {'; '.join(steps)}; or another row. " if steps else "")
+        clears = [nl.clearing_words(tiles[scope], groups, f" in `{scope}`" if len(found) > 1 else "")
+                  for scope, groups in found.items()]
+        lines.append("Docked DATs, hidden ones too, lie in a row under their operator. "
+                     + "".join(f"{said} " for said in clears if said)
                      + "Move an operator with place(op('<path>'), x, y) in "
                      "execute_python_script: its docked DATs go with it, clear of it and of "
                      "each other." + _place_of_an_older_component(nodes, found))

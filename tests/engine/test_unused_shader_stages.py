@@ -389,6 +389,26 @@ def test_a_keep_helpers_around_it_is_a_yes_or_a_no_too(design, where):
     assert len(said) == 1 and said[0].startswith(where) and "true or false" in said[0]
 
 
+@pytest.mark.requires_kb        # a build that writes a parameter asks for its name
+def test_the_answer_quotes_what_touchdesigner_says_after_a_switch(tmp_path):
+    """Read in 2025.33550 on built files: who meets the message finds the sentence by it."""
+    says = {"computedat": "No compute shader specified.",
+            "pixeldat": "A pixel shader must be specified.",
+            "primcomputedat": "Primitive Shader DAT not found, reverting to default shader",
+            "vertcomputedat": "Vertex Shader DAT not found, reverting to default shader"}
+    for n, (op, links) in enumerate((
+            (_top(pixel_shader=PIXEL), ["computedat"]), (_top(compute_shader=COMPUTE), ["pixeldat"]),
+            (_copy(), ["primcomputedat", "vertcomputedat"]),
+            (_copy({"vertcomputemethod": "custom"}), ["primcomputedat"]),
+            ([_top(pixel_shader=PIXEL), {**_top(pixel_shader=PIXEL), "name": "g2"},
+              {**_copy({"vertcomputemethod": "custom"}), "name": "g3"}],
+             ["computedat", "primcomputedat"]))):
+        said = _build(tmp_path / str(n), op).left_out()
+        assert {link: said.count(f'"{word}"') for link, word in says.items()} == \
+            {link: int(link in links) for link in says}, said
+        assert all(f'"{link}"' in said for link in links), said
+
+
 def test_the_name_in_the_answer_is_a_path(tmp_path):
     box = {"name": "box", "type": "base", "family": "COMP", "operators": [_top()]}
     assert _build(tmp_path, [box]).left_out().startswith("box/g1_compute: ")

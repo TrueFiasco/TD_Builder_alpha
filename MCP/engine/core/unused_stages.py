@@ -51,11 +51,15 @@ _RUNS = {"TOP:glsl": _TOP, "TOP:glslmulti": _TOP,
 
 _SHADER = {"compute": "compute", "primCompute": "primitive", "vertCompute": "vertex"}
 
+# {role: what TouchDesigner says when an operator is switched to a stage whose DAT is left out}
+_SAYS = {"pixel": "A pixel shader must be specified.",
+         "compute": "No compute shader specified.",
+         "primCompute": "Primitive Shader DAT not found, reverting to default shader",
+         "vertCompute": "Vertex Shader DAT not found, reverting to default shader"}
 # {operator: {role: what TouchDesigner says when the stage runs and is empty}}
 _ERRORS = {
-    **dict.fromkeys(("TOP:glsl", "TOP:glslmulti"), {
-        "pixel": "A pixel shader must be specified.",
-        "compute": "No compute shader specified."}),
+    **dict.fromkeys(("TOP:glsl", "TOP:glslmulti"),
+                    {role: _SAYS[role] for role in ("pixel", "compute")}),
     "MAT:glsl": dict.fromkeys(("pixel", "vertex"),
                               "Both a vertex and a pixel shader must be specified."),
     "COMP:glsl": {"pixel": "Pixel Shader cannot be empty."},
@@ -64,11 +68,8 @@ _QUIET = {
     **dict.fromkeys(("POP:glsl", "POP:glsladv"), {
         "compute": "it runs no shader and passes its input through unchanged, and TouchDesigner "
                    "says nothing about it"}),
-    "POP:glslcopy": {
-        "primCompute": "TouchDesigner warns \"Primitive Shader DAT not found, reverting to "
-                       "default shader\"",
-        "vertCompute": "TouchDesigner warns \"Vertex Shader DAT not found, reverting to default "
-                       "shader\""}}
+    "POP:glslcopy": {role: f"TouchDesigner warns \"{_SAYS[role]}\""
+                     for role in ("primCompute", "vertCompute")}}
 
 
 def kept(op: dict, tree) -> bool:
@@ -221,6 +222,8 @@ def emptied(tree) -> Tuple[List[str], List[str]]:
 
 def left_out_sentence(names) -> str:
     """What the build answer says of the DATs ``names`` (paths) that it left out."""
+    roles = [role for role in _SAYS if any(name.endswith(f"_{role}") for name in names)]
+    met = "; ".join(f"\"{_SAYS[role]}\" (name the DAT in \"{role.lower()}dat\")" for role in roles)
     shown = ", ".join(names[:20]) + (f" and {len(names) - 20} more" if len(names) > 20 else "")
     return (f"{shown}: the shader DAT(s) of a stage the operator does not run, which would hold "
             f"TouchDesigner's example only. To have one, put \"{KEEP}\": true on the operator, on "
@@ -228,5 +231,5 @@ def left_out_sentence(names) -> str:
             f"shader that runs stays the same. To give an operator another shader, write in "
             f"\"parameters\" which one runs too: \"mode\" (\"vertexpixel\" or \"compute\") of a GLSL "
             f"TOP, \"primcomputemethod\" or \"vertcomputemethod\" (\"custom\") of a GLSL Copy POP. "
-            f"Someone who switches to such a stage in TouchDesigner adds the DAT by hand: it is not "
-            f"made again.")
+            f"Someone who switches to such a stage in TouchDesigner later meets this message, and adds "
+            f"a Text DAT with the shader by hand, since the DAT is not made again: {met}.")

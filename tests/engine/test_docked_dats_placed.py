@@ -2,14 +2,15 @@
 
 The ten operators with two or more of them, read in TouchDesigner 2025.33550
 (``tests/docked_readings.py``). The rules these tests hold, all of ``core/node_layout.py``:
-  * the DAT of the shader that runs stands straight under its operator, the hidden DATs last,
-    in the order TouchDesigner's own ``create()`` gives them;
-  * the place of a DAT that is not there is not left empty;
+  * the DATs TouchDesigner shows come first, the hidden ones last, in the order its own
+    ``create()`` gives them;
+  * a hidden DAT that is not there leaves no gap;
   * no docked DAT lies on its operator, on another one or, in a design without positions, on
     the next operator; where the design's own positions make one, the advisory says how far
     apart the two have to stand, and nothing is moved.
 The live side is held to the same rule by ``tests/unit/test_docked_dats_one_rule.py``.
 """
+import json
 import re
 
 import pytest
@@ -70,12 +71,15 @@ def test_the_row_is_the_one_touchdesigner_makes(token):
         {"POP:glslcopy": ["_info"], "COMP:engine": ["_callbacks"]}.get(token, [])
 
 
-@EACH
-def test_the_order_of_the_list_does_not_count(token, specs):
-    turned = {**specs, token: list(reversed(specs[token]))}
-    for table in (specs, turned):
-        got = layout.docked_children(_op(token, "h1"), "h1", token, table)
-        assert tuple(name[2:] for _slot, name in got) == TEN[token].row
+def test_the_order_of_the_file_does_not_count(tmp_path, specs):
+    """The slot of a DAT is its place in the row, however docked_dats.json lists it."""
+    for turn in (list, lambda helpers: helpers[::-1]):
+        (tmp_path / "d.json").write_text(json.dumps({t: turn(h) for t, h in specs.items()}))
+        table = layout.load_docked_specs(tmp_path / "d.json")
+        assert table == specs
+        for token, was in TEN.items():
+            got = layout.docked_children(_op(token, "h1"), "h1", token, table)
+            assert got == [(i, f"h1{suffix}") for i, suffix in enumerate(was.row)]
 
 
 def test_a_dat_is_its_own_height_and_the_gap_below(specs):
@@ -86,15 +90,17 @@ def test_a_dat_is_its_own_height_and_the_gap_below(specs):
     assert (layout.DOCK_DROP, layout.DOCK_STEP) == (120, 160)
 
 
-def test_the_place_of_a_dat_that_is_not_there_is_not_kept():
-    """``dock_row`` counts the DATs present, whichever is missing: without its hidden
-    compute DAT, without its pixel DAT, and with a DAT of the design's own by that name."""
-    assert layout.dock_row([(1, "h_pixel"), (2, "h_info"), (0, "h_compute")]) == \
-        {1: 0, 2: 1, 0: 2}
-    assert layout.dock_row([(1, "h_pixel"), (2, "h_info")]) == {1: 0, 2: 1}
-    assert layout.dock_row([(2, "h_info"), (0, "h_compute")]) == {2: 0, 0: 1}
-    row = layout.dock_row([(1, "h_pixel"), (2, "h_info"), (0, "h_compute")], {"h", "h_pixel"})
-    assert (row[2], row[0]) == (0, 1)
+@EACH
+def test_without_its_hidden_dats_the_row_has_no_gap(token, specs):
+    """They come last, so an operator that lacks some of them keeps the places of the rest:
+    each of its DATs from the first place on."""
+    hidden = [s["suffix"] for s in specs[token] if "showDocked off" in s["flags"]]
+    for left_out in (hidden, hidden[-1:]):
+        table = {token: [s for s in specs[token] if s["suffix"] not in left_out]}
+        got = layout.docked_children(_op(token, "h1"), "h1", token, table)
+        assert [slot for slot, _name in got] == list(range(len(TEN[token].row) - len(left_out)))
+        assert [name[2:] for _slot, name in got] == \
+            [s for s in TEN[token].row if s not in left_out]
 
 
 # ---------------------------------------------------------------------------
@@ -116,60 +122,24 @@ def test_every_row_as_built(tmp_path, tox):
 
 @pytest.mark.requires_kb
 @BOTH
-def test_a_missing_dat_leaves_no_gap_in_a_built_file(tmp_path, tox):
-    """The three ways a DAT is not there: its link is written empty, its link names a DAT of
-    the design's own, or the design has a DAT of its name."""
+def test_a_hidden_dat_that_is_not_there_leaves_no_gap(tmp_path, tox):
+    """Its link is written empty, or names a DAT of the design's own."""
     design = {"operators": [
         _op("TOP:glsl", "a", position=[0, 0], parameters={"computedat": {"value": ""}}),
-        _op("TOP:glsl", "b", position=[1000, 0], parameters={"pixeldat": "mine"}),
-        _op("TOP:glsl", "c", position=[2000, 0]),
-        _op("DAT:text", "mine", position=[0, 900], text="void main(){}\n"),
-        _op("DAT:text", "c_pixel", position=[2000, 900], text="void main(){}\n")]}
+        _op("TOP:glsl", "b", position=[1000, 0], parameters={"computedat": "mine"}),
+        _op("DAT:text", "mine", position=[0, 900], text="void main(){}\n")]}
     top, b = run(tmp_path, design, tox)
     tiles = _tiles(top)
-    assert _row(tiles, "a") == ["_pixel", "_info"]
-    assert _row(tiles, "b") == ["_info", "_compute"]
-    assert _row(tiles, "c") == ["_info", "_compute"]
-    assert tiles["c_pixel"][:2] == (2000, 900)
+    assert _row(tiles, "a") == _row(tiles, "b") == ["_pixel", "_info"]
     assert layout.design_layout(design, as_tox=tox) == b._placed
 
 
-COMPUTE = "layout (local_size_x = 8, local_size_y = 8) in;\nvoid main(){}\n"
-
-
-@pytest.mark.requires_kb
-@pytest.mark.parametrize("given", [
-    {"parameters": {"mode": "compute"}}, {"parameters": {"mode": "Compute Shader"}},
-    {"parameters": {"mode": {"value": "compute"}}}, {"compute_shader": COMPUTE}],
-    ids=["token", "label", "object", "only a compute shader"])
-def test_the_shader_that_runs_stands_under_its_operator(tmp_path, given):
-    """In Mode Compute the compute DAT is the one to edit, hidden as TouchDesigner has it."""
-    design = {"operators": [_op("TOP:glsl", "h1", **given)]}
-    top, b = run(tmp_path, design, False)
-    assert _row(_tiles(top)) == ["_compute", "_pixel", "_info"]
-    assert layout.design_layout(design) == b._placed
-
-
-@pytest.mark.requires_kb
-def test_without_its_pixel_dat_the_compute_dat_is_followed_by_the_info_dat(tmp_path):
-    top, _b = run(tmp_path, {"operators": [_op(
-        "TOP:glsl", "h1", parameters={"mode": "compute", "pixeldat": {"value": ""}})]}, True)
-    assert _row(_tiles(top)) == ["_compute", "_info"]
-
-
-@pytest.mark.parametrize("mode", ["vertexpixel", {"expr": "me.digits"}, {"value": ""}],
-                         ids=["pixel", "expression", "empty"])
-def test_any_other_mode_starts_with_the_pixel_dat(specs, mode):
-    op = _op("TOP:glsl", "h1", parameters={"mode": mode})
-    got = layout.docked_children(op, "h1", "TOP:glsl", specs)
-    assert [name for _slot, name in got] == ["h1_pixel", "h1_info", "h1_compute"]
-
-
-def test_the_built_in_table_gives_the_same_row():
+def test_the_built_in_table_gives_the_same_row(tmp_path):
     """Without the KB the builder knows the GLSL TOP alone."""
-    got = layout.docked_children(_op("TOP:glsl", "h1"), "h1", "TOP:glsl",
-                                 layout.BUILT_IN_DOCKED_DATS)
-    assert tuple(name[2:] for _slot, name in got) == TEN["TOP:glsl"].row
+    table = layout.load_docked_specs(tmp_path / "not there")
+    got = layout.docked_children(_op("TOP:glsl", "h1"), "h1", "TOP:glsl", table)
+    assert list(table) == ["TOP:glsl"]
+    assert got == [(i, f"h1{suffix}") for i, suffix in enumerate(TEN["TOP:glsl"].row)]
     assert layout.docked_children(_op("POP:glslcreate", "h1"), "h1", "POP:glslcreate", {}) == \
         [(layout.INFO_FALLBACK_SLOT, "h1_info")]
     assert layout.INFO_FALLBACK_SLOT == 0           # the only one, so straight under it

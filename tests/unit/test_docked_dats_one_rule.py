@@ -48,7 +48,7 @@ def test_the_numbers_and_the_words_are_the_engines():
         assert getattr(docked, name) == getattr(layout, name), name
     kinds = ["DAT:text", "DAT:table", "DAT:info", "CHOP:info", "DAT:dmxmap", ""]
     links = [*layout.DOCK_STAGES, "callbacks", None]
-    for case in itertools.product(kinds, links, (True, False), (True, False), ("_a", "_b")):
+    for case in itertools.product(kinds, links, (True, False), ("_a", "_b")):
         assert docked.dock_rank(*case) == layout.dock_rank(*case), case
     sizes = [(130, 90), (160, 130), (400, 300)]
     assert docked.docked_places((5, -7), sizes) == layout.docked_places([5, -7], sizes)
@@ -89,14 +89,6 @@ def test_a_dat_that_is_not_there_leaves_no_gap(token):
         one = docked.place(host(token, without=(suffix,)), 0, 0)
         assert _row(one) == tuple(s for s in was.row if s != suffix)
         assert min(d.nodeX for d in one.docked) == 0
-
-
-@pytest.mark.parametrize("token", ["TOP:glsl", "TOP:glslmulti"])
-def test_in_mode_compute_the_compute_dat_is_first(token):
-    assert _row(docked.place(host(token, mode="compute"), 0, 0)) == \
-        ("_compute", "_pixel", "_info")
-    assert _row(docked.place(host(token, mode="compute", without=("_pixel",)), 0, 0)) == \
-        ("_compute", "_info")
 
 
 def test_a_dat_made_larger_pushes_the_next_one_on():

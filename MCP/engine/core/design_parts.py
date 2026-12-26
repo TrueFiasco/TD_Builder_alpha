@@ -1352,20 +1352,13 @@ def _has_both_shaders(op_specs) -> bool:
 
 
 def _brings(node, role: str, op_specs, params: dict, codes: dict, beside) -> bool:
-    """``_has_shader`` of a node of the design (``design.read``)."""
-    return _has_shader(node.name, node.raw, role, op_specs, params, codes, beside)
-
-
-def _has_shader(name: str, raw: dict, role: str, op_specs, params: dict, codes: dict,
-                beside) -> bool:
-    """The design gives the operator ``raw``, called ``name``, the shader of ``role``: as a
-    text, by the parameter that names its DAT, or as a DAT of its own with the helper's name
-    (``beside``: the names in the same network). A link that says the helper's own name,
-    with no DAT of that name in the design, gives none: what stands there is the helper's
-    example or nothing."""
+    """The design gives ``node`` the shader of ``role``: as a text, by the parameter that
+    names its DAT, or as a DAT of its own with the helper's name (``beside``: the names in
+    the same network). A link that says the helper's own name, with no DAT of that name in
+    the design, gives none: what stands there is the helper's example or nothing."""
     spec = next(spec for spec in op_specs if spec.get("role") == role)
-    helper = f"{name}{spec.get('suffix', '')}"
-    if is_text(docked_text(raw, role)[1]) or helper in beside:
+    helper = f"{node.name}{spec.get('suffix', '')}"
+    if is_text(docked_text(node.raw, role)[1]) or helper in beside:
         return True
     link = _values.plain(_design.value_of(params, spec["host_param"], codes))
     if isinstance(link, dict) and not (link.get("expr") or link.get("expression")):
@@ -1387,36 +1380,9 @@ def compute_alone(node, tree, specs: Optional[dict] = None) -> bool:
     params = node.params_or_none() or {}
     codes = _param_names.codes_given(params, token)
     beside = {other.name for other in tree.scopes().get(node.scope, ()) if other is not node}
-    return _compute_only(node.name, node.raw, op_specs, params, codes, beside)
-
-
-def _compute_only(name: str, raw: dict, op_specs, params: dict, codes: dict, beside) -> bool:
-    """``compute_alone`` of an operator known to keep both shaders."""
     return (not {"mode", "vertexdat"} & set(codes.values())
-            and _has_shader(name, raw, "compute", op_specs, params, codes, beside)
-            and not _has_shader(name, raw, "pixel", op_specs, params, codes, beside))
-
-
-def _mode_given(params: dict, codes: dict):
-    """What the design gives for ``mode``; None for nothing and for an expression."""
-    mode = _values.plain(_design.value_of(params, "mode", codes))
-    if isinstance(mode, dict):
-        mode = None if mode.get("expr") or mode.get("expression") else mode.get("value")
-    return mode
-
-
-def _is_compute(mode) -> bool:
-    return "".join(str(mode).lower().split()) in _COMPUTE_MODE
-
-
-def runs_compute(name: str, raw: dict, op_specs, params: dict, codes: dict, beside) -> bool:
-    """An operator with a pixel and a compute shader is written to run the compute shader:
-    ``mode`` says so, or the build sets it (``compute_alone``). For the layout, which puts
-    the DAT that runs straight under the operator (ticket 337)."""
-    if not _has_both_shaders(op_specs):
-        return False
-    return _is_compute(_mode_given(params, codes)) \
-        or _compute_only(name, raw, op_specs, params, codes, beside)
+            and _brings(node, "compute", op_specs, params, codes, beside)
+            and not _brings(node, "pixel", op_specs, params, codes, beside))
 
 
 def _for_compute(node, field: str, text, op_specs, params: dict, codes: dict,
@@ -1429,10 +1395,12 @@ def _for_compute(node, field: str, text, op_specs, params: dict, codes: dict,
             or not _has_both_shaders(op_specs) \
             or _brings(node, "compute", op_specs, params, codes, beside):
         return None
-    mode = _mode_given(params, codes)
+    mode = _values.plain(_design.value_of(params, "mode", codes))
+    if isinstance(mode, dict):
+        mode = None if mode.get("expr") or mode.get("expression") else mode.get("value")
     set_it = "" if mode == "compute" else ", with \"parameters\": {\"mode\": \"compute\"}"
     declares = _THREADS.search(_COMMENT.sub(" ", text))
-    if not declares and not _is_compute(mode):
+    if not declares and "".join(str(mode).lower().split()) not in _COMPUTE_MODE:
         return None
     why = ("The text is a compute shader: it declares local_size_x." if declares else
            "\"mode\" is set to run the compute shader, and the design gives none.")

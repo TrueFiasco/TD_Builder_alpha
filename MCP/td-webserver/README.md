@@ -1365,8 +1365,7 @@ too, though `tdu.legalName` leaves it alone; that answer is still TouchDesigner'
 
 Since MCP API 1.28.0 `create_td_node` with a position, and `place(host, x, y)` in a script, lay
 the docked DATs out as an offline build does (ticket 337): in one row, the first straight under
-the operator. First comes the shader that runs (a GLSL TOP in Mode Compute: its compute DAT),
-then the other DATs TouchDesigner shows, then the hidden ones; within each a text before a table
+the operator. First come the DATs TouchDesigner shows, then the hidden ones; within each a text before a table
 and an Info DAT last. The order does not depend on `op.docked`, which a built file and an
 operator made live give differently, and a DAT that is not there leaves no gap. Each DAT goes 30
 below the operator and 30 beside the one before it: 120 down and 160 across for a DAT of

@@ -4,8 +4,8 @@
 
 ### Changed
 - **Docked DATs are placed the same way live and in an offline build** (ticket 337; MCP API
-  1.28.0). An operator's docked DATs lie in one row under it: first the shader that runs, then
-  the other ones TouchDesigner shows, hidden ones last. That is TouchDesigner's own order; a
+  1.28.0). An operator's docked DATs lie in one row under it: first the ones
+  TouchDesigner shows (shaders and scripts before an Info DAT), hidden ones last. That is TouchDesigner's own order; a
   build put the hidden compute DAT of a GLSL TOP straight under it and the pixel DAT 160 to the
   right, and a GLSL MAT started with its Info DAT.
   - *One rule.* `core/node_layout.py` (`dock_rank`, `docked_places`), and the same in the

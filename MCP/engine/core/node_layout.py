@@ -27,7 +27,9 @@ takes three things from the builder's own rules and nothing from a second copy:
 
 Measured on TouchDesigner 2025.33070 (ticket 18): a node tile is 130 wide and 90 high; the
 docked helper DATs sit 120 below their operator, 160 apart, so two GLSL TOPs 150 apart get
-helper DATs that overlap by 120 x 90.
+helper DATs that overlap by 120 x 90. That is their own tile and 30 (``DOCK_GAP``): the DATs
+TouchDesigner docks to a component it makes are 160 x 130 like the component, and sit 160
+below it, 190 apart (2025.33550, ticket 337). Their order is ``dock_rank``.
 
 Overlaps are ADVICE: they never fail validation and never stop a build. With no overlap
 nothing is said.
@@ -56,12 +58,23 @@ CONTAINER_HOME = (0, 0)
 # next (so plain rows are ROW_STEP apart, the same step as plain columns).
 COL_GAP = ROW_STEP - TILE_W
 ROW_GAP = ROW_STEP - TILE_H
-# Docked helper DATs: this far below their operator, this far apart, in the order the
-# docked_dats KB lists them (slot 0 straight under the operator).
-DOCK_DROP = 120
-DOCK_STEP = 160
-# The slot of the Info DAT the builder adds to a GLSL op that has no docked_dats entry.
-INFO_FALLBACK_SLOT = 1
+# Docked helper DATs lie in one row under their operator, in the order of ``dock_rank``,
+# with this much free above and between them (``docked_places``). A DAT is a plain tile in a
+# built file, so there it is DOCK_DROP below its operator and DOCK_STEP from the next.
+# The webserver component places by the same rule, in its own copy (modules/utils/docked.py
+# of MCP/td-webserver, held to this one by tests/unit/test_docked_dats_one_rule.py).
+DOCK_GAP = 30
+DOCK_DROP = TILE_H + DOCK_GAP
+DOCK_STEP = TILE_W + DOCK_GAP
+# The kinds of helper in the order they are placed: the text a person writes, any other
+# DAT (1), a table, and last what only tells about the operator.
+DOCK_KINDS = {"DAT:text": 0, "DAT:table": 2, "DAT:info": 3, "CHOP:info": 4}
+# The parameters that point at a shader DAT, in the order of the stages.
+DOCK_STAGES = ("vdat", "vertexdat", "pdat", "pixeldat", "gdat", "computedat",
+               "ptcomputedat", "vertcomputedat", "primcomputedat")
+# The place in the row of the Info DAT the builder adds to a GLSL op that has no
+# docked_dats entry: it is the only one.
+INFO_FALLBACK_SLOT = 0
 # The operators with "glsl" in their type that TouchDesigner makes without an Info DAT.
 NO_INFO_DAT = frozenset(("POP:glslselect",))
 # The tiles of the nodes every build writes above the design: /project1 and /perform of a
@@ -98,6 +111,8 @@ BUILT_IN_DOCKED_DATS = {
 # How many overlapping groups one advisory names, and how many names a big group shows.
 _MOST_GROUPS = 5
 _MOST_NAMES = 3
+# How many steps that clear docked DATs it names (``clearing_steps``).
+_MOST_STEPS = 5
 
 
 def tile_line(x, y, w=TILE_W, h=TILE_H) -> str:
@@ -136,10 +151,52 @@ def row_position(idx: int) -> list:
     return [idx * ROW_STEP, 0]
 
 
-def docked_position(host_position, slot: int) -> list:
-    """Where the builder puts docked helper number ``slot`` of an operator at ``host_position``."""
+def dock_rank(kind: str, link: Optional[str], hidden: bool, in_use: bool, name: str) -> tuple:
+    """What orders the helper DATs of one operator, the smallest straight under it: the DAT
+    of the shader stage that runs, then the ones TouchDesigner shows, then the hidden ones.
+    Within each, the text a person writes comes before a table and an Info DAT comes last,
+    and shaders follow the order of their stages.
+
+    ``kind`` is the token ("DAT:text"), ``link`` the parameter of the operator that names
+    the DAT, ``hidden`` that it is made with ``showDocked`` off, ``in_use`` that it is the
+    shader the operator's Mode runs. Nothing here depends on the order of ``op.docked``,
+    which a built file and an operator made live do not have in common (ticket 337).
+
+    It is the order TouchDesigner's own ``create()`` gives the ten operators with two or
+    more helpers, read in 2025.33550. Two of them it puts to the LEFT of the operator, where
+    the operator before it has its own: the Info DAT of a GLSL Copy POP and the callbacks
+    DAT of an Engine COMP. Here they take their place in the row."""
+    stage = DOCK_STAGES.index(link) if link in DOCK_STAGES else len(DOCK_STAGES)
+    return not in_use, bool(hidden), DOCK_KINDS.get(kind, 1), stage, str(name)
+
+
+def docked_places(host_position, sizes) -> List[list]:
+    """[x, y] of each docked helper of an operator at ``host_position``, for their sizes
+    [(width, height), ...] in the order they are placed: one row, the first one straight
+    under the operator, ``DOCK_GAP`` free above each and between them. ``y`` is the lower
+    edge of a tile, so it is the height of the DAT that counts, not the operator's."""
     x, y = host_position or [0, 0]
-    return [x + DOCK_STEP * slot, y - DOCK_DROP]
+    out = []
+    for w, h in sizes:
+        out.append([x, y - h - DOCK_GAP])
+        x += w + DOCK_GAP
+    return out
+
+
+def docked_position(host_position, slot: int) -> list:
+    """Where the builder puts the helper at place ``slot`` in the row of an operator at
+    ``host_position`` (``docked_places``, each helper a plain tile)."""
+    return docked_places(host_position, [(TILE_W, TILE_H)] * (slot + 1))[-1]
+
+
+def dock_row(docked, beside=None) -> Dict[int, int]:
+    """{slot: place in the row} for the answer of ``docked_children``. Only the helpers
+    that are there count, so the row has no empty place: one the design points elsewhere,
+    or leaves out, is not in ``docked``, and one that is a node of the design's own
+    (``beside``: the names on the operator's level) stands where the design puts it."""
+    docked = dict(docked)
+    here = [slot for slot, name in docked.items() if name not in (beside or ())]
+    return {slot: here.index(slot) if slot in here else len(here) for slot in docked}
 
 
 NOTE = "COMP:annotate"      # the one operator that is laid round others, and sized for it
@@ -385,7 +442,9 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
                     listed: Optional[dict] = None, beside=None, *,
                     room: bool = False, anywhere=None) -> List[Tuple[int, str]]:
     """(slot, name) of each helper DAT the builder docks to ``op``, which is called
-    ``name``. A helper is called ``<name><suffix>``.
+    ``name``, in the order they are placed (``dock_rank``). ``slot`` is the helper's number
+    in the docked_dats entry; ``dock_row`` gives its place. A helper is called
+    ``<name><suffix>``.
 
     A design that sets a helper's link parameter (``pixeldat``, ``callbacks`` ...) points
     the operator at a DAT of its own, and the builder docks none for that role. Unless
@@ -434,7 +493,16 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
         if carries and beside is not None and child in beside and not room:
             continue                    # the design's DAT of that name takes the text
         out.append((slot, child))
-    return out
+    runs = parts.runs_compute(name, op, specs, params, codes, beside or ()) \
+        if len(out) > 1 else False
+
+    def rank(entry):
+        spec = specs[entry[0]]
+        return dock_rank(helper_token(spec), spec.get("host_param"),
+                         "showDocked off" in str(spec.get("flags") or ""),
+                         runs and spec.get("role") == "compute", spec.get("suffix", ""))
+
+    return sorted(out, key=rank)
 
 
 def docked_slots(op: dict, op_type: str, docked_specs: dict,
@@ -798,11 +866,12 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
                 if not _tox_placeholder(op):    # (that one is written as a base COMP)
                     # the helper DATs the builder docks, written before the operator
                     here = placed.setdefault(scope, {})
-                    for slot, child in docked_children(op, name, op_type, docked_specs,
-                                                       node.listed, beside.get(scope),
-                                                       anywhere=anywhere):
+                    docked = docked_children(op, name, op_type, docked_specs, node.listed,
+                                             beside.get(scope), anywhere=anywhere)
+                    row = dock_row(docked, beside.get(scope))
+                    for slot, child in sorted(docked):      # in the order they are written
                         if child not in here:   # else the design wrote that DAT itself
-                            put(scope, child, docked_position(pos, slot),
+                            put(scope, child, docked_position(pos, row[slot]),
                                 (TILE_W, TILE_H), name)
             put_own(node, pos, (TILE_W, TILE_H))
     return placed
@@ -871,6 +940,50 @@ def _named(name: str, tile: Tile) -> str:
     return f"'{name}' (docked to {tile[4]})" if tile[4] else f"'{name}'"
 
 
+def _group_of(name: str, tiles: Dict[str, Tile]) -> str:
+    """The operator ``name`` moves with: the one it is docked to, or itself."""
+    host = tiles[name][4]
+    return host if host in tiles else name
+
+
+def _across(left: str, right: str, members: Dict[str, List[str]],
+            tiles: Dict[str, Tile]) -> Optional[float]:
+    """How far to the right of ``left`` the operator ``right`` has to stand so that nothing
+    of its group lies on the other's, with ``DOCK_GAP`` free; None where nothing does."""
+    need, touched = 0, False
+    for a in (tiles[n] for n in members[left]):
+        for b in (tiles[n] for n in members[right]):
+            if min(a[1] + a[3], b[1] + b[3]) > max(a[1], b[1]):
+                need = max(need, (a[0] + a[2] - tiles[left][0]) - (b[0] - tiles[right][0]))
+                touched = touched or _overlap(a, b)
+    return need + DOCK_GAP if touched else None
+
+
+def clearing_steps(tiles: Dict[str, Tile], groups: List[List[str]]) -> List[str]:
+    """What clears the ``overlap_groups`` that hold a docked DAT, one step for each pair of
+    neighbours, the first ``_MOST_STEPS``: "'glsl2' 480 to the right of 'glsl1'". The number
+    is read from the tiles, hidden DATs included: a click on the operator shows them. Used
+    by the build, td_validate and the live client, so all three name the same distance."""
+    members: Dict[str, List[str]] = {}
+    for n in tiles:
+        members.setdefault(_group_of(n, tiles), []).append(n)
+    steps: List[str] = []
+    for g in groups:
+        if not any(tiles[n][4] for n in g):
+            continue
+        hosts = sorted(dict.fromkeys(_group_of(n, tiles) for n in g),
+                       key=lambda n: (tiles[n][0], -tiles[n][1]))
+        for i, left in enumerate(hosts):
+            for right in hosts[i + 1:]:
+                need = _across(left, right, members, tiles)
+                if need is not None:
+                    if len(steps) == _MOST_STEPS:
+                        return steps
+                    steps.append(f"'{right}' {_num(need)} to the right of '{left}'")
+                    break
+    return steps
+
+
 def overlap_advisories(placed: Dict[str, Dict[str, Tile]]) -> List[str]:
     """One line per container with overlapping nodes; none when nothing overlaps. A note
     (``Frame``) overlaps nothing."""
@@ -893,10 +1006,10 @@ def overlap_advisories(placed: Dict[str, Dict[str, Tile]]) -> List[str]:
         if len(groups) > _MOST_GROUPS:
             parts.append(f"and {len(groups) - _MOST_GROUPS} more")
         where = f"in '{scope}'" if scope else "at the top level"
-        docked = any(tiles[n][4] for g in groups for n in g)
-        hint = (f"Docked DATs sit {DOCK_DROP} below their operator, {DOCK_STEP} apart: leave "
-                f"{DOCK_STEP} across per docked DAT before the next operator, or use another row."
-                if docked else
+        steps = clearing_steps(tiles, groups)
+        hint = (f"Docked DATs sit {DOCK_DROP} below their operator, {DOCK_STEP} apart. What "
+                f"clears them: {', '.join(steps)}; or another row."
+                if steps else
                 f"A tile is {TILE_W} x {TILE_H} ({COMP_TILE_W} x {COMP_TILE_H} for a container): "
                 f"give each its own \"position\", or leave \"position\" out and the builder "
                 f"places the node for you.")

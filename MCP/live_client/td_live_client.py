@@ -1696,13 +1696,8 @@ def _node_layout():
     return _NODE_LAYOUT or None
 
 
-def _overlap_groups_by_scope(nodes: list) -> dict:
-    """Ticket 17: {container path: [[name, ...], ...]} for the nodes whose tiles
-    share area, with the engine's own ``overlap_groups`` (the one td_validate and
-    the build use). Only containers with an overlap are keys."""
-    nl = _node_layout()
-    if nl is None:
-        return {}
+def _tiles_by_scope(nodes: list) -> dict:
+    """{container path: {name: (x, y, w, h, docked to)}}: the engine's tiles."""
     scopes = {}
     for n in nodes:
         try:
@@ -1712,8 +1707,18 @@ def _overlap_groups_by_scope(nodes: list) -> dict:
             continue
         scope = n.get("parent") or str(n.get("path") or "").rsplit("/", 1)[0] or "/"
         scopes.setdefault(scope, {})[str(n.get("name"))] = tile
+    return scopes
+
+
+def _overlap_groups_by_scope(nodes: list) -> dict:
+    """Ticket 17: {container path: [[name, ...], ...]} for the nodes whose tiles
+    share area, with the engine's own ``overlap_groups`` (the one td_validate and
+    the build use). Only containers with an overlap are keys."""
+    nl = _node_layout()
+    if nl is None:
+        return {}
     found = {}
-    for scope, tiles in scopes.items():
+    for scope, tiles in _tiles_by_scope(nodes).items():
         groups = nl.overlap_groups(tiles)
         if groups:
             found[scope] = groups
@@ -1752,9 +1757,14 @@ def _overlap_lines(nodes: list) -> list:
                          else f"{len(g)} nodes: " + ", ".join(named(n) for n in g))
         lines.append(f"- in `{scope}` ({len(groups)}): " + "; ".join(parts))
     if any_docked:
-        lines.append(f"Docked DATs sit {nl.DOCK_DROP} below their operator, {nl.DOCK_STEP} "
-                     f"apart: leave {nl.DOCK_STEP} across per docked DAT before the next "
-                     "operator, or use another row; move a host and its docked DATs together.")
+        tiles = _tiles_by_scope(nodes)
+        steps = [step for scope, groups in found.items()
+                 for step in nl.clearing_steps(tiles[scope], groups)]
+        lines.append("Docked DATs lie in a row under their operator. "
+                     + (f"What clears them: {', '.join(steps)}; or another row. " if steps else "")
+                     + "Move an operator with place(op('<path>'), x, y) in "
+                     "execute_python_script: its docked DATs go with it, clear of it and of "
+                     "each other.")
     else:
         lines.append("Give each node its own place (a tile is about "
                      f"{nl.TILE_W} x {nl.TILE_H}).")
@@ -2798,6 +2808,33 @@ def _create_position_note(node: dict, asked: dict) -> str:
     )
 
 
+# The operators whose docked DATs a component before MCP API 1.28.0 places otherwise than the
+# offline build does (ticket 337): a test holds the list to KB/docked_dats.json.
+_DOCKED_OTHERWISE = ("glslTOP", "glslmultiTOP", "glslMAT", "glslCOMP", "glslcopyPOP",
+                     "dmxoutPOP", "blobtrackTOP", "engineCOMP")
+
+
+def _docked_places_note(node: dict) -> str:
+    """Where the docked DATs of the created node lie, and from where on the next operator of
+    the row is clear of them (more than one lie wider than the operator)."""
+    if not bridge_contract.has("docked_places", node):
+        if node.get("placed") and node.get("type") in _DOCKED_OTHERWISE:
+            return "\n" + bridge_contract.sentence("docked_places")
+        return ""
+    places = [d for d in node.get("dockedPlaces") or [] if isinstance(d, dict)]
+    if not places:
+        return ""
+    text = "\nDocked DATs: " + ", ".join(
+        f"{d.get('name')} ({d.get('nodeX')}, {d.get('nodeY')}{'' if d.get('shown', True) else ', hidden'})"
+        for d in places) + "."
+    try:
+        free = max(d["nodeX"] + d["w"] for d in places) + 30    # node_layout.DOCK_GAP
+    except (KeyError, TypeError):
+        return text
+    return text + (f" The next operator in this row is clear of them from nodeX {free} on."
+                   if len(places) > 1 else "")
+
+
 def _create_name_note(asked, node: dict) -> str:
     """A name asked for and not given: say so, so later calls use the real one.
     Since MCP API 1.10.0 the webserver refuses a taken name (``nameChecked``), so a
@@ -2831,6 +2868,7 @@ def _answer_create_td_node(data: dict, arguments: dict, sent: dict):
     text += _create_parameters_note(node.get("parameters"), sent.get("parameters", parameters),
                                     path, sent)
     text += _create_position_note(node, position)
+    text += _docked_places_note(node)
     if bridge_contract.has("glsl_sidecars", node):
         text += _glsl_sidecar_note(node["glsl_sidecars"])
     if bridge_contract.has("glsl_receipt_on_create", node):

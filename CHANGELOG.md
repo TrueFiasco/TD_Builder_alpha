@@ -3,6 +3,23 @@
 ## Unreleased
 
 ### Changed
+- **Docked DATs are placed the same way live and in an offline build** (ticket 337; MCP API
+  1.28.0). An operator's docked DATs lie in one row under it: first the shader that runs, then
+  the other ones TouchDesigner shows, hidden ones last. That is TouchDesigner's own order; a
+  build put the hidden compute DAT of a GLSL TOP straight under it and the pixel DAT 160 to the
+  right, and a GLSL MAT started with its Info DAT.
+  - *One rule.* `core/node_layout.py` (`dock_rank`, `docked_places`), and the same in the
+    webserver component for `create_td_node` with a position and `place()` in a script. It goes
+    by what a DAT is, not by the order TouchDesigner lists the DATs in, so a built operator
+    and one made live end with the same DAT in the same place.
+  - *No DAT on its own operator.* The DATs of a component made in TouchDesigner are 160 x 130;
+    placed 120 below it, the first DAT of a GLSL COMP or an Engine COMP lay 10 units over it.
+  - *The overlap advice names the distance* that clears two operators, read from the tiles:
+    "'glsl2' 480 to the right of 'glsl1'". `td_validate`, the build and
+    `capture_network_layout` say the same. Nothing is moved for you.
+  - *The answer of `create_td_node`* lists the docked DATs with their places, and from which
+    `nodeX` the next operator is clear of them. With an older component the client says that
+    its DATs stand by the older rule.
 - **`multiply` and `difference` stay what they are** (ticket 320; a fix in built files). The
   builder's table of menu words turned `"operand": "multiply"` into `mult` and `difference`
   into `diff`, on the eight TOPs with that parameter (Circle, Composite, Constant, Edge, Layer

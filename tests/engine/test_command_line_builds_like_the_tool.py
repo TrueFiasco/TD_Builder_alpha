@@ -85,7 +85,7 @@ def _said(answer, folder):
     """An answer with its own output folder written as <OUT>, and without the pointer the
     tool's answer carries for a client that dropped the server's instructions."""
     text = json.dumps({k: v for k, v in answer.items() if k != "non_negotiables"})
-    for form in {str(folder), str(Path(folder).resolve())}:
+    for form in {str(folder), str(Path(folder).resolve()), Path(folder).as_posix()}:
         text = text.replace(json.dumps(form)[1:-1], "<OUT>")
     return json.loads(text)
 

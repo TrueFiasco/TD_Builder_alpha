@@ -199,8 +199,8 @@ float t = uPhase;
 > `create()` would. **Do not hand-create them and do not set `pixeldat`/`computedat`
 > yourself.** Put your shader in the GLSL op's `shader` field; the builder embeds it in
 > `<op>_pixel`, so the built `.toe` or `.tox` is one self-contained file. A compute shader on a
-> GLSL TOP goes in `compute_shader`, with `"mode": "compute"` in `parameters`: in `shader` it
-> lands in the pixel DAT whatever `mode` says, and an example runs in its place. A GLSL MAT
+> GLSL TOP goes in `compute_shader`; in `shader`, its pixel shader, it is refused. The build
+> sets `"mode": "compute"` when the design gives no pixel shader; with both, set it. A GLSL MAT
 > takes its vertex shader in `vertex_shader`; a GLSL TOP or COMP has no docked DAT for one: write
 > a Text DAT and name it in `vertexdat`. Only with design-level `"standalone": false` does it write
 > `shaders/<op>_pixel.glsl` and link it by relative path (the answer's `files_needed` lists
@@ -314,13 +314,15 @@ vec4 in the `uniforms` array goes to the Vectors page instead — both feed the 
                   {"name":"uCells","value":[8,8]},
                   {"name":"uTint","value":[0.3,0.9,1.0,1.0]} ] }
   ```
+  An expression goes in the uniform's own `"expr"`, one per component (`null` for one that
+  stays a number). With a `"type"`, one number fills the vector. A texture is no uniform: wire it in (`sTD2DInputs[0]`).
 - **Live:** `g = op('glsl1'); g.par.vec0name = 'uGain'; g.par.vec0valuex = 1.0`
   (then `vec1name = 'uCells'; g.par.vec1valuex = 8; g.par.vec1valuey = 8`, …).
   Colour: `g.par.color0name = 'uTint'; g.par.color0rgbr = 0.3` (etc.).
 
-> A uniform declared in source but **not** assigned on a page reads silently as `0` — only
-> `op('glsl1').warnings()` reports it (not the info DAT; seen on 2025.33550). Always declare in source **and**
-> assign on a page. (The GLSL POP is the opposite — its pages auto-declare; see below.)
+> A uniform declared in source but **not** assigned on a page reads silently as `0` or a stray value — only
+> `op('glsl1').warnings()` reports it (not the info DAT; seen on 2025.33550: 0 in three shaders, 0.5 and 1
+> in a fourth), so never look for a 0 to find one. Always declare in source **and** assign on a page. (The GLSL POP is the opposite — its pages auto-declare; see below.)
 
 ---
 
@@ -425,7 +427,7 @@ Decision rule:
 
 The GLSL TOP is the inverse case: it does not inject Vectors/Colors-page uniforms,
 so a TOP shader must declare them itself (wiki: Write a GLSL TOP, "Uniforms", and
-its addendum). Mixing up the two is a common cause of "compiles but reads 0".
+its addendum). Mixing up the two is a common cause of "compiles but reads 0 or a stray value".
 
 ### No string literals in TD attribute names
 

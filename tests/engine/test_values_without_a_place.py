@@ -117,8 +117,8 @@ CONST_BLOCKS = ("'const' is the number of blocks of a sequence there. Give the f
 NOT_LISTED = {
     "one field": ("TOP:blur", "size", [1, 2, 3], "sizex, sizey, sizez",
                   "Its one field is size: give it one value, not a list."),
-    "one field, two of three": ("TOP:transform", "rotate", [0, 45], "rx, ry",
-                                "Its one field is rotate: give it one value, not a list."),
+    "one field, two of three": ("TOP:blur", "size", [1, 2], "sizex, sizey",
+                                "Its one field is size: give it one value, not a list."),
     "fields of other names": ("POP:plane", "size", [1, 2], "sizex, sizey",
                               OWN_NAME + '{"sizeu": 1, "sizev": 2}.'),
     "one value too many as well": ("POP:plane", "size", [1, 2, 3], "sizex, sizey, sizez",

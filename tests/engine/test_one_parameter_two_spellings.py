@@ -332,8 +332,12 @@ def test_td_validate_refuses_another_source_given_last(server, given):
 @pytest.mark.requires_kb
 def test_a_source_parameter_has_no_name_but_its_own():
     """The wire rules and the build look it up by its name in any letter case. A label that
-    is another word (ticket 172) would have to be looked up as well."""
+    is another word (ticket 172) would have to be looked up as well. A TOP to POP has one,
+    "TOP", but its input block has it too, so the build writes neither for it."""
     for token, info in input_limits.conversion_params().items():
         code = info["required"]
         labels = [label for label, codes in param_names.labels_of(token).items() if code in codes]
-        assert set(labels) <= {code}, (token, labels)
+        meant = [label for label in labels
+                 if param_names.codes_given({label: "s"}, token)[label] == code]
+        assert set(meant) <= {code}, (token, labels)
+        assert set(labels) <= {code} or (token, labels) == ("POP:topto", ["top"])

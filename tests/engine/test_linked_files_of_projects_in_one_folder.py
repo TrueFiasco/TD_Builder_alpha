@@ -57,13 +57,23 @@ def _linked(*operators):
     return {"standalone": False, "operators": list(operators), "connections": []}
 
 
+UNPACKED = re.compile(r"\.(toe|tox)\.(dir|toc)(/|$)")
+
+
 def _held(folder):
-    """{path: bytes} of everything a user has in the folder: the built files, the files
-    they link, the copies and the record. Not the unpacked working folders."""
+    """{path: content} of everything a user has in the folder: the built files, the files
+    they link, the copies and what the record says of them. Not the unpacked working folders,
+    nor their entries in the record: a build that is not packed leaves and notes them too
+    (ticket 271), so that the next one knows them for its own."""
     folder = Path(folder)
-    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*"))
-            if p.is_file() and not re.search(r"\.(toe|tox)\.(dir|toc)(/|$)",
-                                             p.relative_to(folder).as_posix())}
+    held = {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*"))
+            if p.is_file() and not UNPACKED.search(p.relative_to(folder).as_posix())}
+    record = json.loads(held.pop(og.RECORD_NAME, b"{}"))
+    builds = {artifact: {rel: sha for rel, sha in files.items() if not UNPACKED.search(rel)}
+              for artifact, files in record.get("builds", {}).items()}
+    if any(builds.values()):
+        held[og.RECORD_NAME] = builds, record["links"]
+    return held
 
 
 def _link(folder, artifact, dat="glsl1_pixel"):
@@ -265,17 +275,57 @@ def test_a_wire_that_is_not_in_the_files_leaves_every_file_as_it_was(tmp_path, p
     assert _held(tmp_path) == before
 
 
+def _in_two_components(first, second, other="glsl1"):
+    """Two components of one linked design, each with a GLSL TOP."""
+    return _linked(*({"name": comp, "type": "base", "family": "COMP",
+                      "operators": [_glsl(text, name)]}
+                     for comp, name, text in (("a", "glsl1", first), ("b", other, second))))
+
+
+def _shown(folder, artifact, *dats):
+    """[(the file it links, what is in that)] for DATs of a built project, by their paths."""
+    top = Path(folder) / f"{artifact}.dir" / "project1"
+    links = [re.search(r'^file 0 "?([^"\n]+)"?$', (top / f"{dat}.parm").read_text(
+        encoding="utf-8"), re.M).group(1) for dat in dats]
+    return [(rel, (Path(folder) / rel).read_text(encoding="utf-8")) for rel in links]
+
+
 @pytest.mark.parametrize("other", ["glsl1", "Glsl1"])
-def test_two_operators_that_need_one_file_are_still_refused(tmp_path, packs, other):
-    """Two components of one linked build with a GLSL TOP of one name: their shaders go to
-    one file (one on Windows, whatever the letter case), so the build stops and names the
-    text that would be lost. It leaves nothing behind."""
-    design = _linked(*({"name": comp, "type": "base", "family": "COMP",
-                        "operators": [_glsl(text, name)]}
-                       for comp, name, text in (("a", "glsl1", RED), ("b", other, GREEN))))
-    with pytest.raises(ValueError, match="glsl1_pixel"):
-        _make(tmp_path, "p.toe", design)
-    assert _held(tmp_path) == {}
+def test_two_operators_of_one_name_have_a_file_each(tmp_path, packs, other):
+    """Two components of one linked build with a GLSL TOP of one name (one file name on
+    Windows, whatever the letter case). The second shader has a file under its component's
+    name (ticket 97); the build was stopped here."""
+    _make(tmp_path, "p.toe", _in_two_components(RED, GREEN, other))
+    assert _shown(tmp_path, "p.toe", "a/glsl1_pixel", f"b/{other}_pixel") == [
+        (PIXEL, RED), (f"shaders/b/{other}_pixel.glsl", GREEN)]
+
+
+@pytest.mark.parametrize("project", ["proj_b", "b"])
+def test_and_beside_another_project_too(tmp_path, packs, project):
+    """The two rules together, also for a project with the name of one of its components:
+    four shaders in one folder are four files, and a rebuild finds its own two again."""
+    dats = "a/glsl1_pixel", "b/glsl1_pixel"
+    _make(tmp_path, "proj_a.toe", _in_two_components(RED, GREEN))
+    others = _shown(tmp_path, "proj_a.toe", *dats)
+    files = []
+    for first, second in ((BLUE, _shader("0,0,0,1")), (_shader("1,1,1,1"), _shader("1,1,0,1"))):
+        _make(tmp_path, f"{project}.toe", _in_two_components(first, second))
+        own = _shown(tmp_path, f"{project}.toe", *dats)
+        assert [text for _rel, text in own] == [first, second]
+        assert _shown(tmp_path, "proj_a.toe", *dats) == others
+        files.append([rel for rel, _text in own])
+    assert files[0] == files[1] and len({rel for rel, _text in others}.union(files[0])) == 4
+    assert not (tmp_path / og.BACKUP_DIR).exists()
+
+
+def test_an_embedded_build_takes_no_file_for_an_edit_of_another_operator(tmp_path, packs):
+    """``b/glsl1`` gives no shader, and the one of ``a/glsl1``, which an earlier linked build
+    left in the folder, is not an edit of it."""
+    _make(tmp_path, "p.toe", _in_two_components(RED, None))
+    b, _ = _make(tmp_path, "p.toe", {**_in_two_components(RED, None), "standalone": True})
+    assert not [w for w in b.build_warnings if "did NOT use it" in w], b.build_warnings
+    said = " ".join(w for w in b.build_warnings if "no longer used" in w)
+    assert PIXEL in said and "shaders/b/glsl1_pixel.glsl" in said, b.build_warnings
 
 
 @pytest.mark.parametrize("kind", ["toe", "tox"])

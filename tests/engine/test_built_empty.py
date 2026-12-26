@@ -343,6 +343,8 @@ def test_a_wire_out_of_it_is_refused_with_what_works(tmp_path, case):
     """TouchDesigner drops it. "Add an Out op inside" was no help: that one carries nothing."""
     design, path, comp, place = WIRED[case]
     said = NO_WIRE[comp].replace("'c'", f"'{path}'")[:-1] + f" ({place})."
+    if "parent form" in case:       # in the design's list the wire names it by its path
+        said = said.replace('"from": "c/', f'"from": "{path}/')
     with pytest.raises(DesignError) as judged:
         _network(design)
     assert str(judged.value) == said

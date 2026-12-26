@@ -3,12 +3,12 @@
 * An empty source parameter (``"sop": ""``) counted as set, so the wire beside it did
   nothing. It counts as left out, as a helper DAT's link does (ticket 160). A design that
   wants the parameter empty writes ``{"raw": ""}`` (ticket 105).
-* Two conversion operators have an input of their own: CHOP to SOP (the SOP it changes) and
-  TOP to CHOP (a CHOP with its sample positions). What was wired in there was written as
-  the source as well: a SOP as ``chop``, a CHOP as ``top``. Only a wire from the family the
-  parameter reads is a source, on each of the seven.
+* Three conversion operators have an input of their own: CHOP to SOP and DAT to SOP (the SOP
+  they change) and TOP to CHOP (a CHOP with its sample positions). What was wired in there was
+  written as the source as well: a SOP as ``chop``, a CHOP as ``top``. Only a wire from the
+  family the operator reads is a source, on each of them.
 * td_validate notes a conversion operator with no source at all.
-* The other five have no input. A wire of their own family is refused (ticket 232):
+* The others have no input. A wire of their own family is refused (ticket 232):
   TouchDesigner drops it, and it sets no parameter.
 
 Everything but the last tests runs without a knowledge base.
@@ -32,7 +32,7 @@ for _p in (str(_REPO_ROOT), str(_REPO_ROOT / "MCP" / "server_core")):
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
-from core import input_limits, wires  # noqa: E402
+from core import design_parts, input_limits, wires  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 
@@ -46,13 +46,24 @@ CONVERSIONS = [
     ("SOP", "SOP:chopto", "chop", "CHOP", "noise"),
     ("DAT", "DAT:chopto", "chop", "CHOP", "noise"),
     ("DAT", "DAT:sopto", "sop", "SOP", "box"),
+    ("POP", "POP:chopto", "chop", "CHOP", "noise"),     # these nine since ticket 286
+    ("POP", "POP:sopto", "sop", "SOP", "box"),
+    ("POP", "POP:topto", "input0top", "TOP", "noise"),
+    ("POP", "POP:datto", "pointsdat", "DAT", "table"),
+    ("SOP", "SOP:datto", "pointsdat", "DAT", "table"),
+    ("CHOP", "CHOP:popto", "pop", "POP", "box"),
+    ("SOP", "SOP:popto", "pop", "POP", "box"),
+    ("TOP", "TOP:popto", "pop", "POP", "box"),
+    ("DAT", "DAT:popto", "pop", "POP", "box"),
 ]
 EACH = pytest.mark.parametrize("family,kind,parameter,reads,source", CONVERSIONS,
                                ids=[c[1] for c in CONVERSIONS])
 BOTH = pytest.mark.parametrize("mode", ["toe", "tox"])
-# the two with an input of their own, and an operator that input takes
-OWN_INPUT = pytest.mark.parametrize("family,kind,parameter,takes", [
-    ("SOP", "SOP:chopto", "chop", "grid"), ("CHOP", "CHOP:topto", "top", "noise")])
+# the three with an input of their own, an operator that input takes, and one they read
+OWN_INPUT = pytest.mark.parametrize("family,kind,parameter,takes,reads,source", [
+    ("SOP", "SOP:chopto", "chop", "grid", "CHOP", "noise"),
+    ("CHOP", "CHOP:topto", "top", "noise", "TOP", "noise"),
+    ("SOP", "SOP:datto", "pointsdat", "grid", "DAT", "table")])
 
 
 @pytest.fixture(autouse=True)
@@ -121,6 +132,12 @@ def _inputs(root, op):
 def _rules(design, notes=None):
     return wires.design_wire_problems(copy.deepcopy(design), None, input_limits.limits_for_node,
                                       notes=notes)
+
+
+def _as_built(design):
+    """The design the wire rules are asked about: an operator that names a ``"parent"`` is
+    inside it (core/parent_form.py)."""
+    return design_parts.settle(copy.deepcopy(design)).design.network
 
 
 # ---------------------------------------------------------------------------
@@ -220,7 +237,7 @@ def _shape(name, family, kind):
 @pytest.mark.parametrize("wire,row", [("g", "g"), ("shape", "shape/out1"),
                                       ("shape/out1", "shape/out1")])
 def test_what_is_wired_into_its_own_input_is_no_source(tmp_path, mode, family, kind, parameter,
-                                                       takes, wire, row):
+                                                       takes, reads, source, wire, row):
     ops = [_op("g", family, takes), _shape("shape", family, takes), _op("s", family, kind)]
     root = _write(tmp_path, _levels(*ops, conns=[(wire, "s")]), mode)
     for at in ("s", "x/s"):
@@ -231,11 +248,11 @@ def test_what_is_wired_into_its_own_input_is_no_source(tmp_path, mode, family, k
 @BOTH
 @OWN_INPUT
 def test_a_source_parameter_stays_when_the_wire_is_no_source(tmp_path, mode, family, kind,
-                                                             parameter, takes):
+                                                             parameter, takes, reads, source):
     """A wire into the operator's own input names nothing the parameter could read: an empty
     one stays empty, and one that is set keeps its operator."""
     for i, (given, line) in enumerate((("", '""'), ("n", "n"))):
-        design = _top(_op("g", family, takes), _op("n", parameter.upper(), "noise"),
+        design = _top(_op("g", family, takes), _op("n", reads, source),
                       _op("s", family, kind, parameters={parameter: given}), conns=[("g", "s")])
         root = _write(tmp_path / str(i), design, mode)
         assert _lines(root, "s", parameter) == [f"{parameter} 0 {line}"]
@@ -246,8 +263,8 @@ def test_a_source_parameter_stays_when_the_wire_is_no_source(tmp_path, mode, fam
 # An operator with no input at all (ticket 232)
 # ---------------------------------------------------------------------------
 
-# Five of the seven have none: TouchDesigner 2025.33550 drops a wire of their own family.
-WITH_NO_INPUT = [c for c in CONVERSIONS if c[1] not in ("SOP:chopto", "CHOP:topto")]
+# All but three have none: TouchDesigner 2025.33550 drops a wire of their own family.
+WITH_NO_INPUT = [c for c in CONVERSIONS if c[1] not in ("SOP:chopto", "CHOP:topto", "SOP:datto")]
 NO_INPUT = pytest.mark.parametrize("family,kind,parameter,reads,source", WITH_NO_INPUT,
                                    ids=[c[1] for c in WITH_NO_INPUT])
 
@@ -338,14 +355,14 @@ def test_a_palette_component_and_a_docked_dat_are_judged_too(tmp_path, monkeypat
             assert not list(folder.rglob("*.n"))
 
 
-def test_an_operator_of_the_parent_form_is_refused_too(tmp_path):
+@BOTH
+def test_an_operator_of_the_parent_form_is_refused_too(tmp_path, mode):
     design = _top(_op("a", "COMP", "base"), _op("g", "CHOP", "noise", parent="a"),
                   _op("s", "CHOP", "CHOP:sopto", parent="a"), conns=[("a/g", "a/s")])
-    said, = wires.design_wire_problems(copy.deepcopy(design), None, input_limits.limits_for_node,
-                                       as_tox=True)
+    said, = _rules(_as_built(design))
     assert "an input it does not have" in said
     with pytest.raises(ValueError, match="an input it does not have"):
-        _write(tmp_path, design, "tox")
+        _write(tmp_path, design, mode)
 
 
 @BOTH
@@ -382,16 +399,19 @@ def test_a_source_above_the_operator_still_sets_the_parameter(tmp_path, mode):
     assert _lines(_write(tmp_path, design, mode), "x/s", "chop") == ["chop 49 0 op('../n')"]
 
 
-def test_a_sop_of_the_parent_form_is_an_input_too(tmp_path):
+@BOTH
+def test_a_sop_of_the_parent_form_is_an_input_too(tmp_path, mode):
     design = _top(_op("a", "COMP", "base"), _op("g", "SOP", "grid", parent="a"),
                   _op("s", "SOP", "SOP:chopto", parent="a"), conns=[("g", "s")])
-    root = _write(tmp_path, design, "tox")
+    root = _write(tmp_path, design, mode)
     assert _lines(root, "a/s", "chop") == [] and _inputs(root, "a/s") == ["0\tg"]
 
 
+@BOTH
 @pytest.mark.parametrize("order", [1, -1], ids=["a first", "b first"])
 @pytest.mark.parametrize("family,lines", [("SOP", []), ("CHOP", ["chop 49 0 op('{}')"])])
-def test_a_source_of_the_parent_form_is_looked_up_in_its_parent(tmp_path, family, lines, order):
+def test_a_source_of_the_parent_form_is_looked_up_in_its_parent(tmp_path, mode, family, lines,
+                                                                order):
     """``a/out1``, and an operator whose name another parent uses too: the family is the
     one of the operator the wire comes from."""
     other = "CHOP" if family == "SOP" else "SOP"
@@ -402,17 +422,14 @@ def test_a_source_of_the_parent_form_is_looked_up_in_its_parent(tmp_path, family
             ("a/s", "a/out1", "out1", _op("s", "SOP", "SOP:chopto", parent="a"))):
         target = "s" if at == "s" else "a/s"
         design = _top(*comps, *ops, node, conns=[(wire, target)])
-        root = _write(tmp_path / at.replace("/", "_"), design, "tox")
+        root = _write(tmp_path / at.replace("/", "_"), design, mode)
         assert _lines(root, at, "chop") == [ln.format(source) for ln in lines], at
         assert _inputs(root, at) == [f"0\t{source}"], at
         notes = []
-        assert wires.design_wire_problems(design, None, input_limits.limits_for_node,
-                                          notes=notes, as_tox=True) == []
-        # td_validate gives no note at all about an operator that names a parent
-        assert len(notes) == (family == "SOP" and at == "s"), at
+        assert _rules(_as_built(design), notes) == []
+        assert len(notes) == (family == "SOP") and all(f"'{at}'" in n for n in notes), notes
         node["parameters"] = {"chop": source}   # the wire's own source, and no other one
-        assert wires.design_wire_problems(design, None, input_limits.limits_for_node,
-                                          as_tox=True) == [], at
+        assert _rules(_as_built(design)) == [], at
 
 
 # ---------------------------------------------------------------------------
@@ -437,7 +454,8 @@ def test_an_operator_with_no_source_is_noted(family, kind, parameter, reads, sou
 
 
 @OWN_INPUT
-def test_an_operator_with_only_its_own_input_wired_has_no_source(family, kind, parameter, takes):
+def test_an_operator_with_only_its_own_input_wired_has_no_source(family, kind, parameter, takes,
+                                                                 reads, source):
     g, shape = _op("g", family, takes), _shape("shape", family, takes)
     s = _op("s", family, kind)
     for wire in ("g", "shape", "shape/out1"):
@@ -452,12 +470,13 @@ def test_an_operator_with_only_its_own_input_wired_has_no_source(family, kind, p
                                   {"name": "f", "type": "base", "family": "COMP",
                                    "external_tox": "f.tox"}], ids=["palette", "external_tox"])
 def test_nothing_is_said_of_a_component_whose_out_ops_are_not_known(node, family, kind,
-                                                                     parameter, takes):
+                                                                     parameter, takes, reads,
+                                                                     source):
     """Neither that its wire is no source, nor that it is a second one beside the
     parameter: it may be the operator's own input."""
     for given in ({}, {"parameters": {parameter: "n"}}):
         notes = []
-        design = _top(node, _op("n", parameter.upper(), "noise"), _op("s", family, kind, **given),
+        design = _top(node, _op("n", reads, source), _op("s", family, kind, **given),
                       conns=[("f", "s")])
         assert _rules(design, notes) == [] and notes == [], given
 

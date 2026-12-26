@@ -29,10 +29,10 @@ from typing import List, Tuple
 
 from . import custom_pars as _custom_pars
 from . import design as _design
+from . import operator_flags as _flags      # as a module: see built_empty
 from . import param_names as _names
 from . import param_values as _values
 from .node_layout import NOTE
-from .operator_flags import _listed
 
 _MASTER = "op.tdannotate"           # TouchDesigner's own, in an expression
 
@@ -95,16 +95,16 @@ def findings(design) -> List[str]:
                         + f" of '{node.rel_path}'")
     said = []
     if empty:
-        said.append(f"{_listed(empty)} (Annotate COMP) will be empty and show no text: "
+        said.append(f"{_flags._listed(empty)} (Annotate COMP) will be empty and show no text: "
                     f"TouchDesigner fills an Annotate COMP when it makes one, and the build "
                     f"writes only what the design lists.")
     if cloned:
-        said.append(f"{_listed(cloned)} (Annotate COMP) will show no text: \"clone\" without "
+        said.append(f"{_flags._listed(cloned)} (Annotate COMP) will show no text: \"clone\" without "
                     f"the other lines TouchDesigner saves with it does not make it whole, and "
                     f"its inside reports errors. Leave \"clone\" out.")
     if shortcut:
-        said.append(f"{_listed(shortcut)} (Annotate COMP) will not be whole: with \"clone\" and "
-                    f"\"parentshortcut\" and no extension its inside reports errors. Whether it "
+        said.append(f"{_flags._listed(shortcut)} (Annotate COMP) will not be whole: with "
+                    f"\"clone\" and \"parentshortcut\" and no extension its inside reports errors. Whether it "
                     f"shows its text was not checked in TouchDesigner. Leave \"clone\" and "
                     f"\"parentshortcut\" out.")
     if lost:

@@ -81,7 +81,7 @@ there.
 | get_network_patterns | READ_ONLY | KB query |
 | td_validate | READ_ONLY | pure validation |
 | td_convert | READ_ONLY | pure format transform |
-| get_expert_prompt | READ_ONLY | reads prompt files |
+| get_expert_prompt | READ_ONLY | reads prompt files and the how-to skill's files |
 | get_server_info | READ_ONLY | runtime identity |
 | expand_toe_file | READ_ONLY | reads a file; `toeexpand` writes only a temp dir cleaned up in `finally` — no persistent side effect |
 | td_build_status | READ_ONLY | polls in-memory job state |
@@ -106,7 +106,7 @@ there.
 | get_td_node_errors | READ_ONLY | |
 | get_td_classes | READ_ONLY | |
 | get_td_class_details | READ_ONLY | |
-| get_td_module_help | READ_ONLY | |
+| get_td_module_help | READ_ONLY | loads the module when it is not loaded, which runs its code; in read-only mode it answers for loaded ones only (MCP API 1.26.0) |
 | get_mutation_status | READ_ONLY | reports what committed since server start (post-timeout recovery); with `script_id`, returns a script's kept result |
 | get_cook_performance | READ_ONLY | reads cook times only (reading them does not cook); no undo step, the edit counter does not move (MCP API 1.13.0) |
 | **save_td_project** | **WRITE_CHECKPOINT** | default `checkpoint` mode: dialog-proof filesystem copy of the last-saved `.toe`; never mutates the graph; overwrites a stable target. `increment` mode saves to a new numbered file and moves the project there (not idempotent; see above) |
@@ -129,7 +129,9 @@ there.
 - The canonical operationId→class map for the live authorization tiering (D3) is
   `MCP/live_tool_risk.json`; the td-webserver reads it to build its policy map (opt-in
   read-only mode via `TD_BUILDER_LIVE_READONLY`), and the client annotations are
-  CI-locked to it.
+  CI-locked to it. Since MCP API 1.26.0 `mcp_webserver_base.tox` carries a copy of it: after a
+  change to the list the `.tox` is built again (a test compares the two), and until a user has
+  the new `.tox` the older list counts there.
 - The classification is regression-checked by `tests/unit/test_output_budgets.py` and
   `tests/unit/test_live_tool_risk.py`; `tests/unit/test_bridge_contract.py` holds
   `MCP/live_tool_risk.json` to the rows, operation by operation.

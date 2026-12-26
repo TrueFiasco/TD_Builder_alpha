@@ -17,11 +17,11 @@ User shows working widget configuration not in catalog.
 ```yaml
 widget_catalog:
   new_widget:
-    operator_type: "sliderCOMP"
+    palette_name: "sliderVert"
     outputs:
-      - channel: "v1"
+      - channel: "Value"    # read at the widget's `valueOut`, not assumed
         range: [0, 1]
-    default_size: [100, 100]
+    default_size: [450, 150]
     notes: "Discovered from user project"
 ```
 
@@ -133,8 +133,9 @@ event:
 Different widgets use different channel names depending on mode (a slider in X mode vs
 XY mode outputs different channels).
 
-**Solution**: Always check the KB (`get_operator_info` / `get_parameter_detail`) for exact
-output names — never guess.
+**Solution**: For a palette widget take the channel from `widget_catalog`: `Value` on most, not
+`v1` or `u`. For any other, check the KB (`get_operator_info` / `get_parameter_detail`) — never
+guess.
 
 ### 2. Panel Scaling
 
@@ -146,7 +147,8 @@ UI may look different at different resolutions.
 
 Order of inputs to mergeCHOP affects channel naming.
 
-**Solution**: Use renameCHOP after merge to ensure consistent names.
+**Solution**: Use one renameCHOP for each widget, before the merge: most widgets call their
+channel `Value`.
 
 ---
 

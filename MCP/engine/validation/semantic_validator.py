@@ -12,6 +12,7 @@ from typing import List, Dict, Any
 from core.component_registry import palette_name
 from core import op_types
 from core.item_lists import is_item
+from core.one_plane import reads as is_a_turn
 from core.param_groups import block_zero
 from core.models import ValidationError, StageReport, OperatorFamily, TDNetwork
 from core.operator_registry import OperatorRegistry
@@ -66,10 +67,10 @@ class SemanticValidator:
             # (FormatConverter.from_builder, by its place in ``operators``): its own,
             # never unknown.
             declared = getattr(network_json, "custom_par_names", None) or {}
-            # and the ones a loaded .tox declares, which no design lists (ticket 251)
-            loaded = getattr(network_json, "loaded_par_names", None) or {}
-            operators_data = [self._operator_to_dict(
-                op, [*(declared.get(place) or ()), *(loaded.get(place) or ())])
+            uniforms = getattr(network_json, "uniform_names", None) or {}
+            operators_data = [
+                {**self._operator_to_dict(op, declared.get(place)),
+                 "uniform_names": uniforms.get(place)}
                 for place, op in enumerate(network_json.operators)]
             # The nodes of a builder design below its top-level operators (containers and
             # what is inside them, at any depth): FormatConverter.from_builder keeps them
@@ -128,6 +129,9 @@ class SemanticValidator:
             # are in no KB list. On another family they have no effect and declare nothing.
             custom = (set(operator.get("custom_parameters") or ())
                       if family == OperatorFamily.COMP else set())
+            # A value under the name of a uniform the operator lists is that uniform's
+            # (core/glsl_uniforms.py, ticket 272).
+            custom |= set(operator.get("uniform_names") or ())
             param_errors = self._validate_parameters(family, type_name, parameters, index, path,
                                                      where, custom)
             errors.extend(param_errors)
@@ -255,6 +259,10 @@ class SemanticValidator:
                 # field (``vec1name`` beside ``vec0name``): the KB lists block 0 (ticket 248).
                 zero = block_zero(f"{family.value}:{type_name}", param_name)
                 if zero and self.registry.has_parameter(family, type_name, zero):
+                    continue
+                # ``rz`` on an operator with one angle: the build writes it as that angle, or
+                # says what it leaves out, and so does the td_rules stage (ticket 291).
+                if is_a_turn(f"{family.value}:{type_name}", param_name):
                     continue
                 spec = self.registry.get_operator(family, type_name)
                 current = spec.current_name(param_name) if spec else None

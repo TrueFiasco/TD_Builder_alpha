@@ -49,14 +49,60 @@ claude mcp add td-builder-live --scope user -e PYTHONIOENCODING=utf-8 -e "TD_API
 Claude Code then keeps the token in plain text in its configuration file (`.claude.json`), and
 `claude mcp get td-builder-live` prints it: do not share that output.
 
+**Two projects at once.** Two open projects with the component both use port 9981, and TouchDesigner
+does not say so: only one of them gets the calls, whichever window is in front, and the other one
+gets them when that one closes. `get_td_info` names the project that answers, and on Windows it says
+when a second TouchDesigner listens on the port. To work in both, give the second project a port of
+its own: set **Port** on its `mcp_webserver_base` component to 9982. It counts at once; save the
+project to keep it. Then add a second live server entry for it (the token is the same one):
+```powershell
+claude mcp add td-builder-live-2 --scope user -e PYTHONIOENCODING=utf-8 -e TD_API_URL=http://127.0.0.1:9982 -- "$ROOT\.venv\Scripts\python.exe" "$ROOT\MCP\live_server.py"
+```
+Claude then has every live tool twice, once for each project: say which project you mean.
+
 **Who can reach TouchDesigner.** By default the component's port, 9981, is open on every network
 interface, guarded by the token. To let only the machine TouchDesigner runs on reach it, set
 `TD_BUILDER_LIVE_LOCAL_ONLY=1` in the environment **TouchDesigner** starts with (not in the
-`claude mcp add` line) and restart TouchDesigner; it needs the component from MCP API 1.8.0 on. A
+`claude mcp add` line) and restart TouchDesigner; it needs the component from MCP API 1.8.0 on, and
+TouchDesigner 2025.33070 or newer: with the lock on, the live tools get no answer on 2025.32820. A
 client on another machine is then refused, so the remote setup above works only with the lock off.
 How to set it and what it does: [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock".
 
 **On a network you do not control** (a venue, a shared office, public Wi-Fi), switch the lock on: the connection is plain HTTP, so the token crosses the network readable. A client on another machine then reaches TouchDesigner through an SSH tunnel or a VPN.
+
+### Live scripts and the app's permission check
+The live tool `execute_python_script` runs any Python in the open project. So Claude Code may ask you
+before it runs one, and in auto mode the app's own safety check may stop one, even a script you asked
+for. This is Claude Code's rule, not TD Builder's, and it holds in the Claude app's Code tab too. Allow
+a stopped script there, or, if this happens often, let live scripts run without the check. For
+that, add this to `~\.claude\settings.json` (all projects) or to `.claude\settings.local.json` in one
+project folder:
+```json
+{
+  "permissions": {
+    "allow": ["mcp__td-builder-live__execute_python_script"],
+    "ask": [
+      "mcp__td-builder-live__execute_python_script(script:*project.quit*)",
+      "mcp__td-builder-live__execute_python_script(script:*project.load*)"
+    ]
+  }
+}
+```
+If the file already has a `permissions` block, add the lines to its lists.
+- **What you give up:** the `allow` line lets **every** live script run, also one that deletes
+  operators or overwrites a file. Leave it out if the open project matters and has no copy.
+- **Closing a project:** the two `ask` lines keep the question for a script that closes the project or
+  loads another one over it; `ask` counts before `allow`. They need Claude Code 2.1.352 or newer, and
+  they compare text only: a script that reaches the project under another name is not asked about.
+- **What TD Builder does by itself:** with the webserver component from MCP API 1.26.0 on, a script
+  that closes or replaces a project with unsaved work is held back, and the answer lists the last
+  unsaved changes. A script that closes the project runs only when the call is repeated with the
+  statement that this work will be lost; one that loads another project waits until the work is saved
+  (from 1.27.0). **The assistant makes the statement, not you**, and not every change made by hand is
+  seen ([details](../../MCP/td-webserver/README.md), "A script that closes or replaces the project"). To be
+  asked yourself, keep the `ask` lines.
+
+The rules themselves: [Claude Code's page on permissions](https://code.claude.com/docs/en/permissions).
 
 ## 4. Install the skills
 The skill in [`Agents/td-builder-howto/`](../../Agents/td-builder-howto/) teaches Claude the
@@ -152,7 +198,18 @@ from a hand copy of the folder). A copy written by the script differs from the r
 comment after the frontmatter. On 2026-12-23 Claude Code on the maintainer's machine listed both
 skills from copies the script had written.
 
-Not run for this page: a session with a real model; `get_td_info` against a running TouchDesigner;
+On 2026-12-24 `claude doctor` of Claude Code 2.1.354 took the settings block of step 3 without a
+complaint, in an empty temporary configuration folder. The rules follow Claude Code's own page, read
+the same day; no live script was run against them.
+
+The `claude mcp add` line for a second project was run as written on 2026-12-24 with Claude Code
+2.1.354, in an empty throwaway configuration folder: both live servers stood in it, one for each port.
+On 2026-12-25 the live client, without Claude Code, asked two projects in two TouchDesigners
+(2025.33550, component 1.27.0): with both on 9981 `get_td_info` named the one that answers, and a
+**Port** set to 9982 counted about a second later, without a save or a new start.
+
+Not run for this page: a session with a real model; `get_td_info` from Claude Code
+against a running TouchDesigner; two projects in two TouchDesigners with a live server entry each;
 setting the lock; macOS or Linux (there, use `$ROOT/.venv/bin/python`, `python3` in place of
 `py -3.11`, and `/` in the paths); loading the second skill, `Agents/td-network-analysis`, in a
 session.

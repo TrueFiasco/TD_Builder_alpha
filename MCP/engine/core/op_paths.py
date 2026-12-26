@@ -184,17 +184,10 @@ def names_as_text(token: str, code: str, value, index=None) -> Optional[str]:
 
 def _judged_text(owner: str, code: str, value) -> Optional[str]:
     """The text a parameter's value is written as, or None for one nothing can judge: an
-    expression, a text the build writes as one, a number, nothing, a pattern."""
-    try:
-        value, expr, promote = _values.value_and_expr(owner, code, value)
-    except ValueError:
-        return None                       # a value no build writes; another check names it
-    if expr or not isinstance(value, str):
-        return None
-    if promote and _values.is_expression(value, code):
-        return None
-    text = value.strip()
-    if not text or text in _NO_TEXT or _PATTERN.search(text):
+    expression, a number, nothing, a pattern."""
+    text, is_code = _values.text_of(owner, code, value)
+    text = (text or "").strip()
+    if is_code or not text or text in _NO_TEXT or _PATTERN.search(text):
         return None
     return text
 
@@ -213,7 +206,7 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
     index = kb_index() if index is None else index
     nodes = list(tree.walk())
     if docked is None:
-        docked = _layout.docked_paths(tree.network, as_tox=tree.as_tox)
+        docked = _layout.docked_paths(tree)
     there = {n.scope + (n.name,) for n in nodes} | {tuple(p.split("/")) for p in docked}
     # what the design does not write the inside of: TouchDesigner's or a file's
     unknown = {n.scope + (n.name,) for n in nodes

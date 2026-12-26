@@ -249,6 +249,27 @@ def test_the_rows_on_which_the_live_advice_failed(case):
     assert after == moved(after, at)
 
 
+@pytest.mark.parametrize("role, menu", [("_primCompute", "primcomputemethod"),
+                                        ("_vertCompute", "vertcomputemethod")])
+def test_place_keeps_the_row_of_a_built_glsl_copy_pop(role, menu):
+    """A build shows the DAT of a method on Custom Shader (ticket 337) and puts it before the
+    Info DAT. ``place()`` goes by what is shown, so it leaves that row as it is. One made live
+    hides the DAT, and has it last."""
+    design = {"operators": [{"name": "h1", "type": "glslcopy", "family": "POP",
+                             "parameters": {menu: "custom"}, "position": [0, 0]}]}
+    built = {n: t[:2] for n, t in layout.design_layout(design)[""].items()}
+    other = "_vertCompute" if role == "_primCompute" else "_primCompute"
+    one = host("POP:glslcopy", without=(other,))
+    (dat,) = [d for d in one.docked if d.name.endswith(role)]
+    dat.showDocked = True
+    docked.place(one, 0, 0)
+    assert {n: t[:2] for n, t in tiles(one).items()} == built
+    assert built["h1" + role][0] < built["h1_info"][0]
+    dat.showDocked = False
+    docked.place(one, 0, 0)
+    assert dat.nodeX == max(d.nodeX for d in one.docked) != built[dat.name][0]
+
+
 def test_steps_in_two_components_say_where():
     pair = [docked.place(host("TOP:glsl", f"h{i}"), 150 * i, 0) for i in (1, 2)]
     text = _said(_capture("TOP:glsl", *pair) + _capture("TOP:glsl", *pair, scope="/p/c"))

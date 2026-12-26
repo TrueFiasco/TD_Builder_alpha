@@ -20,13 +20,16 @@
   - A DAT with a `"file"` is synced also without `"sync": true`; `"sync": false` stops it.
     `loadonstart` is written only as the design gives it: beside sync it does nothing.
   - A helper DAT that holds only its default text gets no file and no link, in any build, also
-    with `"standalone": false` (owner ruling): there is no `scripts/` folder of default scripts.
-    A file with a text of its own that is there already is taken and linked.
+    with `"standalone": false` (owner ruling): a design with no text of its own writes no
+    folder. A text that differs from the default only in line ends, or in white space at the end
+    of a line or of the text, is the default text.
+  - No build takes a text from a file the design does not name. Where such a helper has a file
+    in the output folder, from an earlier build or edited by hand, the file is left in place and
+    `warnings` names it. A build with `"standalone": false` used to link it.
   - No build writes an empty file any more. A `"file"` that is not there, with no text in the
     design, keeps its link, and `warnings` says that the DAT is empty.
-  - A rebuild keeps a file edited by hand as a copy under `Backup/` and says so, as a linked
-    build did. Where the design gives an operator no text and its file is there already, the
-    DAT gets that text, and `warnings` says so.
+  - A rebuild that writes over a file edited by hand keeps a copy under `Backup/` and says so,
+    as a linked build did.
   - Two DATs with two texts for one `"file"`, and a `.tsv` for cells with a tab or a line end,
     are now refused in a default build too, with what works. A table the builder names itself
     gets a `.csv` in that case.

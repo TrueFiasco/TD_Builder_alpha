@@ -122,6 +122,10 @@ class OutputGuard:
         """This project's own builds last wrote `rel` with this content."""
         return any(self._mine(a) for a in self._writers(rel, digest, self._read_record()))
 
+    def wrote(self, rel: str, data: bytes) -> bool:
+        """This project's own builds last wrote `rel`, and it still holds that: `data`."""
+        return self._known(rel, _sha(data))
+
     def _note(self, wrote: dict, linked=None):
         """Note what this build wrote ({rel: sha256}) and, when given, the files it links.
         Re-read just before writing so another project's entries written meanwhile are

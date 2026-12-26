@@ -249,43 +249,80 @@ def test_two_dats_of_one_file_hold_the_same(tmp_path, first):
     assert b.build_warnings == []
 
 
-def test_a_helper_file_that_was_there_is_taken_and_said(tmp_path):
-    bare = {k: v for k, v in GLSL.items() if k != "shader"}
-    file = "shaders/glsl1_pixel.glsl"
-    b = _build(tmp_path, [bare], files={file: b"// another one's\n"})
-    assert _inside(b, "glsl1_pixel") == "// another one's\n"
-    assert _beside(tmp_path)[file] == b"// another one's\n"
+HELPERS = [(token, spec) for token, specs in
+           json.loads((REPO / "KB/docked_dats.json").read_text(encoding="utf-8")).items()
+           for spec in specs if spec.get("stub")]
+
+
+@pytest.mark.parametrize("token, spec", HELPERS, ids=[t + s["suffix"] for t, s in HELPERS])
+def test_the_default_text_given_by_the_design_is_no_text_of_its_own(tmp_path, token, spec):
+    """For each helper DAT there is: line ends and white space at the end of a line or of the
+    text make it no other text. Anything else does, and then it has its file."""
+    family, _, kind = token.partition(":")
+    dat, stub = "h1" + spec["suffix"], spec["stub"]
+    host = {"name": "h1", "type": kind, "family": family}
+    field = design_parts.named_field(spec["role"])
+    file = design_parts.linked_name(spec, dat)
+    ends = [stub, stub.replace("\n", "\r\n"), stub.rstrip() + "\n\n",
+            "\n".join(line + "  " for line in stub.split("\n")) + "\n \n"]
+    if spec["dat"] == "table":
+        ends.append([row.split("\t") for row in stub.split("\n")])
+    for n, text in enumerate(ends):
+        b = _build(tmp_path / f"default{n}", [{**host, field: text}])
+        assert (_link(b, dat), _beside(tmp_path / f"default{n}"), b._linked_files) == ([], {}, [])
+        assert b.files_needed().startswith("none: ")
+    b = _build(tmp_path / "own", [{**host, field: "z" + stub}])
+    assert _link(b, dat)[0] == f"file 0 {file}" and set(_beside(tmp_path / "own")) == {file}
+
+
+def test_every_role_of_a_helper_is_asked():
+    assert {spec["role"] for _token, spec in HELPERS} == {
+        "callbacks", "pixel", "vertex", "compute", "ptCompute", "vertCompute", "primCompute",
+        "keys", "coefficients", "filterdat", "grouptable", "list", "mappingtable",
+        "routingtable", "rules"}
+
+
+BARE = {k: v for k, v in GLSL.items() if k != "shader"}
+PIXEL = "shaders/glsl1_pixel.glsl"
+NO_LONGER = (f"{PIXEL} in the output folder, left by an earlier build of p.toe, is no longer used: "
+             f"this one does not link it, so editing it changes nothing. Left in place, not "
+             f"deleted.")
+
+
+@pytest.mark.parametrize("now", [BARE, {**GLSL, "shader": "default"}], ids=["none", "the default"])
+def test_a_helper_whose_text_the_design_dropped_leaves_its_file(tmp_path, now):
+    default = _inside(_build(tmp_path / "other", [BARE]), "glsl1_pixel")
+    now = {**now, **({"shader": default + "\n"} if "shader" in now else {})}
+    _build(tmp_path, [GLSL])
+    b = _build(tmp_path, [now])
+    assert _inside(b, "glsl1_pixel").rstrip() == default.rstrip()
+    assert _link(b, "glsl1_pixel") == [] and b.files_needed().startswith("none: ")
+    assert _beside(tmp_path)[PIXEL] == SHADER.encode("utf-8")
+    assert b.build_warnings == [NO_LONGER]
+
+
+@pytest.mark.parametrize("way", [{}, {"standalone": False}, {"standalone": True}],
+                         ids=["left out", "false", "true"])
+@pytest.mark.parametrize("data", [b"// mine\n", b"\xfc", b""], ids=["a text", "no UTF-8", "empty"])
+def test_a_file_the_design_says_nothing_of_is_not_taken(tmp_path, way, data):
+    b = _build(tmp_path, [BARE], files={PIXEL: data}, **way)
+    assert "// Example Pixel Shader" in _inside(b, "glsl1_pixel")
+    assert _link(b, "glsl1_pixel") == [] and _beside(tmp_path) == {PIXEL: data}
     assert b.build_warnings == [
-        f"'glsl1_pixel': the design gives it no text, and '{file}' was in the output folder "
-        f"already (an earlier build's, or edited by hand), so 'glsl1_pixel' has the text of that "
-        f"file. If it is not meant for this one, give the text as \"shader\" of 'glsl1'."]
-    # what the sentence advises works, and nothing that was there is lost
-    b = _build(tmp_path, [{**bare, "shader": SHADER}])
-    assert _inside(b, "glsl1_pixel") == SHADER
-    assert _beside(tmp_path)[file] == SHADER.encode("utf-8")
-    assert b"// another one's\n" in [
-        data for rel, data in _beside(tmp_path).items() if rel.startswith("Backup/")]
-    assert len([w for w in b.build_warnings if "Backup/" in w]) == 1
+        f"'glsl1_pixel': found '{PIXEL}' in the output folder (hand-edited?) and did NOT use it: "
+        f"the design gives 'glsl1_pixel' no text of its own, so it holds its default text. If "
+        f"that file is meant for it, give its text as \"pixel_shader\" of 'glsl1'."]
+    # what the sentence advises works
+    if data == b"// mine\n":
+        b = _build(tmp_path, [{**BARE, "pixel_shader": data.decode()}], **way)
+        assert _inside(b, "glsl1_pixel") == "// mine\n" and _beside(tmp_path) == {PIXEL: data}
 
 
-def test_a_helper_file_without_a_text_of_its_own_is_not_linked(tmp_path):
-    """An empty one, or the default text an earlier linked build put there."""
-    bare = {k: v for k, v in GLSL.items() if k != "shader"}
-    text = _inside(_build(tmp_path / "1", [bare]), "glsl1_pixel")
-    for n, data in enumerate((b"", text.encode("utf-8"))):
-        b = _build(tmp_path / f"there{n}", [bare], files={"shaders/glsl1_pixel.glsl": data})
-        assert (_inside(b, "glsl1_pixel"), _link(b, "glsl1_pixel")) == (text, [])
-        assert _beside(tmp_path / f"there{n}") == {"shaders/glsl1_pixel.glsl": data}
-
-
-@pytest.mark.parametrize("dat", ["glsl1_pixel", "t"])
-def test_a_file_that_is_no_utf8_is_linked_and_named(tmp_path, dat):
-    bare = {k: v for k, v in GLSL.items() if k != "shader"}
-    file = "shaders/glsl1_pixel.glsl" if dat == "glsl1_pixel" else "a.txt"
-    b = _build(tmp_path, [bare if dat != "t" else _dat(file=file)], files={file: b"\xfc"})
-    assert _inside(b, dat) is None and _beside(tmp_path)[file] == b"\xfc"
+def test_a_file_that_is_no_utf8_is_linked_and_named(tmp_path):
+    b = _build(tmp_path, [_dat(file="a.txt")], files={"a.txt": b"\xfc"})
+    assert _inside(b, "t") is None and _beside(tmp_path)["a.txt"] == b"\xfc"
     assert len(b.build_warnings) == 1 and "is not UTF-8 (byte 0xfc" in b.build_warnings[0]
-    assert f"(not {dat}, whose text is in the file alone)" in b.files_needed()
+    assert "(not t, whose text is in the file alone)" in b.files_needed()
 
 
 def test_a_file_edited_by_hand_is_kept_beside_the_new_one(tmp_path):
@@ -326,8 +363,7 @@ def test_the_short_named_files_of_an_older_component_are_said(tmp_path):
         ".td_builder_written.json": json.dumps(record).encode(),
         "shaders/glsl1_pixel.glsl": b"old"})
     assert b.build_warnings == [
-        "shaders/glsl1_pixel.glsl in the output folder, left by an earlier build of p.tox, is "
-        "not linked by this one: editing it changes nothing. Left in place, not deleted."]
+        NO_LONGER.replace("p.toe", "p.tox")]
     assert _beside(tmp_path)["shaders/glsl1_pixel.glsl"] == b"old"
 
 

@@ -367,6 +367,19 @@ def same_text(a, b) -> bool:
     return same_rows(a, b) if isinstance(a, list) or isinstance(b, list) else False
 
 
+def own_text(spec: dict, value) -> bool:
+    """``value`` is a text of the design's own for the helper DAT of ``spec``, and not the
+    default text the DAT has without one. Line ends, and white space at the end of a line or of
+    the text, make no other text. The one word on which helper DATs get a file (owner ruling,
+    ticket 336; ``design.LINKED_BY_DEFAULT`` says whether a build links any)."""
+    def plain(text):
+        rows = table_rows(text) if spec["dat"] == "table" else [
+            [line] for line in (text or "").replace("\r\n", "\n").split("\n")]
+        rows = ["\t".join(map(str, row)).rstrip() for row in rows]
+        return "\n".join(rows).rstrip()
+    return bool(value) and plain(value) != plain(spec.get("stub"))
+
+
 def same_rows(a, b) -> bool:
     """Two values, text or lists, stand for the same rows of a table."""
     return _trimmed(table_rows(a)) == _trimmed(table_rows(b))

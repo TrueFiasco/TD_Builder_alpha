@@ -334,7 +334,7 @@ def test_standalone_warns_when_a_hand_edited_docked_file_is_ignored(tmp_path):
     b = _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=True)
     ws = [w for w in b.build_warnings if "shaders/fs/st_pixel.glsl" in w]
     assert len(ws) == 1, b.build_warnings
-    assert "did NOT use it" in ws[0] and '"standalone": false' in ws[0], ws[0]
+    assert "did NOT use it" in ws[0] and "give its text as \"pixel_shader\" of 'st'" in ws[0], ws
     assert "HAND EDIT" not in _text(_op_dir(tmp_path), "st_pixel")
 
 

@@ -179,7 +179,8 @@ def test_the_check_reads_the_linked_file_and_not_the_writer_s_word_for_it(tmp_pa
     monkeypatch.setattr(output_guard.OutputGuard, "plan", spoiled)
     with pytest.raises(ValueError, match="the rows of 'ramp1_keys'"):
         run(tmp_path, {"standalone": False, "operators": [
-            {"name": "ramp1", "type": "ramp", "family": "TOP", "keys": KEYS}]}, False)
+            {"name": "ramp1", "type": "ramp", "family": "TOP",
+             "keys": KEYS + [["2", "0", "0", "0", "1"]]}]}, False)      # not the default rows
 
 
 def test_the_check_does_not_share_the_splitter_s_fault(tmp_path, monkeypatch):

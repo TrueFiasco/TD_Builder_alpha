@@ -2085,8 +2085,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         is_, it = ("is", "it") if len(unused) == 1 else ("are", "them")
         if not self.standalone:
             self._warn(f"{', '.join(unused)} in the output folder, left by an earlier build of "
-                       f"{self._artifact or 'the built file'}, {is_} not linked by this one: "
-                       f"editing {it} changes nothing. Left in place, not deleted.")
+                       f"{self._artifact or 'the built file'}, {is_} no longer used: this one "
+                       f"does not link {it}, so editing {it} changes nothing. Left in place, not "
+                       f"deleted.")
             return
         self._warn(f"{', '.join(repr(f) for f in folders)} in the output folder "
                    f"{'is' if len(folders) == 1 else 'are'} no longer used: "
@@ -2335,52 +2336,21 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 rel = (parts.linked_as.get((id(op), spec.get("suffix", "")))
                        if parts is not None else None) or _PARTS.linked_name(spec, child)
                 body = authored or spec.get("stub", "")
-                if not self._link_helpers:
-                    # Nothing linked. An on-disk file is NOT read here: the builder
-                    # picked this file name, and in a shared output folder it may belong to
-                    # an unrelated earlier build of an op with the same name.
-                    found = self.output_dir / rel
-                    if found.is_file():
-                        self._unused_files.append(rel)
-                    if not authored and found.is_file() and \
-                            not self._guard().linked_by(rel, same_project=True):
-                        try:
-                            edited = found.read_bytes().decode("utf-8") != spec.get("stub", "")
-                        except (OSError, UnicodeDecodeError):
-                            edited = True
-                        if edited:
-                            w = (f"'{child}': found '{rel}' in the output folder (hand-edited?) and "
-                                 f"did NOT use it -- this standalone build embeds the stub. "
-                                 f"Put the text in the design (e.g. `{host_name}`'s "
-                                 f"`{spec.get('role') or 'shader'}` field), or build with "
-                                 f"\"standalone\": false to link the file.")
-                            self.build_warnings.append(w)
-                            self.log(f"    WARNING: {w}")
-                            self._files_spoken_for.add(rel)
-                    parm = "?\n"
+                parm = "?\n"
+                own = _PARTS.own_text(spec, authored)
+                if own and self._link_helpers:
+                    # Design-authored content is the source of truth. Replacing a file the
+                    # builder did not last write keeps a Backup/ copy first (output_guard) and
+                    # the build's warnings say where. Relative path (ticket 17): TD resolves it
+                    # against the open project's folder. _parm_line still quotes it if the name
+                    # carries a space.
+                    self._guard().plan(rel, _PARTS.linked_bytes(body, dat == "table", rel))
+                    self._linked_files.append(rel)
+                    parm += (_parm_line("file", 0, rel) + "\n"
+                             + _parm_line("syncfile", 0, "on") + "\n"
+                             + _parm_line("defaultreadencoding", 0, "utf8") + "\n")
                 else:
-                    # Design-authored content is the source of truth. When the design carries
-                    # none, an existing on-disk file is syncfile-authored work (a hand-edited
-                    # shader/script from a prior build) -- preserve it, never re-stub it, and
-                    # give the DAT the same text inside. Replacing a file the builder did not
-                    # last write keeps a Backup/ copy first (output_guard) and the build's
-                    # warnings say where. A helper with nothing but its default text gets no
-                    # file and no link (owner ruling, ticket 336).
-                    linked = True
-                    data = _PARTS.linked_bytes(body, dat == "table", rel)
-                    if authored:
-                        self._guard().plan(rel, data)
-                    else:
-                        body, linked = self._text_of_helper_file(child, f"DAT:{dat}", rel, data,
-                                                                 body, host_name, spec)
-                    parm = "?\n"
-                    if linked:
-                        # Relative path (ticket 17): TD resolves it against the open project's
-                        # folder. _parm_line still quotes it if the name carries a space.
-                        self._linked_files.append(rel)
-                        parm += (_parm_line("file", 0, rel) + "\n"
-                                 + _parm_line("syncfile", 0, "on") + "\n"
-                                 + _parm_line("defaultreadencoding", 0, "utf8") + "\n")
+                    self._leave_helper_file(child, rel, spec, host_name, own)
                 if body and dat == "text":
                     self._write_binary_text(f"{child_rel}.text", body)
                 elif body:
@@ -2409,30 +2379,32 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self.log(f"    [docking] {host_name}: {[s['suffix'] for s in specs]}")
         return wiring
 
-    def _text_of_helper_file(self, child: str, td_type: str, rel: str, data: bytes, stub,
-                             host_name: str, spec: dict):
-        """(What the helper DAT ``child`` holds when the design gives it no text, whether it is
-        linked to its file ``rel``.) The default text ``stub`` (``data`` in a file) and no link,
-        unless the file is there already with a text of its own: then that one, and the link."""
-        if not self._guard().has(rel):
-            return stub, False
-        there = self._bytes_of_file(child, rel)
-        if there == data:
-            return stub, False
-        text, wrong = _DAT_FILES.linked_file_text(there)
-        if wrong:
-            self._only_in_file.append((child, rel))
-            self._warn(_DAT_FILES.not_utf8_message(child, td_type, rel, wrong, helper=True))
-            return None, True
-        held = _DAT_FILES.held_text(td_type, rel, text)
-        if held is None:
-            return stub, False
-        field = _PARTS.role_fields(spec.get("role"))[0]
-        self._warn(f"'{child}': the design gives it no text, and '{rel}' was in the output "
-                   f"folder already (an earlier build's, or edited by hand), so '{child}' has "
-                   f"the text of that file. If it is not meant for this one, give the text as "
-                   f"\"{field}\" of '{host_name}'.")
-        return held, True
+    def _leave_helper_file(self, child: str, rel: str, spec: dict, host_name: str, own: bool):
+        """``rel``, the file the helper DAT ``child`` would have, is not linked. It is NOT read
+        for a text: the builder picked its name, and it may belong to an unrelated earlier build
+        of an operator with the same name. One that is there is named: as no longer used
+        (``_report_unused_files``), or, when no build wrote what it holds and the design gives
+        the DAT no text of its own (``own``), as a possible edit by hand that is not used."""
+        found = self.output_dir / rel
+        if not found.is_file():
+            return
+        self._unused_files.append(rel)
+        guard = self._guard()
+        if own or guard.linked_by(rel, same_project=True):
+            return
+        try:
+            data = found.read_bytes()
+            text = data.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            text = None
+        if text is not None and (guard.wrote(rel, data) or
+                                 text and not _PARTS.own_text(spec, text)):
+            return
+        self._warn(f"'{child}': found '{rel}' in the output folder (hand-edited?) and did NOT "
+                   f"use it: the design gives '{child}' no text of its own, so it holds its "
+                   f"default text. If that file is meant for it, give its text as "
+                   f"\"{_PARTS.named_field(spec.get('role'))}\" of '{host_name}'.")
+        self._files_spoken_for.add(rel)
 
     def _authored_for_role(self, op: dict, role: str, allow_generic: bool = False,
                            in_callbacks: bool = False):

@@ -113,15 +113,11 @@ def linked_file_text(data: bytes) -> Tuple[str, Optional[UnicodeDecodeError]]:
         return data.decode("utf-8", "replace"), error
 
 
-def not_utf8_message(dat: str, token: str, file: str, error: UnicodeDecodeError,
-                     helper: bool = False) -> str:
+def not_utf8_message(dat: str, token: str, file: str, error: UnicodeDecodeError) -> str:
     """A linked build's sentence for such a file. What TouchDesigner makes of it was read for a
-    Text and a Table DAT and a file in cp1252; one with zero bytes is another case. ``helper``:
-    a DAT the build makes, so the design has no parameters of it."""
+    Text and a Table DAT and a file in cp1252; one with zero bytes is another case."""
     said = (f"'{dat}': the file '{file}' {not_utf8(error)}, and TouchDesigner is told to read it "
             f"as UTF-8")
-    if helper:
-        return f"{said}, so it does not get its text. Save the file as UTF-8."
     empty = {"DAT:text": "the DAT", "DAT:table": "each cell with such a letter"}.get(token)
     if empty and b"\0" not in error.object:
         return (f"{said}: it leaves {empty} empty, without a word. Save it as UTF-8, or set the "

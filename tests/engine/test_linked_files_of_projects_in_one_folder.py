@@ -459,11 +459,13 @@ def test_an_operator_without_text_gets_a_stub_and_not_the_other_projects_shader(
     dat = tmp_path / "proj_b.toe.dir/project1/glsl1_pixel"
     assert "file 0" not in dat.with_suffix(".parm").read_text(encoding="utf-8")   # no link
     assert RED.encode() not in dat.with_suffix(".text").read_bytes()
-    # A file made by hand since, where the project's own would be, is taken.
+    # A file made by hand since, where the project's own would be, is left alone and named.
     (tmp_path / OWN_B).parent.mkdir(parents=True)
     (tmp_path / OWN_B).write_text("// mine\n", encoding="utf-8")
-    _make(tmp_path, "proj_b.toe", _linked(_glsl()))
-    assert _link(tmp_path, "proj_b.toe") == OWN_B and _reads(tmp_path, "proj_b.toe") == "// mine\n"
+    b, _ = _make(tmp_path, "proj_b.toe", _linked(_glsl()))
+    assert (tmp_path / OWN_B).read_text(encoding="utf-8") == "// mine\n"
+    assert "file 0" not in dat.with_suffix(".parm").read_text(encoding="utf-8")
+    assert len([w for w in b.build_warnings if OWN_B in w and "did NOT use it" in w]) == 1
 
 
 def test_an_edit_of_the_other_project_on_disk_is_left_alone(tmp_path, packs):

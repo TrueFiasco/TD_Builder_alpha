@@ -1119,6 +1119,9 @@ class Node:
             yield from child.walk()
 
 
+_WORD = re.compile(r"\w+")
+
+
 class Design:
     """A design read once (``read``).
 
@@ -1162,6 +1165,7 @@ class Design:
         self.made: Dict[int, dict] = {}       # the components made up for a "parent"
         self._order: List[Node] = []
         self._by_id: Dict[int, Node] = {}
+        self._words: Optional[set] = None
 
     def walk(self) -> Iterator[Node]:
         """Every node, in the order the builder writes them: a node, then everything in
@@ -1195,6 +1199,21 @@ class Design:
         if self._place is None:
             self._place = _places(self.given_design)
         return self._place.get(id(self.own(node.raw if isinstance(node, Node) else node)), "")
+
+    def mentions(self, name: str) -> bool:
+        """``name`` stands somewhere in the design as a word of its own: a name, a value, a wire,
+        or in a script or an expression."""
+        if self._words is None:
+            self._words, left = set(), [self.network]
+            while left:
+                part = left.pop()
+                if isinstance(part, dict):
+                    left += [*part, *part.values()]
+                elif isinstance(part, (list, tuple)):
+                    left += part
+                elif isinstance(part, str):
+                    self._words.update(_WORD.findall(part))
+        return name in self._words
 
     def scopes(self) -> Dict[tuple, List[Node]]:
         """{scope: its nodes in the order they are written}; ``()`` is the top level."""

@@ -276,6 +276,8 @@ _ITEM_LISTS = _import_engine_core("item_lists", "take")
 _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 # What a build of a design has to write, and the check that it did (ticket 78).
 _PARTS = _import_engine_core("design_parts", "settle")
+# Which shader DATs a build leaves out (ticket 337).
+_STAGES = _import_engine_core("unused_stages", "left_out")
 # How a text stands in a saved file: its quotes, backslashes and foreign letters (ticket 260).
 _TEXT = _import_engine_core("parm_text", "written")
 # The components TouchDesigner fills and a build leaves empty (ticket 249).
@@ -629,6 +631,7 @@ _NODE_KEYS = frozenset((
     "palette", "external_tox", "externaltox", "embed_tox", "palette_runtime",
     "customPars", "custom_pars", "customPages",
     "content", "text", "textContent", "script", "rows", "data", "tableData", "file", "sync",
+    "keep_helpers",
     "shader_dat", "python_class", "build_token", "td", "extra_files",
     "id", "role", "purpose", "reason", "comment", "comments", "note", "notes",
     "description", "label", "why")) | frozenset(f for fs in _ROLE_FIELDS.values() for f in fs)
@@ -1919,6 +1922,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # The list of the unpacked project's files and of the components it loads (name, text),
         # which _put_in_place writes; and whether it has: the project is there, packed or not.
         self._toc, self._summary, self.project_written = b"", None, False
+        self._stages_left_out = []     # the paths of the shader DATs left out (ticket 337)
         self._linked_files = []        # relative paths a linked build links (files_needed)
         self._without_sync = []        # of those DATs, the ones not synced: (path, file, whether
                                        # it is loaded on opening)
@@ -2301,13 +2305,23 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         beside = parts.beside(op) if parts is not None else None
         docked = dict(_LAYOUT.docked_children(
             op, host_name, td_type, _load_docked_dats(), self._design_exprs.get(id(op)),
-            beside, anywhere=parts.names() if parts is not None else None))
+            beside, anywhere=parts.names() if parts is not None else None,
+            tree=parts.design if parts is not None else None))
         given = self._parameters(op)
         codes = _NAMES.codes_given(given, td_type)      # a link may be set by its label too
+        unused = _STAGES.left_out(op, host_name, td_type, specs, given, codes, beside,
+                                  parts.design) if parts is not None else {}
         for i, spec in enumerate(specs):
             hp = spec.get("host_param")
             set_to = _DESIGN.value_of(given, hp, codes) if hp else None
             child = docked.get(i)
+            if i in unused:         # a stage the operator does not run (ticket 337)
+                wiring[hp] = ""
+                host = parts.design.node_of(op).rel_path
+                self._stages_left_out.append(f"{host[:len(host) - len(host_name)]}{unused[i]}")
+                self._leave_helper_file(unused[i], _PARTS.linked_name(spec, unused[i]), spec,
+                                        host_name, own=False, made=False)
+                continue
             if child is None:
                 own = host_name + spec["suffix"]
                 if hp and not set_to and beside is not None and own in beside:
@@ -2404,12 +2418,19 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self.log(f"    [docking] {host_name}: {[s['suffix'] for s in specs]}")
         return wiring
 
-    def _leave_helper_file(self, child: str, rel: str, spec: dict, host_name: str, own: bool):
+    def left_out(self) -> str:
+        """For the build answer: the shader DATs this build left out, and how to get one
+        (core/unused_stages.py), or ""."""
+        return _STAGES.left_out_sentence(self._stages_left_out) if self._stages_left_out else ""
+
+    def _leave_helper_file(self, child: str, rel: str, spec: dict, host_name: str, own: bool,
+                           made: bool = True):
         """``rel``, the file the helper DAT ``child`` would have, is not linked. It is NOT read
         for a text: the builder picked its name, and it may belong to an unrelated earlier build
         of an operator with the same name. One that is there is named: as no longer used
         (``_report_unused_files``), or, when no build wrote what it holds and the design gives
-        the DAT no text of its own (``own``), as a possible edit by hand that is not used."""
+        the DAT no text of its own (``own``), as a possible edit by hand that is not used.
+        ``made``: the build makes the DAT."""
         found = self.output_dir / rel
         if not found.is_file():
             return
@@ -2426,8 +2447,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                                  text and not _PARTS.own_text(spec, text)):
             return
         self._warn(f"'{child}': found '{rel}' in the output folder (hand-edited?) and did NOT "
-                   f"use it: the design gives '{child}' no text of its own, so it holds its "
-                   f"default text. If that file is meant for it, give its text as "
+                   f"use it: the design gives '{child}' no text of its own, so "
+                   + ("it holds its default text" if made else
+                      f"the build makes no '{child}'") + f". If that file is meant for it, give its text as "
                    f"\"{_PARTS.named_field(spec.get('role'))}\" of '{host_name}'.")
         self._files_spoken_for.add(rel)
 
@@ -2550,6 +2572,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # Other parameters, written the way every operator's are: expressions, vectors and
         # names included.
         wired = set(docked_wiring) | {"pixeldat", "shader_dat"}
+        if docked_wiring.get("pixeldat") == "":
+            lines.append(_parm_line("pixeldat", 0, ""))         # left out (ticket 337)
         lines += self._param_lines(
             self._writer_params(op, {k: v for k, v in params.items() if codes[k] not in wired},
                                 own=own_params, linked=sorted(docked_wiring)),

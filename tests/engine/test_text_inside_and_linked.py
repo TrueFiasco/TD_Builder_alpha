@@ -120,7 +120,7 @@ def test_the_text_is_inside_and_in_the_file(tmp_path, kind, way, operator, dat, 
 @WAYS
 @pytest.mark.parametrize("operator, dat, start", [
     ({"name": "g", "type": "glsl", "family": "TOP"}, "g_pixel", "// Example Pixel Shader"),
-    (GLSL, "glsl1_compute", "// Example Compute Shader"),
+    ({**GLSL, "keep_helpers": True}, "glsl1_compute", "// Example Compute Shader"),
     ({**CHOP, "callbacks": ""}, "s1_callbacks", "def "),
     ({"name": "r1", "type": "ramp", "family": "TOP"}, "r1_keys", "pos"),
 ], ids=["shader", "beside a shader", "script", "table"])
@@ -130,7 +130,7 @@ def test_a_helper_with_its_default_text_alone_gets_no_file(tmp_path, kind, way, 
     assert start in str(_inside(b, dat)) and _link(b, dat) == []
     assert not [rel for rel in _beside(tmp_path) if dat in rel]
     assert b.build_warnings == []
-    if operator is not GLSL:
+    if "shader" not in operator:
         assert _beside(tmp_path) == {}
         assert b.files_needed().startswith(f"none: p.{kind} is self-contained")
 

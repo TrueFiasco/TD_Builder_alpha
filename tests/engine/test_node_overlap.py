@@ -42,7 +42,8 @@ def _advice(design):
 
 
 def _glsl(name, **kw):
-    return {"name": name, "type": "glsl", "family": "TOP",
+    """With all three of its docked DATs (ticket 337 leaves the unused compute DAT out)."""
+    return {"name": name, "type": "glsl", "family": "TOP", "keep_helpers": True,
             "shader": "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n", **kw}
 
 

@@ -383,7 +383,7 @@ def split_family(node: dict) -> Tuple[str, str]:
 
 def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
                     listed: Optional[dict] = None, beside=None, *,
-                    room: bool = False, anywhere=None) -> List[Tuple[int, str]]:
+                    room: bool = False, anywhere=None, tree=None) -> List[Tuple[int, str]]:
     """(slot, name) of each helper DAT the builder docks to ``op``, which is called
     ``name``. A helper is called ``<name><suffix>``.
 
@@ -405,7 +405,11 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     (core/design_parts.py: the DAT takes it), so none is docked then. ``room`` asks for
     the room the helpers need (``docked_slots``): that one still counts there, as it did
     before the layout knew the names beside. ``listed`` is the node's share of the
-    expressions listed apart from their operators."""
+    expressions listed apart from their operators.
+
+    ``tree`` is the design (``design.read``): with it the DAT of a shader stage that the
+    operator does not run and the design does not mention is left out, as a build leaves it
+    out (core/unused_stages.py, ticket 337). Without it every helper is named."""
     specs = _specs_for(op_type, docked_specs)
     if not specs:
         return [(INFO_FALLBACK_SLOT, f"{name}_info")] if info_fallback(op_type) else []
@@ -418,8 +422,12 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     codes = names.codes_given(params, op_type)
     has_pixel = any(s.get("role") == "pixel" for s in specs)
     in_callbacks = parts.script_in_callbacks(op_type, docked_specs)
+    unused = _sibling("unused_stages").left_out(
+        op, name, op_type, specs, params, codes, beside, tree) if tree is not None else ()
     out = []
     for slot, spec in enumerate(specs):
+        if slot in unused:
+            continue
         link_par = spec.get("host_param")
         given = design.value_of(params, link_par, codes) if link_par else None
         if no_link(name, spec, given, beside, anywhere):
@@ -800,7 +808,7 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
                     here = placed.setdefault(scope, {})
                     for slot, child in docked_children(op, name, op_type, docked_specs,
                                                        node.listed, beside.get(scope),
-                                                       anywhere=anywhere):
+                                                       anywhere=anywhere, tree=tree):
                         if child not in here:   # else the design wrote that DAT itself
                             put(scope, child, docked_position(pos, slot),
                                 (TILE_W, TILE_H), name)

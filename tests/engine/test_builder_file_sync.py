@@ -237,9 +237,8 @@ def test_standalone_docked_shader_dats_embed_the_shader(tmp_path):
     _no_file_link(px)
     assert px.get("language") == "0 glsl", px
     assert _text(d, "st_pixel") == AWKWARD
-    # the compute DAT keeps its stub, embedded too
-    _no_file_link(_parm(d, "st_compute"))
-    assert "void main()" in _text(d, "st_compute")
+    # the compute DAT, which does not run, is not there (ticket 337)
+    assert not list(d.glob("st_compute.*"))
     assert not (tmp_path / "shaders").exists()
 
 
@@ -413,9 +412,8 @@ OPENS_ALONE = (" opens without them too, on the text inside it, and such a DAT t
 def test_standalone_toe_embeds_the_shader_and_writes_no_folder(tmp_path):
     b = _toe(tmp_path, [GLSL_TOP], standalone=True)
     d = _op_dir(tmp_path, "fp", toe=True)
-    for child in ("st_pixel", "st_compute"):
-        _no_file_link(_parm(d, child))
-        assert "defaultreadencoding" not in _parm(d, child)
+    _no_file_link(_parm(d, "st_pixel"))
+    assert "defaultreadencoding" not in _parm(d, "st_pixel")
     assert _text(d, "st_pixel") == SHADER
     assert not (tmp_path / "shaders").exists(), "one file: it must not need files beside it"
     assert b.files_needed() == ("none: fp.toe is self-contained as far as its plain values say "
@@ -486,12 +484,13 @@ def test_rebuild_names_files_of_an_operator_renamed_since(tmp_path):
 
 
 def test_a_hand_edited_docked_file_is_named_once(tmp_path):
-    _toe(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=False)
+    glsl = {"name": "st", "type": "glsl", "family": "TOP", "keep_helpers": True}
+    _toe(tmp_path, [glsl], standalone=False)
     default = _text(_op_dir(tmp_path, "fp", toe=True), "st_compute")
     (tmp_path / "shaders").mkdir()
     (tmp_path / "shaders" / "st_compute.glsl").write_bytes(default.encode("utf-8"))
     (tmp_path / "shaders" / "st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
-    b = _toe(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=True)
+    b = _toe(tmp_path, [glsl], standalone=True)
     assert len([w for w in b.build_warnings if "shaders/st_pixel.glsl" in w]) == 1, b.build_warnings
     assert [w for w in b.build_warnings if "did NOT use it" in w]
     ws = [w for w in b.build_warnings if "no longer used" in w]
@@ -519,9 +518,9 @@ def test_roundtrip_standalone_toe_is_one_self_contained_file(tmp_path):
     assert toe is not None and toe.exists(), "collapse failed"
     assert not (out / "shaders").exists()
     expanded = _expand(tmp_path, toe)
-    for child in ("st_pixel", "st_compute"):
-        parm = next(expanded.glob(f"**/{child}.parm"))
-        _no_file_link(_parm(parm.parent, child))
     pixel = next(expanded.glob("**/st_pixel.parm")).parent
+    _no_file_link(_parm(pixel, "st_pixel"))
+    assert not list(expanded.glob("**/st_compute.*"))       # it does not run (ticket 337)
+    assert _parm(pixel, "st").get("computedat") == '0 ""'
     assert _text(pixel, "st_pixel") == AWKWARD
     assert b.files_needed().startswith("none: rt.toe is self-contained")

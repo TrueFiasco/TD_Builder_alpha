@@ -150,6 +150,19 @@ class Frame(tuple):
     overlap (ticket 282); in everything else it is a ``Tile`` like any other."""
 
 
+# No note is wider or higher than this in a built file; a size beyond it is none.
+LARGEST_SIZE = 10 ** 9
+
+
+def _is_number(v) -> bool:
+    """``v`` is a finite number. A whole number of 400 digits is valid JSON and more than a
+    float holds, so nothing can be reckoned with it: it is none."""
+    try:
+        return (isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v))
+    except OverflowError:
+        return False
+
+
 def _plain_number(v):
     """``v`` as a number ("100" is a number somebody quoted), or ``v`` when it is none."""
     try:
@@ -162,8 +175,9 @@ def _plain_number(v):
 def tile_size(op: dict, token: str, default: tuple) -> tuple:
     """(width, height) of the tile the builder writes for a node: ``default``, and for an
     Annotate COMP the size its position gives (ticket 282): [x, y, width, height], that in
-    "tile", or {"x", "y", "w", "h"} ("width" and "height" too). Any other operator keeps the
-    tile the layout counts on: td_convert hands over the size of every node."""
+    "tile", or {"x", "y", "w", "h"} ("width" and "height" too). What is no size (a text, 0,
+    less, or more than ``LARGEST_SIZE``) leaves it at ``default``. Any other operator keeps
+    the tile the layout counts on: td_convert hands over the size of every node."""
     if token != NOTE:
         return default
     pos = op.get("position")
@@ -173,8 +187,7 @@ def tile_size(op: dict, token: str, default: tuple) -> tuple:
         pos = pos.get("tile") if isinstance(pos, dict) else pos
         got = list(pos[2:4]) if isinstance(pos, (list, tuple)) else []
     got = [_plain_number(v) for v in got]
-    if len(got) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool)
-                             and math.isfinite(v) and v > 0 for v in got):
+    if len(got) == 2 and all(_is_number(v) and 0 < v <= LARGEST_SIZE for v in got):
         return tuple(got)
     return default
 
@@ -198,9 +211,7 @@ def read_position(op: dict, default) -> Tuple[list, bool]:
             got = [int(v) if isinstance(v, float) and v.is_integer() else v for v in got]
         except ValueError:
             pass
-    if isinstance(got, (list, tuple)) and len(got) >= 2 and all(
-            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-            for v in got[:2]):
+    if isinstance(got, (list, tuple)) and len(got) >= 2 and all(map(_is_number, got[:2])):
         return list(got[:2]), True
     return list(default), False
 

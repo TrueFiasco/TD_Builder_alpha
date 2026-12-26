@@ -329,3 +329,34 @@ def test_a_node_with_no_position_is_not_put_onto_a_note(tmp_path, tox):
     b, _where = _build(tmp_path, design, tox)
     top = b._placed[""]
     assert not node_layout.overlap_groups(top), top
+
+
+# -- a number no file holds -------------------------------------------------------------
+HUGE = 10 ** 400        # valid JSON, and more than a float can be
+
+
+@BOTH
+@pytest.mark.parametrize("size", [
+    [HUGE, 400], [600, HUGE], [str(HUGE), 400], [10 ** 300, 400], [1e300, 400], ["1e999", 400]],
+    ids=["width", "height", "quoted", "a whole number", "a float", "infinite"])
+def test_a_size_beyond_all_measure_is_none(tmp_path, size, tox):
+    """The build stopped with "OverflowError: int too large to convert to float" on a design
+    td_validate called valid. Such a size is left out, as 0 or a text is."""
+    design = {"operators": [_note(position=[0, 0, *size]), _note("a2", position=[0, 0, *size]),
+                            _noise(position=[0.5, 0.5]), _noise("n2")]}
+    assert len(_both_say(tmp_path, design, tox)) == 1
+    _b, where = _build(tmp_path / "x", design, tox)
+    assert _tile(where, "note1") == "tile 0 0 130 90"
+
+
+@BOTH
+@pytest.mark.parametrize("node", [_note, _noise], ids=["a note", "any other"])
+def test_a_place_beyond_all_measure_is_said_by_both_tools(tmp_path, node, tox):
+    """The same number as x: one sentence, and the node is placed for you."""
+    design = {"operators": [node("far", position=[HUGE, 0]), _noise("n2")]}
+    valid, errors, warned = _td_validate(design, tox)
+    assert valid, errors
+    b, where = _build(tmp_path, design, tox)
+    for said in (warned, b.build_warnings):
+        assert len([w for w in said if "'far': position" in w and "is not [x, y]" in w]) == 1
+    assert _tile(where, "far").endswith(" 130 90") and len(_tile(where, "far")) < 40

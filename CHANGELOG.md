@@ -2922,12 +2922,16 @@
     with TouchDesigner's `clone` and nothing else shows no text and has errors inside; with
     `parentshortcut` as well, errors stay: said too. A name that is no parameter of a note
     (`Tittletext`) is named as such, with the one it is a misspelling of.
-  - The build does not write the lines TouchDesigner saves with a note. Seven notes with them were
-    loaded and read; the next file, with nine, crashed TouchDesigner while it loaded, and the
-    cause is not known.
+  - The build does not write the lines TouchDesigner saves with a note. A file with seven
+    notes was loaded and read, and the five that held these lines, and no `customPars`, came
+    whole. The next file, the same seven and two more, crashed TouchDesigner while it loaded,
+    and the cause is not known.
   - The third and fourth number of `position` (`[x, y, width, height]`, the same in `tile`, or
     `w` and `h`) are the size of an Annotate COMP in the built file; it was 130 x 90, or 200 x 150
     with operators inside. Every other operator keeps its usual tile.
+  - A number of 400 digits in a `position` stopped the build with an `OverflowError`, on a design
+    `td_validate` called valid. As a size it is left out, as 0 is. As a place, of any operator,
+    both tools say that it is not `[x, y]`, and the node is placed.
   - A note overlaps nothing: laid round nodes, it was reported with the advice to move it.
   - The rules: `MCP/engine/core/annotate.py`; the size and the overlaps in
     `MCP/engine/core/node_layout.py`.

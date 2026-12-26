@@ -6,10 +6,11 @@ ones) come with a clone of TouchDesigner's own component. A build writes no line
 the clone, so the component is empty and the lines of these parameters are skipped when the file
 opens: no error, a warning in the log alone (read in TouchDesigner 2025.33550).
 
-Why the build does not write the lines TouchDesigner writes: seven notes that held them were
-loaded and read, and with ``enablecloning`` every value arrived. The next file, with nine notes,
-crashed TouchDesigner while it loaded. The cause is not known, so the build adds no such line
-of its own. A ``clone`` the design gives is written, as any parameter is.
+Why the build does not write the lines TouchDesigner saves with a note: a file with seven notes
+was loaded and read. In the five that held all these lines, and no ``customPars``, every value
+arrived and was shown. The next file, the same seven notes and two more, crashed TouchDesigner
+while it loaded. The cause is not known, so the build adds no such line of its own. A ``clone``
+the design gives is written, as any parameter is.
 
 Read as well: the clone alone shows no text and its inside reports errors; with
 ``parentshortcut`` other errors stay. Without an error were the notes that also had the lines

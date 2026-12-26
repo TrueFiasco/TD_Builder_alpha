@@ -106,10 +106,11 @@ def test_a_branch_that_changes_nothing(experiment):
 
 def test_a_difference_beyond_the_noise_is_shown_with_what_the_lists_did(experiment):
     text = experiment(branch={**MAIN, "a2": "xx........", "p1": ".........."})
-    assert _row(text, "recall@5")[3:] == ["0.5000", "**-0.2500**", "0.0000", "worse"]
-    assert _row(text, "MRR")[1:] == ["0.6607", "0.6607", "0.5357", "**-0.1250**", "0.0000", "worse"]
-    assert _row(text, "right answers in the first 10")[1:] == ["6", "6", "5", "**-1**", "0", "fewer"]
-    assert "**Beyond the noise the branch is worse in recall@5, MRR, nDCG@10.**" in text
+    assert _row(text, "recall@5")[3:] == ["0.5000", "**-0.2500**", "0.0000", "worse (1 question)"]
+    assert _row(text, "MRR")[1:] == ["0.6607", "0.6607", "0.5357", "**-0.1250**", "0.0000", "worse (2 questions)"]
+    assert _row(text, "right answers in the first 10")[1:] == ["6", "6", "5", "**-1**", "0", "fewer (2 questions)"]
+    assert "**Beyond the noise the branch is worse in recall@5 (1 question), MRR (2 questions), " \
+           "nDCG@10 (2 questions).**" in text
     kind = _row(text, "`operator_lookup`")
     assert kind[1:4] == ["2", "1.0000, the same", "0.7500 → 1.0000 (+0.2500)"]
     assert kind[-1] == "3 → 4 (+1)"
@@ -121,13 +122,13 @@ def test_a_change_smaller_than_the_noise_is_not_read_as_a_win(experiment):
     unlucky = {**MAIN, "a2": ".........."}
     text = experiment(again=[MAIN, unlucky, MAIN], branch={**MAIN, "p2": ".....x...."})
     mrr = _row(text, "MRR")
-    assert mrr[1] == mrr[2] and mrr[4] == "**+0.0060**" and mrr[5:] == ["0.1250", "inside the noise"]
+    assert mrr[1] == mrr[2] and mrr[4] == "**+0.0060**" and mrr[5:] == ["0.1250", "inside the noise (1 question)"]
     assert "**The branch is not different from `main` beyond the noise.**" in text
 
 
 def test_two_runs_of_main_that_differ_are_noise_and_the_question_is_named(experiment):
     text = experiment(again={**MAIN, "a2": "x........."}, branch={**MAIN, "a2": "x........."})
-    assert _row(text, "MRR")[4:] == ["**+0.1250**", "0.1250", "inside the noise"]
+    assert _row(text, "MRR")[4:] == ["**+0.1250**", "0.1250", "inside the noise (1 question)"]
     assert "better, but it moves on `main` too" in _row(text, "make noise")[-1]
     assert "Questions that moved between the two runs of `main`: `a2`." in text
 

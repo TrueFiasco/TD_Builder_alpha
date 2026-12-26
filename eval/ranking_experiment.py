@@ -133,14 +133,17 @@ def _band(block: dict, key: str) -> list[float]:
 class Measure:
     """One number of both sides. The noise is the distance between the lowest and the highest
     value that `main` gave, over every trial of its two runs. `up` and `down` are the words for
-    a higher and a lower number."""
+    a higher and a lower number. `carried_by` is how many questions moved it, where that is known:
+    `main` often gives one value every time, and then a single question is beyond the noise."""
 
-    def __init__(self, label, main, again, branch, key, up="better", down="worse"):
+    def __init__(self, label, main, again, branch, key, up="better", down="worse", carried_by=None):
         self.label, self.main, self.again, self.branch = label, main[key], again[key], branch[key]
         low, high = zip(_band(main, key), _band(again, key))
         self.noise = round(max(high) - min(low), 4)
         self.difference = round(self.branch - self.main, 4)
         self.word = up if self.difference > 0 else down
+        self.carried_by = "" if carried_by is None else (
+            f" ({carried_by} question{'s' * (carried_by != 1)})")
 
     @property
     def reading(self) -> str:
@@ -180,12 +183,19 @@ def _measures(runs: dict, category: str | None) -> list[Measure]:
     config = runs["main"]["config"]
     k, n = config["k"], config["ndcg_k"]
     blocks = [_with_right_answers(runs[run], category) for run in ("main", "main_again", "branch")]
+    before, after = runs["main"]["questions"], runs["branch"]["questions"]
+
+    def measure(label, key, of_a_question, **words):
+        return Measure(label, *blocks, key, **words, carried_by=sum(
+            abs(after[qid][of_a_question] - q[of_a_question]) > 1e-6
+            for qid, q in before.items() if category in (None, q["category"])))
+
     # The last one is a count, not a judgement: a page that is on several operators and is shown
     # once instead of three times makes it smaller, and the list no worse.
-    return [Measure(f"recall@{k}", *blocks, f"recall_at_{k}"), Measure("MRR", *blocks, "mrr"),
-            Measure(f"nDCG@{n}", *blocks, f"ndcg_at_{n}"),
-            Measure(f"right answers in the first {config['retrieve']}", *blocks, "right",
-                    up="more", down="fewer")]
+    return [measure(f"recall@{k}", f"recall_at_{k}", "recall_at_k"), measure("MRR", "mrr", "rr"),
+            measure(f"nDCG@{n}", f"ndcg_at_{n}", "ndcg_at_n"),
+            measure(f"right answers in the first {config['retrieve']}", "right",
+                    "n_relevant_retrieved", up="more", down="fewer")]
 
 
 def _other_measures(runs: dict) -> list[Measure]:
@@ -226,7 +236,7 @@ def _comparable(runs: dict) -> None:
 
 
 def _result_line(measures: list[Measure], moves: list[dict], asked: int) -> str:
-    beyond = {reading: [m.label for m in measures if m.reading == reading]
+    beyond = {reading: [m.label + m.carried_by for m in measures if m.reading == reading]
               for reading in ("better", "worse")}
     if not any(beyond.values()):
         text = ("The branch is not different from `main` beyond the noise."
@@ -279,17 +289,19 @@ def page(results: Path, branch: str, queries: Path) -> str:
         f"# Ranking experiment: `{branch}` against `main`", "",
         _result_line(measures, moves, asked), "",
         "**How to read it:** a difference that is not larger than the noise beside it says nothing "
-        "about the branch; a larger one comes from the branch, but only for these questions, so "
-        "look at which ones moved before calling it a win.", "",
+        "about the branch; a larger one comes from the branch, but one or two questions can make it, "
+        "so look at how many moved, and which, before calling it a win.", "",
         f"Both sides answered the {config['n_queries']} questions of `eval/{queries.name}` on this "
         f"machine, from the same knowledge base ({first['kb'].get('kb_manifest_version')}). `main` "
         f"ran twice, each run is the median of {first['repeats']} trials, and the noise is the "
         "distance between the lowest and the highest value `main` gave in all of them. Right answers "
         "and single questions are counted in the middle trial of each run.", "",
         "## All questions", "",
-        *_table(["Measure", "`main`", "`main`, second run", "branch", "Difference", "Noise", "Reading"],
+        *_table(["Measure", "`main`", "`main`, second run", "branch", "Difference", "Noise",
+                 "Reading (questions that moved it)"],
                 [[m.label, *map(_number, (m.main, m.again, m.branch)), f"**{_signed(m.difference)}**",
-                  _number(m.noise), m.reading] for m in measures]),
+                  _number(m.noise), m.reading + (m.carried_by if m.difference else "")]
+                 for m in measures]),
         f"- **recall@{k}**: the share of the {asked} questions with a right answer among the first "
         f"{k}. One question more or less is {1 / asked:.4f}.",
         "- **MRR**: 1 for a right answer in first place, 1/2 in second, 1/3 in third; the mean.",

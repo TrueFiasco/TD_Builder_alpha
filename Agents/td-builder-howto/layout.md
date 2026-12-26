@@ -60,7 +60,7 @@ their own positions and visibly separate. TD's network editor moves the group wh
 children) plus per-op `nodeX`/`nodeY`. So the unit of layout is **the op plus its docked
 helpers**, and you position it with one primitive. Every `execute_python_script` already
 has `place(host, x, y)`; it is the same code `create_td_node` uses, and it puts the DATs
-where an offline build puts them: shaders and scripts first, then an Info DAT, hidden DATs
+where an offline build puts them: the shader that runs straight under the op, hidden DATs
 last. An older webserver component lacks it; if the name is missing, this comes close:
 
 ```python

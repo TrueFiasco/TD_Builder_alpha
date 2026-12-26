@@ -63,7 +63,7 @@ class Par:
         return self.val
 
 
-def host(token, name="h1", *, order=None, size=None, without=()):
+def host(token, name="h1", *, order=None, size=None, without=(), mode=None):
     """A stand-in for the operator ``token``. ``order`` turns ``op.docked`` round (a built
     file gives another one), ``size`` is the tile of the operator and its DATs, ``without``
     the suffixes of DATs that are not there."""
@@ -72,6 +72,8 @@ def host(token, name="h1", *, order=None, size=None, without=()):
     made = types.SimpleNamespace(
         name=name, path=f"/project1/{name}", OPType=was.optype, nodeX=0, nodeY=0,
         nodeWidth=w, nodeHeight=h, dock=None, valid=True, par=types.SimpleNamespace())
+    if token.startswith("TOP:glsl"):
+        made.par.mode = Par(mode or "vertexpixel")
     made.docked = []
     for suffix, optype, shown, link in was.docked:
         there = suffix not in without

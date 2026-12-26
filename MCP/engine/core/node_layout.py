@@ -72,8 +72,8 @@ DOCK_KINDS = {"DAT:text": 0, "DAT:table": 2, "DAT:info": 3, "CHOP:info": 4}
 # The parameters that point at a shader DAT, in the order of the stages.
 DOCK_STAGES = ("vdat", "vertexdat", "pdat", "pixeldat", "gdat", "computedat",
                "ptcomputedat", "vertcomputedat", "primcomputedat")
-# The slot of the Info DAT the builder adds to a GLSL op that has no docked_dats entry: it
-# is the only one.
+# The place in the row of the Info DAT the builder adds to a GLSL op that has no
+# docked_dats entry: it is the only one.
 INFO_FALLBACK_SLOT = 0
 # The operators with "glsl" in their type that TouchDesigner makes without an Info DAT.
 NO_INFO_DAT = frozenset(("POP:glslselect",))
@@ -151,23 +151,23 @@ def row_position(idx: int) -> list:
     return [idx * ROW_STEP, 0]
 
 
-def dock_rank(kind: str, link: Optional[str], hidden: bool, name: str) -> tuple:
-    """What orders the helper DATs of one operator, the smallest straight under it: the ones
-    TouchDesigner shows, then the hidden ones, so one that is left out because it is not
-    needed leaves no gap. Within each, the text a person writes comes before a table and an
-    Info DAT comes last, and shaders follow the order of their stages.
+def dock_rank(kind: str, link: Optional[str], hidden: bool, in_use: bool, name: str) -> tuple:
+    """What orders the helper DATs of one operator, the smallest straight under it: the DAT
+    of the shader stage that runs, then the ones TouchDesigner shows, then the hidden ones.
+    Within each, the text a person writes comes before a table and an Info DAT comes last,
+    and shaders follow the order of their stages.
 
     ``kind`` is the token ("DAT:text"), ``link`` the parameter of the operator that names
-    the DAT, ``hidden`` that it is made with ``showDocked`` off. Nothing here depends on the
-    order of ``op.docked``, which a built file and an operator made live do not have in
-    common (ticket 337).
+    the DAT, ``hidden`` that it is made with ``showDocked`` off, ``in_use`` that it is the
+    shader the operator's Mode runs. Nothing here depends on the order of ``op.docked``,
+    which a built file and an operator made live do not have in common (ticket 337).
 
     It is the order TouchDesigner's own ``create()`` gives the ten operators with two or
     more helpers, read in 2025.33550. Two of them it puts to the LEFT of the operator, where
     the operator before it has its own: the Info DAT of a GLSL Copy POP and the callbacks
     DAT of an Engine COMP. Here they take their place in the row."""
     stage = DOCK_STAGES.index(link) if link in DOCK_STAGES else len(DOCK_STAGES)
-    return bool(hidden), DOCK_KINDS.get(kind, 1), stage, str(name)
+    return not in_use, bool(hidden), DOCK_KINDS.get(kind, 1), stage, str(name)
 
 
 def docked_places(host_position, sizes) -> List[list]:
@@ -184,10 +184,19 @@ def docked_places(host_position, sizes) -> List[list]:
 
 
 def docked_position(host_position, slot: int) -> list:
-    """Where the builder puts docked helper number ``slot`` of an operator at
-    ``host_position`` (``docked_places``, each helper a plain tile). The slots are the order
-    of ``load_docked_specs``."""
+    """Where the builder puts the helper at place ``slot`` in the row of an operator at
+    ``host_position`` (``docked_places``, each helper a plain tile)."""
     return docked_places(host_position, [(TILE_W, TILE_H)] * (slot + 1))[-1]
+
+
+def dock_row(docked, beside=None) -> Dict[int, int]:
+    """{slot: place in the row} for the answer of ``docked_children``. Only the helpers
+    that are there count, so the row has no empty place: one the design points elsewhere,
+    or leaves out, is not in ``docked``, and one that is a node of the design's own
+    (``beside``: the names on the operator's level) stands where the design puts it."""
+    docked = dict(docked)
+    here = [slot for slot, name in docked.items() if name not in (beside or ())]
+    return {slot: here.index(slot) if slot in here else len(here) for slot in docked}
 
 
 NOTE = "COMP:annotate"      # the one operator that is laid round others, and sized for it
@@ -433,7 +442,9 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
                     listed: Optional[dict] = None, beside=None, *,
                     room: bool = False, anywhere=None) -> List[Tuple[int, str]]:
     """(slot, name) of each helper DAT the builder docks to ``op``, which is called
-    ``name``. A helper is called ``<name><suffix>``.
+    ``name``, in the order they are placed (``dock_rank``). ``slot`` is the helper's number
+    in the docked_dats entry; ``dock_row`` gives its place. A helper is called
+    ``<name><suffix>``.
 
     A design that sets a helper's link parameter (``pixeldat``, ``callbacks`` ...) points
     the operator at a DAT of its own, and the builder docks none for that role. Unless
@@ -482,7 +493,16 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
         if carries and beside is not None and child in beside and not room:
             continue                    # the design's DAT of that name takes the text
         out.append((slot, child))
-    return out
+    runs = parts.runs_compute(name, op, specs, params, codes, beside or ()) \
+        if len(out) > 1 else False
+
+    def rank(entry):
+        spec = specs[entry[0]]
+        return dock_rank(helper_token(spec), spec.get("host_param"),
+                         "showDocked off" in str(spec.get("flags") or ""),
+                         runs and spec.get("role") == "compute", spec.get("suffix", ""))
+
+    return sorted(out, key=rank)
 
 
 def docked_slots(op: dict, op_type: str, docked_specs: dict,
@@ -846,11 +866,12 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
                 if not _tox_placeholder(op):    # (that one is written as a base COMP)
                     # the helper DATs the builder docks, written before the operator
                     here = placed.setdefault(scope, {})
-                    for slot, child in docked_children(op, name, op_type, docked_specs,
-                                                       node.listed, beside.get(scope),
-                                                       anywhere=anywhere):
+                    docked = docked_children(op, name, op_type, docked_specs, node.listed,
+                                             beside.get(scope), anywhere=anywhere)
+                    row = dock_row(docked, beside.get(scope))
+                    for slot, child in sorted(docked):      # in the order they are written
                         if child not in here:   # else the design wrote that DAT itself
-                            put(scope, child, docked_position(pos, slot),
+                            put(scope, child, docked_position(pos, row[slot]),
                                 (TILE_W, TILE_H), name)
             put_own(node, pos, (TILE_W, TILE_H))
     return placed
@@ -1048,17 +1069,9 @@ def tile_from_node_file(content: str) -> Optional[Tile]:
     return Frame(got) if content.split("\n", 1)[0].strip() == NOTE else got
 
 
-def _spec_rank(spec: dict) -> tuple:
-    """``dock_rank`` of a helper by its docked_dats spec."""
-    return dock_rank(helper_token(spec), spec.get("host_param"),
-                     "showDocked off" in str(spec.get("flags") or ""), spec.get("suffix", ""))
-
-
 def load_docked_specs(path=None) -> dict:
     """The docked-DAT specs of every operator, keyed by token (``TOP:glsl``): the file
     KB/docked_dats.json (cached), or ``BUILT_IN_DOCKED_DATS`` when it cannot be read. The
-    specs of one operator are in the order its helpers are placed (``dock_rank``), whatever
-    the order in the file: the number of a spec is its slot in the row. The
     builder docks by this same answer (``toe_builder_bridge._load_docked_dats``), so the
     helpers the layout leaves room for are the helpers the build writes."""
     global _DOCKED_CACHE
@@ -1076,7 +1089,6 @@ def load_docked_specs(path=None) -> dict:
     except Exception as e:
         logger.warning("docked_dats.json not loaded (%s); using built-in fallback", e)
         got = BUILT_IN_DOCKED_DATS
-    got = {token: sorted(helpers, key=_spec_rank) for token, helpers in got.items()}
     if path is None:
         _DOCKED_CACHE = got
     return got

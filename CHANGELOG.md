@@ -4,9 +4,10 @@
 
 ### Changed
 - **Docked DATs are placed the same way live and in an offline build** (ticket 337;
-  MCP API 1.28.0). An operator's docked DATs lie in one row under it: first the ones
-  TouchDesigner shows (shaders and scripts before an Info DAT), hidden ones last. That is
-  TouchDesigner's own order; a build put the hidden compute DAT of a GLSL TOP straight under it and the pixel DAT
+  MCP API 1.28.0). An operator's docked DATs lie in one row under it: first the shader
+  that runs, then the other ones TouchDesigner shows (shaders and scripts before an Info DAT),
+  hidden ones last. That is TouchDesigner's own order, but that it leaves the compute DAT last
+  in Mode Compute; a build put the hidden compute DAT of a GLSL TOP straight under it and the pixel DAT
   160 to the right, and a GLSL MAT started with its Info DAT.
   - *One rule.* `core/node_layout.py` (`dock_rank`, `docked_places`), and the same in the
     webserver component for `create_td_node` with a position and `place()` in a script. It goes
@@ -20,8 +21,8 @@
   - *The answer of `create_td_node`* lists the docked DATs with their places, and from which
     `nodeX` the next operator is clear of them. With an older component the client says that
     its DATs stand by the older rule.
-  - *Not yet:* where a design points an operator at a shader DAT of its own (`pixeldat`), a build
-    keeps the place of the DAT it does not make empty. `place()` in TouchDesigner closes the row.
+  - *No empty place* for a docked DAT that is not there, as where a design points an operator at
+    a shader DAT of its own (`pixeldat`).
 - **`multiply` and `difference` stay what they are** (ticket 320; a fix in built files). The
   builder's table of menu words turned `"operand": "multiply"` into `mult` and `difference`
   into `diff`, on the eight TOPs with that parameter (Circle, Composite, Constant, Edge, Layer

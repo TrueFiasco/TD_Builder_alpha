@@ -161,9 +161,9 @@ def test_a_design_that_points_the_glsl_elsewhere_docks_no_helper_there():
     mine = {"name": "mine", "type": "text", "family": "DAT", "position": [0, 900],
             "content": "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"}
     got = _advice({"operators": [g1, mine, _glsl("glsl2", position=[150, 0])]})
-    # glsl1 docks no _pixel (slot 0 stays empty): its _info and _compute meet glsl2's.
-    assert len(got) == 1 and "(2 overlaps)" in got[0] and "glsl1_pixel" not in got[0], got
-    assert "'glsl1_info' (docked to glsl1) and 'glsl2_pixel' (docked to glsl2)" in got[0]
+    # glsl1 docks no _pixel and leaves no place for it: only its _compute meets a DAT.
+    assert len(got) == 1 and "(1 overlap)" in got[0], got
+    assert "'glsl1_compute' (docked to glsl1) and 'glsl2_pixel' (docked to glsl2)" in got[0]
 
 
 def test_a_shader_beside_a_link_docks_its_helper_under_the_linked_name():

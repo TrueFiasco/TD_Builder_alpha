@@ -16,6 +16,8 @@ counts as TouchDesigner's usual one.
 
 import re
 
+from utils.glsl import unused_shader_pars
+
 TILE_W, TILE_H = 130, 90
 DOCK_GAP = 30
 DOCK_KINDS = {"DAT:text": 0, "DAT:table": 2, "DAT:info": 3, "CHOP:info": 4}
@@ -23,11 +25,11 @@ DOCK_STAGES = ("vdat", "vertexdat", "pdat", "pixeldat", "gdat", "computedat",
                "ptcomputedat", "vertcomputedat", "primcomputedat")
 
 
-def dock_rank(kind, link, hidden, name) -> tuple:
-    """The engine's ``node_layout.dock_rank``: the shown ones, then the hidden ones; text
-    first, Info DAT last."""
+def dock_rank(kind, link, hidden, in_use, name) -> tuple:
+    """The engine's ``node_layout.dock_rank``: the shader that runs, the shown ones, the
+    hidden ones; text first, Info DAT last."""
     stage = DOCK_STAGES.index(link) if link in DOCK_STAGES else len(DOCK_STAGES)
-    return bool(hidden), DOCK_KINDS.get(kind, 1), stage, str(name)
+    return not in_use, bool(hidden), DOCK_KINDS.get(kind, 1), stage, str(name)
 
 
 def docked_places(host_position, sizes) -> list:
@@ -87,14 +89,23 @@ def in_order(host) -> list:
     if len(children) < 2:
         return children
     links = _links(host)
-    return sorted(children, key=lambda child: dock_rank(
-        _kind(child), links.get(str(_read(child, "path", ""))), not shown(child),
-        _read(child, "name", "")))
+    # Only an operator with two kinds of stage has a shader that does not run.
+    try:
+        not_run = unused_shader_pars(host)
+    except Exception:  # noqa: BLE001
+        not_run = []
+
+    def rank(child):
+        link = links.get(str(_read(child, "path", "")))
+        return dock_rank(_kind(child), link, not shown(child),
+                         bool(not_run and link and link not in not_run), _read(child, "name", ""))
+
+    return sorted(children, key=rank)
 
 
 def place(host, x, y):
     """Position an operator AND its docked DATs as a group: the DATs in one row under it, the
-    hidden ones last. TouchDesigner has no group move of its own."""
+    one a person edits first. TouchDesigner has no group move of its own."""
     children = in_order(host)
     host.nodeX, host.nodeY = x, y
     for child, (cx, cy) in zip(children, docked_places((x, y), [size(c) for c in children])):

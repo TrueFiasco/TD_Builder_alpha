@@ -2272,7 +2272,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 if hp and not set_to:
                     wiring[hp] = child
                 continue
-            ix, iy = _LAYOUT.docked_position(position, i)
+            ix, iy = _LAYOUT.docked_position(position, _LAYOUT.dock_row(docked, beside)[i])
             flags = spec.get("flags", "viewer 1")
             dat = spec["dat"]
             if helper == "DAT:info":

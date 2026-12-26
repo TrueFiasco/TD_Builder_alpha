@@ -29,7 +29,7 @@ decide how far to rely on it. Every line comes from the test suite, the CI lanes
 
 | System | What has run there | What has never run there |
 |---|---|---|
-| Windows, GitHub `windows-latest` runner | Every pull request and push: the hermetic lane (engine and unit tests without the knowledge base, then the agent eval's harness tests) and the engine-kb lane (the engine and unit tests with it). Nightly: the chroma guard, the acceptance and smoke gate, the retrieval tests and eval, the agent eval's scorer tests and its replay lane. Weekly: a fresh install from nothing (run once so far, see below). Pull requests that touch search: the retrieval-pr lane. | TouchDesigner. A hosted runner cannot have it, so every test that needs it skips there. |
+| Windows, GitHub `windows-latest` runner | Every pull request and push: the hermetic lane (engine and unit tests without the knowledge base, then the agent eval's harness tests) and the engine-kb lane (the engine and unit tests with it). Nightly: the chroma guard, the acceptance and smoke gate, the retrieval tests and eval, the agent eval's scorer tests and its replay lane. Weekly: a fresh install from nothing (run once so far, see below). Pull requests that touch search: the retrieval-pr lane. By hand: the ranking experiment, the retrieval eval of a branch beside that of `main`; it gates nothing. | TouchDesigner. A hosted runner cannot have it, so every test that needs it skips there. |
 | Windows, the maintainer's machine | Everything that needs TouchDesigner (the build gate, the live acceptance probes, the live checks of the webserver component, the census and parameter measurements, the component parser against the palette TouchDesigner ships), and the agent eval's model lane, including the 48 trials of the second skills A/B round (see "Clients"). A second build into a folder that OneDrive syncs, with OneDrive running (ticket 71). | The three live eval scenarios (s15–s17): never captured, so no scored run of the live tools. No record of a fresh install from nothing there (only the weekly CI job has run one). No record of a full build-gate run on 2025.33070 or 2025.33550: the gate still compares against the 2025.32820 ground truth. No client on another machine (see "Network setups"). |
 | Linux, GitHub `ubuntu-latest` runner | Every pull request and push: the docs lint, the skill lint and the hermetic lane (engine and unit tests without the knowledge base, then the agent eval's harness tests). | The servers with the knowledge base, the acceptance gate, a fresh install, anything with TouchDesigner. |
 | macOS | Nothing. | No CI lane runs on macOS and no run is recorded. The macOS paths in the setup pages have never been run. |
@@ -49,7 +49,8 @@ every pull request the floor sees only a lane that is nearly empty; there a test
 test fails the lane too, and is named. The floors, how to measure them and this check are in
 [docs/CI.md](CI.md) ("Floors").
 
-Sources: `.github/workflows/ci.yml`, `kb-full.yml`, `fresh-install.yml`, `retrieval-pr.yml`;
+Sources: `.github/workflows/ci.yml`, `kb-full.yml`, `fresh-install.yml`, `retrieval-pr.yml`,
+`ranking-experiment.yml`;
 `gh run list` for each workflow and the logs of the fresh-install run of 2026-12-21 and the nightly
 runs of 2026-12-19 to 2026-12-22; [docs/CI.md](CI.md) ("Floors", "Build-gate disposition",
 "TD-dependence and CI"); [eval/agent_eval/README.md](../eval/agent_eval/README.md) (the model lane

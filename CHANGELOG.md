@@ -1951,6 +1951,7 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **A ranking idea is measured on GitHub**: the job `ranking-experiment`, started by hand, holds a branch's search against `main`'s on one machine and shows the difference beside the noise (ticket 339).
 - **Both tools say when a value belongs to one computer** (ticket 325). TouchDesigner fills some
   menus from the computer it runs on: `localaddress` of an OSC In CHOP, `font` of a Text TOP,
   `device` of an Audio Device In CHOP. The knowledge base holds no list for them, so a value was

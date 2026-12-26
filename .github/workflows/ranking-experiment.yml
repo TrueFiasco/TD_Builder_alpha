@@ -19,7 +19,7 @@
 # env:, and the caches are restored and never saved: a cache saved here would be
 # read by every other lane.
 name: Ranking experiment
-run-name: "Ranking experiment: ${{ inputs.branch || github.ref_name }}, ${{ inputs.queries || 'param_unnamed_queries' }}"
+run-name: "Ranking experiment: ${{ inputs.branch || github.ref_name }}, ${{ inputs.queries || 'labeled_queries' }}"
 
 on:
   push:                            # temporary, for the proof runs
@@ -55,7 +55,7 @@ jobs:
     env:
       PYTHONUTF8: "1"
       BRANCH: ${{ inputs.branch || github.ref_name }}
-      QUERIES: ${{ inputs.queries || 'param_unnamed_queries' }}
+      QUERIES: ${{ inputs.queries || 'labeled_queries' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -111,16 +111,22 @@ jobs:
             python eval/ranking_experiment.py check --side "$side" --sides sides --kb KB \
               --results "$RUNNER_TEMP/ranking"
           done
-      # The command of kb-full, from each side's own folder, on one knowledge base.
+      # The command of kb-full, from each side's own folder, on one knowledge base. The three
+      # run side by side: the eval pins itself to one processor thread, and the runner has four.
+      # One that breaks leaves no result, and the summary step is red then.
       - name: Retrieval eval of main, the branch, and main again (each the median of 3)
         run: |
           for run in main branch main_again; do
-            echo "::group::$run"
+            mkdir -p "$RUNNER_TEMP/ranking/$run"
             python "sides/${run%_again}/eval/run_eval.py" --backend enhanced --repeats 3 \
               --kb KB --queries "eval/$QUERIES.jsonl" \
               --gt-types eval/ground_truth/operator_types.json \
-              --out "$RUNNER_TEMP/ranking/$run/result.json" --stage-dir "$RUNNER_TEMP/ranking/$run"
-            echo "::endgroup::"
+              --out "$RUNNER_TEMP/ranking/$run/result.json" --stage-dir "$RUNNER_TEMP/ranking/$run" \
+              > "$RUNNER_TEMP/ranking/$run/log.txt" 2>&1 &
+          done
+          wait
+          for run in main branch main_again; do
+            echo "::group::$run"; cat "$RUNNER_TEMP/ranking/$run/log.txt"; echo "::endgroup::"
           done
       - name: Summary
         run: |

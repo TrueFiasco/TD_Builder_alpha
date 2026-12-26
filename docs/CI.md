@@ -5,9 +5,11 @@ Workflows: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (every
 PR/push to `main`), [`.github/workflows/kb-full.yml`](../.github/workflows/kb-full.yml)
 (nightly 03:17 UTC + `workflow_dispatch`),
 [`.github/workflows/retrieval-pr.yml`](../.github/workflows/retrieval-pr.yml)
-(PRs that touch the retrieval/KB surface) and
+(PRs that touch the retrieval/KB surface),
 [`.github/workflows/fresh-install.yml`](../.github/workflows/fresh-install.yml)
-(weekly + `workflow_dispatch`). Hosted runners only — **no
+(weekly + `workflow_dispatch`) and
+[`.github/workflows/ranking-experiment.yml`](../.github/workflows/ranking-experiment.yml)
+(by hand only, no gate). Hosted runners only — **no
 self-hosted** (pre-CLA public-PR RCE risk).
 
 ## Lane matrix
@@ -20,6 +22,7 @@ self-hosted** (pre-CLA public-PR RCE risk).
 | `kb-full` | nightly + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard (`tests/engine/test_chroma_guard.py`), then acceptance+measure, then `tests/retrieval_user`, then retrieval eval vs committed baseline, then the agent-eval scorer tests (`pytest eval/agent_eval/tests`), then agent-eval Lane R `--compare` | 0 failures + pass floors **6** (chroma guard) / **22** (acceptance) / **12** (retrieval_user); a clean tree after the eval (`git status --porcelain`); `scripts/ci_compare_eval.py` exit code; scorer tests exit code; Lane R exit code (see [Lane R](#agent-eval-lane-r-kb-full)) |
 | `fresh-install` | **weekly** (Mon 04:41 UTC) + dispatch (optional `ref`, e.g. a release tag) | windows | the README quick start in a venv, **no pip cache** | **no cache**: real `fetch_vector_db.py` download over public HTTPS + first-run HF download | clean-machine guard, `check_deps.py`, acceptance+measure | fetch must print `SHA256 verified` without the `gh` fallback; acceptance pass floor **22** — see [Fresh install](#fresh-install-weekly) |
 | `retrieval-pr` | PR, **path-filtered** + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard, the whole-index test (`tests/unit/test_kb_index_saved_whole.py`), then `tests/retrieval_user` | 0 failures + pass floors **6** (chroma guard) / **12** (retrieval_user) — see [retrieval-pr](#retrieval-pr-path-filtered) |
+| `ranking-experiment` | **by hand only** (inputs: `branch`, and `queries`, the question file) | windows | full `pip install ".[dev]"`, of the ref it is started from | cached release fetch + HF model cache, both read and never saved | the retrieval eval of `main`, of the branch, and of `main` again, in one job; the summary compares them | **none**: red only when it could not measure — see [Ranking experiment](#ranking-experiment-by-hand) |
 
 **A pull request that changes what is tested updates
 [`WHAT_IS_TESTED.md`](WHAT_IS_TESTED.md) in the same pull request**: a CI lane, runner operating
@@ -184,6 +187,43 @@ retrieval eval (~80 min) and acceptance stay nightly-only.
 - **Not a required check.** Do not add it to branch protection's required
   checks while the filter is workflow-level: a PR that skips the workflow never
   reports the check, so a required check would wait forever.
+
+## Ranking experiment (by hand)
+
+**When to use it:** to try an idea for the search (another ranker, a weight, a cut, a reranker)
+before anyone reads its code. Change the search on a branch, push it, start the job, read the
+summary page of the run. Nothing runs on your own computer.
+
+```bash
+gh workflow run ranking-experiment.yml -f branch=<your branch> -f queries=labeled_queries
+```
+
+- **Three runs in one job:** `main`, the branch, `main` again, each `run_eval.py --backend enhanced
+  --repeats 3` as in `kb-full`. All numbers come from one machine. The three run side by side: the
+  eval pins itself to one processor thread and the runner has four, so none changes another's
+  answers. The committed `eval/baseline.json` is neither read nor written: it was measured on
+  another machine.
+- **The noise** is the distance between the lowest and the highest value `main` gave in all trials
+  of its two runs. The page shows it beside every difference. A difference that is not larger says
+  nothing about the branch. A larger one holds for these questions only: look at which ones moved,
+  and try `heldout_queries` before you believe it.
+- **nDCG@10** has the same ideal on both sides, because both search the same knowledge base. The
+  page shows the number of right answers in the first ten beside it.
+- **Only the search is the branch's:** `MCP/server_core`, `Config` and `paths.py`. Questions,
+  scorer, knowledge base and Python packages are those of the ref the job is started from, so start
+  it from `main`. The page names what the branch changes beside the search and was not tried, and
+  every file of the search that differs. A branch behind `main` shows files there that it never
+  touched: merge `main` into it first.
+- **A side that lost its reranker or its keyword index** still answers, with other numbers. The job
+  looks before it measures: without them on `main` there is no result, on the branch the page says
+  so. A reranker the branch fetches from HuggingFace is downloaded in that step.
+- **Not a gate, not a required check.** No pull request starts it, and a worse branch leaves it
+  green. The token can only read.
+- **Not offered:** the advisory questions (no workflow runs them, see `eval/README.md`) and the two
+  largest coverage files, which take longer than a job may.
+
+The page is written by `eval/ranking_experiment.py`; `tests/unit/test_ranking_experiment.py` tests
+it on files that `run_eval.py` writes, and reads the workflow for what it must never do.
 
 ## Agent-eval Lane R (kb-full)
 

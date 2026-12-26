@@ -2093,7 +2093,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                    f"{self._artifact or 'the built file'} embeds its shader, script and "
                    f"table text, so {', '.join(unused)} (left by an earlier linked build) "
                    f"{is_} not read and editing {it} changes nothing. Left in place, not "
-                   f"deleted; build with \"standalone\": false to link {it} again.")
+                   f"deleted; build with \"standalone\": false to link its texts to files again.")
 
     def _take_file_link(self, op: dict, params: dict, name: str, td_type: str):
         """Ticket 17: pull a DAT's file link out of the design -- the op fields
@@ -2359,26 +2359,28 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                             self._files_spoken_for.add(rel)
                     parm = "?\n"
                 else:
-                    guard = self._guard()
-                    data = _PARTS.linked_bytes(body, dat == "table", rel)
                     # Design-authored content is the source of truth. When the design carries
                     # none, an existing on-disk file is syncfile-authored work (a hand-edited
                     # shader/script from a prior build) -- preserve it, never re-stub it, and
                     # give the DAT the same text inside. Replacing a file the builder did not
                     # last write keeps a Backup/ copy first (output_guard) and the build's
-                    # warnings say where. An empty file is replaced: TouchDesigner would take
-                    # it over the text inside (ticket 336).
-                    if authored or not guard.has(rel):
-                        guard.plan(rel, data)
+                    # warnings say where. A helper with nothing but its default text gets no
+                    # file and no link (owner ruling, ticket 336).
+                    linked = True
+                    data = _PARTS.linked_bytes(body, dat == "table", rel)
+                    if authored:
+                        self._guard().plan(rel, data)
                     else:
-                        body = self._text_of_helper_file(child, f"DAT:{dat}", rel, data, body,
-                                                         host_name, spec)
-                    # Relative path (ticket 17): TD resolves it against the open project's
-                    # folder. _parm_line still quotes it if the name carries a space.
-                    self._linked_files.append(rel)
-                    parm = ("?\n" + _parm_line("file", 0, rel) + "\n"
-                            + _parm_line("syncfile", 0, "on") + "\n"
-                            + _parm_line("defaultreadencoding", 0, "utf8") + "\n")
+                        body, linked = self._text_of_helper_file(child, f"DAT:{dat}", rel, data,
+                                                                 body, host_name, spec)
+                    parm = "?\n"
+                    if linked:
+                        # Relative path (ticket 17): TD resolves it against the open project's
+                        # folder. _parm_line still quotes it if the name carries a space.
+                        self._linked_files.append(rel)
+                        parm += (_parm_line("file", 0, rel) + "\n"
+                                 + _parm_line("syncfile", 0, "on") + "\n"
+                                 + _parm_line("defaultreadencoding", 0, "utf8") + "\n")
                 if body and dat == "text":
                     self._write_binary_text(f"{child_rel}.text", body)
                 elif body:
@@ -2409,27 +2411,28 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 
     def _text_of_helper_file(self, child: str, td_type: str, rel: str, data: bytes, stub,
                              host_name: str, spec: dict):
-        """What the helper DAT ``child`` holds when the design gives it no text and its file
-        ``rel`` is there already: that file's text, which TouchDesigner would show anyway. A
-        file that holds nothing gets the default text ``stub`` (as ``data``)."""
+        """(What the helper DAT ``child`` holds when the design gives it no text, whether it is
+        linked to its file ``rel``.) The default text ``stub`` (``data`` in a file) and no link,
+        unless the file is there already with a text of its own: then that one, and the link."""
+        if not self._guard().has(rel):
+            return stub, False
         there = self._bytes_of_file(child, rel)
         if there == data:
-            return stub
+            return stub, False
         text, wrong = _DAT_FILES.linked_file_text(there)
         if wrong:
             self._only_in_file.append((child, rel))
             self._warn(_DAT_FILES.not_utf8_message(child, td_type, rel, wrong, helper=True))
-            return None
+            return None, True
         held = _DAT_FILES.held_text(td_type, rel, text)
         if held is None:
-            self._guard().plan(rel, data)
-            return stub
+            return stub, False
         field = _PARTS.role_fields(spec.get("role"))[0]
         self._warn(f"'{child}': the design gives it no text, and '{rel}' was in the output "
                    f"folder already (an earlier build's, or edited by hand), so '{child}' has "
                    f"the text of that file. If it is not meant for this one, give the text as "
                    f"\"{field}\" of '{host_name}'.")
-        return held
+        return held, True
 
     def _authored_for_role(self, op: dict, role: str, allow_generic: bool = False,
                            in_callbacks: bool = False):

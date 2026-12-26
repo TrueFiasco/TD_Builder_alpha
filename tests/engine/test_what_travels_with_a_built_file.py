@@ -163,11 +163,11 @@ def test_a_component_at_a_web_address_is_named_without_a_place(tmp_path, tox):
 @pytest.mark.usefixtures("can_pack")
 def test_a_linked_build_names_its_registered_component_too(tmp_path, register):
     register("myfx", "project", "assets/myfx.tox")
-    b = _build(tmp_path, [{"name": "g", "type": "glsl", "family": "TOP"},
+    b = _build(tmp_path, [{"name": "g", "type": "glsl", "family": "TOP", "shader": "// x\n"},
                           {"name": "fx", "palette": "myfx"}], False, standalone=False)
     assert b.files_needed() == (
-        "'shaders/' beside p.toe, holding the 2 file(s) it links by relative path: "
-        "shaders/g_compute.glsl, shaders/g_pixel.glsl; p.toe opens without them too, on the "
+        "'shaders/' beside p.toe, holding the 1 file(s) it links by relative path: "
+        "shaders/g_pixel.glsl; p.toe opens without them too, on the "
         "text inside it, and such a DAT then shows the warning \"File not found for sync\"; a "
         "file that is there is followed, and wins over the text inside, also when it is older "
         "or empty; the component file(s) it loads by relative path, beside p.toe: "

@@ -19,6 +19,9 @@
     with a `glsl1` would otherwise show one shader. Copy the folder there.
   - A DAT with a `"file"` is synced also without `"sync": true`; `"sync": false` stops it.
     `loadonstart` is written only as the design gives it: beside sync it does nothing.
+  - A helper DAT that holds only its default text gets no file and no link, in any build, also
+    with `"standalone": false` (owner ruling): there is no `scripts/` folder of default scripts.
+    A file with a text of its own that is there already is taken and linked.
   - No build writes an empty file any more. A `"file"` that is not there, with no text in the
     design, keeps its link, and `warnings` says that the DAT is empty.
   - A rebuild keeps a file edited by hand as a copy under `Backup/` and says so, as a linked

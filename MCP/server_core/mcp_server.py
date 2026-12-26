@@ -2646,7 +2646,7 @@ async def list_tools() -> list[Tool]:
                 "Out op are written, with a warning. Values set on it are lost: the .tox's "
                 "saved ones win.\n"
                 "4. Shader/script/table text: every build, .toe or .tox, embeds it in its DATs "
-                "and links each to a file beside the project too (relative path, sync on). A file "
+                "and links each text you give to a file beside the project too (relative path, sync on). A file "
                 "that is there wins over the text inside; without it the project still runs. "
                 "`files_needed` lists them; `\"standalone\": true` gives one file, no links. GLSL ops take the shader in "
                 "`shader`/`pixel_shader`, `compute_shader` (a GLSL TOP runs it with `mode` "

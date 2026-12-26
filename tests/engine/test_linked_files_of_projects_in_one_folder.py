@@ -330,7 +330,8 @@ def test_an_embedded_build_takes_no_file_for_an_edit_of_another_operator(tmp_pat
     b, _ = _make(tmp_path, "p.toe", {**_in_two_components(RED, None), "standalone": True})
     assert not [w for w in b.build_warnings if "did NOT use it" in w], b.build_warnings
     said = " ".join(w for w in b.build_warnings if "no longer used" in w)
-    assert PIXEL in said and "shaders/b/glsl1_pixel.glsl" in said, b.build_warnings
+    assert PIXEL in said, b.build_warnings
+    assert not (tmp_path / "shaders/b").exists()        # its default text alone got no file
 
 
 @pytest.mark.parametrize("kind", ["toe", "tox"])
@@ -455,8 +456,11 @@ def test_a_project_with_a_space_in_its_name_fails_and_builds_like_any_other(
 def test_an_operator_without_text_gets_a_stub_and_not_the_other_projects_shader(tmp_path, packs):
     _make(tmp_path, "proj_a.toe", _linked(_glsl(RED)))
     _make(tmp_path, "proj_b.toe", _linked(_glsl()))
-    assert _link(tmp_path, "proj_b.toe") == OWN_B and RED not in _reads(tmp_path, "proj_b.toe")
-    # Written by hand since, it is kept: the design still gives no text.
+    dat = tmp_path / "proj_b.toe.dir/project1/glsl1_pixel"
+    assert "file 0" not in dat.with_suffix(".parm").read_text(encoding="utf-8")   # no link
+    assert RED.encode() not in dat.with_suffix(".text").read_bytes()
+    # A file made by hand since, where the project's own would be, is taken.
+    (tmp_path / OWN_B).parent.mkdir(parents=True)
     (tmp_path / OWN_B).write_text("// mine\n", encoding="utf-8")
     _make(tmp_path, "proj_b.toe", _linked(_glsl()))
     assert _link(tmp_path, "proj_b.toe") == OWN_B and _reads(tmp_path, "proj_b.toe") == "// mine\n"

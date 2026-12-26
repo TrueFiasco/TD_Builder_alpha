@@ -339,9 +339,12 @@ def test_standalone_warns_when_a_hand_edited_docked_file_is_ignored(tmp_path):
 
 
 def test_standalone_no_warning_for_an_unedited_stub_file_or_authored_text(tmp_path):
-    # A linked build leaves stub files; a later standalone build must not cry wolf about
+    # An older linked build left stub files; a later standalone build must not cry wolf about
     # lost edits. It says once that the folder is no longer used (ticket 72).
-    _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=False)
+    b = _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=False)
+    stub = _text(_op_dir(tmp_path), "st_pixel")
+    (tmp_path / "shaders/fs").mkdir(parents=True)
+    (tmp_path / "shaders/fs/st_pixel.glsl").write_bytes(stub.encode("utf-8"))
     b = _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=True)
     assert not [w for w in b.build_warnings if "did NOT use" in w], b.build_warnings
     (tmp_path / "shaders/fs/st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
@@ -423,9 +426,9 @@ def test_linked_toe_writes_the_files_and_lists_them(tmp_path):
     d = _op_dir(tmp_path, "fp", toe=True)
     assert _parm(d, "st_pixel").get("file") == "0 shaders/st_pixel.glsl"
     assert (tmp_path / "shaders" / "st_pixel.glsl").read_text(encoding="utf-8") == SHADER
-    assert (tmp_path / "shaders" / "st_compute.glsl").is_file()
-    assert b.files_needed() == ("'shaders/' beside fp.toe, holding the 2 file(s) it links by "
-                                "relative path: shaders/st_compute.glsl, shaders/st_pixel.glsl; "
+    assert not (tmp_path / "shaders" / "st_compute.glsl").exists()    # its default text alone
+    assert b.files_needed() == ("'shaders/' beside fp.toe, holding the 1 file(s) it links by "
+                                "relative path: shaders/st_pixel.glsl; "
                                 "fp.toe" + OPENS_ALONE)
 
 
@@ -444,7 +447,7 @@ def test_standalone_toe_embeds_a_dats_own_file_and_says_how_to_link_it(tmp_path)
 def test_linked_tox_says_where_its_files_go(tmp_path):
     b = _tox(tmp_path, [GLSL_TOP], standalone=False)
     assert b.files_needed().startswith("'shaders/' beside the .toe that loads fs.tox, holding "
-                                       "the 2 file(s)"), b.files_needed()
+                                       "the 1 file(s)"), b.files_needed()
     assert _tox(tmp_path / "sa", [GLSL_TOP], standalone=True).files_needed() == (
         "none: fs.tox is self-contained as far as its plain values say (shader, script and "
         "table text embedded, no file linked)")
@@ -464,11 +467,10 @@ def test_rebuild_over_a_linked_toe_says_the_folder_is_no_longer_used(tmp_path):
     ws = [w for w in b.build_warnings if "no longer used" in w]
     assert len(ws) == 1, b.build_warnings
     assert ws[0].startswith("'shaders/' in the output folder is no longer used: fp.toe embeds"), ws
-    assert "shaders/st_compute.glsl, shaders/st_pixel.glsl" in ws[0], ws
+    assert "so shaders/st_pixel.glsl (left by" in ws[0], ws
     assert "not deleted" in ws[0] and '"standalone": false' in ws[0], ws
     # Left in place, edits and all; the build carries the design's text.
     assert (tmp_path / "shaders" / "st_pixel.glsl").read_text(encoding="utf-8") == "// HAND EDIT\n"
-    assert (tmp_path / "shaders" / "st_compute.glsl").is_file()
     assert _text(_op_dir(tmp_path, "fp", toe=True), "st_pixel") == SHADER
     assert not (tmp_path / "Backup").exists()
 
@@ -483,6 +485,9 @@ def test_rebuild_names_files_of_an_operator_renamed_since(tmp_path):
 
 def test_a_hand_edited_docked_file_is_named_once(tmp_path):
     _toe(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=False)
+    default = _text(_op_dir(tmp_path, "fp", toe=True), "st_compute")
+    (tmp_path / "shaders").mkdir()
+    (tmp_path / "shaders" / "st_compute.glsl").write_bytes(default.encode("utf-8"))
     (tmp_path / "shaders" / "st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
     b = _toe(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=True)
     assert len([w for w in b.build_warnings if "shaders/st_pixel.glsl" in w]) == 1, b.build_warnings

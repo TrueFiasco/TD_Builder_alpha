@@ -111,8 +111,27 @@ def test_the_text_is_inside_and_in_the_file(tmp_path, kind, way, operator, dat, 
     file = file.format("p/" if kind == "tox" else "")
     assert _inside(b, dat) == inside
     assert _link(b, dat) == [f"file 0 {file}", "syncfile 0 on", "defaultreadencoding 0 utf8"]
-    assert _beside(tmp_path)[file] == data                      # UTF-8, no byte order mark
+    assert _beside(tmp_path) == {file: data}                    # UTF-8, no byte order mark
     assert b.build_warnings == []
+
+
+@KINDS
+@WAYS
+@pytest.mark.parametrize("operator, dat, start", [
+    ({"name": "g", "type": "glsl", "family": "TOP"}, "g_pixel", "// Example Pixel Shader"),
+    (GLSL, "glsl1_compute", "// Example Compute Shader"),
+    ({**CHOP, "callbacks": ""}, "s1_callbacks", "def "),
+    ({"name": "r1", "type": "ramp", "family": "TOP"}, "r1_keys", "pos"),
+], ids=["shader", "beside a shader", "script", "table"])
+def test_a_helper_with_its_default_text_alone_gets_no_file(tmp_path, kind, way, operator, dat, start):
+    """Owner, 26 December 2026: "I don't want a script folder with default scripts in them"."""
+    b = _build(tmp_path, [operator], kind, **way)
+    assert start in str(_inside(b, dat)) and _link(b, dat) == []
+    assert not [rel for rel in _beside(tmp_path) if dat in rel]
+    assert b.build_warnings == []
+    if operator is not GLSL:
+        assert _beside(tmp_path) == {}
+        assert b.files_needed().startswith(f"none: p.{kind} is self-contained")
 
 
 @KINDS
@@ -247,11 +266,14 @@ def test_a_helper_file_that_was_there_is_taken_and_said(tmp_path):
     assert len([w for w in b.build_warnings if "Backup/" in w]) == 1
 
 
-def test_a_helper_file_with_nothing_in_it_gets_the_text(tmp_path):
+def test_a_helper_file_without_a_text_of_its_own_is_not_linked(tmp_path):
+    """An empty one, or the default text an earlier linked build put there."""
     bare = {k: v for k, v in GLSL.items() if k != "shader"}
-    b = _build(tmp_path, [bare], files={"shaders/glsl1_pixel.glsl": b""})
-    text = _inside(b, "glsl1_pixel")
-    assert text and _beside(tmp_path)["shaders/glsl1_pixel.glsl"] == text.encode("utf-8")
+    text = _inside(_build(tmp_path / "1", [bare]), "glsl1_pixel")
+    for n, data in enumerate((b"", text.encode("utf-8"))):
+        b = _build(tmp_path / f"there{n}", [bare], files={"shaders/glsl1_pixel.glsl": data})
+        assert (_inside(b, "glsl1_pixel"), _link(b, "glsl1_pixel")) == (text, [])
+        assert _beside(tmp_path / f"there{n}") == {"shaders/glsl1_pixel.glsl": data}
 
 
 @pytest.mark.parametrize("dat", ["glsl1_pixel", "t"])

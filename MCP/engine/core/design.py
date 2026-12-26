@@ -275,8 +275,9 @@ def yes_or_no(value) -> Optional[bool]:
 # 336: the text is embedded AND linked). Every build puts the text inside the built file; this
 # decides only about the file beside it.
 #   "named"   a Text, Table or Execute DAT for which the design names a "file"
-#   "helper"  the shader, script and table DATs a build docks to an operator: it names their
-#             files itself (``design_parts.linked_name``)
+#   "helper"  the shader, script and table DATs a build docks to an operator, where the design
+#             gives one a text: the build names their files (``design_parts.linked_name``). One
+#             that holds only its default text gets no file in any build (owner ruling)
 # An empty set is a default of one file. A Text or Table DAT of the design with a text and no
 # "file" gets none in any build: nobody has named one.
 LINKED_BY_DEFAULT = frozenset(("named", "helper"))

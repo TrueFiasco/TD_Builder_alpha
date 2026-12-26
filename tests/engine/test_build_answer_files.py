@@ -51,8 +51,8 @@ def test_standalone_toe_answer_says_self_contained(server, tmp_path):
 def test_linked_toe_answer_lists_the_files(server, tmp_path, given):
     r = _build(server, tmp_path, "toe", **given)
     assert r["files_needed"] == (
-        "'shaders/' beside clock.toe, holding the 2 file(s) it links by relative path: "
-        "shaders/glsl1_compute.glsl, shaders/glsl1_pixel.glsl; clock.toe" + OPENS_ALONE), r
+        "'shaders/' beside clock.toe, holding the 1 file(s) it links by relative path: "
+        "shaders/glsl1_pixel.glsl; clock.toe" + OPENS_ALONE), r
     assert (tmp_path / "shaders" / "glsl1_pixel.glsl").read_text(encoding="utf-8") == SHADER
 
 
@@ -75,6 +75,6 @@ def test_tox_answers_carry_it_too(server, tmp_path, network):
     r = asyncio.run(server._run_build(*args, {}, "clock", str(tmp_path), "tox"))
     assert r.get("status") == "SUCCESS", r
     assert r["files_needed"] == (
-        "'shaders/' beside the .toe that loads clock.tox, holding the 2 file(s) it links by "
-        "relative path: shaders/clock/glsl1_compute.glsl, shaders/clock/glsl1_pixel.glsl (copy "
+        "'shaders/' beside the .toe that loads clock.tox, holding the 1 file(s) it links by "
+        "relative path: shaders/clock/glsl1_pixel.glsl (copy "
         "that from the output folder); clock.tox" + OPENS_ALONE), r

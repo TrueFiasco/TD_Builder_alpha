@@ -77,9 +77,10 @@ def test_glsltop_shader_goes_to_pixel_not_compute(tmp_path):
         "bug3_top",
     )
     pixel = (out / "shaders/bug3_top/st_pixel.glsl").read_text(encoding="utf-8")
-    compute = (out / "shaders/bug3_top/st_compute.glsl").read_text(encoding="utf-8")
+    compute = next(out.rglob("st_compute.text")).read_bytes().decode("utf-8", "replace")
     assert TOP_MARKER in pixel, "pixel DAT should hold the authored shader"
     assert TOP_MARKER not in compute, "compute DAT must keep its stub, not the pixel shader"
+    assert not (out / "shaders/bug3_top/st_compute.glsl").exists()    # a stub gets no file
 
 
 def test_glsltop_content_field_alias_lands_in_pixel(tmp_path):
@@ -99,11 +100,11 @@ def test_rebuild_preserves_hand_edited_shader(tmp_path):
     # R1: a design that authors NO shader must not re-stub a hand-edited (syncfile-
     # authored) shaders/*.glsl on rebuild -- the on-disk file is the operator's work.
     design = {"operators": [{"name": "pg", "type": "glsl", "family": "POP"}]}
-    _build(tmp_path, design, "r1_keep")
+    _build(tmp_path, {"operators": [{**design["operators"][0], "shader": POP_SHADER}]}, "r1_keep")
     shader = tmp_path / "shaders/r1_keep/pg_compute.glsl"
     assert shader.exists()
     shader.write_text("// HAND_EDIT_PRESERVE_ME\nvoid main() {}\n", encoding="utf-8")
-    _build(tmp_path, design, "r1_keep")  # rebuild, same design (no shader field)
+    _build(tmp_path, design, "r1_keep")  # rebuild, now with no shader field
     assert "HAND_EDIT_PRESERVE_ME" in shader.read_text(encoding="utf-8"), \
         "rebuild re-stubbed a hand-edited shader file"
 

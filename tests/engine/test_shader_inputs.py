@@ -223,7 +223,9 @@ def test_the_way_the_refusal_of_a_file_names_works(tmp_path):
     got = ask(tmp_path, dat, {"name": "g1", "type": "glsl", "family": "TOP",
                               "parameters": {"pixeldat": "g1_text"}})
     assert got.parm["g1"]["pixeldat"] == "0 g1_text"
-    assert "uTime * uGain" in got.text["g1_text"] and got.said == []
+    assert "uTime * uGain" in got.text["g1_text"]
+    assert got.said == ["'g1_text': the design gives it no text, so it has the text of the file "
+                        "'shaders/plasma.frag', which was in the output folder."]
     assert got.parm["g1_text"]["file"] == "0 shaders/plasma.frag"
 
 

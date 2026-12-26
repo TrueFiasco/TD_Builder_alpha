@@ -122,11 +122,13 @@ def _embedded(b):
       "parameters": {"file": "media/data.txt"}}, "file"),
 ], ids=["File In DAT", "File In DAT, the operator field", "Media File Info DAT"])
 def test_a_dat_that_reads_its_file_keeps_it(tmp_path, tox, op, code):
-    b = _build(tmp_path, [op], tox)
-    assert "file 0 media/data.txt" in _parm(tmp_path, "in1").splitlines()
-    assert _embedded(b) == []
-    assert b.files_needed() == (f"the 1 file(s) and folder(s) its parameters name by "
-                                f"relative path, {_where(tox)}: 'media/data.txt' (in1 file)")
+    for place, way in (("both", {}), ("one", {"standalone": True})):
+        b = _build(tmp_path / place, [op], tox, **way)
+        lines = _parm(tmp_path / place, "in1").splitlines()
+        assert "file 0 media/data.txt" in lines and not [ln for ln in lines if "syncfile" in ln]
+        assert _embedded(b) == [] and b._linked_files == []     # not taken for its own text
+        assert b.files_needed() == (f"the 1 file(s) and folder(s) its parameters name by "
+                                    f"relative path, {_where(tox)}: 'media/data.txt' (in1 file)")
 
 
 @pytest.mark.requires_kb

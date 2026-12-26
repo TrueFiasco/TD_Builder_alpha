@@ -211,7 +211,8 @@ def test_a_link_to_a_file_that_is_not_there_is_kept_and_said(tmp_path, kind, typ
     assert "came out empty: 'gate.txt' (t)" in b.files_needed()
     # both ways of the sentence work
     b = _build(tmp_path, [_dat(type=type, parameters=link)], kind, files={"gate.txt": b"# a\n"})
-    assert _inside(b, "t") and b.build_warnings == []
+    assert _inside(b, "t")
+    assert b.build_warnings == [dat_files.taken_message("t", f"DAT:{type}", "gate.txt")]
 
 
 @KINDS
@@ -238,7 +239,7 @@ def test_a_text_left_to_its_file_is_inside_too(tmp_path, kind, type, file, data,
     assert _inside(b, "t") == inside
     assert _link(b, "t")[:2] == [f"file 0 {file}", "syncfile 0 on"]
     assert _beside(tmp_path) == {file: data}        # left as it is
-    assert b.build_warnings == []
+    assert b.build_warnings == [dat_files.taken_message("t", f"DAT:{type}", file)]
 
 
 @pytest.mark.parametrize("first", ["a", "b"])
@@ -418,6 +419,105 @@ def test_the_answer_says_what_the_files_are_for(tmp_path):
         "'scripts/' beside the .toe that loads p.tox, holding the 1 file(s) it links by relative "
         "path: scripts/p/s1_callbacks.py (copy that from the output folder); "
         + after.format("tox"))
+
+
+OPENS = ("p.toe opens without them too, on the text inside it, and such a DAT then shows the "
+         "warning \"File not found for sync\"; a file that is there is followed, and wins over the "
+         "text inside, also when it is older or empty")
+PROJECTS_OWN = ("'t' is linked without sync: it opens with the text in the project, also where "
+                "'a.txt' is there")
+ON_OPENING = ("'t' is linked without sync and loads 'a.txt' once, on opening, in place of what it "
+              "holds; where that file is missing it shows the error \"File not found\"")
+
+
+@pytest.mark.parametrize("dat, there, said", [
+    (dict(text="x", sync=False), None, PROJECTS_OWN),
+    (dict(text="x", parameters={"syncfile": False}), None, PROJECTS_OWN),
+    (dict(text="x", sync=False, parameters={"loadonstart": True}), None, ON_OPENING),
+    (dict(sync=False), b"y", ON_OPENING),
+    (dict(sync=False), None, ON_OPENING),
+], ids=["sync false", "syncfile off", "load on start", "no text", "no text, no file"])
+@pytest.mark.parametrize("beside", [[], [CHOP]], ids=["alone", "beside a synced one"])
+def test_the_answer_is_true_of_a_dat_without_sync(tmp_path, dat, there, said, beside):
+    """Read in 2025.33550: without sync the project's own text stays on opening; with Load on
+    Start alone the file is read then, and a missing one is an error."""
+    b = _build(tmp_path, [_dat(file="a.txt", **dat), *beside],
+               files={"a.txt": there} if there else {})
+    assert not any(line == "syncfile 0 on" for line in _link(b, "t"))
+    assert (said == ON_OPENING) == ("loadonstart 0 on" in _link(b, "t"))
+    answer = b.files_needed()
+    assert said in answer
+    assert (OPENS in answer) == ("File not found for sync" in answer) == bool(beside)
+
+
+@pytest.mark.parametrize("way", [{}, {"standalone": True}], ids=["left out", "true"])
+def test_a_text_taken_from_the_designs_file_is_said(tmp_path, way):
+    b = _build(tmp_path, [_dat(file="a.txt"), _dat("u", "table", file="d/a.csv")], **way,
+               files={"a.txt": b"y", "d/a.csv": b"a,b\n"})
+    assert (_inside(b, "t"), _inside(b, "u")) == ("y", [["a", "b"]])
+    assert [w for w in b.build_warnings if "it has the" in w] == [
+        "'t': the design gives it no text, so it has the text of the file 'a.txt', which was in "
+        "the output folder.",
+        "'u': the design gives it no rows, so it has the rows of the file 'd/a.csv', which was in "
+        "the output folder."]
+    b = _build(tmp_path / "2", [_dat(file="a.txt"), _dat("u", file="a.txt", text="z")], **way)
+    assert not [w for w in b.build_warnings if "it has the" in w]     # the design's own text
+
+
+@pytest.mark.parametrize("first, second", [("toe", "tox"), ("tox", "toe")])
+def test_the_other_file_of_the_project_is_named_when_its_text_changes(tmp_path, first, second):
+    def build(kind, text):
+        b = _build(tmp_path, [_dat(text=text, file="a.txt")], kind)
+        (tmp_path / f"p.{kind}").write_bytes(b"built")
+        return b.build_warnings
+    assert build(first, "one") == []
+    assert build(second, "one") == []                       # the same text in both
+    assert build(second, "two") == [
+        f"'a.txt' is linked by 'p.{first}' too, which holds another text inside and now shows "
+        f"the one p.{second} has put there. Build p.{first} from this design too, or build "
+        f"both again, one of them into another output_dir."]
+    assert build(second, "two") == []                       # said when it changed
+    assert build(first, "two") == []                        # what the sentence advises
+    assert not (tmp_path / "Backup").exists()
+
+
+def test_a_component_of_the_projects_name_meets_the_folder_of_the_tox(tmp_path):
+    box = {"name": "p", "type": "base", "family": "COMP", "operators": [GLSL]}
+    other = [{"name": "a", "type": "base", "family": "COMP", "operators": [{**GLSL, "shader": "1"}]}]
+    b = _build(tmp_path, [*other, box])
+    file = _link(b, "glsl1_pixel")[0].split()[-1]
+    (tmp_path / "p.toe").write_bytes(b"built")
+    b = _build(tmp_path, [{**GLSL, "shader": "// tox\n"}], "tox")
+    assert "shaders/p/glsl1_pixel.glsl" in _beside(tmp_path) and file
+    assert [w for w in b.build_warnings if "is linked by 'p.toe' too" in w
+            and "'shaders/p/glsl1_pixel.glsl'" in w]
+
+
+def test_a_tox_says_that_a_name_the_design_gives_is_shared(tmp_path):
+    said = ("the design names 'd/a.txt' itself: every component that names the same path has that "
+            "one file there")
+    dat = _dat(text="x", file="d/a.txt")
+    assert said in _build(tmp_path / "1", [dat, GLSL], "tox").files_needed()
+    assert "itself:" not in _build(tmp_path / "2", [GLSL], "tox").files_needed()
+    assert "itself:" not in _build(tmp_path / "3", [dat], "toe").files_needed()
+
+
+@KINDS
+@pytest.mark.parametrize("file, name", [
+    ("NUL", "NUL"), ("nul.txt", "nul"), ("d/Con.py", "Con"), ("aux/a.txt", "aux"),
+    ("COM1.glsl", "COM1"), ("lpt9 .txt", "lpt9"), ("prn.a.b", "prn"), ("CONIN$", "CONIN$")])
+def test_the_name_of_a_device_is_refused_by_both_tools(tmp_path, kind, file, name):
+    said = (f"operator 't': file path '{file}' refused ('{name}' is the name of a device to "
+            f"Windows, and no file can have it). Give a path relative to the output folder with "
+            f"forward slashes, e.g. 'shaders/t.glsl'.")
+    for way in ({}, {"standalone": True}):
+        with pytest.raises(ValueError) as e:
+            _build(tmp_path, [_dat(text="x", file=file)], kind, **way)
+        assert str(e.value) == said
+        assert design_parts.settle(
+            {"operators": [_dat(text="x", file=file)], **way}).problems == [said]
+    b = _build(tmp_path, [_dat(text="x", file="console/null.txt")], kind)    # no device
+    assert _link(b, "t")[0] == "file 0 console/null.txt"
 
 
 @pytest.mark.requires_kb

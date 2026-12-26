@@ -321,7 +321,12 @@ def test_a_linked_file_ticket_72_lists_appears_once(tmp_path, tox):
            _movie(value="media/notes.txt")]
     b = _build(tmp_path, ops, tox, standalone=False)
     assert "(movie1 file)" not in b.files_needed()
-    assert b.files_needed().count("media/notes.txt") == 1, b.files_needed()
+    listed = b.files_needed().split("; ")
+    assert listed[0].count("media/notes.txt") == 1, listed
+    # A .tox says of it that the name is the design's own, and nothing else names it again.
+    again = [part for part in listed[1:] if "media/notes.txt" in part]
+    assert [part.split(":")[0] for part in again] == \
+        ["the design names 'media/notes.txt' itself"] * tox, listed
 
 
 @pytest.mark.requires_kb

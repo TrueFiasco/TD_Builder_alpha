@@ -14,7 +14,8 @@ it is not: so no build writes an empty file.
 
 ``left_to_a_file(parts)``  the DATs whose text the design leaves to a file. td_validate has no
                            output folder, so it can say no more than that
-``empty_message(...)``     the build's sentence for one of them that came out empty
+``taken_message(...)``     the build's sentence for one of them that has the text of its file
+``empty_message(...)``     and for one that came out empty
 ``of_a_build(parts)``      a linked file that a build of some project writes for itself: the
                            names are project_name.py's, and that build refuses the design
 ``relative_file(...)``     the one rule for a path: below the output folder, and a file's
@@ -345,8 +346,8 @@ def files_named(parts) -> Iterator[Tuple[Any, str, str, Any]]:
 
 def left_to_a_file(parts) -> List[Tuple[Any, str]]:
     """[(node, the file as the design names it)]: the DATs that keep their text in a file
-    and get none from the design (``design_parts.settle``). In a linked build
-    (``"standalone": false``) a file that another DAT of the design gives its text is filled."""
+    and get none from the design (``design_parts.settle``). In a build that links them
+    (``design.linked``) a file that another DAT of the design gives its text is filled."""
     named = list(files_named(parts))
     found = [(node, file) for node, _, file, given in named if given is None]
     if not _design.linked(parts.design.network, "named"):
@@ -402,12 +403,15 @@ def relative_file(name: str, file) -> Tuple[str, Optional[str]]:
     the build's to refuse (toe_builder_bridge)."""
     rel = str(file).replace("\\", "/")
     bad = [f"'{c}'" if c.isprintable() else repr(c) for c in dict.fromkeys(_NOT_TAKEN.findall(rel))]
+    device = _project_name.device(rel)
     why = ("it is an address, not a path" if _ADDRESS.match(rel) else
            "it is absolute" if rel.startswith("/") else
            "it names a drive" if re.match(r"[A-Za-z]:", rel) else
            "it contains '..'" if ".." in rel.split("/") else
            "it names a folder" if not rel.rsplit("/", 1)[-1].strip(". ") else
-           f"it contains {_or(bad)}, which Windows takes in no file name" if bad else None)
+           f"it contains {_or(bad)}, which Windows takes in no file name" if bad else
+           f"'{device}' is the name of a device to Windows, and no file can have it" if device
+           else None)
     return rel, why and refused(name, file, why)
 
 
@@ -459,6 +463,14 @@ def _left_message(node, file: str) -> str:
             f"build takes the {word} from that file in the output folder, where td_validate "
             f"does not look; without the file '{node.rel_path}' comes out empty. Put the "
             f"{word} in the design, or the file in that folder before the build.")
+
+
+def taken_message(dat: str, token: str, file: str) -> str:
+    """The build's sentence for the DAT at ``dat`` that has its text from the ``file`` the design
+    names, which was in the output folder: td_validate says that it will (``_left_message``)."""
+    word = _held(token)
+    return (f"'{dat}': the design gives it no {word}, so it has the {word} of the file '{file}', "
+            f"which was in the output folder.")
 
 
 def empty_message(dat: str, token: str, file: str, there: bool, artifact: str,

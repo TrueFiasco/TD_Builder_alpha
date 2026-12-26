@@ -1920,6 +1920,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # which _put_in_place writes; and whether it has: the project is there, packed or not.
         self._toc, self._summary, self.project_written = b"", None, False
         self._linked_files = []        # relative paths a linked build links (files_needed)
+        self._without_sync = []        # of those DATs, the ones not synced: (path, file, whether
+                                       # it is loaded on opening)
         # The DATs with nothing inside although their file is there: no UTF-8, (path, file).
         self._only_in_file = []
         # Files on disk this build could have linked and did not use, and the ones a warning
@@ -2010,6 +2012,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         art = self._artifact or "the built file"
         guard = self._guard()
         linked = sorted({rel for rel in self._linked_files if guard.has(rel)})
+        loose = list(self._without_sync)
+        synced = len(self._linked_files) > len(loose)
         comps = self._component_files()
         listed = set(linked) | {p for paths in comps.values() for p in paths}
         named = {p: e for p, e in sorted(self._named_files.items()) if p not in listed}
@@ -2033,13 +2037,26 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             parts.append(f"{', '.join(repr(f) for f in folders)} {where}, holding the "
                          f"{len(linked)} file(s) it links by relative path: {', '.join(linked)}"
                          + ("" if art.endswith(".toe") else " (copy that from the output folder)"))
-            alone = sorted({dat for dat, _file in self._only_in_file})
+            named_so = sorted({rel for _dat, rel in self._dat_links} & set(linked))
+            if named_so and not art.endswith(".toe"):
+                parts.append(f"the design names {', '.join(repr(rel) for rel in named_so)} itself: "
+                             f"every component that names the same path has that one file there")
+            if synced:
+                alone = sorted({dat for dat, _file in self._only_in_file}
+                               - {dat for dat, _file, _loads in loose})
+                parts.append(
+                    f"{art} opens without them too, on the text inside it"
+                    + (f" (not {', '.join(alone)}, whose text is in the file alone)"
+                       if alone else "")
+                    + ", and such a DAT then shows the warning \"File not found for sync\"")
+                parts.append("a file that is there is followed, and wins over the text inside, "
+                             "also when it is older or empty")
+        for dat, file, loads in loose:          # read in 2025.33550
             parts.append(
-                f"{art} opens without them too, on the text inside it"
-                + (f" (not {', '.join(alone)}, whose text is in the file alone)" if alone else "")
-                + ", and such a DAT then shows the warning \"File not found for sync\"")
-            parts.append("a file that is there is followed, and wins over the text inside, also "
-                         "when it is older or empty")
+                f"'{dat}' is linked without sync"
+                + (f" and loads '{file}' once, on opening, in place of what it holds; where that "
+                   f"file is missing it shows the error \"File not found\"" if loads else
+                   f": it opens with the text in the project, also where '{file}' is there"))
         for how, paths in comps.items():
             parts.append(f"the component file(s) it loads {by[how]}: {', '.join(paths)}")
         for absolute, how in ((False, by["relative"]), (True, by["not relative"])):
@@ -2115,15 +2132,16 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         return {"path": rel, "sync": None if sync in (None, "") else _truthy(sync),
                 "given": {k: v for k, v in taken.items() if k != "file" and v not in (None, "")}}
 
-    def _link_switches(self, name: str, link: dict, only_source: bool) -> list:
-        """The lines `syncfile` and `loadonstart` of a linked DAT. Each is written as the
+    def _link_switches(self, name: str, link: dict, only_source: bool) -> tuple:
+        """(the lines `syncfile` and `loadonstart` of a linked DAT, whether it is synced, whether
+        it is loaded on opening; one that runs on an expression counts as on.) Each is written as the
         design gives it (ticket 265). Left out, `syncfile` is on, unless the design says
         `"sync": false`: a linked DAT is a synced one (owner ruling, ticket 336).
         `loadonstart` gets no line beside it: it changes nothing there, and is a red error
         once someone switches Sync off and the file is gone (read on 2025.33550). Without
         Sync, a DAT that has its text from nowhere else (``only_source``) loads its file: with
         neither switch on TouchDesigner does not take it (ticket 287)."""
-        lines, sync = [], bool(link["sync"])
+        lines, sync, on = [], bool(link["sync"]), False
         for code in ("syncfile", "loadonstart"):
             left_out = (link["sync"] is not False if code == "syncfile"
                         else only_source and not sync)
@@ -2137,7 +2155,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 lines.append(_parm_line(code, 49, 0, expr))
             elif on or code in link["given"]:
                 lines.append(_parm_line(code, 0, on))
-        return lines
+        return lines, sync, on
 
     def _text_of_file(self, name: str, rel: str) -> str:
         """The text of the file ``rel`` in the output folder for the DAT ``name`` of a build
@@ -2224,7 +2242,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             self._files_spoken_for.add(rel)   # dat_files.not_linked names it
             return held
         parm_lines.append(_parm_line("file", 0, rel))
-        parm_lines.extend(self._link_switches(name, link, only_source=text is None))
+        lines, sync, loads = self._link_switches(name, link, only_source=text is None)
+        parm_lines.extend(lines)
+        if not sync:
+            self._without_sync.append((path, rel, loads))
         if td_type in _DATS_WITH_READ_ENCODING and \
                 not any(ln.startswith("defaultreadencoding ") for ln in parm_lines):
             parm_lines.append(_parm_line("defaultreadencoding", 0, "utf8"))
@@ -3207,6 +3228,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 self._warn(_DAT_FILES.not_utf8_message(dat, td_type, rel, wrong))
                 continue
             if not _DAT_FILES.holds_nothing(td_type, text):
+                if there and not self._guard().held(rel):       # no other DAT gives that text
+                    self._warn(_DAT_FILES.taken_message(dat, td_type, rel))
                 fault = td_type == "DAT:table" and _DAT_FILES.table_fault(
                     dat, rel, text, self._link_named)
                 if fault:

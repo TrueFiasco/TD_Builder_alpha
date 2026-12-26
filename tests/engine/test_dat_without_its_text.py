@@ -322,7 +322,9 @@ def test_a_dat_with_a_text_in_a_build_of_one_file(tmp_path, case, kind):
     for name, text in there.items():
         _put(tmp_path, name, text)
     b = _build(tmp_path, {**design, "standalone": True}, kind)
-    assert _said(b) == [_not_linked("f", FILE)]
+    taken = [f"'f': the design gives it no text, so it has the text of the file '{FILE}', which "
+             f"was in the output folder."] if there else []
+    assert _said(b) == [*taken, _not_linked("f", FILE)]
     assert b.files_needed() == (f"none: p.{kind} is self-contained as far as its plain values "
                                 f"say (shader, script and table text embedded, no file linked)")
     assert list(_root(tmp_path, kind).glob("f.t*"))

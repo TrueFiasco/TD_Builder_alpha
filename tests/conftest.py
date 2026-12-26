@@ -250,7 +250,8 @@ def no_packing(monkeypatch):
     from meta_agentic.execution.tox_builder import ToxBuilder
 
     def end_here(self, name):
-        asked = self._parts.design.network.get("standalone")
+        from core.design import yes_or_no
+        asked = yes_or_no(self._parts.design.network.get("standalone"))
         assert asked is not False, "a linked build under no_packing: ask for can_pack instead"
 
     monkeypatch.setattr(ToeBuilderBridge, "_collapse", end_here)

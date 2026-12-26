@@ -14,11 +14,19 @@
   **To get one file and no links, put `"standalone": true` in the design.** `"standalone":
   false` links as before, and now has the text inside too.
   - `files_needed` lists the files and says that the built file opens without them.
-  - A `.tox` has its files under the component's name (`shaders/<component>/<op>_pixel.glsl`):
-    TouchDesigner looks for them beside the project that loads the component, and two components
-    with a `glsl1` would otherwise show one shader. Copy the folder there.
-  - A DAT with a `"file"` is synced also without `"sync": true`; `"sync": false` stops it.
-    `loadonstart` is written only as the design gives it: beside sync it does nothing.
+  - In a `.tox`, the files the builder names itself are under the component's name
+    (`shaders/<component>/<op>_pixel.glsl`): TouchDesigner looks for them beside the project that
+    loads the component, and two components with a `glsl1` would otherwise show one shader. Copy
+    the folder there. Two components of one name still meet in that folder. **A `"file"` the
+    design names keeps its path**, so every component that names `shaders/sim.glsl` has that one
+    file; the answer of a `.tox` says so.
+  - A DAT with a `"file"` is synced also without `"sync": true`; `"sync": false` stops it: the
+    project then opens with the text inside it. With no text in the design either, the DAT loads
+    the file once, on opening, and shows an error where the file is missing. `files_needed` says
+    which of the two it is. `loadonstart` is otherwise written only as the design gives it: beside
+    sync it does nothing.
+  - `p.toe` and `p.tox` in one folder are one project and share the files both link. A build that
+    puts another text in one now names the other built file, which shows that text from then on.
   - A helper DAT that holds only its default text gets no file and no link, in any build, also
     with `"standalone": false` (owner ruling): a design with no text of its own writes no
     folder. A text that differs from the default only in line ends, or in white space at the end
@@ -27,7 +35,10 @@
     in the output folder, from an earlier build or edited by hand, the file is left in place and
     `warnings` names it. A build with `"standalone": false` used to link it.
   - No build writes an empty file any more. A `"file"` that is not there, with no text in the
-    design, keeps its link, and `warnings` says that the DAT is empty.
+    design, keeps its link, and `warnings` says that the DAT is empty. Where the file is there,
+    `warnings` says that the DAT has its text from it.
+  - Both tools refuse a `"file"` with the name of a Windows device (`NUL`, `aux/a.txt`,
+    `com1.glsl`) in one sentence; the build ended in a Python error.
   - A rebuild that writes over a file edited by hand keeps a copy under `Backup/` and says so,
     as a linked build did.
   - Two DATs with two texts for one `"file"`, and a `.tsv` for cells with a tab or a line end,

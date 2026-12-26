@@ -34,7 +34,7 @@ import bootstrap  # noqa: E402
 
 bootstrap.setup()
 
-from core import menu_values, op_types, param_groups, param_names  # noqa: E402
+from core import menu_values, op_types, param_groups, param_names, repeating_blocks  # noqa: E402
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
 from meta_agentic.execution import param_name_resolver as resolver  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as tb  # noqa: E402
@@ -104,6 +104,12 @@ _FAKE_KB = {"operators": [
                _p("callbacks", "Callbacks DAT", "op"),
                _p("mindepth", "Minimum Depth", "int"), _p("maxdepth", "Maximum Depth", "int"),
                _p("depthcol", "Depth", "toggle")),
+    # an old name that is also the label, of one parameter and of two
+    _op_record("OpenColorIO TOP", "TOP:ocio",
+               _p("preincs", "In Color Space", "string", former_names=["incolorspace"]),
+               _p("postincs", "In Color Space", "string")),
+    _op_record("Line MAT", "MAT:line", _menu("vecstartcaptype", "Vector Start Cap Type",
+                                            "round", "square", former_names=["vectorstartcaptype"])),
     _op_record("Timer CHOP", "CHOP:timer", _p("maxcycles", "Maximum Cycles", "int"),
                _p("outcycle", "Cycles", "toggle"), _p("outdone", "Done", "toggle")),
     _op_record("Replicator COMP", "COMP:replicator",
@@ -397,6 +403,64 @@ def test_a_label_of_a_menu_takes_its_words_and_their_labels(tmp_path, fake_kb, v
     assert _parm(root, "lfo1") == [line] and _said(b.build_warnings) == []
 
 
+@both
+@pytest.mark.parametrize("value", [0, 1, "1"])
+@pytest.mark.parametrize("label", ["Sample Rate", "samplerate"])
+def test_a_label_of_a_menu_takes_a_position_as_its_own_name_does(tmp_path, fake_kb, mode, label,
+                                                                 value):
+    """TouchDesigner reads a number in a file as the position in the menu, so the label gives
+    the line and the sentences the parameter's own name gives."""
+    got = []
+    for name in (label, "srselect"):
+        folder = tmp_path / name.replace(" ", "_")
+        folder.mkdir()
+        root, b = _build(folder, _design(_op("lfo1", "CHOP", "lfo", parameters={name: value})), mode)
+        got.append((_parm(root, "lfo1"), b.build_warnings))
+    assert got[0] == got[1] == ([f"srselect 0 {value}"], [])
+
+
+@pytest.mark.requires_kb
+def test_a_number_for_a_menu_and_a_number_with_one_label_is_the_numbers():
+    """"Sample Rate" of an Audio Oscillator CHOP is ``rate`` and the menu ``srselect``."""
+    assert param_names.lead("CHOP:audioosci", "Sample Rate", 1).code == "rate"
+
+
+@both
+@pytest.mark.parametrize("value", [1, "square", "nosuch"])
+def test_an_old_name_is_the_parameters_own_name(tmp_path, fake_kb, mode, value):
+    """TouchDesigner still takes an old name, so nothing about its value is judged that is not
+    judged under the current one. It is the parameter's label as well."""
+    got = []
+    for name in ("vectorstartcaptype", "vecstartcaptype"):
+        folder = tmp_path / name
+        folder.mkdir()
+        root, b = _build(folder, _design(_op("l1", "MAT", "line", parameters={name: value})), mode)
+        got.append((_parm(root, "l1"), b.build_warnings))
+    assert got[0] == got[1] and got[0][0] == [f"vecstartcaptype 0 {value}"]
+
+
+@both
+def test_an_old_name_goes_before_a_label_two_parameters_share(tmp_path, fake_kb, mode):
+    """``incolorspace`` of an OpenColorIO TOP is the old name of ``preincs``. As a label, which
+    has its spaces, it is that of ``postincs`` too."""
+    design = _design(_op("o1", "TOP", "ocio", parameters={"incolorspace": "raw"}))
+    root, b = _build(tmp_path, design, mode)
+    assert _parm(root, "o1") == ["incolorspace 0 raw"]
+    assert _said(b.build_warnings) == _checked(design) == []
+    assert param_names.lead("TOP:ocio", "In Color Space", "raw").names == ("preincs", "postincs")
+
+
+@pytest.mark.requires_kb
+def test_every_old_name_leads_to_a_parameter_whatever_the_value():
+    """All old names of the knowledge base, with values of every kind."""
+    lost = [(token, old, value) for op in param_names.load_kb()["operators"]
+            for token in [op.get("build_token")] if token
+            for p in op.get("parameters") or () for old in p.get("former_names") or ()
+            for value in (0, 1, 7, 0.5, True, "a", "off")
+            if param_names.lead(token, old, value).code not in (old, old.lower(), p["code"])]
+    assert lost == []
+
+
 @pytest.mark.parametrize("value, line", [
     ({"expr": "me.digits"}, "foldercol 49 0 me.digits"), ({"raw": "yes"}, "foldercol 0 yes"),
     ({"value": True}, "foldercol 0 on"),
@@ -445,8 +509,34 @@ def test_a_label_the_wires_parameter_shares_does_not_lead_to_it(tmp_path, mode, 
     root, b = _build(tmp_path, design, mode)
     assert _parm(root, "p1") == (["input0top 49 0 op('noise1')"] if wire else [])
     assert _said(b.build_warnings) == _checked(design) == [
-        "'p1': \"TOP\" is the label of several parameters, input0top and input, so \"noise1\" "
-        "was left out. Give the value to the one meant, under its own name."]
+        "'p1': \"TOP\" is the label of several parameters, so \"noise1\" was left out. Only "
+        "input0top of them takes a value: give it under that name."]
+
+
+@pytest.mark.requires_kb
+@both
+def test_the_advice_for_the_wires_parameter_builds(tmp_path, mode):
+    design = _design(_op("noise1", "TOP", "noise"),
+                     _op("p1", "POP", "topto", parameters={"input0top": "noise1"}))
+    root, b = _build(tmp_path, design, mode)
+    assert _parm(root, "p1") == ["input0top 0 noise1"]
+    assert b.build_warnings == _checked(design) == []
+
+
+@pytest.mark.requires_kb
+def test_no_advice_names_the_number_of_blocks_of_a_sequence():
+    """A value for it makes no block when a file loads, so it is no advice."""
+    named = 0
+    for op in param_names.load_kb()["operators"]:
+        token = op.get("build_token")
+        counters = set(repeating_blocks.sequences(param_names.records_of(token))) if token else ()
+        for word in param_names.labels_of(token) if counters else ():
+            for value in ("a b", 0.5, 7):
+                found = param_names.lead(token, word, value)
+                if found.why:
+                    named += 1
+                    assert not counters & set(found.names), (token, word, value)
+    assert named > 5
 
 
 # A list goes to the fields its name has (tickets 254 and 245), whatever the name is
@@ -473,7 +563,8 @@ def test_a_list_under_a_word_or_a_label_goes_to_the_same_fields(tmp_path, fake_k
 
 @both
 @pytest.mark.parametrize("value, shown", [(["media/clips"], '"media/clips"'),
-                                          (["a", "b"], '["a", "b"]')])
+                                          (["a", "b"], '["a", "b"]'),
+                                          (["folder", "b"], '["folder", "b"]')])
 def test_a_list_for_the_label_of_a_switch_is_left_out_whole(tmp_path, fake_kb, mode, value,
                                                             shown):
     """The first of the list was written to the switch, past the rule for one value."""
@@ -481,6 +572,7 @@ def test_a_list_for_the_label_of_a_switch_is_left_out_whole(tmp_path, fake_kb, m
     root, b = _build(tmp_path, design, mode)
     assert _parm(root, "f1") == []
     assert _said(b.build_warnings) == _checked(design) == b.build_warnings
+    assert b.build_warnings[0].startswith("'f1': \"folder\" is the label of the switch foldercol")
     assert f"so {shown} was left out" in b.build_warnings[0]
     assert "rootfolder" in b.build_warnings[0]
 

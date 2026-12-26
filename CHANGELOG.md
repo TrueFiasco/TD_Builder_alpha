@@ -2660,7 +2660,10 @@
   - The label of a switch or a menu takes only a value of its own. `folder` with a path set the
     switch `foldercol` of a Folder DAT, `cycles: 3` the switch `outcycle` of a Timer CHOP. The
     value is left out, and the warning names the parameters that can take it (`rootfolder`,
-    `maxcycles`).
+    `maxcycles`). A number that is a place in the menu counts as its word, as under the
+    parameter's own name.
+  - An old name TouchDesigner still accepts is the parameter's own name, whatever the value and
+    whoever has it for a label (`incolorspace` of an OpenColorIO TOP).
   - Of several parameters with one label the one the value fits is written (`maximumoperators: 8`
     of a Replicator COMP is `maxops`); where more than one fits, the value is left out and all are
     named. Before, the first one got it. `scale: 2` of a Transform TOP sets both `sx` and `sy`.

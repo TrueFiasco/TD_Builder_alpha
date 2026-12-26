@@ -41,6 +41,7 @@ from . import menu_index as _menu_index
 from . import menu_rule as _menu_rule
 from . import op_types as _op_types
 from . import param_values as _param_values
+from . import repeating_blocks as _blocks
 
 # The parsed KB by the path it was read from, and what ``_words_of`` made of it.
 _kb_cache: Dict[str, dict] = {}
@@ -296,6 +297,18 @@ def _fits(record: dict, value) -> bool:
     return isinstance(value, str)
 
 
+def _a_position(record: dict, value) -> bool:
+    """Whether ``value`` is the place of a word in the menu of ``record``, counted from 0.
+    TouchDesigner reads such a number in a file as that word."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return False
+    try:
+        place = float(value)
+    except ValueError:
+        return False
+    return place.is_integer() and 0 <= place < len(record.get("menuNames") or ())
+
+
 def _label_codes(td_type: str, word: str) -> tuple:
     """The parameters with the label ``word`` (in one word), each row of several in place of
     its parts: ``s`` for Scale of a Transform TOP, not ``sx`` and ``sy``."""
@@ -341,16 +354,28 @@ def _shown(value) -> str:
     return text if len(text) <= 60 else text[:57] + "..."
 
 
-def _shared(given, value, records: dict, codes) -> Lead:
-    names = _all_parts(records, codes)
-    return Lead(None, f"\"{given}\" is the label of several parameters, {_listed(names)}, so "
-                      f"{_shown(value)} was left out. Give the value to the one meant, under its "
-                      f"own name.", names)
+def _shared(td_type: str, given, value, records: dict, codes) -> Lead:
+    """The label ``given`` of several parameters. The number of blocks of a sequence is not
+    named: a value for it makes no block when a file loads (ticket 248)."""
+    blocks = _blocks.sequences(records_of(td_type))
+    names = _all_parts(records, [code for code in codes if code not in blocks])
+    left_out = f"so {_shown(value)} was left out."
+    if not names:
+        names = tuple(field for code in codes for field in blocks[code])
+        return Lead(None, f"\"{given}\" is the label of the number of blocks of several sequences, "
+                          f"{_listed(codes)}, {left_out} Give the field meant its own value: "
+                          f"{_listed(names)}.", names)
+    if len(names) == 1:
+        return Lead(None, f"\"{given}\" is the label of several parameters, {left_out} Only "
+                          f"{names[0]} of them takes a value: give it under that name.", names)
+    return Lead(None, f"\"{given}\" is the label of several parameters, {_listed(names)}, "
+                      f"{left_out} Give the value to the one meant, under its own name.", names)
 
 
-def _does_not_fit(td_type: str, given, value, records: dict, code: str) -> Lead:
+def _does_not_fit(td_type: str, given, value, records: dict, code: str, shown=None) -> Lead:
     """The label ``given`` of a switch or a menu, with a value that is none of its own: the
-    sentence names the parameters that carry the word and can take the value."""
+    sentence names the parameters that carry the word and can take the value, and shows
+    ``shown`` in its place."""
     word, record = _one_word(given), records[code]
     if record.get("type") == "toggle":
         what, own = f"the switch {code}, which is on or off", f"Give {code} true or false."
@@ -358,14 +383,16 @@ def _does_not_fit(td_type: str, given, value, records: dict, code: str) -> Lead:
         words = [str(w) for w in record.get("menuNames") or ()]
         what = f"the menu {code}, which has no such word"
         own = f"The words of {code} are {_listed(words)}."
+    blocks = _blocks.sequences(records_of(td_type))     # the number of blocks takes no value
     carry = [c for c, r in records.items()
-             if len(word) > 2 and r.get("type") in _NUMBERS + _TEXTS and _fits(r, value)
+             if len(word) > 2 and c not in blocks and r.get("type") in _NUMBERS + _TEXTS and _fits(r, value)
              and (word in c.lower() or word in _one_word(r.get("display_name")))]
     advice = (f"With that word in the name {td_type} has {_listed(carry, 6)}: give the value to "
               f"the one meant, under its own name." if len(carry) > 1 else
               f"With that word in the name {td_type} has {carry[0]}: give the value under that "
               f"name if it is the one meant." if carry else own)
-    return Lead(None, f"\"{given}\" is the label of {what}, so {_shown(value)} was left out. "
+    return Lead(None, f"\"{given}\" is the label of {what}, so "
+                      f"{_shown(value if shown is None else shown)} was left out. "
                       f"{advice}", tuple(carry) or (code,))
 
 
@@ -373,28 +400,27 @@ def list_misfit(td_type: str, given, value) -> Lead:
     """``lead`` for the list ``value`` given for a parameter of one field, which gets the
     first of it (``menu_values.split_list``, ticket 254). What the label of a switch does not
     take is left out whole, so the sentence shows the list."""
-    found = lead(td_type, given, value_to_judge(value[0]))
-    if not found.why or len(value) == 1:
-        return found
-    return found._replace(why=found.why.replace(_shown(value[0]), _shown(list(value)), 1))
+    return lead(td_type, given, value_to_judge(value[0]),
+                shown=None if len(value) == 1 else list(value))
 
 
-def lead(td_type: str, given, value=ANY, *, first=True) -> Lead:
+def lead(td_type: str, given, value=ANY, *, first=True, shown=None) -> Lead:
     """Where the name ``given`` leads on the operator with build token ``td_type``.
 
     In this order: the table of words; a parameter's own name, in any letter case (ticket
-    156: TouchDesigner does not read it under another), an old name it still takes, one the
-    KB is known to lack; the same without spaces, hyphens and underscores, unless that is the
+    156: TouchDesigner does not read it under another), an old name it still takes, whatever
+    the value and whoever has it for a label, one the KB is known to lack; the same without spaces, hyphens and underscores, unless that is the
     label of another ("Slider 1" of a Joystick CHOP is ``slider0``); a label, in one word or
     as the dialog shows it ("Filter Size"); a label without its number ("Texture" for the
     first of four; not with ``first`` off, for a list). A name found nowhere comes back as
     given.
 
     ``value`` decides about a label (ticket 273). It leads to a switch or a menu only when the
-    value is one of theirs: ``folder`` with a path is not the switch ``foldercol`` of a Folder
-    DAT. Of several parameters with one label it leads to the one the value fits, else the
+    value is one of theirs, or a place in the menu: ``folder`` with a path is not the switch
+    ``foldercol`` of a Folder DAT. Of several parameters with one label it leads to the one the value fits, else the
     value is left out and all are named; so is one that a wire sets (``_the_wires_own``). An ``Unjudged`` value fits everywhere. A list is
     judged by the rules for lists (``list_misfit``; ``menu_values.list_for_one`` for a menu).
+    ``shown`` is what a sentence shows in place of ``value``.
 
     Raises what ``load_kb`` raises when there is no KB and the table does not know the word."""
     name, word = str(given).strip().lower(), _one_word(given)
@@ -412,22 +438,24 @@ def lead(td_type: str, given, value=ANY, *, first=True) -> Lead:
     for spelled in (name,) if anothers else (name, word):
         if spelled in codes:        # one that fits two parameters is not guessed
             return Lead(codes[spelled][0] if len(codes[spelled]) == 1 else given)
-        if spelled in known or (
-                spelled in former and former[spelled] not in labelled):
+        if spelled in known or (spelled in former and former[spelled] not in labelled):
             return Lead(spelled)
+        if spelled in former and spelled == name:       # the label is the same word
+            return Lead(spelled if len(labelled) > 1 else former[spelled])
     found = _label_codes(td_type, word)
     if len(found) > 1:              # a button beside another parameter is no place for a value
         found = tuple(c for c in found if records[c].get("type") != "pulse") or found
         if not _the_wires_own(td_type, found):
             found = tuple(c for c in found if _fits(records[c], value)) or found
         if len(found) > 1:
-            return _shared(given, value, records, found)
+            return _shared(td_type, given, value if shown is None else shown, records, found)
     code = found[0] if found else numbered.get(word) if first else None
     if code is None:
         return Lead(given)
     if records[code].get("type") in ("toggle", "menu") \
-            and not isinstance(value, (list, tuple)) and not _fits(records[code], value):
-        return _does_not_fit(td_type, given, value, records, code)
+            and not isinstance(value, (list, tuple)) and not _fits(records[code], value) \
+            and not _a_position(records[code], value):
+        return _does_not_fit(td_type, given, value, records, code, shown)
     return Lead(code)
 
 

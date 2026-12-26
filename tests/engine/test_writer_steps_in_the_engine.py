@@ -138,7 +138,10 @@ def test_the_builder_reads_a_value_with_the_engines_functions():
 @pytest.mark.parametrize("op_type, family, given, written", [
     ("lfo", "CHOP", "freq", "frequency"), ("lfo", "CHOP", "Type", "wavetype"),
     ("LFO", "chop", " FREQ ", "frequency"), ("composite", "TOP", "Operation", "operand"),
-    ("level", "TOP", "brightness", "brightness1"), ("transform", "TOP", "scalex", "sx"),
+    ("level", "TOP", "brightness", "brightness1"),
+    # "scale" was here: it stands for sx and sy, and one value sets both (ticket 261;
+    # test_words_for_a_parameter.py holds it)
+    ("transform", "TOP", "scalex", "sx"),
 ])
 def test_an_alias_gives_the_parameters_own_name(op_type, family, given, written):
     assert param_names.resolve_param_name(op_type, family, given) == written

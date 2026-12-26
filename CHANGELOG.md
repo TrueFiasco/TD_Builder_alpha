@@ -3,6 +3,36 @@
 ## Unreleased
 
 ### Changed
+- **A build leaves out the DAT of a shader stage nobody uses** (ticket 337, the offline half). A
+  GLSL TOP or GLSL Multi TOP with a pixel shader has no `<op>_compute` DAT, one that runs in
+  Compute mode has no `<op>_pixel`, and a GLSL Copy POP has no `<op>_primCompute` and
+  `<op>_vertCompute` while those methods are on Default. They held TouchDesigner's example only.
+  The parameter is written empty; read in 2025.33550, the operators then compile and show no
+  message. Nothing is left out on a GLSL MAT, COMP, POP or Advanced POP, and the Info DAT stays.
+  - A stage stays when the design gives it a text or a DAT, when the operator runs it, and when
+    `mode` is an expression. It also stays when the design may reach its DAT another way: by its
+    name anywhere (a script, a wire), by a pattern that fits it (`g1_comp*`), by a name put
+    together (`f'{n}_compute'`, or `base = 'g1_'` with the rest added later), by `par.computedat`
+    and the like, without a name (`.docked`, `.children`), or where a script sets `par.mode`.
+    Only the texts of the design are read, not a file that a DAT is linked to and not a
+    loaded component: if a script there needs the DAT, write `"keep_helpers": true`.
+  - *The shader DAT that runs is shown.* TouchDesigner hides the compute DAT of a GLSL TOP, in
+    Compute mode too, and the DAT of a GLSL Copy POP's custom method; a build wrote them hidden
+    as well. Without the unused pixel DAT the one shader would have been out of sight.
+  - *No room is kept for them.* The layout step counts the docked DATs that are there: two GLSL
+    TOPs with a pixel shader stand 320 apart, not 480, which is what the overlap advice names.
+    A DAT the design has as a node of its own, or points the operator at, takes no room either.
+  - The answer names what was left out in `left_out`. **`"keep_helpers": true` on the operator,
+    on a component around it or on the design keeps all helper DATs;** the nearest one counts.
+    Someone who switches the mode later in TouchDesigner needs it,
+    since TouchDesigner does not make the DAT again.
+  - A design that leaves a stage empty itself (`"computedat": {"value": ""}`) although the operator
+    runs it is refused by both tools where TouchDesigner shows an error, and warned of where it
+    shows a warning or, on a GLSL POP, nothing at all. `td_validate` said nothing.
+  - Both tools warn of a shader the design gives that does not run, because it leaves out the menu
+    that would run it: a compute shader beside a pixel shader without `mode`, and a primitive or
+    vertex shader of a GLSL Copy POP without `primcomputemethod` or `vertcomputemethod`. Such a
+    build looked right and ran another shader.
 - **Docked DATs are placed the same way live and in an offline build** (ticket 337;
   MCP API 1.28.0). An operator's docked DATs lie in one row under it: first the shader
   that runs, then the other ones TouchDesigner shows (shaders and scripts before an Info DAT),

@@ -94,7 +94,8 @@ DESIGN_LISTS = ("operators", "containers", "connections")
 _BESIDE_THE_WRAPPER = DESIGN_LISTS + ("table_data", "expressions")
 # Every key td_validate or a build reads at the top of a design. Any other one is named
 # (``wrapper_problems``, ``unread_notes``): a misspelt "operators" was an empty design.
-TOP_KEYS = _BESIDE_THE_WRAPPER + ("resolution", "project", "standalone", "meta", "format_layer")
+TOP_KEYS = _BESIDE_THE_WRAPPER + ("resolution", "project", "standalone", "keep_helpers", "meta",
+                                    "format_layer")
 # The keys that give a component its custom parameters (core/custom_pars.py).
 CUSTOM_KEYS = ("customPars", "custom_pars", "customPages")
 # Keys only an operator has: at the top of a design they are not a misspelling of another.
@@ -1162,6 +1163,8 @@ class Design:
         self.made: Dict[int, dict] = {}       # the components made up for a "parent"
         self._order: List[Node] = []
         self._by_id: Dict[int, Node] = {}
+        self._words = None
+        self._by_path: Optional[Dict[tuple, Node]] = None
 
     def walk(self) -> Iterator[Node]:
         """Every node, in the order the builder writes them: a node, then everything in
@@ -1195,6 +1198,25 @@ class Design:
         if self._place is None:
             self._place = _places(self.given_design)
         return self._place.get(id(self.own(node.raw if isinstance(node, Node) else node)), "")
+
+    @property
+    def words(self):
+        """What the texts of the design may reach by a name (core/design_words.py)."""
+        if self._words is None:
+            from . import design_words
+            self._words = design_words.Words(self.network)
+        return self._words
+
+    def said_around(self, raw: dict, key: str):
+        """The value of ``key`` for the operator ``raw``: its own, else that of the nearest
+        component around it that gives one, else the design's. None when nobody says."""
+        if self._by_path is None:
+            self._by_path = {node.scope + (node.name,): node for node in self._order}
+        node = self.node_of(raw)
+        scope = node.scope if node is not None else ()
+        around = [self._by_path.get(scope[:n]) for n in range(len(scope), 0, -1)]
+        levels = [raw] + [one.raw for one in around if one is not None] + [self.network]
+        return next((level[key] for level in levels if level.get(key) is not None), None)
 
     def scopes(self) -> Dict[tuple, List[Node]]:
         """{scope: its nodes in the order they are written}; ``()`` is the top level."""

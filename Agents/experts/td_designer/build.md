@@ -121,7 +121,8 @@ The **Sweet 16** below are the most used operators, by name only: look up their 
 
 **Docked DATs (the `docked_dats` block in `get_operator_info`):** some ops carry helper DATs
 (GLSL `*_pixel`/`*_compute`/`*_info`, `*_callbacks` script DATs, table DATs, …). The builder
-creates, docks and wires these and embeds their text, so do **not** add them as separate operators
+creates, docks and wires these and embeds their text (not the DAT of a shader stage that does not
+run: a GLSL TOP with a pixel shader has no `*_compute`; `"keep_helpers": true` keeps it), so do **not** add them as separate operators
 or set their link params (`pixeldat`/`callbacks`/`dat`/…). Supply only the content: a shader in
 `shader`, a compute shader on a GLSL TOP in `compute_shader`, callbacks in `callbacks`/`script`.
 

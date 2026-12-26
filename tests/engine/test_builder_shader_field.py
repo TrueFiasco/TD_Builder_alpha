@@ -73,7 +73,8 @@ def test_glsltop_shader_goes_to_pixel_not_compute(tmp_path):
     # is only allowed for compute-only ops (no pixel spec), i.e. GLSL POPs.
     out = _build(
         tmp_path,
-        {"operators": [{"name": "st", "type": "glsl", "family": "TOP", "shader": TOP_SHADER}]},
+        {"operators": [{"name": "st", "type": "glsl", "family": "TOP", "shader": TOP_SHADER,
+                        "keep_helpers": True}]},
         "bug3_top",
     )
     pixel = (out / "shaders/bug3_top/st_pixel.glsl").read_text(encoding="utf-8")

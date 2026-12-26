@@ -42,7 +42,8 @@ def _advice(design):
 
 
 def _glsl(name, **kw):
-    return {"name": name, "type": "glsl", "family": "TOP",
+    """With all three of its docked DATs (ticket 337 leaves the unused compute DAT out)."""
+    return {"name": name, "type": "glsl", "family": "TOP", "keep_helpers": True,
             "shader": "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n", **kw}
 
 
@@ -158,7 +159,7 @@ def test_a_comp_with_children_in_operators_is_a_container_tile():
 def test_a_design_that_points_the_glsl_elsewhere_docks_no_helper_there():
     # glsl1 carries no shader: its pixel shader is the design's own DAT 'mine'.
     g1 = {"name": "glsl1", "type": "glsl", "family": "TOP", "position": [0, 0],
-          "parameters": {"pixeldat": "mine"}}
+          "keep_helpers": True, "parameters": {"pixeldat": "mine"}}
     mine = {"name": "mine", "type": "text", "family": "DAT", "position": [0, 900],
             "content": "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"}
     got = _advice({"operators": [g1, mine, _glsl("glsl2", position=[150, 0])]})

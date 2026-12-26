@@ -141,10 +141,9 @@ def test_the_reported_design_builds_without_overlap_and_validate_agrees(tmp_path
     b = _same_as_build(tmp_path, design)
     assert _advisories(b) == []
     top = b._placed[""]
-    assert set(top) == {"g1", "g1_compute", "g1_pixel", "g1_info",
-                        "g2", "g2_compute", "g2_pixel", "g2_info"}
-    assert top["g1_info"][:2] != top["g2_compute"][:2]
-    assert top["g2"][0] == 3 * node_layout.DOCK_STEP       # room for three helpers
+    assert set(top) == {"g1", "g1_pixel", "g1_info", "g2", "g2_pixel", "g2_info"}
+    assert top["g1_info"][:2] != top["g2_pixel"][:2]
+    assert top["g2"][0] == 2 * node_layout.DOCK_STEP       # room for the two that are there
 
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
@@ -421,7 +420,8 @@ def test_td_validate_says_what_the_build_says_for_glsl_without_a_family(tmp_path
     b = _build(tmp_path, design)
     assert _overlap_warnings(report) == _advisories(b) == []
     placed = {"operators": [{"name": "c1", "type": "base", "family": "COMP", "operators": [
-        _op("g1", "glsl", position=[0, 0]), _op("g2", "glsl", position=[150, 0])]}]}
+        _op("g1", "glsl", position=[0, 0], keep_helpers=True),
+        _op("g2", "glsl", position=[150, 0], keep_helpers=True)]}]}
     report = _validate(placed)
     b = _build(tmp_path / "placed", placed)
     assert _overlap_warnings(report) == _advisories(b) != []

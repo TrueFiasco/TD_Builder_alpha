@@ -30,8 +30,9 @@ def specs():
 
 
 def _op(token, name, **kw):
+    """With every helper DAT it has: a build leaves out those of stages nobody uses."""
     family, kind = token.split(":")
-    return {"name": name, "type": kind, "family": family, **kw}
+    return {"name": name, "type": kind, "family": family, "keep_helpers": True, **kw}
 
 
 def _tiles(top) -> dict:
@@ -148,7 +149,7 @@ COMPUTE = "layout (local_size_x = 8, local_size_y = 8) in;\nvoid main(){}\n"
     {"parameters": {"mode": {"value": "compute"}}}, {"compute_shader": COMPUTE}],
     ids=["token", "label", "object", "only a compute shader"])
 def test_the_shader_that_runs_stands_under_its_operator(tmp_path, given):
-    """In Mode Compute the compute DAT is the one to edit, hidden as TouchDesigner has it."""
+    """In Mode Compute the compute DAT is the one to edit."""
     design = {"operators": [_op("TOP:glsl", "h1", **given)]}
     top, b = run(tmp_path, design, False)
     assert _row(_tiles(top)) == ["_compute", "_pixel", "_info"]
@@ -189,6 +190,54 @@ def test_the_layout_step_leaves_room(token):
     placed = layout.design_layout(pair)
     assert layout.overlap_groups(placed[""]) == []
     assert placed[""]["h2"][0] >= STEP * len(TEN[token].docked)
+
+
+def _step(token, first, *rest, near=()) -> int:
+    """From one operator to the next in the places the layout step gives."""
+    design = {"operators": [_op(token, "h1", **first), _op(token, "h2", **first), *rest]}
+    placed = layout.design_layout(design)[""]
+    assert layout.overlap_groups(placed) == [] and layout.design_layout_findings(design) == []
+    return placed["h2"][0] - placed["h1"][0]
+
+
+def test_the_layout_step_counts_the_dats_that_are_there():
+    """Ticket 337: it left a place free for a DAT the build leaves out (read live: 480 between
+    two GLSL TOPs with a pixel shader, 190 of it empty). The distance is the one the overlap
+    advice names."""
+    without = {"keep_helpers": False}
+    for token in ("TOP:glsl", "TOP:glslmulti"):
+        assert _step(token, {}) == 3 * STEP
+        assert _step(token, without) == 2 * STEP
+        assert _step(token, {**without, "compute_shader": "void main() {}"}) == 2 * STEP
+        assert _step(token, {**without, "pixel_shader": "a", "compute_shader": "b",
+                             "parameters": {"mode": "compute"}}) == 3 * STEP
+    assert _step("POP:glslcopy", {}) == 4 * STEP
+    assert _step("POP:glslcopy", without) == 2 * STEP
+    assert _step("POP:glslcopy", {**without, "parameters": {"vertcomputemethod": "custom"}}) == \
+        3 * STEP
+    # a name in a script keeps the DAT of that operator, and its room
+    said = {"name": "t1", "type": "text", "family": "DAT", "content": "op('h1_compute').text = ''"}
+    assert _step("TOP:glsl", without, said) == 3 * STEP
+
+
+def test_the_layout_step_counts_none_for_a_dat_of_the_designs_own():
+    """The design points the operator at its own shader DAT, or has a DAT of the helper's name:
+    that one is a node of its own with a place of its own."""
+    own = {"name": "mine", "type": "text", "family": "DAT", "content": "void main() {}"}
+    assert _step("TOP:glsl", {"parameters": {"pixeldat": "mine"}}, own) == 2 * STEP
+    h1 = {"name": "h1_pixel", "type": "text", "family": "DAT", "content": "void main() {}"}
+    assert _step("TOP:glsl", {}, h1) == 2 * STEP
+
+
+@BOTH
+def test_a_build_stands_as_close_as_the_advice_says(tmp_path, tox):
+    design = {"operators": [_op("TOP:glsl", n, keep_helpers=False, pixel_shader="out vec4 c;")
+                            for n in ("h1", "h2")]}
+    top, b = run(tmp_path, design, tox)
+    tiles = _tiles(top)
+    assert tiles["h2"][0] - tiles["h1"][0] == 2 * STEP
+    assert _row(tiles) == ["_pixel", "_info"] == _row(tiles, "h2")
+    assert layout.design_layout(design, as_tox=tox) == b._placed and b.build_warnings == []
 
 
 @EACH
@@ -253,8 +302,9 @@ def _glsl_row(n, step=150, start=0, name="g", token="TOP:glsl") -> list:
 
 @pytest.mark.parametrize("case", list(ROWS))
 def test_the_rows_on_which_the_advice_failed(case):
-    kinds = {"g": "TOP:glsl", "n": "TOP:null"}
-    steps = _clears([_op(kinds[k], name, position=[x, 0]) for k, name, x in ROWS[case]])
+    kinds = {"g": "TOP:glsl", "p": "TOP:glsl", "n": "TOP:null"}
+    steps = _clears([_op(kinds[k], name, position=[x, 0], keep_helpers=k == "g")
+                     for k, name, x in ROWS[case]])
     assert steps == {
         "one between each two": "every operator to the right of 'g3' 360 further right, "
                                 "'g2' 480 to the right of 'g1', 'n2' 160 to the right of 'g2', "
@@ -262,7 +312,13 @@ def test_the_rows_on_which_the_advice_failed(case):
         "one where the second goes": "every operator to the right of 'g2' 330 further right, "
                                      "'g2' 480 to the right of 'g1'",
         "eight": "the row ('g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8') each 480 to the right "
-                 "of the one before"}[case]
+                 "of the one before",
+        "pixel shaders only": "every operator to the right of 'p2' 170 further right, "
+                              "'p2' 320 to the right of 'p1'",
+        "a compute DAT here and there": "'g1' 320 to the right of 'p1', 'p2' 480 to the right of "
+                                        "'g1'",
+        "eight pixel shaders": "the row ('p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8') each 320 "
+                               "to the right of the one before"}[case]
 
 
 @pytest.mark.parametrize("n", (2, 3, 6, 7, 12, 13, 40))

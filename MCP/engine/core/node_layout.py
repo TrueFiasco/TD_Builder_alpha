@@ -160,7 +160,7 @@ def dock_rank(kind: str, link: Optional[str], hidden: bool, in_use: bool, name: 
     and shaders follow the order of their stages.
 
     ``kind`` is the token ("DAT:text"), ``link`` the parameter of the operator that names
-    the DAT, ``hidden`` that it is made with ``showDocked`` off, ``in_use`` that it is the
+    the DAT, ``hidden`` that its ``showDocked`` is off, ``in_use`` that it is the
     shader the operator's Mode runs. Nothing here depends on the order of ``op.docked``,
     which a built file and an operator made live do not have in common (ticket 337).
 
@@ -442,7 +442,7 @@ def split_family(node: dict) -> Tuple[str, str]:
 
 def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
                     listed: Optional[dict] = None, beside=None, *,
-                    room: bool = False, anywhere=None) -> List[Tuple[int, str]]:
+                    anywhere=None, tree=None) -> List[Tuple[int, str]]:
     """(slot, name) of each helper DAT the builder docks to ``op``, which is called
     ``name``, in the order they are placed (``dock_rank``). ``slot`` is the helper's number
     in the docked_dats entry; ``dock_row`` gives its place. A helper is called
@@ -463,10 +463,12 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     the names of all its nodes; left out, the design is taken to have no node of a
     helper's name. The text an operator carries
     for a helper goes in the design's own DAT of the helper's name when there is one
-    (core/design_parts.py: the DAT takes it), so none is docked then. ``room`` asks for
-    the room the helpers need (``docked_slots``): that one still counts there, as it did
-    before the layout knew the names beside. ``listed`` is the node's share of the
-    expressions listed apart from their operators."""
+    (core/design_parts.py: the DAT takes it), so none is docked then. ``listed`` is the
+    node's share of the expressions listed apart from their operators.
+
+    ``tree`` is the design (``design.read``): with it the DAT of a shader stage that the
+    operator does not run and the design does not mention is left out, as a build leaves it
+    out (core/unused_stages.py, ticket 337). Without it every helper is named."""
     specs = _specs_for(op_type, docked_specs)
     if not specs:
         return [(INFO_FALLBACK_SLOT, f"{name}_info")] if info_fallback(op_type) else []
@@ -479,8 +481,13 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     codes = names.codes_given(params, op_type)
     has_pixel = any(s.get("role") == "pixel" for s in specs)
     in_callbacks = parts.script_in_callbacks(op_type, docked_specs)
+    stages = _sibling("unused_stages")
+    unused = stages.left_out(
+        op, name, op_type, specs, params, codes, beside, tree) if tree is not None else ()
     out = []
     for slot, spec in enumerate(specs):
+        if slot in unused:
+            continue
         link_par = spec.get("host_param")
         given = design.value_of(params, link_par, codes) if link_par else None
         if no_link(name, spec, given, beside, anywhere):
@@ -492,16 +499,17 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
         child = link if link else usual
         if (link or values.is_raw(given)) and not (carries and parts.plain_name(link)):
             continue                    # the link is the design's own business
-        if carries and beside is not None and child in beside and not room:
+        if carries and beside is not None and child in beside:
             continue                    # the design's DAT of that name takes the text
         out.append((slot, child))
     runs = parts.runs_compute(name, op, specs, params, codes, beside or ()) \
         if len(out) > 1 else False
+    flags = stages.flags(op, name, op_type, specs, params, codes, beside)
 
     def rank(entry):
         spec = specs[entry[0]]
         return dock_rank(helper_token(spec), spec.get("host_param"),
-                         "showDocked off" in str(spec.get("flags") or ""),
+                         "showDocked off" in flags[entry[0]],
                          runs and spec.get("role") == "compute", spec.get("suffix", ""))
 
     return sorted(out, key=rank)
@@ -509,14 +517,16 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
 
 def docked_slots(op: dict, op_type: str, docked_specs: dict,
                  listed: Optional[dict] = None, name: Optional[str] = None,
-                 beside=None, anywhere=None) -> List[int]:
-    """The slots the builder docks helper DATs in for ``op`` (``docked_children``): the
-    room the layout leaves under it. ``name`` is the operator's name where it is not its
-    ``"name"``, ``beside`` the names of the nodes on its level, ``anywhere`` those of all
-    nodes of the design."""
+                 beside=None, anywhere=None, tree=None) -> List[int]:
+    """The slots of the helper DATs that stand in the row of ``op`` (``docked_children``): as
+    many places as the layout leaves room for. One the design has as a node of its own, or a
+    build leaves out (``tree``), takes none, as in ``dock_row``. ``name`` is the operator's
+    name where it is not its ``"name"``, ``beside`` the names of the nodes on its level,
+    ``anywhere`` those of all nodes of the design."""
     name = str(op.get("name") or "") if name is None else name
-    return [slot for slot, _name in docked_children(op, name, op_type, docked_specs, listed,
-                                                    beside, room=True, anywhere=anywhere)]
+    return [slot for slot, child in docked_children(op, name, op_type, docked_specs, listed,
+                                                    beside, anywhere=anywhere, tree=tree)
+            if child not in (beside or ())]
 
 
 def _tox_placeholder(node: dict) -> bool:
@@ -527,21 +537,21 @@ def _tox_placeholder(node: dict) -> bool:
 
 def _footprint(node: dict, as_container: bool, docked_specs: dict, type_of, path: str,
                listed: Optional[dict] = None, name: Optional[str] = None, beside=None,
-               anywhere=None):
-    """(tile width, tile height, the last docked slot or -1) of a node in the container
-    at ``path``. ``listed`` is the whole map of listed expressions; ``name`` is the node's
-    name, ``beside`` are the names on its level and ``anywhere`` those of the whole design
-    (``docked_slots``)."""
+               anywhere=None, tree=None):
+    """(tile width, tile height, how many docked helpers stand under it) of a node in the
+    container at ``path``. ``listed`` is the whole map of listed expressions; ``name`` is the
+    node's name, ``beside`` are the names on its level, ``anywhere`` those of the whole design
+    and ``tree`` is the design (``docked_slots``)."""
     if node.get("palette"):
-        return TILE_W, TILE_H, -1
+        return TILE_W, TILE_H, 0
     if as_container:
-        return (*tile_size(node, type_of(node, path) or "", (COMP_TILE_W, COMP_TILE_H)), -1)
+        return (*tile_size(node, type_of(node, path) or "", (COMP_TILE_W, COMP_TILE_H)), 0)
     if _tox_placeholder(node):
-        return TILE_W, TILE_H, -1
+        return TILE_W, TILE_H, 0
     token = type_of(node, path) or ""
     slots = docked_slots(node, token, docked_specs, (listed or {}).get(id(node)),
-                         name, beside, anywhere)
-    return (*tile_size(node, token, (TILE_W, TILE_H)), max(slots) if slots else -1)
+                         name, beside, anywhere, tree)
+    return (*tile_size(node, token, (TILE_W, TILE_H)), len(slots))
 
 
 def _path(root: str, scope) -> str:
@@ -551,13 +561,10 @@ def _path(root: str, scope) -> str:
     return f"{root}/{below}" if below else root
 
 
-def _advance(w, last_slot) -> float:
+def _advance(w, helpers) -> float:
     """How far the next column starts after a node: its tile and a gap, and when it has
-    docked helpers, DOCK_STEP per helper slot (the helpers' row is that wide)."""
-    step = max(ROW_STEP, w + COL_GAP)
-    if last_slot >= 0:
-        step = max(step, DOCK_STEP * (last_slot + 1))
-    return step
+    docked helpers, DOCK_STEP for each (their row is that wide)."""
+    return max(ROW_STEP, w + COL_GAP, DOCK_STEP * helpers)
 
 
 def _endpoint(value, scope: tuple, local: set) -> Optional[tuple]:
@@ -602,7 +609,7 @@ def _ordered_nodes(ops, nested):
 def auto_positions(design: dict, docked_specs: Optional[dict] = None,
                    type_of: Optional[Callable[[dict, str], str]] = None,
                    root: str = PROJECT_ROOT,
-                   listed: Optional[dict] = None) -> Dict[str, Dict[str, list]]:
+                   listed: Optional[dict] = None, tree=None) -> Dict[str, Dict[str, list]]:
     """{scope: {name: [x, y]}} for every node of ``design`` that has no position. Scopes are
     as in ``design_layout`` ("" = the top level, "outer/inner" below it). Deterministic: the
     same design always gives the same places, by wiring and list order only.
@@ -612,7 +619,8 @@ def auto_positions(design: dict, docked_specs: Optional[dict] = None,
     ``root`` is the path the top level is written in; ``listed`` is the map of the
     expressions the design lists apart from their operators. Left out, the design is read
     here (core/design.py ``read``); a caller that has read it passes the network it is
-    built from and that map."""
+    built from, that map and the design as read (``tree``), which says what DATs a build
+    leaves out (``docked_children``)."""
     _design = _sibling("design")
     type_of = type_of or builder_type
     docked_specs = load_docked_specs() if docked_specs is None else docked_specs
@@ -662,23 +670,24 @@ def auto_positions(design: dict, docked_specs: Optional[dict] = None,
     anywhere = {name for nodes in scopes.values() for name, _node, _is_container in nodes}
     for scope, nodes in scopes.items():
         placed = _place_scope(nodes, edges.get(scope, []), docked_specs, type_of,
-                              _path(root, scope), listed, anywhere)
+                              _path(root, scope), listed, anywhere, tree)
         if placed:
             out["/".join(scope)] = placed
     return out
 
 
 def _place_scope(nodes, edges, docked_specs, type_of, path,
-                 listed: Optional[dict] = None, anywhere=None) -> Dict[str, list]:
+                 listed: Optional[dict] = None, anywhere=None, tree=None) -> Dict[str, list]:
     """Places for the nodes of one scope (written in the container at ``path``) that have
-    no position. ``anywhere`` are the names of the nodes of all scopes."""
+    no position. ``anywhere`` are the names of the nodes of all scopes, ``tree`` is the
+    design as read."""
     fixed, autos, size = [], [], {}
     beside = {name for name, _node, _is_container in nodes}
     for name, node, is_container in nodes:
         if name in size:
             continue                              # a second node of the same name
         size[name] = _footprint(node, is_container, docked_specs, type_of, path, listed,
-                                name, beside, anywhere)
+                                name, beside, anywhere, tree)
         pos = given_position(node)
         if pos is None:
             autos.append(name)
@@ -765,8 +774,8 @@ def _place_scope(nodes, edges, docked_specs, type_of, path,
                 stack.pop()
 
     def adv(n):
-        w, _, last = size[n]
-        return _advance(w, last)
+        w, _, helpers = size[n]
+        return _advance(w, helpers)
 
     width: Dict[int, float] = {}
     for n in lane:
@@ -791,7 +800,7 @@ def _place_scope(nodes, edges, docked_specs, type_of, path,
     for i, row in enumerate(rows):
         top = max(size[n][1] for n in row)
         y = 0 if y is None else y - below - ROW_GAP - top
-        below = DOCK_DROP if any(size[n][2] >= 0 for n in row) else 0
+        below = DOCK_DROP if any(size[n][2] for n in row) else 0
         if i < lanes:
             for n in row:
                 placed[n] = [col_x[rank[n]], y]
@@ -803,7 +812,7 @@ def _place_scope(nodes, edges, docked_specs, type_of, path,
 
     if fixed:                                     # below every node the design placed
         left = min(p[0] for _, p in fixed)
-        low = min(p[1] - (DOCK_DROP if size[n][2] >= 0 else 0) for n, p in fixed)
+        low = min(p[1] - (DOCK_DROP if size[n][2] else 0) for n, p in fixed)
         high = max(p[1] + size[n][1] for n, p in placed.items())
         dx, dy = left, low - ROW_GAP - high
         placed = {n: [_tidy(p[0] + dx), _tidy(p[1] + dy)] for n, p in placed.items()}
@@ -851,7 +860,7 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
         return placed
     tree = _design.read(design, as_tox=as_tox, root=root)
     root = tree.root
-    auto = auto_positions(tree.network, docked_specs, type_of, root, tree.listed)
+    auto = auto_positions(tree.network, docked_specs, type_of, root, tree.listed, tree)
     beside = {"/".join(scope): {n.name for n in nodes}
               for scope, nodes in tree.scopes().items()}
     anywhere = set().union(*beside.values())
@@ -869,7 +878,7 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
                     # the helper DATs the builder docks, written before the operator
                     here = placed.setdefault(scope, {})
                     docked = docked_children(op, name, op_type, docked_specs, node.listed,
-                                             beside.get(scope), anywhere=anywhere)
+                                             beside.get(scope), anywhere=anywhere, tree=tree)
                     row = dock_row(docked, beside.get(scope))
                     for slot, child in sorted(docked):      # in the order they are written
                         if child not in here:   # else the design wrote that DAT itself

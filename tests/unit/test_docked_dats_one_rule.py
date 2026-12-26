@@ -73,14 +73,18 @@ def test_made_live_and_built_end_with_the_same_dat_in_the_same_place(token):
 @EACH
 def test_place_on_a_built_operator_moves_nothing_within_the_group(token):
     """A built file has 130 x 90 tiles: ``place()`` where the build put the operator leaves
-    every DAT where it is."""
-    built = layout.design_layout({"operators": [
-        {"name": "h1", "type": token.split(":")[1], "family": token.split(":")[0],
-         "position": [300, 40]}]})[""]
-    if set(built) != {"h1", *(f"h1{s[0]}" for s in TEN[token].docked)}:
+    every DAT where it is: with all its DATs, and without those a build leaves out."""
+    suffixes = {s[0] for s in TEN[token].docked}
+    if {s["suffix"] for s in layout.load_docked_specs().get(token, ())} != suffixes:
         pytest.skip("KB/docked_dats.json is not there")
-    one = docked.place(host(token, size=(130, 90)), 300, 40)
-    assert tiles(one) == built
+    left_out = {"TOP:glsl": {"_compute"}, "TOP:glslmulti": {"_compute"},
+                "POP:glslcopy": {"_primCompute", "_vertCompute"}}.get(token, set())
+    for keep, without in ((True, set()), (False, left_out)):
+        built = layout.design_layout({"operators": [
+            {"name": "h1", "type": token.split(":")[1], "family": token.split(":")[0],
+             "position": [300, 40], "keep_helpers": keep}]})[""]
+        assert set(built) == {"h1", *(f"h1{s}" for s in suffixes - without)}
+        assert tiles(docked.place(host(token, size=(130, 90), without=without), 300, 40)) == built
 
 
 @EACH
@@ -235,7 +239,8 @@ def test_the_layout_answer_clears_a_row_of_eight_in_one_step():
 @pytest.mark.parametrize("case", list(ROWS))
 def test_the_rows_on_which_the_live_advice_failed(case):
     """Followed word by word: the operators moved with ``place()``, their DATs with them."""
-    row = [docked.place(host("TOP:glsl", name), x, 0) if kind == "g" else
+    row = [docked.place(host("TOP:glsl", name, without=("_compute",) * (kind == "p")), x, 0)
+           if kind != "n" else
            types.SimpleNamespace(name=name, nodeX=x, nodeY=0, nodeWidth=130, nodeHeight=90,
                                  docked=[]) for kind, name, x in ROWS[case]]
     at = follow({one.name: one.nodeX for one in row}, _said(_capture("TOP:glsl", *row)))
@@ -246,6 +251,27 @@ def test_the_rows_on_which_the_live_advice_failed(case):
     assert [one.name for one in sorted(row, key=lambda one: one.nodeX)] == \
         [name for _k, name, _x in ROWS[case]]
     assert after == moved(after, at)
+
+
+@pytest.mark.parametrize("role, menu", [("_primCompute", "primcomputemethod"),
+                                        ("_vertCompute", "vertcomputemethod")])
+def test_place_keeps_the_row_of_a_built_glsl_copy_pop(role, menu):
+    """A build shows the DAT of a method on Custom Shader (ticket 337) and puts it before the
+    Info DAT. ``place()`` goes by what is shown, so it leaves that row as it is. One made live
+    hides the DAT, and has it last."""
+    design = {"operators": [{"name": "h1", "type": "glslcopy", "family": "POP",
+                             "parameters": {menu: "custom"}, "position": [0, 0]}]}
+    built = {n: t[:2] for n, t in layout.design_layout(design)[""].items()}
+    other = "_vertCompute" if role == "_primCompute" else "_primCompute"
+    one = host("POP:glslcopy", without=(other,))
+    (dat,) = [d for d in one.docked if d.name.endswith(role)]
+    dat.showDocked = True
+    docked.place(one, 0, 0)
+    assert {n: t[:2] for n, t in tiles(one).items()} == built
+    assert built["h1" + role][0] < built["h1_info"][0]
+    dat.showDocked = False
+    docked.place(one, 0, 0)
+    assert dat.nodeX == max(d.nodeX for d in one.docked) != built[dat.name][0]
 
 
 def test_steps_in_two_components_say_where():

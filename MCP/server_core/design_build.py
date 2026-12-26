@@ -171,6 +171,9 @@ async def _simple_tox(design: Dict, project_name: str, output_dir: str) -> Dict:
             adjusted = builder.adjusted()
             if adjusted:
                 result["adjusted"] = adjusted
+            # Ticket 337: the shader DATs of stages their operators do not run
+            if builder.left_out():
+                result["left_out"] = builder.left_out()
             # Ticket 101: how many parameters the design left out were written with the
             # value a new operator starts with (said only when the KB in use holds such
             # values, so every other answer keeps its text)
@@ -621,6 +624,7 @@ async def _built(network_design, design, project_name, output_dir, mode) -> dict
                     **({"warnings": list(bridge.build_warnings)}
                        if bridge.build_warnings else {}),
                     **({"adjusted": bridge.adjusted()} if bridge.adjusted() else {}),
+                    **({"left_out": bridge.left_out()} if bridge.left_out() else {}),
                     "features_used": {
                         "containers": len(network_design.get("containers", [])) > 0,
                         "palette": any(

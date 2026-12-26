@@ -72,17 +72,17 @@ WHOLE = {
     "a shader DAT named in the text field": (
         {"operators": [_op("g", "TOP:glsl", pixel_shader="my_frag"),
                        _op("my_frag", "DAT:text", content=SHADER)]},
-        {"g": "TOP:glsl", "g_compute": "DAT:text", "g_info": "DAT:info", "my_frag": "DAT:text"},
+        {"g": "TOP:glsl", "g_info": "DAT:info", "my_frag": "DAT:text"},
         {"my_frag": SHADER}, {"g": {"pixeldat": "0 my_frag"}}),
     "a shader DAT named in the field and in the parameter": (
         {"operators": [_op("g", "TOP:glsl", pixel_shader="my_frag",
                            parameters={"pixeldat": "my_frag"}),
                        _op("my_frag", "DAT:text", content=SHADER)]},
-        {"g": "TOP:glsl", "g_compute": "DAT:text", "g_info": "DAT:info", "my_frag": "DAT:text"},
+        {"g": "TOP:glsl", "g_info": "DAT:info", "my_frag": "DAT:text"},
         {"my_frag": SHADER}, {"g": {"pixeldat": "0 my_frag"}}),
     "a DAT that keeps no text, named in the text field": (          # (ticket 296)
         {"operators": [_op("g", "TOP:glsl", pixel_shader="sent"), _op("sent", "DAT:oscout")]},
-        {"g": "TOP:glsl", "g_compute": "DAT:text", "g_info": "DAT:info", "sent": "DAT:oscout"},
+        {"g": "TOP:glsl", "g_info": "DAT:info", "sent": "DAT:oscout"},
         {}, {"g": {"pixeldat": "0 sent"}}),
     # finding 31: one folder for the files of a linked build
     "two shaders for one name, linked": (

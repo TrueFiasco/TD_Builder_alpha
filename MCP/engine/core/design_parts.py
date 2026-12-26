@@ -1093,6 +1093,10 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend(_unread_problems(tree))
         parts.problems.extend(_value_problems(tree, parts.left_over))
         helpers = _settle_texts(parts, specs)
+        from . import unused_stages                  # it reads this module
+        refused, warned = unused_stages.emptied(tree)
+        parts.problems.extend(refused)
+        parts.link_texts.extend(warned + unused_stages.not_run(tree))
         parts.problems.extend(_same_name_problems(tree, helpers))
         from . import half_letters                   # it reads this module
         half = half_letters.problem(parts)
@@ -2231,7 +2235,8 @@ def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:
     if not specs.get(token):
         return []
     docked = dict(_layout.docked_children(node.raw, node.name, token, specs, node.listed,
-                                          parts.beside(node.raw), anywhere=parts.names()))
+                                          parts.beside(node.raw), anywhere=parts.names(),
+                                          tree=parts.design))
     codes = _param_names.codes_given(given, token)
     return [spec["host_param"] for slot, spec in enumerate(specs[token])
             if spec.get("host_param") and not _design.value_of(given, spec["host_param"], codes)

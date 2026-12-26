@@ -82,9 +82,9 @@ def _op(kind, family, name, **kw):
 
 
 def _host(token, **kw):
-    """The operator of ``token``, called h1."""
+    """The operator of ``token``, called h1, with every helper it has (ticket 337)."""
     family, kind = token.split(":")
-    return _op(kind, family, "h1", **kw)
+    return _op(kind, family, "h1", keep_helpers=True, **kw)
 
 
 def _design(*ops, nested=False, linked=False):
@@ -708,7 +708,7 @@ def test_each_shader_of_a_glsl_copy_pop_is_written_from_its_field(tmp_path, tox,
     """The fields the refusal for ``shader`` names (ticket 270) do what it says."""
     _b, where = _build(tmp_path, _design(_op("glslcopy", "POP", "g1", **{field: SHADER})), tox)
     assert parts.read_text_file(where / f"g1_{field}.text") == SHADER
-    others = {"ptCompute", "vertCompute", "primCompute"} - {field}
+    others = {"ptCompute"} - {field}        # (the two that do not run are left out, ticket 337)
     assert all(parts.read_text_file(where / f"g1_{o}.text") != SHADER for o in others)
 
 

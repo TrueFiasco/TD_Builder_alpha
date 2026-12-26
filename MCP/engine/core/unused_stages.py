@@ -12,6 +12,8 @@ text for it, a parameter that names a DAT, a DAT of its name, or that name anywh
 
 ``left_out(...)``   the helper DATs of one operator a build leaves out: node_layout's
                     ``docked_children`` asks, and with it both builders and the layout
+``flags(...)``      {slot: the flags} of each helper DAT: one TouchDesigner makes hidden is shown
+                    when its stage runs
 ``emptied(tree)``   the stages a design leaves empty itself although the operator runs them:
                     (refusals, warnings), for ``design_parts.settle``, which both tools ask
 
@@ -108,6 +110,23 @@ def left_out(op: dict, name: str, token: str, op_specs, params: dict, codes: dic
                 and not _parts.is_text(_parts.docked_text(op, role, not has_pixel)[1])
                 and usual not in beside and not tree.mentions(usual)):
             found[slot] = usual
+    return found
+
+
+def flags(op: dict, name: str, token: str, op_specs, params: dict, codes: dict,
+          beside) -> Dict[int, str]:
+    """{slot: the flags} of the helper DATs of ``op``; the arguments as for ``left_out``.
+    TouchDesigner makes the compute DAT of a GLSL TOP and the two method DATs of a GLSL Copy POP
+    hidden (``showDocked off``) and leaves them so when the operator runs them (read in
+    2025.33550). A build knows the mode, so it shows the DAT that runs: without the unused pixel
+    DAT the only shader there is would be out of sight."""
+    compute = _parts.runs_compute(name, op, op_specs, params, codes, beside or ())
+    found = {}
+    for slot, spec in enumerate(op_specs):
+        written, role = str(spec.get("flags") or "viewer 1"), spec.get("role")
+        if role in _RUNS.get(token, {}) and _runs(token, role, params, codes, compute):
+            written = written.replace(" showDocked off", "")
+        found[slot] = written
     return found
 
 

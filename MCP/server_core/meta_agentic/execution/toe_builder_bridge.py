@@ -2311,6 +2311,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         codes = _NAMES.codes_given(given, td_type)      # a link may be set by its label too
         unused = _STAGES.left_out(op, host_name, td_type, specs, given, codes, beside,
                                   parts.design) if parts is not None else {}
+        shown = _STAGES.flags(op, host_name, td_type, specs, given, codes, beside)
         for i, spec in enumerate(specs):
             hp = spec.get("host_param")
             set_to = _DESIGN.value_of(given, hp, codes) if hp else None
@@ -2354,7 +2355,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                     wiring[hp] = child
                 continue
             ix, iy = _LAYOUT.docked_position(position, _LAYOUT.dock_row(docked, beside)[i])
-            flags = spec.get("flags", "viewer 1")
+            flags = shown[i]        # (the DAT of a stage that runs is not hidden)
             dat = spec["dat"]
             if helper == "DAT:info":
                 n = (f"DAT:info\ntile {ix} {iy} {TILE_W} {TILE_H}\nflags =  {flags} parlanguage 0\n"

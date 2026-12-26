@@ -11,6 +11,9 @@
   message. Nothing is left out on a GLSL MAT, COMP, POP or Advanced POP, and the Info DAT stays.
   - A stage stays when the design gives it a text or a DAT, when the operator runs it, when `mode`
     is an expression, and when the DAT's name stands anywhere in the design (a script, a wire).
+  - *The shader DAT that runs is shown.* TouchDesigner hides the compute DAT of a GLSL TOP, in
+    Compute mode too, and the DAT of a GLSL Copy POP's custom method; a build wrote them hidden
+    as well. Without the unused pixel DAT the one shader would have been out of sight.
   - The answer names what was left out in `left_out`. **`"keep_helpers": true` on the operator
     keeps all its helper DATs.** Someone who switches the mode later in TouchDesigner needs it,
     since TouchDesigner does not make the DAT again.

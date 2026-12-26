@@ -158,7 +158,7 @@ def dock_rank(kind: str, link: Optional[str], hidden: bool, in_use: bool, name: 
     and shaders follow the order of their stages.
 
     ``kind`` is the token ("DAT:text"), ``link`` the parameter of the operator that names
-    the DAT, ``hidden`` that it is made with ``showDocked`` off, ``in_use`` that it is the
+    the DAT, ``hidden`` that its ``showDocked`` is off, ``in_use`` that it is the
     shader the operator's Mode runs. Nothing here depends on the order of ``op.docked``,
     which a built file and an operator made live do not have in common (ticket 337).
 
@@ -481,7 +481,8 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     codes = names.codes_given(params, op_type)
     has_pixel = any(s.get("role") == "pixel" for s in specs)
     in_callbacks = parts.script_in_callbacks(op_type, docked_specs)
-    unused = _sibling("unused_stages").left_out(
+    stages = _sibling("unused_stages")
+    unused = stages.left_out(
         op, name, op_type, specs, params, codes, beside, tree) if tree is not None else ()
     out = []
     for slot, spec in enumerate(specs):
@@ -503,11 +504,12 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
         out.append((slot, child))
     runs = parts.runs_compute(name, op, specs, params, codes, beside or ()) \
         if len(out) > 1 else False
+    flags = stages.flags(op, name, op_type, specs, params, codes, beside)
 
     def rank(entry):
         spec = specs[entry[0]]
         return dock_rank(helper_token(spec), spec.get("host_param"),
-                         "showDocked off" in str(spec.get("flags") or ""),
+                         "showDocked off" in flags[entry[0]],
                          runs and spec.get("role") == "compute", spec.get("suffix", ""))
 
     return sorted(out, key=rank)

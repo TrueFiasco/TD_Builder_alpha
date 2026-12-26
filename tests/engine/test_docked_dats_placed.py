@@ -148,7 +148,7 @@ COMPUTE = "layout (local_size_x = 8, local_size_y = 8) in;\nvoid main(){}\n"
     {"parameters": {"mode": {"value": "compute"}}}, {"compute_shader": COMPUTE}],
     ids=["token", "label", "object", "only a compute shader"])
 def test_the_shader_that_runs_stands_under_its_operator(tmp_path, given):
-    """In Mode Compute the compute DAT is the one to edit, hidden as TouchDesigner has it."""
+    """In Mode Compute the compute DAT is the one to edit."""
     design = {"operators": [_op("TOP:glsl", "h1", **given)]}
     top, b = run(tmp_path, design, False)
     assert _row(_tiles(top)) == ["_compute", "_pixel", "_info"]

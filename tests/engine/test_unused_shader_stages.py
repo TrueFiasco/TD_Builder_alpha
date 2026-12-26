@@ -340,6 +340,32 @@ def test_both_kinds_of_empty_stage_without_the_knowledge_base(empty):
             0 if said and (kind, family, params, link, *said) in NEEDED else 1 if said else 2]
 
 
+@pytest.mark.requires_kb        # a build that writes a parameter asks for its name
+@KINDS
+@pytest.mark.parametrize("op, row, hidden", [
+    (_top(pixel_shader=PIXEL), ["pixel", "info"], set()),
+    (_top(pixel_shader=PIXEL, keep_helpers=True), ["pixel", "info", "compute"], {"compute"}),
+    (_top(params={"mode": "compute"}), ["compute", "info"], set()),
+    (_top("glslmulti", compute_shader=COMPUTE), ["compute", "info"], set()),
+    (_top(params={"mode": "compute"}, keep_helpers=True), ["compute", "pixel", "info"], set()),
+    (_top(params={"mode": {"expr": "me.digits"}}), ["pixel", "info", "compute"], {"compute"}),
+    (_copy(), ["ptCompute", "info"], set()),
+    (_copy({"primcomputemethod": "custom"}), ["ptCompute", "primCompute", "info"], set()),
+    ({**_copy({"vertcomputemethod": "custom"}), "keep_helpers": True},
+     ["ptCompute", "vertCompute", "info", "primCompute"], {"primCompute"}),
+], ids=lambda v: None if not isinstance(v, list) else "-".join(v))
+def test_the_dat_of_a_stage_that_runs_is_shown(tmp_path, kind, op, row, hidden):
+    """TouchDesigner makes the compute DAT hidden, in Compute mode too: with the pixel DAT left
+    out, the one shader there is would be out of sight."""
+    b = _build(tmp_path, [op], kind)
+    here = {n.stem: n.read_text(encoding="utf-8") for n in tmp_path.rglob("g1_*.n")}
+    assert {n for n, text in here.items() if "showDocked off" in text} == {f"g1_{h}" for h in hidden}
+    assert all("viewer 1" in text for text in here.values())
+    tiles = {n: text.split("\ntile ")[1].split()[:2] for n, text in here.items()}
+    assert sorted(here, key=lambda n: int(tiles[n][0])) == [f"g1_{r}" for r in row]
+    assert node_layout.design_layout({"operators": [op]}, as_tox=kind == "tox") == b._placed
+
+
 @KINDS
 def test_keep_helpers_is_a_yes_or_a_no(tmp_path, kind):
     op = _top(keep_helpers="some")

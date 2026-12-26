@@ -12,8 +12,10 @@
   - A stage stays when the design gives it a text or a DAT, when the operator runs it, and when
     `mode` is an expression. It also stays when the design may reach its DAT another way: by its
     name anywhere (a script, a wire), by a pattern that fits it (`g1_comp*`), by a name put
-    together (`f'{n}_compute'`), by `par.computedat` and the like, by `.docked`, or where a script
-    sets `par.mode`.
+    together (`f'{n}_compute'`, or `base = 'g1_'` with the rest added later), by `par.computedat`
+    and the like, without a name (`.docked`, `.children`), or where a script sets `par.mode`.
+    Only the texts of the design are read, not a file that a DAT is linked to and not a
+    loaded component: if a script there needs the DAT, write `"keep_helpers": true`.
   - *The shader DAT that runs is shown.* TouchDesigner hides the compute DAT of a GLSL TOP, in
     Compute mode too, and the DAT of a GLSL Copy POP's custom method; a build wrote them hidden
     as well. Without the unused pixel DAT the one shader would have been out of sight.

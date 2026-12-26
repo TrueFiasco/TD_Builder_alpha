@@ -6,7 +6,9 @@ Compute mode without its pixel DAT, and a GLSL Copy POP without the DATs of the 
 on Default compile and show no message. A stage that runs and is empty shows an error, or on a
 GLSL POP nothing at all."""
 import copy
+import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -18,7 +20,7 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
-from core import design as design_reader, design_parts, node_layout  # noqa: E402
+from core import design as design_reader, design_parts, design_words, node_layout  # noqa: E402
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 
@@ -117,7 +119,34 @@ def _script(text):
     "op('_'.join([n, stage])).text = ''\n",
     "op(me.name.replace('_info', '_compute')).text = ''\n",
     "ops('g1_*')\n", "parent().findChildren(name='*_compute')\n", "ops('../g1_c*')\n",
-    "op('g1').docked[0].text = ''\n")] + [
+    "op('g1').docked[0].text = ''\n",
+    # a name put together in steps, its parts from elsewhere
+    "base = me.name + '_'\nop(base + stage).text = ''\n",
+    "base = 'g1_'\nbase += stage\nop(base).text = ''\n",
+    "base = f'{n}_'\nop(base + stage).text = ''\n",
+    "end = '_' + stage\nop(n + end).text = ''\n",
+    "op(''.join([n, '_', stage])).text = ''\n",
+    "sep = '_'\nop(sep.join((n, stage))).text = ''\n",
+    "x = ''; op('g1_' + stage).text = \"\"\n",
+    "# don't: \"\"\"\nop(\"g1_\" + stage).text = ''  # isn't\n",
+    # the parameters under another name
+    "p = op('g1').par\np.mode = 1\n",
+    "p = op('g1').par\nsetattr(p, 'mode', 1)\n",
+    "p = op('g1').par  # its parameters\nfor k in ('mode',):\n\tp[k] = 1\n",
+    "for p in op('g1').pars('*dat'):\n\tp.eval().text = ''\n",
+    "for p in op('g1').pars():\n\tprint(p.eval())\n",
+    "for p in op('g1').pars('*'):\n\tprint(p.eval())\n",
+    "for p in op('g1').pars(wanted):\n\tprint(p.eval())\n",
+    "getattr(op('g1').par, stage + 'dat').eval().text = ''\n",
+    "op('g1').par[f'{stage}dat'].eval().text = ''\n",
+    # the DATs without a name
+    "[d for d in ops('*') if d.dock == op('g1')][0].text = ''\n",
+    "for d in getattr(op('g1'), 'docked'):\n\td.text = ''\n",
+    "for d in parent().children:\n\tif 'comp' in d.name:\n\t\td.text = ''\n",
+    "parent().findChildren(type=textDAT)[1].text = ''\n",
+    "for d in ops('*'):\n\tprint(d.text)\n",
+    "for d in parent().ops('../*'):\n\tprint(d.text)\n",
+    "for d in ops(wanted):\n\tprint(d.text)\n")] + [
     {"name": "m", "type": "merge", "family": "DAT", "parameters": {"dat": "g1_comp*"}},
     {"name": "m", "type": "merge", "family": "DAT", "parameters": {"dat": "a b g[1-5]_compute"}},
     {"name": "m", "type": "select", "family": "DAT", "parameters": {"dat": "*_compute"}},
@@ -131,10 +160,29 @@ def test_a_stage_the_design_may_reach_another_way_stays(other):
     assert _docked(_top(pixel_shader=PIXEL), "TOP:glsl", other) == ALL_TOP
 
 
+@pytest.mark.parametrize("text", [
+    "\n".join(json.dumps({"id": i, "name": f"n {i}", "on": True}) for i in range(26000)),
+    json.dumps([{"id": i, "name": f"n {i}", "on": True} for i in range(26000)]),
+    json.dumps(json.dumps([{"id": i, "name": f"n {i}"} for i in range(30000)]))[1:],
+    "'" + "a" * 500000 + "?=" + " \"" * 250000,
+], ids=["lines", "one line", "JSON in JSON, cut", "a long word"])
+def test_a_large_text_is_read_in_a_moment(text):
+    """A megabyte of JSON in a Text DAT: a second at the most here; the time grew with the
+    square of the size, and was half a minute and more."""
+    assert len(text) > 900000
+    began = time.perf_counter()
+    words = design_words.Words({"operators": [_script(text)]})
+    assert not words.name("g1_compute", "_compute") and not words.parameter("mode")
+    assert time.perf_counter() - began < 10
+
+
 @pytest.mark.parametrize("other", [
     _script("op('noise1').par.period = 2\nprint('it is 50% done', mode)\n"),
     _script("op('g2_compute').text = ''\nmode = 'pixel art'\n"),
     _script("for i in range(3):\n\top(f'noise{i}').bypass = True\n"),
+    _script("p = parent().par\np.Speed = 1\nprint('', p.Speed)\n"),
+    _script("for p in op('noise1').pars('t?', 'r?'):\n\tp.val = 0\nfor o in ops('noise*'):\n\to.cook()\n"),
+    _script("base = 'noise_'\nif __name__ == '__main__':\n\top(base + str(1)).cook()\n"),
     {"name": "m", "type": "merge", "family": "CHOP", "parameters": {"chop": "*"}},
     {"name": "m", "type": "select", "family": "CHOP", "parameters": {"channames": "noise* tx"}},
     {"name": "g2", "type": "glsl", "family": "TOP", "pixel_shader":
@@ -336,8 +384,9 @@ def test_a_shader_that_does_not_run_is_said_by_both_tools(op, set_it):
         assert all(f'"{key}": "{value}"' in said[0] for key, value in params.items()), said
         assert _both_say({**op, "parameters": params}) == ([], [])
     menu = next(iter(set_it[0]))
-    parts = design_parts.settle({"operators": [op, _script(f"op('g1').par.{menu} = 'custom'")]})
-    assert parts.link_texts == []                       # the design switches it itself
+    for text in (f"op('g1').par.{menu} = 'custom'", f"p = op('g1').par\np.{menu} = 'custom'"):
+        parts = design_parts.settle({"operators": [op, _script(text)]})
+        assert parts.link_texts == []                   # the design switches it itself
 
 
 @pytest.mark.parametrize("op", [

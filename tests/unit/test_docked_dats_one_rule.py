@@ -73,14 +73,18 @@ def test_made_live_and_built_end_with_the_same_dat_in_the_same_place(token):
 @EACH
 def test_place_on_a_built_operator_moves_nothing_within_the_group(token):
     """A built file has 130 x 90 tiles: ``place()`` where the build put the operator leaves
-    every DAT where it is."""
-    built = layout.design_layout({"operators": [
-        {"name": "h1", "type": token.split(":")[1], "family": token.split(":")[0],
-         "position": [300, 40]}]})[""]
-    if set(built) != {"h1", *(f"h1{s[0]}" for s in TEN[token].docked)}:
+    every DAT where it is: with all its DATs, and without those a build leaves out."""
+    suffixes = {s[0] for s in TEN[token].docked}
+    if {s["suffix"] for s in layout.load_docked_specs().get(token, ())} != suffixes:
         pytest.skip("KB/docked_dats.json is not there")
-    one = docked.place(host(token, size=(130, 90)), 300, 40)
-    assert tiles(one) == built
+    left_out = {"TOP:glsl": {"_compute"}, "TOP:glslmulti": {"_compute"},
+                "POP:glslcopy": {"_primCompute", "_vertCompute"}}.get(token, set())
+    for keep, without in ((True, set()), (False, left_out)):
+        built = layout.design_layout({"operators": [
+            {"name": "h1", "type": token.split(":")[1], "family": token.split(":")[0],
+             "position": [300, 40], "keep_helpers": keep}]})[""]
+        assert set(built) == {"h1", *(f"h1{s}" for s in suffixes - without)}
+        assert tiles(docked.place(host(token, size=(130, 90), without=without), 300, 40)) == built
 
 
 @EACH

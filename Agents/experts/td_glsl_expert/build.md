@@ -213,7 +213,8 @@ float t = uPhase;
 > → the builder emits `glsl1_pixel` (holding the shader) and `glsl1_info`, docked to `glsl1`, with
 > `pixeldat` set for you. The DAT of a stage that does not run (here `glsl1_compute`; in Compute
 > mode `glsl1_pixel`; on a GLSL Copy POP those of the methods on Default) is left out and named in
-> the answer's `left_out`. If `mode` is to be switched in the running project, put
+> the answer's `left_out`. If `mode` is to be switched in the running project, or a
+> script in a linked file or a loaded component needs the DAT (neither is read), put
 > `"keep_helpers": true` on the operator, on a component around it or on the design: all helper
 > DATs are made then. A design that gives both shaders writes `mode` too; without it the pixel
 > shader runs. The

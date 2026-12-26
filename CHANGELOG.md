@@ -2645,6 +2645,10 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The TCP/IP DAT is taken by the word the tools advise.** `"type": "tcp/ip"` was built by
+  `td_build_project` and refused by `td_validate` (`'DAT:tcp/ip' does not match ...`), and
+  both gave it as advice for a word near it. It is the one operator whose name holds a sign
+  no type may hold. Both tools now read it as `tcpip`, which works as before.
 - **A word or a label for a parameter leads to one the operator has, or the value is left out and
   said** (tickets 261 and 273). 19 of the 53 rows of the table of words led to a name TouchDesigner
   does not know, and `adjusted` reported each as a repair: `threshold` of a Bloom TOP became

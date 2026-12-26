@@ -435,17 +435,39 @@ def in_family(word: str, family: str) -> str:
     return token if token and token.partition(":")[0] == family else f"{family}:{word}"
 
 
+# A sign no type holds: the pattern of the schema takes letters, digits and "-".
+_SIGN = re.compile(r"[^\w\s:-]")
+
+
+def _name_with_a_sign(word: str, family: str) -> Optional[str]:
+    """The type the build writes for a word that is an operator's own name in the KB and
+    holds a sign no type may hold: ``"tcp/ip"``, the TCP/IP DAT (``DAT:tcpip``), the one
+    such name. The type check knows the word and gives it as advice, and the build takes
+    it. None for every other word: ``"tc/pip"`` stays what the design wrote."""
+    if not _SIGN.search(word):
+        return None
+    try:
+        for o in _kb_operators.entries():
+            if (o.build_token and o.family.upper() == family and o.name.endswith(o.family)
+                    and o.name[:-len(o.family)].replace(" ", "").lower() == word):
+                return o.build_token.partition(":")[2]
+    except (OSError, ValueError):
+        pass    # no KB: the word stays as it is written
+    return None
+
+
 def type_judged(word: str, family: str) -> str:
     """The type the type check judges for a word the design gives with its family: the word
     itself, or for a word of the alias table that is no name of the KB (``audioosc``,
-    ``glsl_top``, ``dattochop``) the type of the token the builder writes for it.
+    ``glsl_top``, ``dattochop``) the type of the token the builder writes for it. So is a
+    name of the KB that holds a sign no type may hold (``_name_with_a_sign``).
 
     Only such a word, and only with the table's family: ``audioosc`` as a TOP is refused by
     the name the design wrote, as every type is that no operator has. Without the KB's
     tokens nothing says which words are names, and each stays as it is written."""
     token = in_family(word, family)
     if token == f"{family}:{word}":
-        return word
+        return _name_with_a_sign(word, family) or word
     known = load_build_token_index()
     if not known or (word == alnum(word) and (family, word) in known):
         return word

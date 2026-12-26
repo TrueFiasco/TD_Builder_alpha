@@ -961,8 +961,8 @@ def test_compare_excludes_model_fields_for_replay_lane_only(tmp_path):
 
 
 # ===========================================================================
-# work_file_re (tickets 17, 72): a docked shader is a file beside a LINKED build,
-# or text embedded in the DAT of a STANDALONE one (the default) — either counts, and re /
+# work_file_re (tickets 17, 72, 336): a docked shader is text embedded in its DAT, and a file
+# beside the build too unless that is a STANDALONE one — either counts, and re /
 # not_re apply to whichever is found.
 # ===========================================================================
 _WF_SPEC = {"tox": "wf.tox", "work_file_re": [

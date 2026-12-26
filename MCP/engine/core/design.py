@@ -270,11 +270,29 @@ def yes_or_no(value) -> Optional[bool]:
     return bool(value) if isinstance(value, (bool, int, float)) and value in (0, 1) else None
 
 
-def standalone(network: dict) -> bool:
-    """A build of this design puts the text of its DATs into the built file: yes, unless the
-    design says no. Left out and ``null`` are the same."""
+# Which DATs a build links to a file beside the built one when the design does not say
+# ``"standalone"``. THE ONE PLACE for the default (owner ruling of 26 December 2026, ticket
+# 336: the text is embedded AND linked). Every build puts the text inside the built file; this
+# decides only about the file beside it.
+#   "named"   a Text, Table or Execute DAT for which the design names a "file"
+#   "helper"  the shader, script and table DATs a build docks to an operator: it names their
+#             files itself (``design_parts.linked_name``)
+# An empty set is a default of one file. A Text or Table DAT of the design with a text and no
+# "file" gets none in any build: nobody has named one.
+LINKED_BY_DEFAULT = frozenset(("named", "helper"))
+
+
+def linked(network: dict, kind: str) -> bool:
+    """A build of this design links the DATs of ``kind`` (``LINKED_BY_DEFAULT``) to files
+    beside the built one: with ``"standalone": false`` all of them, with ``true`` none. Left
+    out and ``null`` are the same."""
     given = network.get("standalone")
-    return given is None or yes_or_no(given) is not False
+    return kind in LINKED_BY_DEFAULT if given is None else yes_or_no(given) is False
+
+
+def standalone(network: dict) -> bool:
+    """A build of this design is one file, with nothing beside it that it links."""
+    return not (linked(network, "named") or linked(network, "helper"))
 
 
 def standalone_problems(network: dict) -> List[str]:
@@ -285,8 +303,8 @@ def standalone_problems(network: dict) -> List[str]:
     if given is None or yes_or_no(given) is not None:
         return []
     return [f'"standalone" must be true or false, and it is {json.dumps(given, default=str)[:60]}. '
-            f'true, as when it is left out, puts the text of every shader, script and table into '
-            f'the built file; false links it as files beside it.']
+            f'true puts the text of every shader, script and table into the built file alone; '
+            f'false links it to files beside that one as well.']
 
 
 def not_an_object(design) -> str:

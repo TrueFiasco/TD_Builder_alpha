@@ -167,8 +167,11 @@ def test_a_linked_build_names_its_registered_component_too(tmp_path, register):
                           {"name": "fx", "palette": "myfx"}], False, standalone=False)
     assert b.files_needed() == (
         "'shaders/' beside p.toe, holding the 2 file(s) it links by relative path: "
-        "shaders/g_compute.glsl, shaders/g_pixel.glsl; the component file(s) it loads by "
-        "relative path, beside p.toe: assets/myfx.tox")
+        "shaders/g_compute.glsl, shaders/g_pixel.glsl; p.toe opens without them too, on the "
+        "text inside it, and such a DAT then shows the warning \"File not found for sync\"; a "
+        "file that is there is followed, and wins over the text inside, also when it is older "
+        "or empty; the component file(s) it loads by relative path, beside p.toe: "
+        "assets/myfx.tox")
 
 
 # --------------------------------------------------------------------------------------
@@ -205,7 +208,7 @@ def test_a_file_parameter_on_an_expression_is_named(tmp_path, tox, op, owner):
     """What it names is known when it runs, so it is not listed as a file (ticket 128).
     That nobody looked is said now, and only "may": it can read a parameter whose file is
     listed already, or TouchDesigner's own samples."""
-    b = _build(tmp_path, [PLAYLIST, op], tox)
+    b = _build(tmp_path, [PLAYLIST, op], tox, standalone=True)
     assert b.files_needed() == (
         f"no file named by a plain value; {owner} runs on an expression and was not looked at, "
         f"so it may need a file {_where(tox)}")

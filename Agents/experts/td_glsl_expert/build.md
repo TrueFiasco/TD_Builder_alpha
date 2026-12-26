@@ -198,13 +198,14 @@ float t = uPhase;
 > DAT — are created, **docked, filled, and wired by the BUILDER**, exactly as a live
 > `create()` would. **Do not hand-create them and do not set `pixeldat`/`computedat`
 > yourself.** Put your shader in the GLSL op's `shader` field; the builder embeds it in
-> `<op>_pixel`, so the built `.toe` or `.tox` is one self-contained file. A compute shader on a
+> `<op>_pixel`, so the built `.toe` or `.tox` opens alone. A compute shader on a
 > GLSL TOP goes in `compute_shader`; in `shader`, its pixel shader, it is refused. The build
 > sets `"mode": "compute"` when the design gives no pixel shader; with both, set it. A GLSL MAT
 > takes its vertex shader in `vertex_shader`; a GLSL TOP or COMP has no docked DAT for one: write
-> a Text DAT and name it in `vertexdat`. Only with design-level `"standalone": false` does it write
-> `shaders/<op>_pixel.glsl` and link it by relative path (the answer's `files_needed` lists
-> the files to keep beside the project):
+> a Text DAT and name it in `vertexdat`. The builder also writes
+> `shaders/<op>_pixel.glsl` (a `.tox`: `shaders/<component>/<op>_pixel.glsl`) and links it with
+> sync on: where the file is there, it wins over the text inside. `files_needed` lists the
+> files; design-level `"standalone": true` leaves them out:
 > ```json
 > { "name": "glsl1", "type": "glslTOP", "family": "TOP",
 >   "shader": "out vec4 fragColor;\nvoid main() { fragColor = vec4(1,0,0,1); }" }

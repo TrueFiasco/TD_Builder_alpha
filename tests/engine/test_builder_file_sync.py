@@ -1,15 +1,15 @@
-"""Tickets 17 and 72 -- where the offline builder puts shader and script text.
+"""Tickets 17, 72 and 336 -- where the offline builder puts shader and script text.
 
-Owner rulings: every build is STANDALONE by default, a .toe as well as a .tox (ticket
-72, 2026-12-23, "Embed by default"; ticket 17 had a .toe link its files). The text lives
-inside the Text DAT (its `.text` file in the archive), no `file`, no `syncfile`, nothing
-needed on disk beside it. A LINKED build (`standalone: false`, either kind) links each
-file RELATIVELY with `syncfile on` + `loadonstart on` and writes the file under the
-output folder. Never an absolute path from either (ticket 17, still in force).
+Owner rulings: the text lives inside the DAT (its `.text` file in the archive) in every
+build, a .toe as well as a .tox (ticket 72), and by default the DAT is linked to its file
+as well, RELATIVELY and with `syncfile on`; the build writes that file under the output
+folder (ticket 336, whose own tests are in test_text_inside_and_linked.py). `standalone:
+true` gives the text inside alone: no `file`, no `syncfile`, nothing on disk beside the
+built file. Never an absolute path from either (ticket 17, still in force).
 
 Design fields under test:
-  * design-level `standalone` (bool): default true for a .tox and a .toe.
-  * on a DAT op: `"file": "shaders/sim.glsl", "sync": true` (+ optional text).
+  * design-level `standalone` (bool): true links nothing, false links everything.
+  * on a DAT op: `"file": "shaders/sim.glsl"` (+ optional text, `"sync": false`).
   * unsafe paths (absolute, drive, UNC, `..`, outside the output folder) are a
     ValueError naming the op and the path -- on the field AND on `parameters["file"]`.
 
@@ -99,27 +99,30 @@ def _no_file_link(parm):
 # ---------------------------------------------------------------------------
 # Linked builds ("standalone": false): relative link + the file on disk
 # ---------------------------------------------------------------------------
-def test_project_tox_writes_the_three_parms(tmp_path):
+def test_project_tox_writes_the_link_and_the_sync(tmp_path):
     _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True)], standalone=False)
     p = _parm(_op_dir(tmp_path), "sh")
     assert p.get("file") == "0 shaders/sim.glsl", p
-    assert p.get("syncfile") == "0 on", p
-    assert p.get("loadonstart") == "0 on", p
+    assert p.get("syncfile") == "0 on" and "loadonstart" not in p, p
 
 
 def test_linked_toe_links_relatively(tmp_path):
     _toe(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=SHADER)], standalone=False)
     p = _parm(_op_dir(tmp_path, "fp", toe=True), "sh")
     assert p.get("file") == "0 shaders/sim.glsl", p
-    assert p.get("syncfile") == "0 on" and p.get("loadonstart") == "0 on", p
+    assert p.get("syncfile") == "0 on" and "loadonstart" not in p, p
     assert (tmp_path / "shaders" / "sim.glsl").read_text(encoding="utf-8") == SHADER
 
 
-def test_file_without_sync_leaves_sync_off(tmp_path):
-    """The DAT still loads its file, its only source (ticket 287)."""
-    _tox(tmp_path, [_text_dat(file="shaders/sim.glsl")], standalone=False)
+def test_a_file_is_synced_unless_the_design_says_no(tmp_path):
+    """Ticket 336. Without sync the DAT still loads its file, its only source (ticket 287)."""
+    _tox(tmp_path, [_text_dat(file="shaders/sim.glsl"),
+                    dict(_text_dat(file="shaders/other.glsl", sync=False), name="no")],
+         standalone=False)
     p = _parm(_op_dir(tmp_path), "sh")
     assert p.get("file") == "0 shaders/sim.glsl", p
+    assert p.get("syncfile") == "0 on" and "loadonstart" not in p, p
+    p = _parm(_op_dir(tmp_path), "no")
     assert "syncfile" not in p and p.get("loadonstart") == "0 on", p
 
 
@@ -135,10 +138,11 @@ def test_existing_file_is_kept_when_design_has_no_text(tmp_path):
     assert (tmp_path / "shaders" / "sim.glsl").read_text(encoding="utf-8") == "// hand edited\n"
 
 
-def test_missing_file_and_no_text_creates_an_empty_file(tmp_path):
-    _tox(tmp_path, [_text_dat(file="shaders/new.glsl", sync=True)], standalone=False)
-    f = tmp_path / "shaders" / "new.glsl"
-    assert f.exists() and f.read_bytes() == b""
+def test_missing_file_and_no_text_creates_no_empty_file(tmp_path):
+    """TouchDesigner empties a DAT that is linked to an empty file (ticket 336)."""
+    b = _tox(tmp_path, [_text_dat(file="shaders/new.glsl", sync=True)], standalone=False)
+    assert not (tmp_path / "shaders").exists()
+    assert len([w for w in b.build_warnings if "'sh' is empty" in w]) == 1, b.build_warnings
 
 
 def test_parameters_route_is_linked_relatively_too(tmp_path):
@@ -146,16 +150,17 @@ def test_parameters_route_is_linked_relatively_too(tmp_path):
                               text="print(1)\n")], standalone=False)
     p = _parm(_op_dir(tmp_path), "sh")
     assert p.get("file") == "0 scripts/cb.py", p
-    assert p.get("syncfile") == "0 on" and p.get("loadonstart") == "0 on", p
+    assert p.get("syncfile") == "0 on" and "loadonstart" not in p, p
     assert (tmp_path / "scripts" / "cb.py").read_text(encoding="utf-8") == "print(1)\n"
 
 
-def test_project_tox_warns_which_folder_must_sit_beside_the_toe(tmp_path):
+def test_project_tox_says_which_folder_must_sit_beside_the_toe(tmp_path):
+    """In the answer's files_needed, and no longer as a warning on every default build."""
     b = _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=SHADER)],
              standalone=False)
-    ws = [w for w in b.build_warnings if "beside the .toe" in w]
-    assert len(ws) == 1, b.build_warnings
-    assert "shaders/" in ws[0], ws[0]
+    assert b.build_warnings == []
+    assert b.files_needed().startswith("'shaders/' beside the .toe that loads fs.tox"), \
+        b.files_needed()
 
 
 def test_toe_build_has_no_beside_the_toe_warning(tmp_path):
@@ -170,10 +175,10 @@ def test_docked_shader_dats_use_relative_paths_in_a_project(tmp_path):
     _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP", "shader": SHADER}],
          standalone=False)
     p = _parm(_op_dir(tmp_path), "st_pixel")
-    assert p.get("file") == "0 shaders/st_pixel.glsl", p
-    assert p.get("syncfile") == "0 on" and p.get("loadonstart") == "0 on", p
+    assert p.get("file") == "0 shaders/fs/st_pixel.glsl", p      # its component's folder
+    assert p.get("syncfile") == "0 on" and "loadonstart" not in p, p
     assert str(tmp_path).replace("\\", "/") not in p["file"]
-    assert (tmp_path / "shaders" / "st_pixel.glsl").read_text(encoding="utf-8") == SHADER
+    assert (tmp_path / "shaders/fs/st_pixel.glsl").read_text(encoding="utf-8") == SHADER
 
 
 def test_docked_shader_dats_relative_in_a_linked_toe(tmp_path):
@@ -184,33 +189,34 @@ def test_docked_shader_dats_relative_in_a_linked_toe(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Standalone builds (the default): text embedded, nothing linked, nothing needed on disk
+# Standalone builds ("standalone": true): text embedded, nothing linked, nothing on disk
 # ---------------------------------------------------------------------------
 def test_standalone_tox_embeds_text_and_links_nothing(tmp_path):
-    b = _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=SHADER)])
+    b = _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=SHADER)],
+             standalone=True)
     d = _op_dir(tmp_path)
     _no_file_link(_parm(d, "sh"))
     assert _text(d, "sh") == SHADER
     assert not (tmp_path / "shaders").exists(), "a standalone build must not need files beside it"
-    ws = [w for w in b.build_warnings if "'sh'" in w and "embedded" in w]
+    ws = [w for w in b.build_warnings if "'sh'" in w and "is not linked" in w]
     assert len(ws) == 1, b.build_warnings
 
 
 def test_standalone_reads_an_existing_file_when_design_has_no_text(tmp_path):
     (tmp_path / "shaders").mkdir()
     (tmp_path / "shaders" / "sim.glsl").write_bytes(AWKWARD.encode("utf-8"))
-    _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True)])
+    _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True)], standalone=True)
     assert _text(_op_dir(tmp_path), "sh") == AWKWARD
 
 
 def test_standalone_embedded_text_survives_byte_exact(tmp_path):
-    _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=AWKWARD)])
+    _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=AWKWARD)], standalone=True)
     assert _text(_op_dir(tmp_path), "sh") == AWKWARD
 
 
 def test_standalone_parameters_route_is_embedded_too(tmp_path):
     _tox(tmp_path, [_text_dat(parameters={"file": "scripts/cb.py", "syncfile": True},
-                              text="print(1)\n")])
+                              text="print(1)\n")], standalone=True)
     d = _op_dir(tmp_path)
     _no_file_link(_parm(d, "sh"))
     assert _text(d, "sh") == "print(1)\n"
@@ -224,7 +230,8 @@ def test_standalone_toe_is_honoured(tmp_path):
 
 
 def test_standalone_docked_shader_dats_embed_the_shader(tmp_path):
-    _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP", "shader": AWKWARD}])
+    _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP", "shader": AWKWARD}],
+         standalone=True)
     d = _op_dir(tmp_path)
     px = _parm(d, "st_pixel")
     _no_file_link(px)
@@ -241,7 +248,7 @@ def test_standalone_docked_dat_does_not_pick_up_a_stray_file(tmp_path):
     # earlier linked build with the same op name is not this component's text.
     (tmp_path / "shaders").mkdir()
     (tmp_path / "shaders" / "st_pixel.glsl").write_text("// STRAY\n", encoding="utf-8")
-    _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}])
+    _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=True)
     assert "STRAY" not in _text(_op_dir(tmp_path), "st_pixel")
 
 
@@ -313,18 +320,19 @@ def test_roundtrip_glsl_top_both_ways(tmp_path, standalone):
         _no_file_link(p)
         assert _text(pixel_parm.parent, "st_pixel") == AWKWARD
     else:
-        assert p.get("file") == "0 shaders/st_pixel.glsl", p
-        assert (out / "shaders" / "st_pixel.glsl").read_bytes() == AWKWARD.encode("utf-8")
+        assert p.get("file") == "0 shaders/rt/st_pixel.glsl", p
+        assert _text(pixel_parm.parent, "st_pixel") == AWKWARD
+        assert (out / "shaders/rt/st_pixel.glsl").read_bytes() == AWKWARD.encode("utf-8")
 
 
 # ---------------------------------------------------------------------------
 # Review additions: an ignored hand-edited file is reported; shader spellings
 # ---------------------------------------------------------------------------
 def test_standalone_warns_when_a_hand_edited_docked_file_is_ignored(tmp_path):
-    (tmp_path / "shaders").mkdir()
-    (tmp_path / "shaders" / "st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
-    b = _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}])
-    ws = [w for w in b.build_warnings if "shaders/st_pixel.glsl" in w]
+    (tmp_path / "shaders/fs").mkdir(parents=True)
+    (tmp_path / "shaders/fs/st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
+    b = _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=True)
+    ws = [w for w in b.build_warnings if "shaders/fs/st_pixel.glsl" in w]
     assert len(ws) == 1, b.build_warnings
     assert "did NOT use it" in ws[0] and '"standalone": false' in ws[0], ws[0]
     assert "HAND EDIT" not in _text(_op_dir(tmp_path), "st_pixel")
@@ -334,10 +342,11 @@ def test_standalone_no_warning_for_an_unedited_stub_file_or_authored_text(tmp_pa
     # A linked build leaves stub files; a later standalone build must not cry wolf about
     # lost edits. It says once that the folder is no longer used (ticket 72).
     _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=False)
-    b = _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}])
+    b = _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=True)
     assert not [w for w in b.build_warnings if "did NOT use" in w], b.build_warnings
-    (tmp_path / "shaders" / "st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
-    b = _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP", "shader": SHADER}])
+    (tmp_path / "shaders/fs/st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
+    b = _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP", "shader": SHADER}],
+             standalone=True)
     assert not [w for w in b.build_warnings if "did NOT use" in w], b.build_warnings
     ws = [w for w in b.build_warnings if "st_pixel" in w]
     assert len(ws) == 1 and "no longer used" in ws[0], b.build_warnings
@@ -382,25 +391,28 @@ def test_docked_shader_files_are_read_as_utf8(tmp_path):
     assert _parm(_op_dir(tmp_path, "fp", toe=True), "g1_pixel")["defaultreadencoding"] == "0 utf8"
 
 
-def test_embedded_text_gets_no_file_settings(tmp_path):
-    _tox(tmp_path, [{"name": "g1", "type": "glslTOP", "shader": SHADER}])
+def test_text_inside_alone_gets_no_file_settings(tmp_path):
+    _tox(tmp_path, [{"name": "g1", "type": "glslTOP", "shader": SHADER}], standalone=True)
     assert "defaultreadencoding" not in _parm(_op_dir(tmp_path), "g1_pixel")
 
 
 # ---------------------------------------------------------------------------
-# Ticket 72: a .toe embeds by default; the answer says what travels with the file
+# Ticket 72: a .toe can be one file; the answer says what travels with the file
 # ---------------------------------------------------------------------------
 GLSL_TOP = {"name": "st", "type": "glsl", "family": "TOP", "shader": SHADER}
+OPENS_ALONE = (" opens without them too, on the text inside it, and such a DAT then shows the "
+               "warning \"File not found for sync\"; a file that is there is followed, and wins "
+               "over the text inside, also when it is older or empty")
 
 
-def test_default_toe_embeds_the_shader_and_writes_no_folder(tmp_path):
-    b = _toe(tmp_path, [GLSL_TOP])
+def test_standalone_toe_embeds_the_shader_and_writes_no_folder(tmp_path):
+    b = _toe(tmp_path, [GLSL_TOP], standalone=True)
     d = _op_dir(tmp_path, "fp", toe=True)
     for child in ("st_pixel", "st_compute"):
         _no_file_link(_parm(d, child))
         assert "defaultreadencoding" not in _parm(d, child)
     assert _text(d, "st_pixel") == SHADER
-    assert not (tmp_path / "shaders").exists(), "a default .toe must not need files beside it"
+    assert not (tmp_path / "shaders").exists(), "one file: it must not need files beside it"
     assert b.files_needed() == ("none: fp.toe is self-contained as far as its plain values say "
                                 "(shader, script and table text embedded, no file linked)")
     assert b.build_warnings == [], b.build_warnings
@@ -413,17 +425,19 @@ def test_linked_toe_writes_the_files_and_lists_them(tmp_path):
     assert (tmp_path / "shaders" / "st_pixel.glsl").read_text(encoding="utf-8") == SHADER
     assert (tmp_path / "shaders" / "st_compute.glsl").is_file()
     assert b.files_needed() == ("'shaders/' beside fp.toe, holding the 2 file(s) it links by "
-                                "relative path: shaders/st_compute.glsl, shaders/st_pixel.glsl")
+                                "relative path: shaders/st_compute.glsl, shaders/st_pixel.glsl; "
+                                "fp.toe" + OPENS_ALONE)
 
 
-def test_default_toe_embeds_a_dats_own_file_and_says_how_to_link_it(tmp_path):
-    b = _toe(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=SHADER)])
+def test_standalone_toe_embeds_a_dats_own_file_and_says_how_to_link_it(tmp_path):
+    b = _toe(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=SHADER)],
+             standalone=True)
     d = _op_dir(tmp_path, "fp", toe=True)
     _no_file_link(_parm(d, "sh"))
     assert _text(d, "sh") == SHADER
     assert not (tmp_path / "shaders").exists()
     ws = [w for w in b.build_warnings if "'sh'" in w]
-    assert len(ws) == 1 and "fp.toe" in ws[0] and '"standalone": false' in ws[0], ws
+    assert len(ws) == 1 and '"standalone": false' in ws[0], ws
     assert b.files_needed().startswith("none: fp.toe is self-contained")
 
 
@@ -431,13 +445,14 @@ def test_linked_tox_says_where_its_files_go(tmp_path):
     b = _tox(tmp_path, [GLSL_TOP], standalone=False)
     assert b.files_needed().startswith("'shaders/' beside the .toe that loads fs.tox, holding "
                                        "the 2 file(s)"), b.files_needed()
-    assert _tox(tmp_path / "sa", [GLSL_TOP]).files_needed() == (
+    assert _tox(tmp_path / "sa", [GLSL_TOP], standalone=True).files_needed() == (
         "none: fs.tox is self-contained as far as its plain values say (shader, script and "
         "table text embedded, no file linked)")
 
 
 def test_a_component_loaded_by_path_is_listed(tmp_path):
-    b = _toe(tmp_path, [GLSL_TOP, {"name": "c1", "external_tox": "comps/c1.tox"}])
+    b = _toe(tmp_path, [GLSL_TOP, {"name": "c1", "external_tox": "comps/c1.tox"}],
+             standalone=True)
     assert b.files_needed() == ("the component file(s) it loads by relative path, "
                                 "beside fp.toe: comps/c1.tox")
 
@@ -445,7 +460,7 @@ def test_a_component_loaded_by_path_is_listed(tmp_path):
 def test_rebuild_over_a_linked_toe_says_the_folder_is_no_longer_used(tmp_path):
     _toe(tmp_path, [GLSL_TOP], standalone=False)
     (tmp_path / "shaders" / "st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
-    b = _toe(tmp_path, [GLSL_TOP])
+    b = _toe(tmp_path, [GLSL_TOP], standalone=True)
     ws = [w for w in b.build_warnings if "no longer used" in w]
     assert len(ws) == 1, b.build_warnings
     assert ws[0].startswith("'shaders/' in the output folder is no longer used: fp.toe embeds"), ws
@@ -461,7 +476,7 @@ def test_rebuild_over_a_linked_toe_says_the_folder_is_no_longer_used(tmp_path):
 def test_rebuild_names_files_of_an_operator_renamed_since(tmp_path):
     # The output folder's record says an earlier build of fp.toe wrote these files.
     _toe(tmp_path, [GLSL_TOP], standalone=False)
-    b = _toe(tmp_path, [dict(GLSL_TOP, name="renamed")])
+    b = _toe(tmp_path, [dict(GLSL_TOP, name="renamed")], standalone=True)
     ws = [w for w in b.build_warnings if "no longer used" in w]
     assert len(ws) == 1 and "shaders/st_pixel.glsl" in ws[0], b.build_warnings
 
@@ -469,7 +484,7 @@ def test_rebuild_names_files_of_an_operator_renamed_since(tmp_path):
 def test_a_hand_edited_docked_file_is_named_once(tmp_path):
     _toe(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=False)
     (tmp_path / "shaders" / "st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
-    b = _toe(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}])
+    b = _toe(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=True)
     assert len([w for w in b.build_warnings if "shaders/st_pixel.glsl" in w]) == 1, b.build_warnings
     assert [w for w in b.build_warnings if "did NOT use it" in w]
     ws = [w for w in b.build_warnings if "no longer used" in w]
@@ -486,13 +501,14 @@ def test_a_stray_folder_for_other_operators_is_left_alone_and_unmentioned(tmp_pa
 
 @pytest.mark.requires_toecollapse      # the real programs, no stand-ins (can_pack)
 @pytest.mark.skipif(not _HAS_TD_TOOLS, reason="TouchDesigner tools not installed")
-def test_roundtrip_default_toe_is_one_self_contained_file(tmp_path):
+def test_roundtrip_standalone_toe_is_one_self_contained_file(tmp_path):
     # The offline proof: the collapsed .toe, expanded again by TouchDesigner's own
     # toeexpand in another folder, holds the shader text and links no file.
     out = tmp_path / "build"
     out.mkdir()
     b = ToeBuilderBridge(out, verbose=False)
-    toe = b.build_from_design({"operators": [dict(GLSL_TOP, shader=AWKWARD)]}, "rt")
+    toe = b.build_from_design({"operators": [dict(GLSL_TOP, shader=AWKWARD)],
+                               "standalone": True}, "rt")
     assert toe is not None and toe.exists(), "collapse failed"
     assert not (out / "shaders").exists()
     expanded = _expand(tmp_path, toe)

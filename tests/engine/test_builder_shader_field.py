@@ -1,5 +1,5 @@
 """Repro for GAPS BUG 3 — a glslPOP's `shader`/`content` field must be written into
-its docked `_compute` DAT file (shaders/<name>_compute.glsl), not the default stub.
+its docked `_compute` DAT file (shaders/<component>/<name>_compute.glsl), not the default stub.
 
 The offline builder auto-docks the helper DATs a live create() makes; for a GLSL POP
 that is a single file-backed `_compute` text DAT (KB/docked_dats.json -> "POP:glsl").
@@ -36,8 +36,8 @@ TOP_SHADER = TOP_MARKER + "\nout vec4 fragColor;\nvoid main() { fragColor = vec4
 
 def _build(tmp_path, design, name):
     # The sibling shaders/ are on disk once the .tox is packed (ticket 208): `can_pack`.
-    # standalone: False -- these tests read the linked shader files on disk; a
-    # standalone .tox embeds the text instead (tests/engine/test_builder_file_sync.py).
+    # standalone: False -- these tests read the linked shader files on disk, which are in
+    # the folder of the component (tests/engine/test_text_inside_and_linked.py).
     ToxBuilder(str(tmp_path), verbose=False).build_tox(dict(design, standalone=False), name)
     return tmp_path
 
@@ -48,7 +48,7 @@ def test_glslpop_shader_field_lands_in_compute_dat(tmp_path):
         {"operators": [{"name": "pg", "type": "glsl", "family": "POP", "shader": POP_SHADER}]},
         "bug3_pop",
     )
-    compute = out / "shaders" / "pg_compute.glsl"
+    compute = out / "shaders/bug3_pop/pg_compute.glsl"
     assert compute.exists(), f"compute shader file not written: {list((out / 'shaders').glob('*')) if (out / 'shaders').exists() else 'no shaders dir'}"
     text = compute.read_text(encoding="utf-8")
     assert POP_MARKER in text, f"docked compute DAT got the stub, not the authored shader:\n{text}"
@@ -62,7 +62,7 @@ def test_glslpop_content_field_alias(tmp_path):
         {"operators": [{"name": "pg", "type": "glsl", "family": "POP", "content": POP_SHADER}]},
         "bug3_content",
     )
-    text = (out / "shaders" / "pg_compute.glsl").read_text(encoding="utf-8")
+    text = (out / "shaders/bug3_content/pg_compute.glsl").read_text(encoding="utf-8")
     assert POP_MARKER in text
 
 
@@ -76,8 +76,8 @@ def test_glsltop_shader_goes_to_pixel_not_compute(tmp_path):
         {"operators": [{"name": "st", "type": "glsl", "family": "TOP", "shader": TOP_SHADER}]},
         "bug3_top",
     )
-    pixel = (out / "shaders" / "st_pixel.glsl").read_text(encoding="utf-8")
-    compute = (out / "shaders" / "st_compute.glsl").read_text(encoding="utf-8")
+    pixel = (out / "shaders/bug3_top/st_pixel.glsl").read_text(encoding="utf-8")
+    compute = (out / "shaders/bug3_top/st_compute.glsl").read_text(encoding="utf-8")
     assert TOP_MARKER in pixel, "pixel DAT should hold the authored shader"
     assert TOP_MARKER not in compute, "compute DAT must keep its stub, not the pixel shader"
 
@@ -91,7 +91,7 @@ def test_glsltop_content_field_alias_lands_in_pixel(tmp_path):
         {"operators": [{"name": "st", "type": "glsl", "family": "TOP", "content": TOP_SHADER}]},
         "r2_content_top",
     )
-    pixel = (out / "shaders" / "st_pixel.glsl").read_text(encoding="utf-8")
+    pixel = (out / "shaders/r2_content_top/st_pixel.glsl").read_text(encoding="utf-8")
     assert TOP_MARKER in pixel, "TOP `content` field silently dropped -- pixel DAT got the stub"
 
 
@@ -100,7 +100,7 @@ def test_rebuild_preserves_hand_edited_shader(tmp_path):
     # authored) shaders/*.glsl on rebuild -- the on-disk file is the operator's work.
     design = {"operators": [{"name": "pg", "type": "glsl", "family": "POP"}]}
     _build(tmp_path, design, "r1_keep")
-    shader = tmp_path / "shaders" / "pg_compute.glsl"
+    shader = tmp_path / "shaders/r1_keep/pg_compute.glsl"
     assert shader.exists()
     shader.write_text("// HAND_EDIT_PRESERVE_ME\nvoid main() {}\n", encoding="utf-8")
     _build(tmp_path, design, "r1_keep")  # rebuild, same design (no shader field)
@@ -113,7 +113,7 @@ def test_rebuild_with_design_shader_overwrites(tmp_path):
     # shader, a rebuild overwrites any on-disk edit with it.
     design = {"operators": [{"name": "pg", "type": "glsl", "family": "POP", "shader": POP_SHADER}]}
     _build(tmp_path, design, "r1_win")
-    shader = tmp_path / "shaders" / "pg_compute.glsl"
+    shader = tmp_path / "shaders/r1_win/pg_compute.glsl"
     shader.write_text("// HAND_EDIT_TO_BE_REPLACED\n", encoding="utf-8")
     _build(tmp_path, design, "r1_win")
     text = shader.read_text(encoding="utf-8")

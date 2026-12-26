@@ -290,7 +290,7 @@ def test_a_folder_is_listed_as_a_folder_and_one_path_once(tmp_path, tox):
     ops = [_movie(), _movie("movie2"),
            {"name": "folder1", "type": "folder", "family": "DAT",
             "parameters": {"rootfolder": "clips"}}]
-    b = _build(tmp_path, ops, tox)
+    b = _build(tmp_path, ops, tox, standalone=True)     # its callbacks DAT has no file then
     assert b.files_needed() == (
         f"the 2 file(s) and folder(s) its parameters name by relative path, {_where(tox)}: "
         f"the folder 'clips' (folder1 rootfolder), 'media/clip.mov' (movie1 file, "

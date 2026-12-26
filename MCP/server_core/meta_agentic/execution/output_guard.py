@@ -191,7 +191,10 @@ class OutputGuard:
         yield rel
         folder, name = posixpath.split(rel)
         project = re.sub(r"[^A-Za-z0-9_-]", "_", _project(self.artifact)) or "project"
-        for n in range(1, 10):
+        # The files of a .tox are in the folder of its component, which has the same name.
+        named_so = posixpath.basename(folder) == project
+        folder = posixpath.dirname(folder) if named_so else folder
+        for n in range(2 if named_so else 1, 10):
             yield posixpath.join(folder, project + (f"-{n}" if n > 1 else ""), name)
 
     def place(self, rel: str, data: bytes = None, authored: bool = False) -> str:

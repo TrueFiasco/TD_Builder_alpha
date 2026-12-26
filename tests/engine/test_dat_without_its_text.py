@@ -116,19 +116,38 @@ EMPTY = {
 }
 
 
+def _not_linked(dat, file):
+    return (f"'{dat}': the file '{file}' is not linked, since this build puts every text into the "
+            f"built file alone. Give the design \"standalone\": false to have it linked as well.")
+
+
+def _linked_all_the_same(file, alone):
+    """The end of the sentence in a build that links (ticket 336)."""
+    return "" if alone else f" The DAT is linked to '{file}' all the same."
+
+
+ALONE = pytest.mark.parametrize("alone", [True, False], ids=["one file", "default"])
+
+
 @KINDS
+@ALONE
 @pytest.mark.parametrize("case", [
     pytest.param(case, marks=[needs_kb] * ("GLSL TOP" in case)) for case in EMPTY])
-def test_a_dat_that_comes_out_empty_is_said(tmp_path, case, kind):
+def test_a_dat_that_comes_out_empty_is_said(tmp_path, case, alone, kind):
     design, dat, file, word = EMPTY[case]
-    b = _build(tmp_path, design, kind)
+    b = _build(tmp_path, {**design, **({"standalone": True} if alone else {})}, kind)
     assert not list(_root(tmp_path, kind).rglob(f"{dat.split('/')[-1]}.t*")), "it is empty"
     assert _said(b) == [
         f"'{dat}' is empty in p.{kind}: the design gives it no {word}, and there is no file "
         f"'{file}' in the output folder, where the build looks for it. Put the {word} in the "
-        f"design, or that file in the output folder, and build again."]
+        f"design, or that file in the output folder, and build again."
+        + _linked_all_the_same(file, alone)] + [_not_linked(dat, file)] * alone
+    assert not (tmp_path / file).exists(), "an empty file would empty the DAT"
     needed = b.files_needed()
     assert "self-contained" not in needed and not needed.startswith("none")
+    if not alone and ("GLSL TOP" in case or "helper" in case):
+        # the files of the other helper DATs are named before that
+        needed = needed.split("; ")[-1]
     assert needed == (f"the text of 1 DAT(s) that came out empty: '{file}' ({dat}), to be put "
                       f"in the output folder before the next build")
 
@@ -151,12 +170,14 @@ def test_td_validate_says_it_as_a_warning(case):
 
 
 @KINDS
-def test_a_file_with_nothing_in_it_is_no_text(tmp_path, kind):
+@ALONE
+def test_a_file_with_nothing_in_it_is_no_text(tmp_path, alone, kind):
     _put(tmp_path, FILE, "")
-    b = _build(tmp_path, _design(_dat(file=FILE)), kind)
+    b = _build(tmp_path, _design(_dat(file=FILE), **({"standalone": True} if alone else {})), kind)
     assert _said(b) == [
         f"'f' is empty in p.{kind}: the design gives it no text, and the file '{FILE}' in the "
-        f"output folder is empty. Put the text in the design, or in that file, and build again."]
+        f"output folder is empty. Put the text in the design, or in that file, and build again."
+        + _linked_all_the_same(FILE, alone)] + [_not_linked("f", FILE)] * alone
     assert "self-contained" not in b.files_needed()
 
 
@@ -164,10 +185,11 @@ def test_a_file_with_nothing_in_it_is_no_text(tmp_path, kind):
 def test_only_the_empty_one_of_two_is_named(tmp_path, kind):
     _put(tmp_path, "b.txt", "there")
     b = _build(tmp_path, _design(_dat("a", file="a.txt"), _dat("b", file="b.txt"),
-                                 _dat("c", file="a.txt", text="given")), kind)
+                                 _dat("c", file="a.txt", text="given"), standalone=True), kind)
     said = _said(b)
     assert [w.split(" ")[0] for w in said if " is empty in " in w] == ["'a'"]
-    assert sorted(w.split(":")[0] for w in said if "text embedded" in w) == ["'b'", "'c'"]
+    assert sorted(w.split(":")[0] for w in said if "not linked" in w) == [
+        "'a'", "'b'", "'c'"]
     assert b.files_needed() == ("the text of 1 DAT(s) that came out empty: 'a.txt' (a), to be "
                                 "put in the output folder before the next build")
 
@@ -184,19 +206,17 @@ def test_what_else_the_file_needs_is_still_listed(tmp_path, kind):
 # ---- a linked build ("standalone": false) ---------------------------------------------
 
 @KINDS
-def test_a_linked_build_says_that_it_makes_an_empty_file(tmp_path, kind):
+def test_a_linked_build_makes_no_empty_file(tmp_path, kind):
+    """TouchDesigner empties a DAT whose file is there and empty (ticket 336)."""
     design = _design(_dat(file=FILE, sync=True), standalone=False)
-    b = _build(tmp_path, design, kind)
-    assert (tmp_path / FILE).read_bytes() == b""
-    said = [w for w in b.build_warnings if " is empty" in w]
-    assert said == [
-        f"'f' is empty: the design gives it no text, and there was no file '{FILE}' in the "
-        f"output folder, so the build puts an empty one there. Write the text in that file, or "
-        f"put it in the design."]
-    # built again, the file is there, and still holds nothing
-    again = [w for w in _build(tmp_path, design, kind).build_warnings if " is empty" in w]
-    assert again == [f"'f' is empty: the design gives it no text, and the file '{FILE}' it "
-                     f"links is empty. Write the text in that file, or put it in the design."]
+    said = (f"'f' is empty in p.{kind}: the design gives it no text, and there is no file "
+            f"'{FILE}' in the output folder, where the build looks for it. Put the text in the "
+            f"design, or that file in the output folder, and build again. The DAT is linked to "
+            f"'{FILE}' all the same.")
+    for _ in range(2):
+        b = _build(tmp_path, design, kind)
+        assert not (tmp_path / FILE).exists()
+        assert [w for w in b.build_warnings if " is empty" in w] == [said]
 
 
 @KINDS
@@ -216,8 +236,9 @@ def test_a_linked_file_that_another_dat_gives_its_text_is_not_empty(tmp_path, ki
 def test_td_validate_knows_the_file_another_dat_fills(other):
     dats = [_dat("a", file="s/a.txt"), _dat("b", **{"file": "s/a.txt", **other})]
     assert _by_the_rule(_design(*dats, standalone=False)) == {}
+    assert _by_the_rule(_design(*dats)) == {}
     # embedded, the text is in 'b' only; and a file 'b' does not name gets nothing from it
-    assert "TEXT_LEFT_TO_A_FILE" in _by_the_rule(_design(*dats))
+    assert "TEXT_LEFT_TO_A_FILE" in _by_the_rule(_design(*dats, standalone=True))
     dats[1]["file"] = "s/b.txt"
     assert "TEXT_LEFT_TO_A_FILE" in _by_the_rule(_design(*dats, standalone=False))
 
@@ -269,7 +290,7 @@ def test_a_list_with_no_row_in_it_is_one_row(tmp_path, cell, text, where, kind):
     internal error, a word was cut into letters."""
     b = _build(tmp_path / "linked", _table(where, [cell], standalone=False), kind)
     assert (tmp_path / "linked/data/a.tsv").read_bytes() == f"{text}\n".encode()
-    alone = _build(tmp_path / "alone", _table(where, [cell]), kind)
+    alone = _build(tmp_path / "alone", _table(where, [cell], standalone=True), kind)
     assert [design_parts.read_table_file(_root(Path(x.output_dir), kind) / "t.table")
             for x in (b, alone)] == [[[text]]] * 2
 
@@ -296,13 +317,12 @@ FULL = {
 @KINDS
 @pytest.mark.parametrize("case", [
     pytest.param(case, marks=[needs_kb] * ("links" in case)) for case in FULL])
-def test_a_dat_with_a_text_is_answered_as_before(tmp_path, case, kind):
+def test_a_dat_with_a_text_in_a_build_of_one_file(tmp_path, case, kind):
     design, there = FULL[case]
     for name, text in there.items():
         _put(tmp_path, name, text)
-    b = _build(tmp_path, design, kind)
-    assert _said(b) == [f"'f': text embedded in p.{kind} (standalone build); file '{FILE}' is not "
-                        f"linked. Pass \"standalone\": false to link it by relative path."]
+    b = _build(tmp_path, {**design, "standalone": True}, kind)
+    assert _said(b) == [_not_linked("f", FILE)]
     assert b.files_needed() == (f"none: p.{kind} is self-contained as far as its plain values "
                                 f"say (shader, script and table text embedded, no file linked)")
     assert list(_root(tmp_path, kind).glob("f.t*"))
@@ -390,7 +410,7 @@ def test_a_file_that_is_not_utf_8_is_named(tmp_path, kind):
     """The answer was "'utf-8' codec can't decode byte 0xe9 in position 3"."""
     (tmp_path / "a.txt").write_bytes("caf\xe9".encode("cp1252"))
     with pytest.raises(ValueError) as stopped:
-        _build(tmp_path, _design(_dat(file="a.txt")), kind)
+        _build(tmp_path, _design(_dat(file="a.txt"), standalone=True), kind)
     assert str(stopped.value) == (
         "operator 'f': the file 'a.txt' in the output folder is not UTF-8 (byte 0xe9 at "
         "position 3). Save it as UTF-8, or put its text in the design.")
@@ -769,7 +789,7 @@ def test_the_advice_works_for_every_operator_that_links_its_dat(tmp_path, token,
 ])
 def test_a_file_given_twice_is_named(tmp_path, type, beside, under, used, lost, kind):
     design = _design(_dat("d1", type, file=beside, text="x" if type == "text" else None,
-                          parameters={"file": under}))
+                          parameters={"file": under}), standalone=True)
     said = (f"'d1' gives \"file\" twice, beside \"name\" and under \"parameters\": {used} is "
             f"used, {lost} is not read. Give it once.")
     b = _build(tmp_path, design, kind)

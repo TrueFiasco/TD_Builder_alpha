@@ -7,6 +7,11 @@ A Text DAT, a Table DAT and the Execute DATs keep their own text in ``file``
 the text from that file in the output folder. Where the file is not there the DAT is empty,
 and the answer said "text embedded" and "self-contained" of it.
 
+A build puts the text inside the DAT, and links the DAT to its file as well unless the design
+is ``"standalone": true`` (ticket 336; ``design.LINKED_BY_DEFAULT``). TouchDesigner 2025.33550
+takes the file wherever it is there, also an older or an empty one, and the text inside where
+it is not: so no build writes an empty file.
+
 ``left_to_a_file(parts)``  the DATs whose text the design leaves to a file. td_validate has no
                            output folder, so it can say no more than that
 ``empty_message(...)``     the build's sentence for one of them that came out empty
@@ -29,6 +34,7 @@ and the answer said "text embedded" and "self-contained" of it.
                            that is not all of it
 ``not_read(parts)``        ``file`` beside the name of an operator where nothing reads it,
                            each with the way that works
+``not_linked(parts)``      a ``file`` that a build of one file does not link
 ``findings(parts)``        td_validate's warnings
 """
 from __future__ import annotations
@@ -107,11 +113,15 @@ def linked_file_text(data: bytes) -> Tuple[str, Optional[UnicodeDecodeError]]:
         return data.decode("utf-8", "replace"), error
 
 
-def not_utf8_message(dat: str, token: str, file: str, error: UnicodeDecodeError) -> str:
+def not_utf8_message(dat: str, token: str, file: str, error: UnicodeDecodeError,
+                     helper: bool = False) -> str:
     """A linked build's sentence for such a file. What TouchDesigner makes of it was read for a
-    Text and a Table DAT and a file in cp1252; one with zero bytes is another case."""
+    Text and a Table DAT and a file in cp1252; one with zero bytes is another case. ``helper``:
+    a DAT the build makes, so the design has no parameters of it."""
     said = (f"'{dat}': the file '{file}' {not_utf8(error)}, and TouchDesigner is told to read it "
             f"as UTF-8")
+    if helper:
+        return f"{said}, so it does not get its text. Save the file as UTF-8."
     empty = {"DAT:text": "the DAT", "DAT:table": "each cell with such a letter"}.get(token)
     if empty and b"\0" not in error.object:
         return (f"{said}: it leaves {empty} empty, without a word. Save it as UTF-8, or set the "
@@ -202,6 +212,20 @@ def rows_beside(file, text: str) -> List[List[str]]:
     return rows_in("" if is_csv(file) and _is_cut_at_tabs(text) else file, text)
 
 
+def file_text(token: str, file, given) -> str:
+    """What a linked build writes into ``file``, the file of a DAT of ``token``, for the text or
+    the rows ``given``."""
+    return linked_text(file, given) if token == "DAT:table" or isinstance(given, list) else given
+
+
+def held_text(token: str, file, text: str):
+    """What a DAT of ``token`` holds of ``text``, the text of its file: a text, the rows of a
+    table, or None for nothing."""
+    if holds_nothing(token, text):
+        return None
+    return rows_in(file, text) if token == "DAT:table" else text
+
+
 def linked_text(file, given) -> str:
     """What a linked build writes into ``file``, the file of a Table DAT, for the text or the
     rows ``given``: such that TouchDesigner reads the same cells from it. The text of a .csv
@@ -214,12 +238,14 @@ def linked_text(file, given) -> str:
         return _parts.table_file_text(given)
     rows = _parts.table_rows(given)
     wide = max(map(len, rows), default=0)       # an empty line would be no row
-    return "".join((",".join(_in_csv(cell) for cell in row + [""] * (wide - len(row))) or '""')
+    # (a tab in the only column would look like a table cut at tabs)
+    odd = re.compile(r'[",\r\n\t]' if wide == 1 else r'[",\r\n]')
+    return "".join((",".join(_in_csv(cell, odd) for cell in row + [""] * (wide - len(row))) or '""')
                    + "\n" for row in rows)
 
 
-def _in_csv(cell: str) -> str:
-    return '"' + cell.replace('"', '""') + '"' if re.search(r'[",\r\n]', cell) else cell
+def _in_csv(cell: str, odd) -> str:
+    return '"' + cell.replace('"', '""') + '"' if odd.search(cell) else cell
 
 
 def _stray_quote(text: str) -> Optional[int]:
@@ -281,7 +307,7 @@ def table_fault(dat: str, file: str, text: Optional[str], linked: bool,
 def table_faults(parts) -> List[str]:
     """``table_fault`` for each Table DAT that has a ``file`` and gets its text or its rows from
     the design."""
-    linked = not _design.standalone(parts.design.network)
+    linked = _design.linked(parts.design.network, "named")
     said = [table_fault(node.rel_path, file, given if isinstance(given, str) else None, linked,
                         of_the_design=True)
             for node, token, file, given in files_named(parts) if token == "DAT:table" and given]
@@ -327,7 +353,7 @@ def left_to_a_file(parts) -> List[Tuple[Any, str]]:
     (``"standalone": false``) a file that another DAT of the design gives its text is filled."""
     named = list(files_named(parts))
     found = [(node, file) for node, _, file, given in named if given is None]
-    if _design.standalone(parts.design.network):
+    if not _design.linked(parts.design.network, "named"):
         return found
     filled = {_parts.file_key(file) for _, _, file, given in named if given}
     return [(node, file) for node, file in found if _parts.file_key(file) not in filled]
@@ -401,7 +427,7 @@ def unusable(tree) -> List[str]:
     """One sentence for each DAT whose own text is to come from a path no build can use, also
     when the design gives the text: a linked build would write it there. The record of the
     folder is such a path in a linked build (ticket 295)."""
-    linked = not _design.standalone(tree.network)
+    linked = _design.linked(tree.network, "named")
     said = [relative_file(node.name, file)[1]
             or linked and _project_name.record_refused(node.rel_path, file)
             for node, file in _text_files(tree)]
@@ -411,11 +437,20 @@ def unusable(tree) -> List[str]:
 def of_a_build(parts) -> List[str]:
     """One sentence for each DAT of a linked build whose file the build of some project writes
     for itself: ``glow.toe`` in a project of another name is a file like any other."""
-    if _design.standalone(parts.design.network):
+    if not _design.linked(parts.design.network, "named"):
         return []
     said = [_project_name.own_warning(node.rel_path, file)
             for node, file in _text_files(parts.design)]
     return [sentence for sentence in said if sentence]
+
+
+def not_linked(parts) -> List[str]:
+    """One sentence for each DAT whose ``file`` a build of one file does not link."""
+    if _design.linked(parts.design.network, "named"):
+        return []
+    return [f"'{node.rel_path}': the file '{file}' is not linked, since this build puts every "
+            f"text into the built file alone. Give the design \"standalone\": false to have it "
+            f"linked as well." for node, _, file, _ in files_named(parts)]
 
 
 def _held(token: str) -> str:
@@ -430,24 +465,20 @@ def _left_message(node, file: str) -> str:
             f"{word} in the design, or the file in that folder before the build.")
 
 
-def empty_message(dat: str, token: str, file: str, there: bool, artifact: str = "") -> str:
-    """The build's sentence for the DAT at ``dat`` that came out empty. ``there``: the file is
-    in the output folder and holds nothing. ``artifact``: the built file that holds the DAT's
-    text; none for a build that links the file."""
+def empty_message(dat: str, token: str, file: str, there: bool, artifact: str,
+                  linked: bool = False) -> str:
+    """The build's sentence for the DAT at ``dat`` that came out empty in ``artifact``, the built
+    file. ``there``: the file is in the output folder and holds nothing. ``linked``: the build
+    links the DAT to it all the same."""
     word = _held(token)
     none = f"the design gives it no {word}, and"
-    if not artifact:
-        return (f"'{dat}' is empty: {none} "
-                + (f"the file '{file}' it links is empty." if there else
-                   f"there was no file '{file}' in the output folder, so the build puts an "
-                   f"empty one there.")
-                + f" Write the {word} in that file, or put it in the design.")
+    kept = f" The DAT is linked to '{file}' all the same." if linked else ""
     if there:
         return (f"'{dat}' is empty in {artifact}: {none} the file '{file}' in the output folder "
-                f"is empty. Put the {word} in the design, or in that file, and build again.")
+                f"is empty. Put the {word} in the design, or in that file, and build again.{kept}")
     return (f"'{dat}' is empty in {artifact}: {none} there is no file '{file}' in the output "
             f"folder, where the build looks for it. Put the {word} in the design, or that file "
-            f"in the output folder, and build again.")
+            f"in the output folder, and build again.{kept}")
 
 
 def _shown(value, most: int = 80) -> str:
@@ -598,6 +629,7 @@ def findings(parts) -> List[Tuple[str, str]]:
     return ([("FILE_OF_A_BUILD", said) for said in of_a_build(parts)] +
             [("TEXT_LEFT_TO_A_FILE", _left_message(node, file))
              for node, file in left_to_a_file(parts)]
+            + [("FILE_NOT_LINKED", said) for said in not_linked(parts)]
             + [("FILE_NOT_READ", said) for said in not_read(parts)]
             + [("FILE_BY_EXPRESSION", said) for said in by_expression(parts)]
             + [("TABLE_FILE", said) for said in table_faults(parts)])

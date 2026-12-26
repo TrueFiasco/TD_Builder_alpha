@@ -120,6 +120,8 @@ CSV = {
     "a quote never closed": (b'a,b\n"ab,2\nc,""d\n', [["a", "b"], ['ab,2\nc,"d\n', ""]]),
     "letters outside ascii": ("n,ü\n1,é\n".encode("utf-8"), [["n", "ü"], ["1", "é"]]),
 }
+OUT_OF_PLACE = {"a quote inside a cell", "a quote at the end of a cell", "a blank before the quote",
+                "a blank after the quote", "letters after the quote", "a quote never closed"}
 
 
 @KINDS
@@ -129,7 +131,10 @@ def test_a_csv_is_cut_at_its_commas(tmp_path, file, case, kind):
     data, rows = CSV[case]
     b = _build(tmp_path, _design(_dat(file=file)), kind, {file: data})
     assert _rows(tmp_path, kind) == rows
-    assert not [w for w in b.build_warnings if "empty" in w]
+    assert not [w for w in b.build_warnings if "is empty in" in w]
+    # linked as well, TouchDesigner reads the file again: it has a stricter eye for quotes
+    assert len([w for w in b.build_warnings if "reads the whole table as empty" in w]) == (
+        case in OUT_OF_PLACE)
 
 
 @pytest.mark.parametrize("file", ["d/t.tsv", "t.txt", "t.dat", "t"])
@@ -175,7 +180,8 @@ def test_the_mark_at_the_start_of_a_file_is_no_letter_of_the_text(tmp_path, type
     "a,b".encode("utf-16-le"), "a,b".encode("utf-16")])
 def test_a_file_that_is_no_utf_8_text_is_named(tmp_path, type, data):
     with pytest.raises(ValueError) as e:
-        _build(tmp_path, _design(_dat(type=type, file="t.dat")), files={"t.dat": data})
+        _build(tmp_path, _design(_dat(type=type, file="t.dat"), standalone=True),
+               files={"t.dat": data})
     assert str(e.value).startswith("operator 't': the file 't.dat' in the output folder is not "
                                    "UTF-8 (byte 0x")
     assert str(e.value).endswith("Save it as UTF-8, or put its text in the design.")
@@ -314,26 +320,29 @@ def test_a_text_with_commas_and_no_csv_stays_one_column(tmp_path):
 
 
 # ---- "loadonstart" and "syncfile" beside "file" ---------------------------------------------
+# Ticket 336: a linked DAT is synced unless the design says no, and "loadonstart" gets no line
+# beside the sync unless the design gives it one.
 
 @KINDS
 @pytest.mark.parametrize("sync, under, lines", [
-    (None, {}, []),
-    (None, {"loadonstart": True}, ["loadonstart 0 on"]),
-    (None, {"loadonstart": "on"}, ["loadonstart 0 on"]),
-    (None, {"LoadOnStart": 1}, ["loadonstart 0 on"]),
-    (None, {"syncfile": True}, ["syncfile 0 on", "loadonstart 0 on"]),
+    (None, {}, ["syncfile 0 on"]),
+    (None, {"loadonstart": True}, ["syncfile 0 on", "loadonstart 0 on"]),
+    (None, {"loadonstart": "on"}, ["syncfile 0 on", "loadonstart 0 on"]),
+    (None, {"LoadOnStart": 1}, ["syncfile 0 on", "loadonstart 0 on"]),
+    (None, {"syncfile": True}, ["syncfile 0 on"]),
     (None, {"syncfile": True, "loadonstart": False}, ["syncfile 0 on", "loadonstart 0 off"]),
     (None, {"syncfile": False}, ["syncfile 0 off"]),
     (None, {"syncfile": False, "loadonstart": True}, ["syncfile 0 off", "loadonstart 0 on"]),
     (None, {"syncfile": {"value": False}}, ["syncfile 0 off"]),     # every object was on
     (None, {"syncfile": {"value": "off"}}, ["syncfile 0 off"]),
     (None, {"syncfile": {"raw": "off"}}, ["syncfile 0 off"]),
-    (None, {"syncfile": True, "loadonstart": ""}, ["syncfile 0 on", "loadonstart 0 on"]),
-    (None, {"syncfile": ""}, []),
-    (True, {}, ["syncfile 0 on", "loadonstart 0 on"]),
+    (None, {"syncfile": True, "loadonstart": ""}, ["syncfile 0 on"]),
+    (None, {"syncfile": ""}, ["syncfile 0 on"]),
+    (True, {}, ["syncfile 0 on"]),
     (True, {"loadonstart": False}, ["syncfile 0 on", "loadonstart 0 off"]),
-    (True, {"syncfile": False}, ["syncfile 0 on", "loadonstart 0 on"]),
-    (False, {"syncfile": True}, ["syncfile 0 on", "loadonstart 0 on"]),
+    (True, {"syncfile": False}, ["syncfile 0 on"]),
+    (False, {}, []),
+    (False, {"syncfile": True}, ["syncfile 0 on"]),
 ])
 def test_the_switches_beside_a_linked_file_are_written_as_given(tmp_path, sync, under, lines, kind):
     more = {} if sync is None else {"sync": sync}
@@ -358,23 +367,25 @@ def test_a_switch_that_is_an_expression_stays_one(tmp_path):
 @pytest.mark.parametrize("there", [True, False])
 @pytest.mark.parametrize("type, file", [("text", "a.txt"), ("table", "a.tsv"), ("table", "a.csv"),
                                         ("execute", "a.py"), ("chopexec", "a.py")])
-def test_a_linked_dat_without_a_text_loads_its_file(tmp_path, type, file, there, kind):
-    _build(tmp_path, _design(_dat(type=type, file=file), standalone=False), kind,
+@pytest.mark.parametrize("more, switch", [({}, "syncfile"), ({"sync": False}, "loadonstart")])
+def test_a_linked_dat_without_a_text_loads_its_file(tmp_path, type, file, there, more, switch, kind):
+    _build(tmp_path, _design(_dat(type=type, file=file, **more), standalone=False), kind,
            {file: b"# a,b\n"} if there else {})
-    assert _lines(tmp_path, kind) == [f"file 0 {file}", "loadonstart 0 on"]
-    assert (tmp_path / file).read_bytes() == (b"# a,b\n" if there else b"")
+    assert _lines(tmp_path, kind) == [f"file 0 {file}", f"{switch} 0 on"]
+    assert (tmp_path / file).read_bytes() == b"# a,b\n" if there else not (tmp_path / file).exists()
 
 
 @KINDS
 @pytest.mark.parametrize("sync, under, lines", [
     (False, {}, ["loadonstart 0 on"]),
-    (None, {"loadonstart": ""}, ["loadonstart 0 on"]),
+    (None, {"loadonstart": ""}, ["syncfile 0 on"]),
     (None, {"syncfile": False}, ["syncfile 0 off", "loadonstart 0 on"]),
-    (None, {"loadonstart": False}, ["loadonstart 0 off"]),
+    (None, {"loadonstart": False}, ["syncfile 0 on", "loadonstart 0 off"]),
     (None, {"syncfile": False, "loadonstart": False}, ["syncfile 0 off", "loadonstart 0 off"]),
-    (None, {"loadonstart": {"expr": "me.time.play"}}, ["loadonstart 49 0 me.time.play"]),
+    (None, {"loadonstart": {"expr": "me.time.play"}},
+     ["syncfile 0 on", "loadonstart 49 0 me.time.play"]),
     (None, {"syncfile": True, "loadonstart": False}, ["syncfile 0 on", "loadonstart 0 off"]),
-    (True, {}, ["syncfile 0 on", "loadonstart 0 on"]),
+    (True, {}, ["syncfile 0 on"]),
 ])
 def test_what_the_design_says_of_the_switches_stays(tmp_path, sync, under, lines, kind):
     more = {} if sync is None else {"sync": sync}
@@ -386,16 +397,17 @@ def test_what_the_design_says_of_the_switches_stays(tmp_path, sync, under, lines
 
 @KINDS
 def test_only_the_dat_without_a_text_loads_the_file_two_share(tmp_path, kind):
-    """The one with the text holds it already, and the other gets it from the file."""
-    _build(tmp_path, _design(_dat("a", "text", file="a.txt", text="x"),
-                             _dat("b", "text", file="a.txt"), standalone=False), kind)
+    """Not synced: the one with the text holds it already, and the other gets it from the file."""
+    _build(tmp_path, _design(_dat("a", "text", file="a.txt", text="x", sync=False),
+                             _dat("b", "text", file="a.txt", sync=False), standalone=False), kind)
     assert _lines(tmp_path, kind, "a") == ["file 0 a.txt"]
     assert _lines(tmp_path, kind, "b") == ["file 0 a.txt", "loadonstart 0 on"]
 
 
 @pytest.mark.parametrize("under", [{"loadonstart": True}, {"syncfile": True}])
 def test_a_build_that_links_nothing_writes_no_switch(tmp_path, under):
-    _build(tmp_path, _design(_dat(type="text", text="x", parameters={"file": "a.txt", **under})))
+    _build(tmp_path, _design(_dat(type="text", text="x", parameters={"file": "a.txt", **under}),
+                             standalone=True))
     assert _lines(tmp_path) == []
 
 
@@ -533,7 +545,7 @@ def test_a_linked_table_in_a_dat_file_is_said(tmp_path, given, files, kind):
 
 def test_a_dat_file_nothing_links_or_touchdesigner_wrote_is_not_said(tmp_path):
     design = _design(_dat(file="t.dat", rows=[["a", "b"]]),
-                     _dat("x", "text", file="x.dat", text="x"))
+                     _dat("x", "text", file="x.dat", text="x"), standalone=True)
     assert _told(_build(tmp_path, design)) == []
     (tmp_path / "2").mkdir()
     own = b"\0\0\0\1\0\0\0\1\0\0\0\1\0\0\0\0\0\0\0\2\0\0\0\1a"
@@ -549,7 +561,8 @@ def test_td_validate_says_what_the_design_shows():
                 if w.code == "TABLE_FILE"]
     assert said(_design(_dat(file="d/t.dat", rows=[["a"]]), standalone=False)) == [
         OWN_FORM.format("d/t.dat")]
-    assert said(_design(_dat(file="d/t.dat", rows=[["a"]]))) == []
+    assert said(_design(_dat(file="d/t.dat", rows=[["a"]]))) == [OWN_FORM.format("d/t.dat")]
+    assert said(_design(_dat(file="d/t.dat", rows=[["a"]]), standalone=True)) == []
     assert said(_design(_dat(file="t.csv", text="a;b\n1;2"))) == [
         NO_COMMA.format("its text", "semicolons", "semicolons", SAVE_IT)]
     assert said(_design(_dat(file="t.csv", text="a\tb,c\n1\t2,3"))) == [
@@ -637,7 +650,8 @@ def test_a_file_no_build_can_take_is_refused_before_anything_is_written(tmp_path
         (tmp_path / "d.csv").mkdir()
     else:
         (tmp_path / "d.csv").write_bytes(data)
-    said = _refusal(tmp_path, _design(_dat("first", rows=[["a"]]), _dat(file="d.csv")), kind)
+    said = _refusal(tmp_path, _design(_dat("first", rows=[["a"]]), _dat(file="d.csv"),
+                                      standalone=True), kind)
     assert said and why in said and "'t'" in said
     assert [p.name for p in tmp_path.iterdir()] == ["d.csv"]
 

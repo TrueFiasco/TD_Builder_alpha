@@ -109,7 +109,7 @@ def _where(tox):
 
 
 def _embedded(b):
-    return [w for w in b.build_warnings if "text embedded" in w]
+    return [w for w in b.build_warnings if "is not linked" in w]
 
 
 @pytest.mark.requires_kb
@@ -156,11 +156,11 @@ def test_a_linked_build_keeps_it_as_a_parameter_too(tmp_path, tox):
 
 @pytest.mark.requires_kb
 @BOTH
-def test_a_text_dat_still_embeds_its_file(tmp_path, tox):
-    """Ticket 72's case, unchanged: the Text DAT's file is its text."""
+def test_a_text_dat_of_a_standalone_build_embeds_its_file(tmp_path, tox):
+    """Ticket 72's case: the Text DAT's file is its text."""
     op = {"name": "t1", "type": "text", "family": "DAT", "file": "media/notes.txt",
           "text": "hello"}
-    b = _build(tmp_path, [op], tox)
+    b = _build(tmp_path, [op], tox, standalone=True)
     assert "file " not in _parm(tmp_path, "t1")
     assert len(_embedded(b)) == 1
     assert b.files_needed().startswith("none: ")

@@ -11,6 +11,7 @@ The ten operators with two or more of them, read in TouchDesigner 2025.33550
 The live side is held to the same rule by ``tests/unit/test_docked_dats_one_rule.py``.
 """
 import re
+import time
 
 import pytest
 from design_tools import BOTH, run
@@ -228,7 +229,114 @@ def test_an_operator_in_the_row_below_is_named_too():
     assert "'under'" in said and "'under' 480 to the right of 'g'" in said
 
 
-def test_a_long_row_gives_a_few_steps():
-    row = {"operators": [_op("TOP:glsl", f"g{i}", position=[150 * i, 0]) for i in range(40)]}
-    (said,) = layout.design_layout_findings(row)
-    assert len(re.findall(r"480 to the right of", said)) == 5 and len(said) < 700
+# ---------------------------------------------------------------------------
+# The advice, followed word by word (read live: a row of eight took five rounds and
+# ended in another order)
+# ---------------------------------------------------------------------------
+def _follow(tiles: dict, steps: list) -> dict:
+    """What somebody who does every step has then. A step in words this does not know fails."""
+    at = {n: t[0] for n, t in tiles.items() if not t[4]}
+    before = dict(at)
+    for step in steps:
+        if m := re.fullmatch(r"'(\w+)' (\d+) to the right of '(\w+)'", step):
+            at[m[1]] = at[m[3]] + int(m[2])
+        elif m := re.fullmatch(r"the row \((.+)\) each (\d+) to the right of the one before", step):
+            row = re.findall(r"'(\w+)'", m[1])
+            if "..." in m[1]:
+                names = sorted(before, key=lambda n: before[n])
+                row = names[names.index(row[0]):names.index(row[-1]) + 1]
+                assert f": {len(row)} operators in the order they stand" in m[1]
+            for left, right in zip(row, row[1:]):
+                at[right] = at[left] + int(m[2])
+        else:
+            m = re.fullmatch(r"every operator to the right of '(\w+)' (\d+) further right", step)
+            assert m, step
+            for n in at:
+                if before[n] > before[m[1]]:
+                    at[n] += int(m[2])
+    return {n: (t[0] + at[t[4] or n] - before[t[4] or n], *t[1:]) for n, t in tiles.items()}
+
+
+def _clears(ops) -> list:
+    """The steps for ``ops``, which clear them in one round and in the order they stood."""
+    tiles = layout.design_layout({"operators": ops})[""]
+    steps = layout.clearing_steps(tiles, layout.overlap_groups(tiles))
+    after = _follow(tiles, steps)
+    assert steps and layout.overlap_groups(after) == [], steps
+    hosts = [n for n in tiles if not tiles[n][4] and tiles[n][1] == 0]
+    assert sorted(hosts, key=lambda n: after[n][0]) == sorted(hosts, key=lambda n: tiles[n][0])
+    return steps
+
+
+def _glsl_row(n, step=150, start=0, name="g", token="TOP:glsl") -> list:
+    return [_op(token, f"{name}{i}", position=[start + step * i, 0]) for i in range(n)]
+
+
+@pytest.mark.parametrize("n", (2, 3, 6, 7, 12, 13, 40))
+def test_one_round_clears_a_row_of_any_length(n):
+    steps = _clears(_glsl_row(n))
+    if n <= 6:
+        assert steps == [f"'g{i + 1}' 480 to the right of 'g{i}'" for i in range(n - 1)]
+    else:
+        row = ", ".join(f"'g{i}'" for i in range(n)) if n <= 12 else \
+            f"'g0', 'g1', 'g2', ... 'g{n - 1}': {n} operators in the order they stand"
+        assert steps == [f"the row ({row}) each 480 to the right of the one before"]
+
+
+@EACH
+def test_one_round_clears_a_row_of_eight_of_each_kind(token):
+    _clears(_glsl_row(8, token=token))
+
+
+def test_the_long_row_in_the_words_of_the_tools():
+    (said,) = layout.design_layout_findings({"operators": _glsl_row(40)})
+    assert ("What clears them: the row ('g0', 'g1', 'g2', ... 'g39': 40 operators in the order "
+            "they stand) each 480 to the right of the one before; or another row.") in said
+    assert len(said) < 700
+
+
+@pytest.mark.parametrize("n", (2, 3, 8))
+def test_what_stands_further_right_moves_on(n):
+    """Two operators moved apart would else land on the next one of the row."""
+    after = _op("TOP:glsl", "after", position=[150 * n + 480, 0])
+    steps = _clears(_glsl_row(n) + [after])
+    assert steps[-1] == f"every operator to the right of 'g{n - 1}' {330 * (n - 1)} further right"
+
+
+def test_far_enough_to_the_right_or_in_another_row_nothing_need_move():
+    for place in ([5000, 0], [700, 600]):
+        assert _clears(_glsl_row(3) + [_op("TOP:glsl", "after", position=place)]) == \
+            ["'g1' 480 to the right of 'g0'", "'g2' 480 to the right of 'g1'"]
+
+
+def test_two_groups_in_one_row_are_cleared_together():
+    _clears(_glsl_row(3) + _glsl_row(3, start=900, name="k"))
+    _clears(_glsl_row(8) + _glsl_row(8, start=1700, name="k"))
+
+
+def test_a_small_operator_between_two_wide_ones():
+    """The wide one lies on both that follow: the second of them goes on too."""
+    ops = [_op("TOP:glsl", "g", position=[0, 0]), _op("TOP:null", "n", position=[150, -150]),
+           _op("TOP:glsl", "h", position=[300, 0])]
+    _clears(ops)
+
+
+def test_all_on_one_spot():
+    tiles = layout.design_layout({"operators": _glsl_row(8, step=0)})[""]
+    (step,) = layout.clearing_steps(tiles, layout.overlap_groups(tiles))
+    assert step.startswith("the row ('g0', ") and "each 480 to the right" in step
+
+
+def test_more_groups_than_the_advice_names_are_counted():
+    ops = [op for i in range(9) for op in _glsl_row(2, start=5000 * i, name=f"r{i}_")]
+    (said,) = layout.design_layout_findings({"operators": ops})
+    assert said.count("480 to the right of") == 5
+    assert "and the same at 4 more places; or another row." in said
+
+
+def test_the_steps_of_a_large_row_are_found_at_once():
+    tiles = layout.design_layout({"operators": _glsl_row(3000)})[""]
+    groups = layout.overlap_groups(tiles)
+    start = time.perf_counter()
+    assert len(layout.clearing_steps(tiles, groups)) == 1
+    assert time.perf_counter() - start < 2

@@ -108,7 +108,8 @@ def test_two_glsl_tops_150_apart_name_the_helper_dats_that_collide():
         "top level (2 overlaps): 'glsl1_compute' (docked to glsl1) and 'glsl2_info' (docked "
         "to glsl2); 'glsl1_info' (docked to glsl1) and 'glsl2_pixel' (docked to glsl2). "
         "Docked DATs sit 120 below their operator, 160 apart. What clears them: 'glsl2' 480 "
-        "to the right of 'glsl1'; or another row."], got
+        "to the right of 'glsl1', every operator to the right of 'glsl2' 330 further right; or "
+        "another row."], got
 
 
 def test_one_operator_between_still_leaves_one_pair():

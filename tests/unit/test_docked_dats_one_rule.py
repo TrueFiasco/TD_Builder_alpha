@@ -170,13 +170,22 @@ def test_an_older_component_is_named_where_it_places_them_otherwise(token):
     assert live._docked_places_note({**older, "placed": False}) == ""
 
 
+def _capture(token, *hosts, scope="/p") -> list:
+    """The nodes ``capture_network_layout`` sends for these operators."""
+    return [{"name": n, "path": f"{scope}/{n}", "parent": scope, "x": t[0], "y": t[1], "w": t[2],
+             "h": t[3], "docked_to": t[4], "type": "textDAT" if t[4] else TEN[token].optype}
+            for n, t in tiles(*hosts).items()]
+
+
+def _said(nodes) -> str:
+    return "\n".join(live._overlap_lines(nodes))
+
+
 @EACH
 def test_the_layout_answer_names_two_150_apart_and_what_clears_them(token):
     def said(step):
-        pair = tiles(docked.place(host(token, "h1"), 0, 0), docked.place(host(token, "h2"), step, 0))
-        return "\n".join(live._overlap_lines([
-            {"name": n, "path": f"/p/{n}", "parent": "/p", "x": t[0], "y": t[1], "w": t[2],
-             "h": t[3], "docked_to": t[4]} for n, t in pair.items()]))
+        return _said(_capture(token, docked.place(host(token, "h1"), 0, 0),
+                              docked.place(host(token, "h2"), step, 0)))
     far = (TEN[token].made[0] + 30) * len(TEN[token].docked)
     assert "(docked to h1)" in said(150) and f"'h2' {far} to the right of 'h1'" in said(150)
     assert "place(op(" in said(150)
@@ -185,9 +194,45 @@ def test_the_layout_answer_names_two_150_apart_and_what_clears_them(token):
 
 def test_a_dat_on_its_own_operator_is_answered_with_place():
     """What an older component left behind at a GLSL COMP."""
-    one = _older_places(host("COMP:glsl"), 0, 0)
-    text = "\n".join(live._overlap_lines([
-        {"name": n, "path": f"/p/{n}", "parent": "/p", "x": t[0], "y": t[1], "w": t[2],
-         "h": t[3], "docked_to": t[4]} for n, t in tiles(one).items()]))
+    text = _said(_capture("COMP:glsl", _older_places(host("COMP:glsl"), 0, 0)))
     assert "'h1_pixel' (docked to h1)" in text and "place(op(" in text
     assert "What clears them" not in text
+
+
+@EACH
+def test_place_is_no_promise_where_an_older_component_does_not_keep_it(token):
+    """The layout reply does not say which component sent it, so the sentence names the version.
+    Read live with 1.27.0: at these two ``place()`` puts the first DAT on its own operator."""
+    text = _said(_capture(token, docked.place(host(token, "h1"), 0, 0),
+                          docked.place(host(token, "h2"), 150, 0)))
+    older = tiles(_older_places(host(token, "h1"), 0, 0))
+    on_its_own = any("h1" in group for group in layout.overlap_groups(older))
+    assert on_its_own == (token in ("COMP:glsl", "COMP:engine"))
+    assert ("before 1.28.0" in text) == on_its_own
+    if on_its_own:
+        assert "first one lies on the operator" in text and "mcp_webserver_base.tox" in text
+        assert "get_td_info" in text
+
+
+def test_other_overlaps_beside_such_an_operator_say_nothing_about_it():
+    """Two GLSL TOPs overlap; a GLSL COMP stands clear of them."""
+    nodes = _capture("TOP:glsl", docked.place(host("TOP:glsl", "h1"), 0, 0),
+                     docked.place(host("TOP:glsl", "h2"), 150, 0))
+    nodes += _capture("COMP:glsl", docked.place(host("COMP:glsl", "c1"), 0, 5000))
+    text = _said(nodes)
+    assert "What clears them" in text and "before 1.28.0" not in text
+
+
+def test_the_layout_answer_clears_a_row_of_eight_in_one_step():
+    text = _said(_capture("TOP:glsl", *(docked.place(host("TOP:glsl", f"h{i}"), 150 * i, 0)
+                                        for i in range(1, 9))))
+    row = ", ".join(f"'h{i}'" for i in range(1, 9))
+    assert (f"What clears them: the row ({row}) each 480 to the right of the one before; or "
+            "another row.") in text
+
+
+def test_steps_in_two_components_say_where():
+    pair = [docked.place(host("TOP:glsl", f"h{i}"), 150 * i, 0) for i in (1, 2)]
+    text = _said(_capture("TOP:glsl", *pair) + _capture("TOP:glsl", *pair, scope="/p/c"))
+    assert ("What clears them: in `/p`: 'h2' 480 to the right of 'h1'; in `/p/c`: 'h2' 480 to the "
+            "right of 'h1'; or another row.") in text

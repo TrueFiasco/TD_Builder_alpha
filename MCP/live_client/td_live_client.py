@@ -1725,6 +1725,30 @@ def _overlap_groups_by_scope(nodes: list) -> dict:
     return found
 
 
+# Where place() of a component before MCP API 1.28.0 leaves the first docked DAT on its own
+# operator: their DATs are higher than the 120 it goes down.
+_LIES_ON_ITS_OWN = ("glslCOMP", "engineCOMP")
+
+
+def _place_of_an_older_component(nodes: list, found: dict) -> str:
+    """What place() does not do there, where the overlaps hold such an operator or a DAT of
+    one. The layout reply does not show which component sent it, so the sentence says it."""
+    hosts = {(scope, name) for scope, groups in found.items() for g in groups for name in g}
+    hosts |= {(scope, tile[4]) for scope, tiles in _tiles_by_scope(nodes).items()
+              for name, tile in tiles.items() if (scope, name) in hosts}
+    at = list(dict.fromkeys(
+        str(n.get("name")) for n in nodes if n.get("type") in _LIES_ON_ITS_OWN
+        and (n.get("parent") or str(n.get("path") or "").rsplit("/", 1)[0] or "/",
+             str(n.get("name"))) in hosts))
+    if not at:
+        return ""
+    since = bridge_contract.CAPABILITIES["docked_places_in_scripts"].since
+    shown = ", ".join(f"'{name}'" for name in at[:3]) + (f" and {len(at) - 3} more" if len(at) > 3 else "")
+    return (f" Not so at a GLSL COMP or an Engine COMP ({shown}) with a webserver component of MCP "
+            f"API before {since} (get_td_info gives the number): there the first one lies on the "
+            "operator after place(). Swap in the current mcp_webserver_base.tox first.")
+
+
 def _overlap_lines(nodes: list) -> list:
     """capture_network_layout: the nodes that sit on top of each other, docked
     helpers included. Nothing when nothing overlaps; one line when the component
@@ -1758,13 +1782,15 @@ def _overlap_lines(nodes: list) -> list:
         lines.append(f"- in `{scope}` ({len(groups)}): " + "; ".join(parts))
     if any_docked:
         tiles = _tiles_by_scope(nodes)
-        steps = [step for scope, groups in found.items()
-                 for step in nl.clearing_steps(tiles[scope], groups)]
+        steps = {scope: ", ".join(nl.clearing_steps(tiles[scope], groups))
+                 for scope, groups in found.items()}
+        steps = [f"in `{scope}`: {said}" if len(found) > 1 else said
+                 for scope, said in steps.items() if said]
         lines.append("Docked DATs lie in a row under their operator. "
-                     + (f"What clears them: {', '.join(steps)}; or another row. " if steps else "")
+                     + (f"What clears them: {'; '.join(steps)}; or another row. " if steps else "")
                      + "Move an operator with place(op('<path>'), x, y) in "
                      "execute_python_script: its docked DATs go with it, clear of it and of "
-                     "each other.")
+                     "each other." + _place_of_an_older_component(nodes, found))
     else:
         lines.append("Give each node its own place (a tile is about "
                      f"{nl.TILE_W} x {nl.TILE_H}).")

@@ -704,7 +704,8 @@ container with `overlap_groups()` from `MCP/engine/core/node_layout.py`, the cod
 `td_validate` and the build use, and lists the groups under "Overlapping nodes";
 docked DATs are marked. Touching edges do not count. With no overlap nothing is
 added. The component holds no copy of that code. Where a docked DAT is part of an overlap, the
-answer says how far to the right the next operator has to stand, read from the tiles.
+answer says how far to the right the next operator has to stand, read from the tiles. A row of
+more than six gets one distance for all of it.
 
 ## Cook performance
 

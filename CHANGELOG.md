@@ -17,10 +17,13 @@
     placed 120 below it, the first DAT of a GLSL COMP or an Engine COMP lay 10 units over it.
   - *The overlap advice names the distance* that clears two operators, read from the tiles:
     "'glsl2' 480 to the right of 'glsl1'". `td_validate`, the build and
-    `capture_network_layout` say the same. Nothing is moved for you.
+    `capture_network_layout` say the same. Nothing is moved for you. The steps clear a row in
+    one round and keep its order: a row of more than six operators gets one distance for all of
+    it, and what stands further right is moved on where it would be in the way.
   - *The answer of `create_td_node`* lists the docked DATs with their places, and from which
     `nodeX` the next operator is clear of them. With an older component the client says that
-    its DATs stand by the older rule.
+    its DATs stand by the older rule, and the overlap advice no longer promises that `place()`
+    clears the DATs of a GLSL COMP or an Engine COMP there.
   - *No empty place* for a docked DAT that is not there, as where a design points an operator at
     a shader DAT of its own (`pixeldat`).
 - **A built DAT holds its text and is linked to its file, both** (ticket 336; behaviour change,

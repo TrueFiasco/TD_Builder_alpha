@@ -35,6 +35,7 @@ The release pull request moves the server, the package, that manifest and the pi
 | `common.py` | — | Identity join, chunk contract, MiniLM embed + Chroma `td_unified` round-trip |
 | `build_kb.py` | — | orchestrator → `vector_db/`, `operators.json`, `operators.base.json.xz`, gpickle, `manifest.json`, `sources.lock.json` |
 | `base_registry.py` | — | keeps and finds the registry a build starts from (below) |
+| `trial.py` | — | a trial build: starts from a finished KB, with no TouchDesigner (below) |
 | `corrections.py` | — | applies `corrections_data/kb_<build>.json` to the registry in `Identity.__init__` |
 | `gen_corrections.py` | — | regenerates that file from the approved edit list and the measurement (`--check`); for a later build also from what it changed (`--previous-measured`) |
 | `gen_starting_values.py` | — | makes `corrections_data/starting-values-<build>.json` from the measurement of new operators (`--check`) |
@@ -54,6 +55,38 @@ The release pull request moves the server, the package, that manifest and the pi
 | `ingest_guides.py` | 6.x | `guide_overview` / `guide_section` (meta.type `guide`): the ten authoring guides, a long section split into parts |
 | `ingest_concepts.py` | 6.5 | `concept` (the stub terms, then one entry for every page with real text and no stub) |
 | `ingest_build.py` | 6.9 | `build_instruction` |
+
+**A trial build** (ticket 349, `trial.py`). It is for trying a changed chunker and scoring the
+result. It starts from a finished KB and needs no TouchDesigner, no main tree and no corpus, on
+Linux or Windows, from any branch:
+
+```sh
+python scripts/fetch_vector_db.py                       # the published KB, into KB/
+cp -r KB <a copy outside the checkout>                  # a trial never starts from KB/ itself
+python kb_build/build_kb.py --trial-from <the copy> --out <new folder> --sections operators,build
+```
+
+- The registry is the finished `operators.json` of the starting KB, as it is. No correction, note
+  or tuplet is applied. Only the rule of `machine_menus.py` runs over it on load, and the manifest
+  counts the records it changed (`machine_menu_records_changed`).
+- The sections read the tracked files of the checkout the code sits in. While a trial runs, the
+  corpus folders point to an empty place, also on a computer that has the corpus.
+- The registry, the graph, `models/`, `docked_contents.json` and `param_lane/` are copied from the
+  starting KB, not rebuilt. The graph must be the one that KB's receipt, or the release, names.
+- The embedding model is loaded as a real build loads it. Where that fails, the trial uses the
+  ONNX file of the same model that the starting KB holds (`kb-v0.3.0` has it), and says so.
+- It refuses `--version`, `--no-vectordb` and `--no-models`; an `--out` that is the starting folder,
+  `KB/`, the default output folder or a folder with other files in it; and a starting folder whose
+  `operators.json` no build finished.
+- The manifest says `trial: true`. `trial_from` names the starting KB by its version, tag and
+  hashes, never by its folder. `trial_checkout` is the commit the chunkers came from. There is no
+  `version` and no `release`. It is written first, so a trial that stops half way leaves a folder
+  that says what it is.
+- **A trial KB is never published.** `scan_this_computer.py` answers it with exit code 2, and the
+  zip step of `docs/RELEASING.md` writes nothing for it.
+
+A real build is as strict as before: without `--trial-from` the preflight runs, and no option or
+environment variable moves the main tree (`tests/unit/test_kb_build_trial.py`).
 
 **The registry a build starts from.** A build changes its registry in place: notes are added,
 phrases replaced, corrections applied. Its output is no starting point for the next build: a

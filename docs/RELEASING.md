@@ -320,13 +320,17 @@ the tag. The tag changes no file.
      The zip is made from that list, and refuses when `<built KB>` lacks an entry: a built
      folder without one of them is a failed build (step 3).
   2. Make the zip, in the checkout's folder, in PowerShell. It writes nothing when an entry is
-     missing from `<built KB>`, and it does not overwrite a zip that exists:
+     missing from `<built KB>`, or when `<built KB>` is a trial build (`build_kb.py --trial-from`),
+     and it does not overwrite a zip that exists:
 
      ```powershell
      @'
      import json, sys, zipfile
      from pathlib import Path
      kb, out = Path(sys.argv[1]), sys.argv[2]
+     about = kb / "manifest.json"
+     if about.is_file() and json.loads(about.read_text(encoding="utf-8")).get("trial"):
+         sys.exit("this folder is a trial KB (its manifest says so): it is never zipped or published")
      names = json.loads(Path("scripts/vector_db_release.json").read_text(encoding="utf-8"))["contents"]
      missing = [name for name in names if not (kb / name.rstrip("/")).exists()]
      if missing:

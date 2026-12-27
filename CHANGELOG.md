@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+Not in a release yet. Ticket numbers refer to the maintainers' own list.
+
+### Added
+
+- **A trial build of the knowledge base** (ticket 349): `build_kb.py --trial-from <KB folder>
+  --out <new folder>` starts from a finished knowledge base and needs no TouchDesigner. It reads
+  that knowledge base's `operators.json` as it is, applies no corrections or notes, and reads the
+  tracked files of its own checkout. The graph, the models and the registry are copied. Its
+  manifest says `trial: true`, and `scan_this_computer.py` and the zip step refuse such a folder:
+  a trial is for scoring a changed chunker, never for publishing. A real build is unchanged
+  ([kb_build/README.md](kb_build/README.md), "A trial build").
+
 ## 0.3.0
 
 The first release that covers TouchDesigner 2025.33550, and a beta: what has been run and what has

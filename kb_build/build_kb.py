@@ -17,6 +17,9 @@ index so its eval delta is attributable. NEVER commit a KB.
 
   py -3.11 kb_build/build_kb.py                 # build every implemented section
   py -3.11 kb_build/build_kb.py --sections palette,operators
+
+A TRIAL build starts from a finished KB and needs none of the above (trial.py):
+  python kb_build/build_kb.py --trial-from <KB folder> --out <new folder> --sections operators,build
 """
 from __future__ import annotations
 
@@ -333,7 +336,14 @@ def main():
     ap.add_argument("--no-models", action="store_true", help="skip the one-time cross-encoder fetch/bundle")
     ap.add_argument("--version", help="the number it is to be published under, such as 0.3.0: "
                                       "the manifest then gets its version and release")
+    ap.add_argument("--trial-from", metavar="KB_FOLDER",
+                    help="a TRIAL build: start from the finished KB in this folder, with no "
+                         "TouchDesigner, no main tree and no corpus (trial.py). Needs --out; never published")
     args = ap.parse_args()
+    if args.trial_from:
+        # Nothing below runs for a trial, and nothing in trial.py runs for a real build.
+        import trial
+        sys.exit(trial.main(args))
     try:
         header = release_header(args.version)
     except ValueError as e:

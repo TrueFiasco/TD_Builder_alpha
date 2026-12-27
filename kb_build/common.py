@@ -1036,6 +1036,20 @@ class Identity:
         # Ground truth is loaded BEFORE the indexes below because the
         # python_class backfill feeds them -- build them first and they capture
         # the pre-backfill nulls.
+        gt_by_fam_name = self._token_maps(gt)
+
+        # GT5: backfill the 150 census-resolvable python_class nulls and repair the
+        # 24 live-verified wrong values (same mutate-raw contract as the enrichers
+        # above, so the emitted operators.json carries them).
+        (self.python_class_filled,
+         self.python_class_corrected,
+         self.python_class_unverified) = enrich_python_class(self.operators, gt_by_fam_name)
+
+        self._index_operators()
+
+    def _token_maps(self, gt: dict) -> dict[tuple[str, str], str]:
+        """The create tokens of operator_types.json (``gt``), by Python class and by name.
+        Returns {(family, normalised name): token} for the python_class backfill."""
         self.pyclass_to_n: dict[str, str] = {}
         self.name_norm_to_n: dict[str, str] = {}
         gt_by_fam_name: dict[tuple[str, str], str] = {}
@@ -1048,14 +1062,11 @@ class Identity:
                     if nm:
                         self.name_norm_to_n[_norm(nm)] = tdc
                         gt_by_fam_name[(fam, _norm(nm))] = tdc
+        return gt_by_fam_name
 
-        # GT5: backfill the 150 census-resolvable python_class nulls and repair the
-        # 24 live-verified wrong values (same mutate-raw contract as the enrichers
-        # above, so the emitted operators.json carries them).
-        (self.python_class_filled,
-         self.python_class_corrected,
-         self.python_class_unverified) = enrich_python_class(self.operators, gt_by_fam_name)
-
+    def _index_operators(self, census_path: Optional[Path] = None) -> None:
+        """The lookups every section reads, over the registry as it now stands. The census
+        is the main tree's unless a trial build names the one of its checkout (trial.py)."""
         self.by_pyclass: dict[str, dict] = {}
         self.by_name_norm: dict[str, dict] = {}
         for o in self.operators:
@@ -1067,7 +1078,7 @@ class Identity:
         # The creatable set a create token must belong to: the live census
         # (operator_types.json is generated from it and preflight holds the two
         # equal); the generated file's tokens stand in when no census is present.
-        self.census: dict[str, list[str]] = census_operators()
+        self.census: dict[str, list[str]] = census_operators(census_path)
         self.census_tokens: set[str] = (
             {t for ts in self.census.values() for t in ts} or set(self.pyclass_to_n.values()))
         # Operators the build gives NO create token (fossils / not creatable).

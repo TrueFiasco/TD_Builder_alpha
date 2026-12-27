@@ -57,6 +57,7 @@ from typing import Iterable, Iterator, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import machine_menus as M  # noqa: E402
+import trial  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 RELEASE = REPO / "scripts" / "vector_db_release.json"
@@ -446,6 +447,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             raise CannotLook("--list takes a new file outside the checkout: it will hold this computer's values")
         if not (a.kb.is_dir() or zipfile.is_zipfile(a.kb)):
             raise CannotLook("the KB is no folder and no zip")
+        if trial.is_trial(a.kb):            # before anything of this computer is read
+            raise CannotLook("this is a trial KB (its manifest says so): it is never published, so there "
+                             "is nothing to look for")
         values = this_computer()
         values[MENU] = measured_values(a.measured) - set().union(*values.values())
         result = scan(a.kb, values, touchdesigners_help(), listed())

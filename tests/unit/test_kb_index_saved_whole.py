@@ -113,3 +113,54 @@ def test_a_chroma_that_drops_the_setting_stops_the_build(tmp_path, monkeypatch):
     monkeypatch.setattr(chromadb, "PersistentClient", Deaf)
     with pytest.raises(RuntimeError, match="ef_search is 100"):
         _write(tmp_path, 300)
+
+
+# --- a trial build reads the index of the KB it starts from, and writes its own (ticket 349) ---
+def _trial_chunks(n=40):
+    rng = np.random.default_rng(7)
+    return [{"id": f"id{i}", "text": f"text {i}", "meta": {"n": i, "orig_id": f"id{i}"},
+             "vector": rng.normal(size=16).astype("float32")} for i in range(n)]
+
+
+def _files(folder):
+    import hashlib
+    return {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def test_a_trial_reads_back_the_chunks_it_wrote_in_their_order(tmp_path):
+    pytest.importorskip("rank_bm25")
+    import trial
+    chunks = _trial_chunks()
+    store = trial.ChromaStore()
+    assert store.write(tmp_path, chunks) == len(chunks)
+    got = store.read(tmp_path)
+    assert [(c["id"], c["text"], c["meta"]) for c in got] == [(c["id"], c["text"], c["meta"]) for c in chunks]
+    assert all(c["vector"].dtype == np.float32 for c in got)
+    assert max(float(np.abs(a["vector"] - b["vector"]).max()) for a, b in zip(got, chunks)) == 0.0
+    assert (tmp_path / "lexical_index" / "bm25.pkl").is_file()
+
+
+def test_reading_changes_no_file_of_the_starting_kb(tmp_path):
+    pytest.importorskip("rank_bm25")
+    import trial
+    trial.ChromaStore().write(tmp_path, _trial_chunks())
+    before = _files(tmp_path)
+    trial.ChromaStore().read(tmp_path)
+    assert _files(tmp_path) == before
+
+
+def test_a_trial_counts_the_whole_text_with_the_kb_s_tokenizer_file():
+    """The tokenizer file of a KB is saved with the model's limit switched on: a count that
+    kept it never saw a text as too long, and the trial cut fewer chunks than a real build."""
+    tokenizers = pytest.importorskip("tokenizers")
+    import trial
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import Whitespace
+    words = tokenizers.Tokenizer(WordLevel({"[UNK]": 0, "word": 1}, unk_token="[UNK]"))
+    words.pre_tokenizer = Whitespace()
+    words.enable_truncation(8)
+    words.enable_padding(length=8)
+    count = trial.whole_text_counter(words.to_str())
+    assert count("word " * 300) == 300
+    assert count("word") == 1

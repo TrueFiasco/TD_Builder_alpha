@@ -483,7 +483,7 @@ component store. When one differs it refuses (exit 3) and compares nothing. The 
 - **Worked when:**
 
   ```
-  py -3.11 eval/agent_eval/run_agent_eval.py --lane replay --compare eval/agent_eval/baseline.json --min-compared 5
+  py -3.11 eval/agent_eval/run_agent_eval.py --lane replay --compare eval/agent_eval/baseline.json --min-compared 6
   ```
 
   exits 0 without `--allow-identity-drift`.

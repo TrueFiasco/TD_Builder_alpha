@@ -58,8 +58,8 @@ py -3.11 eval/agent_eval/run_agent_eval.py --bless <run-id>
 # diff a sweep against the committed baseline (refuses on identity drift)
 py -3.11 eval/agent_eval/run_agent_eval.py --lane replay --compare eval/agent_eval/baseline.json
 
-# ...and red unless at least N scenarios were compared (the nightly passes 5)
-py -3.11 eval/agent_eval/run_agent_eval.py --lane replay --compare eval/agent_eval/baseline.json --min-compared 5
+# ...and red unless at least N scenarios were compared (the nightly passes 6)
+py -3.11 eval/agent_eval/run_agent_eval.py --lane replay --compare eval/agent_eval/baseline.json --min-compared 6
 ```
 
 Exit codes: `0` clean, `1` a gate scenario is red (FAIL), `2` the sweep itself is
@@ -444,11 +444,11 @@ builds or expands a `.toe`/`.tox` (its trace calls `td_build_project` or
 name**, with the reason, in the summary; whether it skips is decided by
 `paths.resolve_td_tool`, never by catching an error, so a broken build on a
 machine with TouchDesigner still fails. On the hosted runner that leaves s09,
-s14 and s19–s21 compared: five, the workflow's `LANE_R_MIN_COMPARED`, passed as
-`--min-compared`. s18 is replayed too, but the baseline has no pass rate for it,
-so it is not compared and cannot fail the run until a capture records it at
-5/5 (then the minimum becomes 6; at 4/5 it stays out, because s18 is not a
-gate scenario and its FAIL would not be red). `test_nightly_replay.py` sweeps the committed scenarios
+s14 and s18–s21 compared: six, the workflow's `LANE_R_MIN_COMPARED`, passed as
+`--min-compared`. s18 counts since the 0.3.0 capture recorded it at 5/5; before,
+the baseline had no pass rate for it, and the minimum was 5. A later capture at
+4/5 would take it out again, because s18 is not a gate scenario and its FAIL
+would not be red. `test_nightly_replay.py` sweeps the committed scenarios
 as the nightly does and fails when the count and the workflow's number differ.
 Exit codes, each turned into a red step with an annotation by the workflow:
 `1` a scenario regressed against the baseline (baseline pass rate 1.0, now
@@ -553,6 +553,27 @@ Before tagging any post-remediation release:
 
 ## Changelog
 
+- **The 0.3.0 release capture is the baseline; the nightly compares six**
+  (2026-12-27). A full capture on `main` at `8d1d4ec7` replaces the July
+  records: run `model-20261227-021646`, knowledge base 0.3.0, CLI 2.1.354,
+  `claude-sonnet-4-6`, five trials of every scenario, 18.12 dollars at API
+  price. 90 trials were scored: 88 PASS, 2 FAIL, no ERROR; s15 to s17 were
+  skipped (no live TouchDesigner). All eleven scenarios of the gate set
+  committed before it are at 5/5. That is the reading of green the release
+  list gives for 0.3.0 (`docs/RELEASING.md`, step 13); the owner signs it off
+  before the tag. Four scenarios joined the gate set at 5/5: s04 and s06 (each
+  4/5 before), s07 (3/5) and s11 (0/5). None left it, so there is no demotion
+  to record. s02 stays aspirational at 4/5; s13 went from 5/5 to 4/5 and is
+  not a gate scenario; s18 has its first record, 5/5. With a pass rate for
+  s18 a runner without TouchDesigner compares six scenarios, so
+  `LANE_R_MIN_COMPARED` in `kb-full.yml` is 6. The traces are not re-blessed:
+  a replay with TouchDesigner's file tools, against the new file, compared 16,
+  skipped 4, 0 regressions. The identity now records the guidance and the
+  setting sources the trials ran with, so a model-lane compare no longer
+  refuses on them. `_provenance` holds this capture's note only; the earlier
+  notes are in the file's history, last at `8d1d4ec7`. Steps 11 to 13 of
+  `docs/RELEASING.md` describe the gate set as it stood before this capture
+  (eleven scenarios, s11 at 0/5): they are the rule this release is read by.
 - **s21 v3: its prompt says `compact=false`** (2026-12-25, ticket 324). Since
   `hybrid_search` answers in the short form by default, "in the default
   (non-compact) mode" named a mode that is no longer the default. The patterns

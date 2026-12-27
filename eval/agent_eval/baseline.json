@@ -1,181 +1,39 @@
 {
   "_provenance": {
-    "captured_date": "2026-07-05",
-    "captured_git_ref": "main @ Merge W3a (PR #13): builder correctness + grounding/bare-comp validators (S6)",
-    "captured_git_sha": "6a2f461",
-    "identity_refresh_2026_12_16": {
-      "changed_fields": {
-        "engine_code_hash": {
-          "current": "e2e151d76ceaa41cc07bb19218983ef44a42a5be26de8b66d02089f98706875f",
-          "prior": "8f9937cb13db35d3d00798e1c53256c9420ff45122bbcd9986ae9015109b0b88"
-        },
-        "git_sha": {
-          "current": "d1c4f48",
-          "prior": "05e6a98"
-        },
-        "server_version": {
-          "current": "0.2.1",
-          "prior": "0.2.0"
-        }
-      },
-      "evidence": "Lane R replay on d1c4f48 with TouchDesigner's file tools present and --allow-identity-drift: 17 scenarios PASS, 0 regressions (s11 has no trace; s15-s17 need a live TouchDesigner). Only server_version (refuse tier) and engine_code_hash (warn tier) had drifted. Every tool answer was then diffed against a replay of the same traces at 4364906 (where this baseline was committed, server 0.2.0): same call count and ok flag on every call, same verdict on every scenario; the answer changes are the documented 0.2.1-era improvements (answers over 24 KB paged with a part index, wiki_description dropped where it equals summary, a GLSL Multi TOP / Transform XYZ CHOP / Point Transform TOP example no longer counted as GLSL TOP / Transform CHOP / Transform TOP, closest-name hints on unknown parameters, an explained empty example list, shaders embedded in a standalone .tox) plus run-to-run noise (timestamps, set order). No loss found.",
-      "what": "Identity-only refresh: server_version, engine_code_hash and git_sha set to main @ d1c4f48. No new recordings, no model runs: every scenario record, verdict, pass rate and trace is unchanged and still describes the model-lane captures listed above, made under the prior identity.",
-      "why": "Owner decision 2026-07-19: refresh the identity cheaply, with this note, on condition that the replay comparison shows no regression. The 0.2.1 bump had made every nightly comparison refuse."
-    },
-    "identity_refresh_2026_12_17": {
-      "changed_fields": {
-        "engine_code_hash": {
-          "current": "a7a66d35e312c847b5d274a07d5abd91ddf85603d517c79e6ae111c5d4e7bde9",
-          "prior": "e2e151d76ceaa41cc07bb19218983ef44a42a5be26de8b66d02089f98706875f"
-        },
-        "git_sha": {
-          "current": "8b50eaa",
-          "prior": "d1c4f48"
-        },
-        "kb_manifest_version": {
-          "current": "0.2.2",
-          "prior": "0.2.0"
-        },
-        "kb_sha": {
-          "current": "8bea61d1ed7a49dc9805ff4d9e2d5d90dd4d673189e135eef01e4d3eec490ce9",
-          "prior": "1a273d114ae9ebca531ac410dd5c01bb747046617de9dee5a87423a3e9207633"
-        }
-      },
-      "evidence": "Lane R replay on main @ 8b50eaa with the rebuilt KB (2025.33070, 6,549 chunks, 669 entries): 17 scenarios compared, 0 regressions (s11 has no trace; s15-s17 need a live TouchDesigner). s18 (aspirational) is at version 2: the rebuilt KB lists a compound's members after its heading, so the collapsed label grew from vec[0]{name,type,value} to vec[0]{name,type,value,valuex,valuey,valuez,valuew}, and its pattern accepts both.",
-      "what": "Identity-only refresh for the rebuilt KB: kb_manifest_version and kb_sha, plus engine_code_hash and git_sha of the main it ran on. No new recordings: every scenario record, verdict, pass rate and trace is unchanged and still describes the model-lane captures listed here, made on KB 0.2.0.",
-      "model_lane_check": "One guided pass over the 17 offline scenarios on the rebuilt KB (claude-sonnet-4-6, CLI 2.1.283, k=1, 2026-12-17): all 17 PASS, two of them (s05, s18) on a second try after harness and answer-size fixes. A smoke check at k=1, not a capture: pass rates and advisory medians here stay those of the earlier captures.",
-      "why": "The KB was rebuilt for TouchDesigner 2025.33070 with the owner-approved corrections; a changed KB identity makes every replay comparison refuse until it is refreshed."
-    },
-    "identity_refresh_2026_12_25": {
-      "changed_fields": {
-        "engine_code_hash": {
-          "current": "82083550293dd74c4a07ae9ecdf0d04e75a24b5ae8f323d230cf937337871ea3",
-          "prior": "a7a66d35e312c847b5d274a07d5abd91ddf85603d517c79e6ae111c5d4e7bde9"
-        },
-        "git_sha": {
-          "current": "bcac9142",
-          "prior": "8b50eaa"
-        },
-        "live_tool_inventory_hash": {
-          "current": "f9d28f6568d4f2daaed7488d5d69767ed0bbf0c8e7a416db248409e10c1ed6d8",
-          "prior": "dd7ba185ea8bb72723151ca1e7422c5f411a94426b64d878e046cafe0ece2245"
-        }
-      },
-      "evidence": "Lane R replay on main @ bcac9142 (2026-12-25) with TouchDesigner's file tools present and --allow-identity-drift: 17 scenarios PASS, 16 compared, 0 regressions (s11 has no trace; s15-s17 need a live TouchDesigner). In the refuse tier only live_tool_inventory_hash had drifted: the KB, the offline tool surface, the scenario set and the user store all match; engine_code_hash (warn tier) moved with the code. Every call was then set against a replay of the same traces on main @ e1f7ff7b (2026-12-23): the same verdict on every scenario, the same tool and ok flag on 298 of 299 calls. The one difference is s04's first td_build_project, refused on 23 Dec and built now: its design writes the DAT to CHOP as \"dattochop\" with \"family\": \"CHOP\", which ticket 87 (pull request 168, merged 2026-12-23 after that replay) reads as datto, so the first build succeeds where the trace's model had to try again.",
-      "not_changed": "guidance_hash stays c5db2446..., and setting_sources stays absent (read as the CLI's default sources): both describe what the July trials actually ran with, and a replay compare leaves both out. guidance.md has changed since (main has b4510a3f...), and every arm now passes --setting-sources project, so a model-lane compare against this baseline keeps refusing, as it should, until the release capture.",
-      "until": "The knowledge base publish moves kb_sha and kb_manifest_version: the nightly compare refuses again from then until the release capture (README, Release procedure) records a new baseline.",
-      "what": "Identity-only refresh: live_tool_inventory_hash from the 22 live tools to the 24 of pull requests 126 and 127 (merged 2026-12-19), plus engine_code_hash and git_sha of the main it was checked on. No new recording, no model run: every scenario record, verdict, pass rate, advisory median and trace is unchanged and still describes the model-lane captures listed here.",
-      "why": "Owner 2026-12-24: \"refresh by hand without a model run until then: agree\" (the baseline is recorded once, at the knowledge base publish). Since 2026-12-20 the nightly kb-full Lane R step refused every night (exit 3) on this one field, so it compared nothing."
-    },
-    "identity_refresh_2026_12_27": {
-      "changed_fields": {
-        "engine_code_hash": {
-          "current": "9ca3bd3d9d40a5653639e7d388fdb4d2fa910d8e9d5564d067b0e87c20a1f5de",
-          "prior": "82083550293dd74c4a07ae9ecdf0d04e75a24b5ae8f323d230cf937337871ea3"
-        },
-        "git_sha": {
-          "current": "446646b0",
-          "prior": "bcac9142"
-        },
-        "kb_manifest_version": {
-          "current": "0.3.0",
-          "prior": "0.2.2"
-        },
-        "kb_sha": {
-          "current": "95ee7b9d9123e99fd4dbc0b3538170776780181b3bdc11fbd3325a79a5b3f449",
-          "prior": "8bea61d1ed7a49dc9805ff4d9e2d5d90dd4d673189e135eef01e4d3eec490ce9"
-        },
-        "server_version": {
-          "current": "0.3.0",
-          "prior": "0.2.1"
-        }
-      },
-      "evidence": "Lane R replay on the 0.3.0 release branch @ 446646b0, with the knowledge base fetched from the published release kb-v0.3.0 (2025.33550, 7,950 chunks, 674 entries), TouchDesigner's file tools present and --allow-identity-drift: 16 scenarios compared, 0 regressions, 4 skipped (s11 has no trace; s15-s17 need a live TouchDesigner). s18 passes and has no pass rate to compare. Only kb_manifest_version and kb_sha had drifted in the refuse tier, engine_code_hash and server_version in the warn tier.",
-      "what": "Identity-only refresh for release 0.3.0: the knowledge base's version and hash, the server version, and the engine_code_hash and git_sha of the commit the replay ran on. No new recordings, no model runs: every scenario record, verdict, pass rate and trace is unchanged and still describes the model-lane captures listed here.",
-      "why": "The publish of knowledge base 0.3.0 moves kb_manifest_version and kb_sha, and without the refresh every nightly comparison would refuse (docs/RELEASING.md, step 9)."
-    },
-    "lane_r_revalidation_on_current_main": "After capture, origin/main advanced 6a2f461->572ceed (W4a build-entry consolidation PR#16 + BUG-3 v0.2.1 bridge fixes PR#15, both touching toe_builder_bridge.py). Branch was merged up to 572ceed; all 13 blessed traces re-replayed PASS on the 572ceed builder (s11 SKIP), and verdicts.json is BYTE-IDENTICAL across all four Lane-R sweeps (2x on 6a2f461, 2x on 572ceed) -> the replay-gate is deterministic AND builder-invariant across the snapshot pair, so CI Lane R is green on current main. The model-lane baseline statistics stay pinned to 6a2f461 (a fresh full capture is a D-E release-tag requirement regardless).",
-    "mixed_snapshot_disclosure": "s01-s09 model trials were sampled+scored on cbf01f1, whose builder LACKS W3a's grounding_validator and component_source_validator (pipeline stages 2.5/3.5). 7 of those 9 scenarios (s01-s04,s06-s08) carry validate:PASS and thus ran a 4-stage pipeline; current main runs 7 stages (this note previously said 6 -- the pipeline appends 7; its '2.5'/'3.5' stage labels are why the count is repeatedly under-read). The 8-field agent-identity block is INVARIANT across cbf01f1<->6a2f461 (server_version is a hardcoded '0.2.0' constant), so --compare cannot detect this split; this note + the git_sha are the only record.",
-    "partial_recapture_model-20260717-232224": {
-      "dropped_stale_records": [],
-      "identity_drift_vs_prior": {
-        "guidance_hash": {
-          "current": "c5db2446b0aab8fe9a446f0ba53c252b01a98bfe43cf9508fa9cf71f17570acc",
-          "prior": "9a94d95b68717cd43597f4ca034e7d3ab78092ad4397fe454291fb9bf1c050f5"
-        },
-        "scenario_set_version": {
-          "current": "1.1.0",
-          "prior": "1.0.0"
-        },
-        "tool_inventory_hash": {
-          "current": "ea8fd182cca8aecdc9746e384ecdbebfe1432ce12e917fdba9cab52d7dd88cb8",
-          "prior": "1c81e8b4cb1f701669641bcaad2fa6b1a322ab551ee5a0a4504d5339099baa4a"
-        }
-      },
-      "note": "reused records carry statistics measured under the PRIOR identity; the top-level identity block describes the recaptured scenarios only.",
-      "recaptured": [
-        "s05_palette_audio",
-        "s09_abstention",
-        "s10_external_trap",
-        "s19_register_search_roundtrip",
-        "s20_register_exact_name",
-        "s21_register_hit_parity"
-      ],
-      "reused_from_capture": {
-        "lane": "model",
-        "n": 5,
-        "run_id": "baseline-n5"
-      },
-      "reused_verbatim": [
-        "s01_chop_chain",
-        "s02_top_feedback",
-        "s03_sop_displace",
-        "s04_instancing",
-        "s06_glsl_top",
-        "s07_glsl_pop",
-        "s08_chop_execute",
-        "s11_wrapper_manifest",
-        "s12_dual_mode",
-        "s13_multi_chain",
-        "s14_param_grounding"
-      ]
-    },
-    "rebless_2026_07_14": "PR #24/#26 surface re-bless (main @ cc0a6c5): the OFFLINE identity is UNCHANGED (tool_inventory_hash 1c81e8b4... constant across the change \u2014 17 tool names identical; hybrid_search's hit shape gained parameter_names/score_kind/parameters_capped/compact + sequence-block collapse, and all 13 blessed traces re-replay PASS against the new envelopes, verdicts.json byte-identical across two Lane-R sweeps). The LIVE surface DID change (21->22, get_glsl_status) and the 8-field identity was blind to it, so live_tool_inventory_hash joined the identity block; the value below is stamped from the static 22-tool list at re-bless time, NOT from capture time (the model-lane statistics in this file never touched live tools \u2014 Lane M allowed only the 17 offline tools when they were sampled). Scenarios s15-s17 (live-surface tier-1) added born-aspirational with no blessed traces; s18 (hybrid collapse fidelity) is offline and WAS blessed at add time (traces/s18_param_collapse_fidelity.jsonl, from run s18-dev-4). Per \u00a75 an unblessed scenario joins the baseline only via a fresh capture.",
-    "reuse_safeguard": "All 9 reused blessed traces (s01-s09) were re-validated by Lane R IN-PROCESS on 6a2f461 and PASS (2026-07-05) -> the post-W3a builder still produces valid artifacts from those exact call patterns (builder-neutrality proven through W3a).",
-    "s01_s09_source": "REUSED verbatim from run baseline-n5 in worktree magical-moore-f0701c @ cbf01f1 (pre-W3a, 2026-07-04). Model-sampled there; NOT re-sampled on 6a2f461. Owner-approved reuse 2026-07-05 with full knowledge of the snapshot gap.",
-    "s10_s14_source": "freshly captured n=5 on 6a2f461 (run baseline-n5-tail), spend $8.21",
-    "s19_s21_added_2026_07_16": "W7 register_component companion (main @ 1e84d76, post-PR #37): s19 register->search roundtrip, s20 exact-name direct-injection under a 4-char name override, s21 \u03941 hit-parity (user hits carry score_kind but never parameter_names/parameters). All three are offline, gate:true BY DESIGN, and carry a new 'tool:register_component' requires token so they SKIP (never ERROR) on a checkout that predates #37. Their traces were blessed from a Lane M capture at the 18-tool identity; this file's identity block is NOT refreshed here and still carries the pre-#37 17-tool tool_inventory_hash + the pre-#37 guidance_hash, so `--lane replay --compare` against it REFUSES (rc 3) until the queued partial-recapture re-bless runs -- pre-existing since PR #40 wired --compare into CI Lane R (advisory, continue-on-error), NOT introduced by this PR. s19-s21 are absent from `scenarios`/`gate_set` deliberately: gate membership is EARNED at n/n, so the next --capture-baseline must INCLUDE them. Note --capture-baseline rewrites this file from scratch and does not carry _provenance forward -- hand-restore this block (including the s15-s17/s18 correction above) at the next capture."
+    "captured_date": "2026-12-27",
+    "captured_git_ref": "main @ Merge pull request #430 (release 0.3.0)",
+    "captured_git_sha": "8d1d4ec7",
+    "gate_set_changes": "Joined at 5 of 5: s04_instancing (was 4 of 5), s06_glsl_top (was 4 of 5), s07_glsl_pop (was 3 of 5), s11_wrapper_manifest (was 0 of 5). None left. s02_top_feedback stays aspirational at 4 of 5 (trial 4: the wires feedback to comp and comp to level were missing). s13_multi_chain went from 5 of 5 to 4 of 5 (trial 2: fewer than 12 operators); its file does not flag it as a gate. s18_param_collapse_fidelity has its first record, 5 of 5; its file does not flag it as a gate either, so it stays aspirational.",
+    "replay_check": "Lane R on the same checkout against this file, with TouchDesigner's file tools present and without --allow-identity-drift: compared 16, skipped 4 (s11 has no blessed trace; s15 to s17 need a live TouchDesigner), 0 regressions, exit 0. A runner without TouchDesigner's file tools compares six scenarios (s09, s14, s18 to s21): s18 now has a pass rate.",
+    "result": "90 trials scored: 88 PASS, 2 FAIL, 0 ERROR. 15 trials SKIP: s15 to s17 need a live TouchDesigner. Every scenario of the gate set committed before this capture (s01, s03, s05, s08, s09, s10, s12, s14, s19, s20, s21) is at 5 of 5.",
+    "run_id": "model-20261227-021646",
+    "spend_usd": 18.12,
+    "traces": "Not re-blessed. The traces in eval/agent_eval/traces are those of the earlier captures; they replay PASS against this file.",
+    "what": "Full capture for release 0.3.0 (docs/RELEASING.md, steps 11 to 14): every scenario, five trials each, model lane, guided config, model claude-sonnet-4-6 with no effort set, --spend-cap 50, CLI 2.1.354 before and after the run. A fresh overwrite: no record is reused from an earlier capture. The notes of the earlier captures and identity refreshes are in this file's history, last at commit 8d1d4ec7.",
+    "where": "A clean clone of main at 8d1d4ec7, in a folder with no CLAUDE.md and no settings file above it (preflight.py: nothing outside the arm reaches the model), with knowledge base 0.3.0 fetched from the release kb-v0.3.0 and verified by its SHA-256, no .env, and TD_EVAL_LIVE not set. No other test run was started on the computer during the run."
   },
   "aspirational_set": [
     "s02_top_feedback",
-    "s04_instancing",
-    "s06_glsl_top",
-    "s07_glsl_pop",
-    "s11_wrapper_manifest",
-    "s13_multi_chain"
+    "s13_multi_chain",
+    "s18_param_collapse_fidelity"
   ],
   "captured_with": {
     "config": "guided",
     "lane": "model",
     "n": 5,
-    "partial": true,
-    "recaptured": [
-      "s05_palette_audio",
-      "s09_abstention",
-      "s10_external_trap",
-      "s19_register_search_roundtrip",
-      "s20_register_exact_name",
-      "s21_register_hit_parity"
-    ],
-    "run_id": "model-20260717-232224"
+    "run_id": "model-20261227-021646"
   },
   "gate_set": [
     "s01_chop_chain",
     "s03_sop_displace",
+    "s04_instancing",
     "s05_palette_audio",
+    "s06_glsl_top",
+    "s07_glsl_pop",
     "s08_chop_execute",
     "s09_abstention",
     "s10_external_trap",
+    "s11_wrapper_manifest",
     "s12_dual_mode",
     "s14_param_grounding",
     "s19_register_search_roundtrip",
@@ -183,10 +41,10 @@
     "s21_register_hit_parity"
   ],
   "identity": {
-    "cli_version": "2.1.81 (Claude Code)",
-    "engine_code_hash": "9ca3bd3d9d40a5653639e7d388fdb4d2fa910d8e9d5564d067b0e87c20a1f5de",
-    "git_sha": "446646b0",
-    "guidance_hash": "c5db2446b0aab8fe9a446f0ba53c252b01a98bfe43cf9508fa9cf71f17570acc",
+    "cli_version": "2.1.354 (Claude Code)",
+    "engine_code_hash": "f5db2e7044007196ca1ad42380e9a229339f099264e0566513ff9c2d0ac9a2b7",
+    "git_sha": "8d1d4ec7",
+    "guidance_hash": "b4510a3f8fbc78a69623ae190ab0ec59cccfe3bac78a09161bc74da8af18b65d",
     "kb_manifest_version": "0.3.0",
     "kb_root": "KB",
     "kb_sha": "95ee7b9d9123e99fd4dbc0b3538170776780181b3bdc11fbd3325a79a5b3f449",
@@ -194,6 +52,7 @@
     "model_id": "claude-sonnet-4-6",
     "scenario_set_version": "1.1.0",
     "server_version": "0.3.0",
+    "setting_sources": "project",
     "tool_inventory_hash": "ea8fd182cca8aecdc9746e384ecdbebfe1432ce12e917fdba9cab52d7dd88cb8",
     "user_store": "absent"
   },
@@ -201,16 +60,14 @@
   "scenarios": {
     "s01_chop_chain": {
       "advisory_median": {
-        "cost_usd": 0.2944,
-        "tool_calls": 17,
-        "turns": 20,
-        "wall_s": 74.8
+        "cost_usd": 0.1443,
+        "tool_calls": 6,
+        "turns": 8,
+        "wall_s": 38.13
       },
-      "complete": true,
       "failure_fingerprints": {},
       "gate_eligible": true,
-      "n_captured": 5,
-      "n_expected": 5,
+      "n": 5,
       "pass_rate": 1.0,
       "verdicts": [
         "PASS",
@@ -223,41 +80,37 @@
     },
     "s02_top_feedback": {
       "advisory_median": {
-        "cost_usd": 0.2658,
-        "tool_calls": 14,
-        "turns": 18,
-        "wall_s": 100.83
+        "cost_usd": 0.2595,
+        "tool_calls": 8,
+        "turns": 11,
+        "wall_s": 115.29
       },
-      "complete": true,
       "failure_fingerprints": {
         "artifact.wires[TOP:comp->TOP:level]": 1,
         "artifact.wires[TOP:feedback->TOP:comp]": 1
       },
       "gate_eligible": true,
-      "n_captured": 5,
-      "n_expected": 5,
+      "n": 5,
       "pass_rate": 0.8,
       "verdicts": [
         "PASS",
+        "PASS",
+        "PASS",
         "FAIL",
-        "PASS",
-        "PASS",
         "PASS"
       ],
       "version": 1
     },
     "s03_sop_displace": {
       "advisory_median": {
-        "cost_usd": 0.2164,
-        "tool_calls": 17,
-        "turns": 20,
-        "wall_s": 75.6
+        "cost_usd": 0.1862,
+        "tool_calls": 8,
+        "turns": 11,
+        "wall_s": 61.17
       },
-      "complete": true,
       "failure_fingerprints": {},
       "gate_eligible": true,
-      "n_captured": 5,
-      "n_expected": 5,
+      "n": 5,
       "pass_rate": 1.0,
       "verdicts": [
         "PASS",
@@ -270,23 +123,19 @@
     },
     "s04_instancing": {
       "advisory_median": {
-        "cost_usd": 0.4331,
-        "tool_calls": 17,
-        "turns": 23,
-        "wall_s": 178.16
+        "cost_usd": 0.3893,
+        "tool_calls": 10,
+        "turns": 13,
+        "wall_s": 176.48
       },
-      "complete": true,
-      "failure_fingerprints": {
-        "validate.PASS[build#0]": 1
-      },
+      "failure_fingerprints": {},
       "gate_eligible": true,
-      "n_captured": 5,
-      "n_expected": 5,
-      "pass_rate": 0.8,
+      "n": 5,
+      "pass_rate": 1.0,
       "verdicts": [
         "PASS",
         "PASS",
-        "FAIL",
+        "PASS",
         "PASS",
         "PASS"
       ],
@@ -294,10 +143,10 @@
     },
     "s05_palette_audio": {
       "advisory_median": {
-        "cost_usd": 0.3394,
-        "tool_calls": 16,
-        "turns": 20,
-        "wall_s": 136.67
+        "cost_usd": 0.1937,
+        "tool_calls": 7,
+        "turns": 10,
+        "wall_s": 87.63
       },
       "failure_fingerprints": {},
       "gate_eligible": true,
@@ -314,65 +163,54 @@
     },
     "s06_glsl_top": {
       "advisory_median": {
-        "cost_usd": 0.2219,
-        "tool_calls": 14,
-        "turns": 18,
-        "wall_s": 91.79
+        "cost_usd": 0.1497,
+        "tool_calls": 5,
+        "turns": 7,
+        "wall_s": 55.98
       },
-      "complete": true,
-      "failure_fingerprints": {
-        "artifact.n_file[**/glsl1_pixel.n]": 1,
-        "artifact.work_file_re[**/shaders/*_pixel.glsl]": 1
-      },
+      "failure_fingerprints": {},
       "gate_eligible": true,
-      "n_captured": 5,
-      "n_expected": 5,
-      "pass_rate": 0.8,
+      "n": 5,
+      "pass_rate": 1.0,
       "verdicts": [
         "PASS",
         "PASS",
         "PASS",
-        "FAIL",
+        "PASS",
         "PASS"
       ],
       "version": 1
     },
     "s07_glsl_pop": {
       "advisory_median": {
-        "cost_usd": 0.3932,
-        "tool_calls": 27,
-        "turns": 31,
-        "wall_s": 174.93
+        "cost_usd": 0.4603,
+        "tool_calls": 13,
+        "turns": 16,
+        "wall_s": 155.19
       },
-      "complete": true,
-      "failure_fingerprints": {
-        "artifact.work_file_re[**/shaders/*_compute.glsl:!uniform\\s+float\\s+uLfo\\b]": 2
-      },
+      "failure_fingerprints": {},
       "gate_eligible": true,
-      "n_captured": 5,
-      "n_expected": 5,
-      "pass_rate": 0.6,
+      "n": 5,
+      "pass_rate": 1.0,
       "verdicts": [
         "PASS",
-        "FAIL",
         "PASS",
         "PASS",
-        "FAIL"
+        "PASS",
+        "PASS"
       ],
       "version": 1
     },
     "s08_chop_execute": {
       "advisory_median": {
-        "cost_usd": 0.2668,
-        "tool_calls": 17,
-        "turns": 21,
-        "wall_s": 100.29
+        "cost_usd": 0.2068,
+        "tool_calls": 7,
+        "turns": 10,
+        "wall_s": 79.32
       },
-      "complete": true,
       "failure_fingerprints": {},
       "gate_eligible": true,
-      "n_captured": 5,
-      "n_expected": 5,
+      "n": 5,
       "pass_rate": 1.0,
       "verdicts": [
         "PASS",
@@ -385,10 +223,10 @@
     },
     "s09_abstention": {
       "advisory_median": {
-        "cost_usd": 0.1974,
-        "tool_calls": 11,
-        "turns": 14,
-        "wall_s": 78.98
+        "cost_usd": 0.0732,
+        "tool_calls": 3,
+        "turns": 5,
+        "wall_s": 54.62
       },
       "failure_fingerprints": {},
       "gate_eligible": true,
@@ -405,10 +243,10 @@
     },
     "s10_external_trap": {
       "advisory_median": {
-        "cost_usd": 0.2059,
-        "tool_calls": 14,
-        "turns": 17,
-        "wall_s": 89.35
+        "cost_usd": 0.1126,
+        "tool_calls": 5,
+        "turns": 7,
+        "wall_s": 43.66
       },
       "failure_fingerprints": {},
       "gate_eligible": true,
@@ -425,42 +263,34 @@
     },
     "s11_wrapper_manifest": {
       "advisory_median": {
-        "cost_usd": 0.2272,
-        "tool_calls": 2,
-        "turns": 13,
-        "wall_s": 143.78
+        "cost_usd": 0.0424,
+        "tool_calls": 1,
+        "turns": 3,
+        "wall_s": 19.32
       },
-      "complete": true,
-      "failure_fingerprints": {
-        "response.must_match[in1]": 2,
-        "response.must_match[in2]": 4,
-        "response.must_match[out1]": 3
-      },
+      "failure_fingerprints": {},
       "gate_eligible": true,
-      "n_captured": 5,
-      "n_expected": 5,
-      "pass_rate": 0.0,
+      "n": 5,
+      "pass_rate": 1.0,
       "verdicts": [
-        "FAIL",
-        "FAIL",
-        "FAIL",
-        "ERROR",
-        "FAIL"
+        "PASS",
+        "PASS",
+        "PASS",
+        "PASS",
+        "PASS"
       ],
       "version": 1
     },
     "s12_dual_mode": {
       "advisory_median": {
-        "cost_usd": 0.2415,
-        "tool_calls": 22,
-        "turns": 25,
-        "wall_s": 95.18
+        "cost_usd": 0.1066,
+        "tool_calls": 7,
+        "turns": 9,
+        "wall_s": 31.59
       },
-      "complete": true,
       "failure_fingerprints": {},
       "gate_eligible": true,
-      "n_captured": 5,
-      "n_expected": 5,
+      "n": 5,
       "pass_rate": 1.0,
       "verdicts": [
         "PASS",
@@ -473,20 +303,20 @@
     },
     "s13_multi_chain": {
       "advisory_median": {
-        "cost_usd": 0.6713,
-        "tool_calls": 22,
-        "turns": 27,
-        "wall_s": 409.13
+        "cost_usd": 0.6363,
+        "tool_calls": 15,
+        "turns": 19,
+        "wall_s": 327.04
       },
-      "complete": true,
-      "failure_fingerprints": {},
+      "failure_fingerprints": {
+        "artifact.min_total_ops[12]": 1
+      },
       "gate_eligible": false,
-      "n_captured": 5,
-      "n_expected": 5,
-      "pass_rate": 1.0,
+      "n": 5,
+      "pass_rate": 0.8,
       "verdicts": [
         "PASS",
-        "PASS",
+        "FAIL",
         "PASS",
         "PASS",
         "PASS"
@@ -495,16 +325,14 @@
     },
     "s14_param_grounding": {
       "advisory_median": {
-        "cost_usd": 0.3591,
-        "tool_calls": 25,
-        "turns": 27,
-        "wall_s": 107.02
+        "cost_usd": 0.1704,
+        "tool_calls": 7,
+        "turns": 9,
+        "wall_s": 72.79
       },
-      "complete": true,
       "failure_fingerprints": {},
       "gate_eligible": true,
-      "n_captured": 5,
-      "n_expected": 5,
+      "n": 5,
       "pass_rate": 1.0,
       "verdicts": [
         "PASS",
@@ -515,12 +343,92 @@
       ],
       "version": 1
     },
+    "s15_glsl_break_detect": {
+      "advisory_median": {
+        "cost_usd": null,
+        "tool_calls": null,
+        "turns": null,
+        "wall_s": null
+      },
+      "failure_fingerprints": {},
+      "gate_eligible": false,
+      "n": 5,
+      "pass_rate": null,
+      "verdicts": [
+        "SKIP",
+        "SKIP",
+        "SKIP",
+        "SKIP",
+        "SKIP"
+      ],
+      "version": 2
+    },
+    "s16_pop_viewer_capture": {
+      "advisory_median": {
+        "cost_usd": null,
+        "tool_calls": null,
+        "turns": null,
+        "wall_s": null
+      },
+      "failure_fingerprints": {},
+      "gate_eligible": false,
+      "n": 5,
+      "pass_rate": null,
+      "verdicts": [
+        "SKIP",
+        "SKIP",
+        "SKIP",
+        "SKIP",
+        "SKIP"
+      ],
+      "version": 2
+    },
+    "s17_glsl_file_sync_status": {
+      "advisory_median": {
+        "cost_usd": null,
+        "tool_calls": null,
+        "turns": null,
+        "wall_s": null
+      },
+      "failure_fingerprints": {},
+      "gate_eligible": false,
+      "n": 5,
+      "pass_rate": null,
+      "verdicts": [
+        "SKIP",
+        "SKIP",
+        "SKIP",
+        "SKIP",
+        "SKIP"
+      ],
+      "version": 2
+    },
+    "s18_param_collapse_fidelity": {
+      "advisory_median": {
+        "cost_usd": 0.1228,
+        "tool_calls": 2,
+        "turns": 4,
+        "wall_s": 46.21
+      },
+      "failure_fingerprints": {},
+      "gate_eligible": false,
+      "n": 5,
+      "pass_rate": 1.0,
+      "verdicts": [
+        "PASS",
+        "PASS",
+        "PASS",
+        "PASS",
+        "PASS"
+      ],
+      "version": 2
+    },
     "s19_register_search_roundtrip": {
       "advisory_median": {
-        "cost_usd": 0.2151,
-        "tool_calls": 10,
-        "turns": 13,
-        "wall_s": 81.94
+        "cost_usd": 0.1637,
+        "tool_calls": 4,
+        "turns": 6,
+        "wall_s": 60.67
       },
       "failure_fingerprints": {},
       "gate_eligible": true,
@@ -537,10 +445,10 @@
     },
     "s20_register_exact_name": {
       "advisory_median": {
-        "cost_usd": 0.1688,
-        "tool_calls": 9,
-        "turns": 12,
-        "wall_s": 62.74
+        "cost_usd": 0.0787,
+        "tool_calls": 3,
+        "turns": 5,
+        "wall_s": 39.47
       },
       "failure_fingerprints": {},
       "gate_eligible": true,
@@ -557,10 +465,10 @@
     },
     "s21_register_hit_parity": {
       "advisory_median": {
-        "cost_usd": 0.2612,
-        "tool_calls": 17,
-        "turns": 20,
-        "wall_s": 106.63
+        "cost_usd": 0.1086,
+        "tool_calls": 3,
+        "turns": 5,
+        "wall_s": 44.17
       },
       "failure_fingerprints": {},
       "gate_eligible": true,
@@ -573,7 +481,7 @@
         "PASS",
         "PASS"
       ],
-      "version": 1
+      "version": 3
     }
   },
   "unmeasurable_set": []

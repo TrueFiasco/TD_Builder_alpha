@@ -191,12 +191,12 @@ The last test step of the nightly replays the blessed agent-eval traces and
 compares them with `eval/agent_eval/baseline.json`. A hosted runner has no
 TouchDesigner, so scenarios that build or expand a `.toe`/`.tox` are skipped
 by name (the tool is looked up, never inferred from an error) and the rest —
-today s09, s14 and s19–s21, five — are compared; fewer than five fails the step
-(exit `4`, `--min-compared`), and s18, replayed too, has no pass rate in the
-baseline, so it is not compared and cannot fail the run. A scenario counts as
+today s09, s14 and s18–s21, six — are compared; fewer than six fails the step
+(exit `4`, `--min-compared`). s18 counts since the 0.3.0 capture recorded it at
+5/5; before, the baseline had no pass rate for it. A scenario counts as
 compared only where a FAIL turns the run red: its baseline pass rate is 5/5 or
-it is a gate scenario (s18 is not one, so a re-capture at 4/5 leaves the count
-at five). The step has **no**
+it is a gate scenario (s18 is not one, so a re-capture at 4/5 takes the count
+back to five). The step has **no**
 `continue-on-error`: until 2026-12 it died at a fixture build every night and
 still showed green. Each non-zero exit becomes an `::error` annotation and a
 red job: `1` regression or failed gate scenario, `2` a scenario errored, `3`

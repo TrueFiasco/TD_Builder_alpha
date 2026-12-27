@@ -154,8 +154,8 @@ jobs:
       # compared than LANE_R_MIN_COMPARED; 1 without the compare summary line,
       # or anything else, = crash.
       # LANE_R_MIN_COMPARED is the number a runner without TouchDesigner
-      # compares today: s09, s14, s19, s20, s21 (s18 is replayed but has no
-      # pass rate in the baseline, so it is not compared). A compare below it
+      # compares today: s09, s14, s18, s19, s20, s21 (s18 since the 0.3.0
+      # capture recorded it at 5/5). A compare below it
       # guarded less than it claims, so it is red, like the other lanes' pass
       # floors. eval/agent_eval/tests/test_nightly_replay.py checks this number
       # against the committed baseline and scenarios: a scenario that joins or
@@ -172,7 +172,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         env:
-          LANE_R_MIN_COMPARED: "5"
+          LANE_R_MIN_COMPARED: "6"
         run: |
           set +e
           python eval/agent_eval/run_agent_eval.py --lane replay --no-stage \

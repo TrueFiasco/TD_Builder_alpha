@@ -3,13 +3,13 @@
 HERMETIC: td_validate as the server runs it, on a registry of a few operator types, and the
 two builder classes writing into a temporary folder. No KB, no model, no TouchDesigner.
 
-WHY. In a ``.tox`` build an operator that names a ``"parent"`` sits inside it, so ``a`` in
-``p`` and ``a`` in ``q`` are two operators, ``p/a`` and ``q/a``, and the build writes both.
-td_validate gave every top-level operator the path ``/a`` whatever its parent, and so
-refused the design as "Duplicate operator path: '/a' appears 2 times", and judged the
-custom parameters of one ``a`` by the other's. One name twice in ONE place is a refusal of
-both tools, in the build's sentence (core/design_parts.py), and so is any design read as a
-``.toe``, whose builder does not read ``"parent"``.
+WHY. An operator that names a ``"parent"`` sits inside it, so ``a`` in ``p`` and ``a`` in
+``q`` are two operators, ``p/a`` and ``q/a``, and the build writes both. td_validate gave
+every top-level operator the path ``/a`` whatever its parent, and so refused the design as
+"Duplicate operator path: '/a' appears 2 times", and judged the custom parameters of one
+``a`` by the other's. One name twice in ONE place is a refusal of both tools, in the
+build's sentence (core/design_parts.py). A ``.toe`` was refused as well until ticket 97: its
+builder did not read ``"parent"``.
 
 Ticket 235: the wires of such a design. ``p/n`` to ``p/m`` and ``q/n`` to ``q/m`` were joined
 under the bare names, ``n`` to ``m``, by the check and by the build alike, so every ``m``
@@ -121,35 +121,29 @@ TWO_PARENTS = {
 }
 
 
+KINDS = pytest.mark.parametrize("kind", ["toe", "tox"])
+
+
+@KINDS
 @pytest.mark.parametrize("case", list(TWO_PARENTS))
-def test_one_name_in_two_parents_is_valid_as_the_tox_build_writes_it(validate, tmp_path, case):
-    design = TWO_PARENTS[case]
+def test_one_name_in_two_parents_is_valid_as_the_build_writes_it(validate, tmp_path, case, kind):
+    design = {"meta": {"mode": kind}, **TWO_PARENTS[case]}
     answer = validate(design)
     assert answer["valid"] is True, answer["errors"]
     assert not any("Duplicate" in e["message"] for e in answer["errors"])
-    files, refused = _build(design, tmp_path, "tox")
+    files, refused = _build(design, tmp_path, kind)
     assert refused is None
+    top = "t.tox.dir/t" if kind == "tox" else "t.toe.dir/project1"
     for op in design["operators"]:
         where = "/".join(p for p in (op.get("parent"), op["name"]) if p)
-        assert f"t.tox.dir/t/{where}.n" in files, (where, files)
+        assert f"{top}/{where}.n" in files, (where, files)
 
 
-@pytest.mark.parametrize("case", list(TWO_PARENTS))
-def test_as_a_toe_both_tools_refuse_it_with_one_sentence(validate, tmp_path, case):
-    """The .toe builder does not read "parent": all of them are top-level operators."""
-    design = {"meta": {"mode": "toe"}, **copy.deepcopy(TWO_PARENTS[case])}
-    _files, refused = _build(design, tmp_path, "toe")
-    assert refused and "'a' names" in refused and "at the top level" in refused
-    answer = validate(design)
-    assert answer["valid"] is False
-    said = [e["message"] for e in answer["errors"]]
-    assert said and all(s in refused for s in said), (said, refused)
-
-
-def test_one_name_twice_in_one_parent_is_refused_by_both_in_one_sentence(validate, tmp_path):
+@KINDS
+def test_one_name_twice_in_one_parent_is_refused_by_both_in_one_sentence(validate, tmp_path, kind):
     design = {"operators": [_comp("p"), _comp("q"), _op("a", parent="p"),
                             _op("a", "null", parent="p")]}
-    _files, refused = _build(design, tmp_path, "tox")
+    _files, refused = _build(design, tmp_path, kind)
     assert refused and "'a' names 2 nodes inside 'p'" in refused
     answer = validate(design)
     assert [e["message"] for e in answer["errors"]] == [refused]

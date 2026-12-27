@@ -25,6 +25,7 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
+from core import design as reader  # noqa: E402
 from core import input_limits, wires  # noqa: E402
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
@@ -57,12 +58,14 @@ N, T = _op("n"), _op("t", "null")
 B, B2, S = _op("b", "box", "SOP"), _op("b2", "box", "SOP"), _op("s", "sopto", "CHOP")
 
 
-def _problems(design, as_tox=False):
-    """The shared rules as both tools ask them, the ends that name nothing at the end."""
-    missing, misfits = [], []
+def _problems(design):
+    """The shared rules as both tools ask them, the ends that name nothing at the end. They
+    ask about the design as it is built: a node with a ``"parent"`` is inside it."""
+    missing, misfits, tree = [], [], reader.read(design)
     said = wires.design_wire_problems(
-        design, None, lambda node, scope=None: input_limits.limits_for_node(node, scope),
-        missing=missing, docked={}, as_tox=as_tox, misfits=misfits)
+        tree.network, None, lambda node, scope=None: input_limits.limits_for_node(node, scope),
+        missing=missing, docked={}, written_at=wires.inputs_at(design, tree.copies),
+        misfits=misfits)
     return said + [m["sentence"] for m in missing + misfits]
 
 
@@ -285,41 +288,6 @@ def test_a_conversion_operator_whose_parameter_names_the_same_source(value):
     assert _problems(_top([B, _comp("a", [node], [_wire("../b", "s")])])) == []
 
 
-# ---------------------------------------------------------------------------
-# The "parent" form of a .tox
-# ---------------------------------------------------------------------------
-def test_a_source_above_a_named_parent_is_read_from_inside_it():
-    design = _top([N, _op("p", "base", "COMP"), dict(T, parent="p")], [_wire("../n", "t")])
-    said, = wires.design_wire_problems(design, as_tox=True)
-    assert "enters component 'p' from outside" in said
-    beside = _top([_op("p", "base", "COMP"), dict(N, parent="p"), dict(T, parent="p")],
-                  [_wire("../p/n", "t")])
-    assert wires.design_wire_problems(beside, as_tox=True) == []
-
-
-@pytest.mark.parametrize("order", [1, -1], ids=["the one above first", "the one beside first"])
-@pytest.mark.parametrize("source,reads", [
-    ("b", "op('b')"), ("p/b", "op('b')"), ("../p/b", "op('b')"), ("../b", None)])
-def test_a_conversion_operator_with_a_parent_reads_the_one_it_names(
-        tmp_path, monkeypatch, order, source, reads):
-    """``b`` stands in ``p``, beside the operator (tickets 174 and 217), and above it. ``../b``
-    is the one above, which no wire reaches in this form; it was read as the one beside."""
-    if not (_REPO_ROOT / "KB" / "operators.json").exists():     # the names of parameters
-        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
-    design = _top([_op("p", "base", "COMP"), dict(S, parent="p"),
-                   *[B, dict(B, parent="p")][::order]], [_wire(source, "s")])
-    said = _problems(design, as_tox=True)
-    if reads:
-        assert said == []
-        parm, = _write(tmp_path, design, "tox").rglob("s.parm")
-        assert parm.parent.name == "p" and reads in parm.read_text(encoding="utf-8")
-        return
-    assert len(said) == 1 and "enters component 'p' from outside" in said[0], said
-    with pytest.raises(ValueError) as built:
-        _write(tmp_path, design, "tox")
-    assert str(built.value) == said[0] and not list(tmp_path.rglob("*.n"))
-
-
 @pytest.mark.parametrize("family,reads", [
     ("SOP", None), ("TOP", "Cannot connect TOP to CHOP: "),
     ("CHOP", "Connection '../b' -> 's' starts above")])
@@ -338,36 +306,87 @@ def test_only_the_family_it_reads_sets_the_parameter_from_above(tmp_path, monkey
         assert len(said) == 1 and said[0].startswith(reads), said
 
 
+# ---------------------------------------------------------------------------
+# The "parent" form: an end above is read from inside the component of the other end
+# ---------------------------------------------------------------------------
+P = _op("p", "base", "COMP")
+
+
+@BOTH
+@pytest.mark.parametrize("target", [dict(T, parent="p"), dict(T, parent="p", inputs=["../n"])],
+                         ids=["in the list", "in inputs"])
+def test_a_source_above_a_named_parent_is_refused(tmp_path, target, mode):
+    listed = [] if "inputs" in target else [_wire("../n", "t")]
+    said, = _problems(_top([N, P, target], listed))
+    assert "starts above component 'p'" in said
+    with pytest.raises(ValueError) as built:
+        _write(tmp_path, _top([N, P, target], listed), mode)
+    assert str(built.value) == said and not list(tmp_path.rglob("*.n"))
+
+
+@BOTH
+@pytest.mark.parametrize("ends", [("../p/n", "t"), ("../project1/p/n", "t"), ("../p/n", "p/t"),
+                                  ("n", "../p/t")])
+def test_a_path_from_above_back_into_the_parent_is_the_name(tmp_path, ends, mode):
+    design = _top([P, dict(N, parent="p"), dict(T, parent="p")], [_wire(*ends)])
+    assert _problems(design) == []
+    assert _row(_write(tmp_path, design, mode), "t") == ["0", "n"]
+
+
+@BOTH
+@pytest.mark.parametrize("order", [1, -1], ids=["the one above first", "the one beside first"])
+@pytest.mark.parametrize("source,reads", [
+    ("b", "op('b')"), ("p/b", "op('b')"), ("../p/b", "op('b')"), ("../b", "op('../b')")])
+def test_a_conversion_operator_with_a_parent_reads_the_one_it_names(
+        tmp_path, monkeypatch, order, source, reads, mode):
+    """``b`` stands in ``p``, beside the operator (tickets 174 and 217), and above it.
+    ``../b`` is the one above, as in the list of ``p`` itself (ticket 97)."""
+    if not (_REPO_ROOT / "KB" / "operators.json").exists():     # the names of parameters
+        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
+    design = _top([P, dict(S, parent="p"), *[B, dict(B, parent="p")][::order]],
+                  [_wire(source, "s")])
+    assert _problems(design) == []
+    parm, = _write(tmp_path, design, mode).rglob("s.parm")
+    assert parm.parent.parent.name == ("p" if mode == "tox" else "project1")
+    assert reads in parm.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("ends", [("b", "../t"), ("p/b", "../t")])
 def test_a_target_above_a_named_parent_is_the_one_above(ends):
-    design = _top([_op("p", "base", "COMP"), dict(N, name="b", parent="p"), T,
-                   dict(T, parent="p")], [_wire(*ends)])
-    assert len(_problems(design, as_tox=True)) == 1
+    design = _top([P, dict(N, name="b", parent="p"), T, dict(T, parent="p")], [_wire(*ends)])
+    said, = _problems(design)
+    assert "ends above component 'p'" in said
 
 
 def test_a_name_that_stands_beside_only_is_not_found_above():
-    design = _top([_op("p", "base", "COMP"), dict(S, parent="p"), dict(B, parent="p")],
-                  [_wire("../b", "s")])
-    said, = _problems(design, as_tox=True)
+    design = _top([P, dict(S, parent="p"), dict(B, parent="p")], [_wire("../b", "s")])
+    said, = _problems(design)
     assert "the source 'b' names no operator at the top level" in said and "['p']" in said
 
 
-def test_an_operator_above_with_the_target_s_name_is_not_the_target():
+@BOTH
+def test_an_operator_above_with_the_target_s_name_is_not_the_target(tmp_path, monkeypatch, mode):
     """``s`` stands above and in ``p``: ``../b`` can only be read from inside ``p``."""
-    design = _top([_op("p", "base", "COMP"), B, S, dict(S, parent="p")], [_wire("../b", "s")])
-    said, = _problems(design, as_tox=True)
-    assert "enters component 'p' from outside" in said
-
-
-def test_two_levels_above_a_named_parent_is_above_the_design(tmp_path, monkeypatch):
-    """Beside the .tox, where nothing is known here: valid for a conversion operator, whose
-    parameter takes the name as it is written, and no wire for any other operator."""
     if not (_REPO_ROOT / "KB" / "operators.json").exists():
         monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
-    design = _top([_op("p", "base", "COMP"), dict(S, parent="p")], [_wire("../../b", "s")])
-    assert _problems(design, as_tox=True) == []
-    parm, = _write(tmp_path, design, "tox").rglob("s.parm")
+    design = _top([P, B, S, dict(S, parent="p")], [_wire("../b", "s")])
+    assert _problems(design) == []
+    above, inside = sorted(_write(tmp_path, design, mode).rglob("s.parm"),
+                           key=lambda f: len(f.parts))
+    assert "op('../b')" in inside.read_text(encoding="utf-8")
+    assert "op(" not in above.read_text(encoding="utf-8")
+
+
+@BOTH
+def test_two_levels_above_a_named_parent_is_above_the_design(tmp_path, monkeypatch, mode):
+    """Beside the built file, where nothing is known here: valid for a conversion operator,
+    whose parameter takes the name as it is written, and no wire for any other operator."""
+    if not (_REPO_ROOT / "KB" / "operators.json").exists():
+        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, given: given)
+    design = _top([P, dict(S, parent="p")], [_wire("../../b", "s")])
+    assert _problems(design) == []
+    parm, = _write(tmp_path, design, mode).rglob("s.parm")
     assert "op('../../b')" in parm.read_text(encoding="utf-8")
     design["operators"][1] = dict(T, name="s", parent="p")
-    said, = _problems(design, as_tox=True)
+    said, = _problems(design)
     assert "'../../b' -> 's' starts above" in said

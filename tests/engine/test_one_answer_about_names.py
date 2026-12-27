@@ -1,12 +1,16 @@
-"""One answer about names: a first digit (ticket 240, its first half).
+"""One answer about names: a first digit, and letter case (ticket 240).
 
 ``core/op_names.py`` holds the names TouchDesigner takes: letters A to Z, digits and
 underscores, in any order (``1noise`` is taken, measured on 2025.33550). The JSON schema of
 td_validate held a second rule that refuses a first digit, so ``1n`` at the top level was
 refused by td_validate only, with the schema's pattern as its reason, and built by both
 builds (finding 87). The schema now takes its pattern from ``op_names``, and a test holds
-the two together. (The second half, two names that differ only in letter case, is ticket
-97's: pull request 258 refuses them in both tools.)
+the two together.
+
+Two names of one place that differ only in letter case are one file on Windows. td_validate
+called them valid, and the build stopped at its own check, which blamed the builder (finding
+91). Both tools refuse them in one sentence, before a file is written (the rule is
+``design_parts._same_name_problems``, ticket 97).
 """
 from __future__ import annotations
 
@@ -99,6 +103,78 @@ def test_a_first_digit_passes_the_schema_in_every_place(label):
 
 
 # ---------------------------------------------------------------------------
+# Two names of one place that differ only in letter case
+# ---------------------------------------------------------------------------
+
+def twins(first, second, where):
+    return (f"'{first}' and '{second}' {where} differ only in upper and lower case, which is "
+            f"one file on Windows: one would be written over the other. Rename one of the two, "
+            f"also in the wires and expressions that name it.")
+
+
+TWINS = {
+    "at the top level": (
+        {"operators": [op("a"), op("A", "level")]}, twins("a", "A", "at the top level")),
+    "in a component": (
+        {"operators": [comp("c", op("a"), op("A", "level"))]}, twins("a", "A", "inside 'c'")),
+    "in one parent": (
+        {"operators": [op("a", parent="p"), op("A", "level", parent="p")]},
+        twins("a", "A", "inside 'p'")),
+    "one listed in the component, one by its parent": (
+        {"operators": [comp("c", op("a")), op("A", "level", parent="c")]},
+        twins("a", "A", "inside 'c'")),
+    "an operator beside a component": (
+        {"operators": [op("a"), comp("A", op("x"))]}, twins("a", "A", "at the top level")),
+    "two components, a level down": (
+        {"operators": [comp("c", comp("box", op("x")), comp("Box", op("y")))]},
+        twins("box", "Box", "inside 'c'")),
+    "an operator and a containers entry": (
+        {"operators": [op("geo1")], "containers": [{"name": "Geo1", "operators": [op("z")]}]},
+        twins("geo1", "Geo1", "at the top level")),
+    "two parents, each made for an operator": (
+        {"operators": [op("n", parent="p"), op("n", parent="P")]},
+        twins("p", "P", "at the top level")),
+}
+
+
+@pytest.mark.parametrize("as_tox", [False, True], ids=["toe", "tox"])
+@pytest.mark.parametrize("label", list(TWINS))
+def test_two_names_that_differ_only_in_case_are_refused_in_one_sentence(label, as_tox):
+    design, said = TWINS[label]
+    assert problems(design, as_tox=as_tox) == [said]
+
+
+@pytest.mark.parametrize("design", [
+    {"operators": [comp("c", op("a")), comp("d", op("A", "level"))]},
+    {"operators": [op("a"), comp("c", op("A", "level"))]},
+    {"operators": [comp("c"), comp("d"), op("a", parent="c"), op("A", "level", parent="d")]},
+], ids=["in two components", "one inside, one outside", "in two parents"])
+def test_names_in_two_places_may_differ_in_case_only(design):
+    assert problems(design) == problems(design, as_tox=True) == []
+
+
+def test_twin_components_are_said_once_not_for_each_child_too():
+    design = {"operators": [comp("c", op("x")), comp("C", op("X", "level"))]}
+    assert problems(design) == [twins("c", "C", "at the top level")]
+
+
+def test_three_spellings_of_one_name_are_one_sentence():
+    said, = problems({"operators": [op("ab"), op("Ab", "level"), op("AB", "null")]})
+    assert said == (
+        "'ab', 'Ab' and 'AB' at the top level differ only in upper and lower case, which is one "
+        "file on Windows: each would be written over the one before. Rename all but one, also "
+        "in the wires and expressions that name them.")
+
+
+def test_one_name_twice_beside_its_twin_is_said_in_two_sentences():
+    said = problems({"operators": [op("a"), op("a", "null"), op("A", "level")]})
+    assert said == [
+        twins("a", "A", "at the top level"),
+        "'a' names 2 nodes at the top level (2 operators): each would be written over the one "
+        "before. Give every node of one place a name of its own."]
+
+
+# ---------------------------------------------------------------------------
 # Through both tools, with the KB
 # ---------------------------------------------------------------------------
 
@@ -142,6 +218,21 @@ def test_a_first_digit_is_taken_by_both_tools(server, tmp_path, label):
     for mode in ("toe", "tox"):
         answer = _build(server, FIRST_DIGIT[label], tmp_path / mode, mode)
         assert answer["status"] == "SUCCESS", answer
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("label", list(TWINS))
+def test_both_tools_refuse_twins_before_a_file_is_written(server, tmp_path, label):
+    design, said = TWINS[label]
+    verdict = _validate(server, design)
+    assert verdict["valid"] is False
+    assert said in [e["message"] for e in verdict["errors"]], verdict
+    for mode in ("toe", "tox"):
+        folder = tmp_path / mode
+        answer = _build(server, design, folder, mode)
+        assert answer["status"] != "SUCCESS", answer
+        assert said in json.dumps(answer, ensure_ascii=False), answer
+        assert not list(folder.rglob("*.n")), "a file was written before the refusal"
 
 
 ILLEGAL = ["a b", "a-b", "ä", "1n x"]

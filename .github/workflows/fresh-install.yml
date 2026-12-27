@@ -6,7 +6,7 @@
 # cache, no HuggingFace cache — and then runs the acceptance tests:
 #   clone -> venv -> pip install -e ".[dev]" -> fetch_vector_db.py (public
 #   HTTPS, sha256-verified) -> check_deps.py -> acceptance + measure.
-# Weekly and by hand only: it downloads ~116 MB of KB plus the full ML stack,
+# Weekly and by hand only: it downloads ~287 MiB of KB plus the full ML stack,
 # and nothing in a pull request can change what it measures except the files
 # it runs. No secrets: the KB download is a public release asset, and the
 # gh fallback is refused here on purpose (a new user may have no gh).

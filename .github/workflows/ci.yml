@@ -123,7 +123,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         env:
-          EVAL_TESTS_FLOOR: "281"
+          EVAL_TESTS_FLOOR: "282"
         run: |
           python -m pytest eval/agent_eval/tests -q | tee agent_eval_tests.log
           # The summary is pytest's last line; an earlier "N passed" is not it.
@@ -163,6 +163,8 @@ jobs:
             KB/models
             KB/sources.lock.json
             KB/docked_contents.json
+            KB/operators.base.json.xz
+            KB/param_lane
       - name: Fetch KB on cache miss (sha256-verified before extract)
         run: python scripts/fetch_vector_db.py
       # As in the hermetic job (ticket 178).

@@ -256,12 +256,13 @@ def _snippet_ops():
     R = "/glslPOP/example1"
     return [
         {"path": "/glslPOP", "type": "COMP:base", "parameters": {}},
-        {"path": R, "type": "COMP:base", "parameters": {"Title": '"x"'}},
+        {"path": R, "type": "COMP:base", "parameters": {"Title": "x"}},
         {"path": f"{R}/readMe", "type": "DAT:text", "parameters": {}, "text": "Read me."},
         {"path": f"{R}/Inner", "type": "COMP:base", "parameters": {}},
         {"path": f"{R}/Inner/glsl1", "type": "POP:glsl",
          "parameters": {"computedat": "glsl1_compute", "pageindex": "3",
-                        "outputattrs": '"P Color"', "npasses": "4", "file": '""'}},
+                        "outputattrs": "P Color", "npasses": "4", "file": "",
+                        "comment": '"as it is"'}},
         {"path": f"{R}/Inner/glsl1_compute", "type": "DAT:text",
          "parameters": {"language": "glsl"}, "text": "void main() {}"},
         {"path": f"{R}/Inner/grid1", "type": "POP:grid", "parameters": {"cols": "2.5"}},
@@ -290,7 +291,8 @@ def test_examples_include_operators_inside_components():
                      "readMe", "viewer"], "annotate + its insides and the clone's insides left out"
     glsl = next(o for o in ex["operators"] if o["name"] == "Inner/glsl1")
     assert glsl["parameters"] == {"computedat": "glsl1_compute", "outputattrs": "P Color",
-                                  "npasses": 4}, "quotes stripped, numbers typed, pageindex/empty dropped"
+                                  "npasses": 4, "comment": '"as it is"'}, \
+        "numbers typed, pageindex/empty dropped, quotation marks of the text itself kept"
     assert next(o for o in ex["operators"] if o["name"] == "Inner/grid1")["parameters"] == {"cols": 2.5}
     assert next(o for o in ex["operators"]
                 if o["name"] == "Inner/glsl1_compute")["text"] == "void main() {}"
@@ -309,7 +311,7 @@ def test_budget_shortens_text_with_a_mark_and_keeps_own_parameters(monkeypatch):
     by = {o["name"]: o for o in ex["operators"]}
     assert "[shortened: " in by["Inner/glsl1_compute"]["text"]
     assert len(by["Inner/grid1"]["parameters"]) < 40, "other operators thinned"
-    assert len(by["Inner/glsl1"]["parameters"]) == 3, "the example's own operator kept whole"
+    assert len(by["Inner/glsl1"]["parameters"]) == 4, "the example's own operator kept whole"
     assert len(ex["operators"]) == 6 and len(ex["connections"]) == 1, "never cut"
 
 

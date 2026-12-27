@@ -15,6 +15,7 @@ RUN_NOTHING = {
     "tests/engine/test_external_tox_manifest.py": "needs TouchDesigner's toecollapse and toeexpand",
     "tests/engine/test_register_user_component.py": "needs TouchDesigner's toecollapse and toeexpand",
     "tests/engine/test_td_census_live.py": "asks a running TouchDesigner",
+    "tests/unit/test_kb_index_saved_whole.py": "needs chromadb; retrieval-pr runs it",
 }
 
 LAST_LINE = "RUN_NOTHING in tests/every_file_runs.py lists the files that may run nothing, each with its reason."

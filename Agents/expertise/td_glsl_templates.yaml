@@ -2,7 +2,7 @@
 # CUSTOM UNIFORMS - How to add time, colors, parameters
 # =========================================================================
 custom_uniforms:
-  description: "Custom uniforms are defined in the 'uniforms' array and bound via parameter expressions."
+  description: "Custom uniforms are defined in the 'uniforms' array; an expression goes in the uniform's own 'expr', one per component."
 
   time_pattern:
     description: "How to add animated time to GLSL shaders"

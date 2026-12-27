@@ -21,6 +21,7 @@ import types
 from unittest import mock
 
 import pytest
+from live_fakes import neighbours_of_the_handlers
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MODULES_DIR = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules")
@@ -152,6 +153,7 @@ def _load_generated_handlers_module():
         stub = types.ModuleType("mcp.services.api_service")
         stub.api_service = mock.MagicMock(name="api_service")
         sys.modules["mcp.services.api_service"] = stub
+    neighbours_of_the_handlers()
     spec = importlib.util.spec_from_file_location(
         "td_webserver_generated_handlers_undertest",
         os.path.join(_MODULES_DIR, "mcp", "controllers", "generated_handlers.py"),

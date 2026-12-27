@@ -211,7 +211,7 @@ def test_dat_relative_file_path_with_space_quoted(tmp_path, read_parm_codes, can
     assert codes["file"] == ("0", '"my shaders/sim.glsl"'), codes["file"]
     # pre-fix these were the desync victims below a truncated file line
     assert codes.get("syncfile") == ("0", "on"), codes.get("syncfile")
-    assert codes.get("loadonstart") == ("0", "on"), codes.get("loadonstart")
+    assert codes.get("defaultreadencoding") == ("0", "utf8"), codes
     _assert_no_unquoted_space(p.read_text(encoding="utf-8"))
     assert (tmp_path / "my shaders" / "sim.glsl").read_text(encoding="utf-8") == "// s\n"
 
@@ -231,9 +231,9 @@ def test_docked_dat_file_path_relative_under_spaced_root(tmp_path, read_parm_cod
         codes = read_parm_codes(p)
         mode, val = codes["file"]
         assert mode == "0"
-        assert val == f"shaders/{p.stem}.glsl", f"{p.name}: not relative {val!r}"
+        assert val == f"shaders/w2b_dock/{p.stem}.glsl", f"{p.name}: not relative {val!r}"
         assert codes.get("syncfile") == ("0", "on"), (p.name, codes.get("syncfile"))
-        assert codes.get("loadonstart") == ("0", "on"), (p.name, codes.get("loadonstart"))
+        assert "loadonstart" not in codes, (p.name, codes)
         _assert_no_unquoted_space(p.read_text(encoding="utf-8"))
 
 
@@ -255,8 +255,8 @@ def test_parm_line_unit():
     # empty constant slot -> "" (the externaltox 49 "" <expr> shape)
     assert (_parm_line("externaltox", 49, "", "app.samplesFolder + '/Palette/x.tox'")
             == 'externaltox 49 "" "app.samplesFolder + \'/Palette/x.tox\'"')
-    # pre-quoted values pass through untouched (never double-quoted)
-    assert _parm_line("p", 0, '"already quoted"') == 'p 0 "already quoted"'
+    # a text in quotes keeps them: no value is taken for one written already (ticket 260)
+    assert _parm_line("p", 0, '"in quotes"') == r'p 0 "\"in quotes\""'
     # embedded double quotes are escaped inside the wrapping quotes
     assert _parm_line("p", 0, 'say "hi" now') == 'p 0 "say \\"hi\\" now"'
 

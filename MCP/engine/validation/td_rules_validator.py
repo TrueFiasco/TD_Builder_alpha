@@ -122,6 +122,13 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="OPERATOR_NOT_FOUND", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # An operator below the top level whose family the builder takes, the design
+            # naming none of the several its word has (core/design_parts.py, ticket 257),
+            # in the words of the build's own warning.
+            for note in getattr(network_json, "family_guess_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="FAMILY_GUESSED", stage="td_rules", severity="warning",
+                    message=note, location=None, suggestion=None))
             # An operator of a type TouchDesigner deprecated (core/op_types.py, ticket 278),
             # in the words of the build's own warning. A renamed or replaced one is the
             # semantic stage's error.

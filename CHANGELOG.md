@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **A wire between two components that parameters fill is refused, and a `.tox` that changes
+  the type is warned of** (ticket 299). Read in TouchDesigner 2025.33550 from built files.
+  *`s/out1` into `t/in1` or into `t`*, where an `externaltox` or `clone` parameter fills both,
+  is never there after loading: Base, Geometry, Null, Blend, Container and Text COMPs, by
+  either parameter, and TouchDesigner's log names it only for a Base COMP. Both tools wrote it
+  with the warning "was not checked". They refuse it now in one sentence, before a file, with
+  the way that was read to work: the target's file in the `external_tox` field (all six), or a
+  clone's In and Out ops listed inside it as well (Base, Geometry, Container). Only what was
+  read is refused: two components of the same one of these types, filled by the same
+  parameter. Two types, a `.tox` beside a clone, and every other type (Camera, Button, Engine,
+  ...) are written as given with the warning, as before. `s` into `t/in1` was refused by
+  `td_validate` at the top level only, and the build wrote the parent wire in its place; both
+  refuse it now, for every type, and an empty `s` as well.
+  *A component whose `enableexternaltox` is off gets nothing from its `externaltox`.* Both
+  tools called it filled; it counts as what it is now, an empty one. An expression on that
+  switch can come out either way, so there it still counts as filled.
+  *TouchDesigner takes the type of a component from the `.tox` its `externaltox` names.* A
+  Geometry COMP filled with a Base COMP, which is what `td_build_project` puts into every
+  `.tox`, is a Base COMP after loading, and its parent wire is gone in both directions. Both
+  tools said nothing, or called it the parent wire; they warn now and name the end whose type
+  the file decides (`PARENT_WIRE_MAY_BE_LOST` in `td_validate`). Nothing is said of a clone,
+  which keeps its type, or with `enableexternaltox` off.
+
 ## 0.3.0
 
 The first release that covers TouchDesigner 2025.33550, and a beta: what has been run and what has

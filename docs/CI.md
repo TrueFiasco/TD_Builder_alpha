@@ -255,17 +255,21 @@ belt-and-braces rather than load-bearing. The lane therefore:
    knobs live at the top of that script; the committed baseline's
    median-of-3 band is degenerate (deterministic capture), so the tolerances
    are pure headroom for runner-vs-local float drift. A category the
-   candidate has and the committed baseline lacks (ticket 210's
-   `parameter_late`) is printed as `NEW` and not gated: the query count and
-   the aggregate are then compared over the committed categories only, until
-   a re-bless (`run_eval.py --write-baseline`) puts it into the baseline.
-   **The floor of `build_instruction` is looser since ticket 324 (25 Dec
-   2026):** seven build questions accept one more answer (the converter's own
-   page), and the committed baseline was recorded with the old answers. Until
-   the baseline is recorded anew at the publish of knowledge base 0.3.0, about
-   three build questions could be lost with this step still green; scores of
-   that category before and after are not comparable. See "Build questions:
-   the accepted answers grew" in [`eval/README.md`](../eval/README.md).
+   candidate has and the committed baseline lacks is printed as `NEW` and not
+   gated: the query count and the aggregate are then compared over the
+   committed categories only, until a re-bless (`run_eval.py --write-baseline`)
+   puts it into the baseline.
+   **Recorded anew on 27 December 2026, with knowledge base 0.3.0.** Since then
+   ticket 210's `parameter_late` is gated, and `build_instruction` is measured
+   with the answers ticket 324 added; its scores before and after are not
+   comparable ("Build questions: the accepted answers grew" in
+   [`eval/README.md`](../eval/README.md)).
+   **One floor was lowered: how-to nDCG@10, 0.7215 to 0.6684** (the drop allowed
+   was 0.05, so 0.6715 was the lowest that passed). The owner accepted that
+   drop in writing on 26 December 2026: "Accept the drop". The number counts a
+   piece as right by the words in it, and this knowledge base holds more such
+   pieces; a blind judged comparison found its answers not worse. The numbers
+   are in the pull request of release 0.3.0. Ticket 348 repairs the rule.
    Categories that start with `advisory_` are never gated, and
    `eval/advisory_queries.jsonl` is never the file of this step.
 

@@ -83,9 +83,9 @@ the job was scored as a miss.
   change and one from after it are not comparable. On the fourth build of 0.3.0, with the same
   search, recall@5 reads 0.5833 with the old answers and 0.9167 with the new ones (held-out 0.5000
   and 0.6667). That rise is not a better search.
-- **`baseline.json` was recorded with the old answers.** It is recorded anew once, when knowledge
-  base 0.3.0 is published. Until then the nightly scores new answers against the old 0.6667, so
-  about three build questions could be lost with the job still green.
+- **`baseline.json` is recorded with the new answers** since 27 December 2026, when knowledge base
+  0.3.0 was published (recall@5 of the category 1.0; the baseline before it read 0.6667 with the old
+  answers).
 - **Judge a new build against the build before it, scored with the same question files:**
 
   ```bash

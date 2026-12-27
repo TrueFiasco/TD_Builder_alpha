@@ -156,9 +156,13 @@ def _section_rows(sid: str, title: str, heading: str, blocks: list[str], wiki_ur
     return rows
 
 
-def build(idn: C.Identity, count: Optional[Callable[[str], int]] = None) -> list[dict]:
+def build(idn: C.Identity, count: Optional[Callable[[str], int]] = None,
+          missing: Optional[list] = None) -> list[dict]:
     """``count`` counts a text in the embedding model's tokens (default: the
-    model's own tokenizer); tests pass their own."""
+    model's own tokenizer); tests pass their own. ``missing``: a list that gets
+    the page stem of every guide whose source is not there. A trial build hands
+    one over and carries those guides' chunks over from the KB it starts from
+    (trial.py); a real build does not, and the line below is all it says."""
     count = count or chunking.token_counter()
     rows: list[dict] = []
     for stem, title, family, topic, src in GUIDES:
@@ -170,6 +174,8 @@ def build(idn: C.Identity, count: Optional[Callable[[str], int]] = None) -> list
         else:
             path = C.WIKI_DOCS / f"{stem}.htm"
         if not path.exists():
+            if missing is not None:
+                missing.append(stem)
             print(f"[guides] MISSING source for {title} ({path.name}) — skipped")
             continue
         raw = path.read_text(encoding="utf-8", errors="replace")

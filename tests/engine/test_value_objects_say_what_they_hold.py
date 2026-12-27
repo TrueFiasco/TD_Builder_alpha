@@ -627,9 +627,14 @@ def test_with_the_kb_the_lists_of_the_ticket_are_warned(kind, family, params, fo
         assert len(said) == 1, (place, parts.left_over)
 
 
-def test_the_builders_menu_table_takes_a_list_without_an_internal_error():
-    from meta_agentic.execution.param_name_resolver import resolve_menu_value
-    assert resolve_menu_value("operand", ["over"]) == "['over']"
+def test_the_builders_menu_step_takes_a_list_without_an_internal_error():
+    """A list is no word of a menu: the menu step judges none (ticket 107, which took the
+    builder's word table away) and writes its text."""
+    from core import menu_values
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    assert menu_values.is_judged(["over"]) is False
+    assert ToxBuilder(".", verbose=False)._menu_word("n1", "operand", "operand",
+                                                     ["over"]) == "['over']"
 
 
 # ---------------------------------------------------------------------------

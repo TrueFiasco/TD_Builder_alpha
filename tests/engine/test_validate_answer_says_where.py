@@ -387,8 +387,8 @@ def test_the_stop_follows_the_budget_and_is_no_typed_number(tool, monkeypatch):
 @pytest.mark.parametrize("verbose", [False, True])
 def test_a_budget_too_small_for_one_finding_lists_none_and_counts_them_all(
         tool, monkeypatch, verbose):
-    """What says how the design stands is never cut. It is 352 bytes for 400 errors, 780
-    with the seven stage results, which do not grow with the design, so only a budget set
+    """What says how the design stands is never cut. It is 352 bytes for 400 errors, 841
+    with the eight stage results, which do not grow with the design, so only a budget set
     under that (``TD_ANSWER_MAX_BYTES``) has no room for one finding. The answer is then
     that fixed part alone, longer than such a budget, and still true."""
     design = _wrong(40, renamed=3)

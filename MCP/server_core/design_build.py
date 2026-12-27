@@ -190,6 +190,7 @@ async def _simple_tox(design: Dict, project_name: str, output_dir: str) -> Dict:
 
     except Exception as e:
         return {"status": "ERROR", "message": what_failed("td_build_project", e),
+                **_refused_values(e),
                 **_not_written(getattr(e, "files_not_written", None)),
                 **_said_of_the_project(builder)}
 
@@ -200,6 +201,15 @@ def _not_written(held) -> Dict:
     built file or not at all (ticket 208). An error while the file was packed carries them
     (``ToeBuilderBridge._pack``); a design that is refused before that has none to name."""
     return {"files_not_written": held} if held else {}
+
+
+def _refused_values(exc) -> Dict:
+    """For the answer of a build that stopped on menu values before it wrote a file
+    (``core/menu_values.Refused``, tickets 106 and 107): ``refused``, one entry for each
+    value, at most 20, with the node, the parameter, the value, the menu's words and the
+    word probably meant. The sentences themselves are the answer's ``message``."""
+    refused = getattr(exc, "refused", None)
+    return {"refused": refused} if refused else {}
 
 
 def _said_of_the_project(builder) -> Dict:
@@ -662,6 +672,7 @@ async def _built(network_design, design, project_name, output_dir, mode) -> dict
                 "status": "ERROR",
                 "builder": "ToeBuilderBridge",
                 "message": what_failed("td_build_project", e),
+                **_refused_values(e),
                 **_not_written(getattr(e, "files_not_written", None)),
                 **_said_of_the_project(bridge),
             }

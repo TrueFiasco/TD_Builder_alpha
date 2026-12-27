@@ -83,6 +83,15 @@ GATE_VERSION = "0.1.0"
 #   * kb_param_data       — KB/operators.json ships the WRONG/typo'd param code; the
 #                           resolver faithfully maps to it. Fix belongs to a KB param
 #                           re-ground (operators.regrounded.json line), NOT builder code.
+#
+# Two more came with the menu rule (tickets 106 and 107). The capture was saved by an older
+# TouchDesigner than the knowledge base was read on, and holds menu values that build no
+# longer lists:
+#   * menu_repair         — an old word, or a position: the build writes the menu's word of
+#                           today, so the built value is not the captured one. "built" names
+#                           that line; any other value there is a failure.
+#   * menu_refused        — a text that is no word of the menu: the build refuses the design
+#                           (BUILD_FAIL), and its message names the parameter.
 # ---------------------------------------------------------------------------
 EXPECTED_RESIDUALS = {
     "Lookup DAT": {"cls": "kb_param_data", "codes": ["valuelocation"],
@@ -95,6 +104,21 @@ EXPECTED_RESIDUALS = {
                     "reason": "KB resolves 'applyto' to the wrong code 'coord'."},
     "Bloom TOP": {"cls": "kb_param_data", "codes": ["inputimage"],
                   "reason": "KB carries 'inputimage0'; live TD uses 'inputimage'."},
+    "Blob Track CHOP": {"cls": "menu_repair", "codes": ["searchmode"],
+                        "built": {"searchmode": "0 consecutive"},
+                        "reason": "The capture holds the number 1; the build writes the word "
+                                  "at that position of the menu, 'consecutive'."},
+    "Circle POP": {"cls": "menu_repair", "codes": ["tangent", "texture"],
+                   "built": {"tangent": "0 point", "texture": "0 vert"},
+                   "reason": "The capture holds the old words 'pointNormals' and "
+                             "'vertNormals'; the build writes today's, 'point' and 'vert'."},
+    "Render TOP": {"cls": "menu_repair", "codes": ["antialias"],
+                   "built": {"antialias": "0 aa4"},
+                   "reason": "The capture holds the old word 'aa8mid'; the build writes "
+                             "today's, 'aa4'."},
+    "ST2110 Device CHOP": {"cls": "menu_refused", "codes": ["driver"],
+                           "reason": "The capture sets 'driver' to 'deltacast', which is no "
+                                     "word of the menu the KB lists; the build refuses it."},
 }
 
 
@@ -118,6 +142,20 @@ def classify_residual(rec: dict) -> dict:
     op = rec.get("op")
     spec = EXPECTED_RESIDUALS.get(op)
     codes = [c for c in _failing_codes(rec) if c]
+    if spec and spec["cls"] == "menu_refused":      # nothing was built: the message says why
+        said = str(rec.get("build_error") or "")
+        if rec.get("verdict") == "BUILD_FAIL" and all(
+                f"'{c}' has no word" in said for c in spec["codes"]):
+            return {"kind": "expected", "cls": spec["cls"], "reason": spec["reason"],
+                    "codes": list(spec["codes"])}
+        return {"kind": "principled", "codes": codes, "verdict": rec.get("verdict")}
+    if spec and spec["cls"] == "menu_repair":       # only the word the rule writes there
+        params = rec.get("params", {}) or {}
+        wrong = [vm for vm in params.get("value_mismatches", []) or []
+                 if not isinstance(vm, dict) or vm.get("built") != spec["built"].get(vm.get("code"))]
+        if rec.get("verdict") != "PARAM_VALUE" or wrong or params.get("codes_dropped") \
+                or not codes:
+            return {"kind": "principled", "codes": codes, "verdict": rec.get("verdict")}
     if spec and codes and set(codes) <= set(spec["codes"]):
         return {"kind": "expected", "cls": spec["cls"], "reason": spec["reason"], "codes": codes}
     return {"kind": "principled", "codes": codes, "verdict": rec.get("verdict")}

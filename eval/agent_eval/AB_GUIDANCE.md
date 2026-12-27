@@ -83,9 +83,10 @@ Then count them:
 py -3.11 eval/agent_eval/ab_report.py ab-none-1 ab-pasted-1 ab-skill-1 ab-skillx-1 --by-scenario
 ```
 
-The scenarios above are the four aspirational ones (baseline pass rates 0.6
-to 0.8), where guidance has room to matter; the gate scenarios already pass
-5/5 with pasted guidance, so pass/fail cannot separate the arms there. Add
+The scenarios above are the four that were aspirational in the July baseline
+(pass rates 0.6 to 0.8; the 0.3.0 capture has s04, s06 and s07 at 5/5), where
+guidance had room to matter; the gate scenarios of that baseline already passed
+5/5 with pasted guidance, so pass/fail could not separate the arms there. Add
 `--k 3` for three trials per scenario (three times the cost).
 
 Refused on purpose: the arm flags with `--lane replay` (no model there) and
@@ -110,7 +111,7 @@ arm.
   (project notes and TouchDesigner gotchas, under "these instructions OVERRIDE
   any default behavior"), because Claude Code keys auto-memory to the git
   repository and trials run inside it. The 2.1.81 CLI that captured
-  `baseline.json` had no auto-memory; the runs on 2.1.283 (17 Dec) had it. The
+  the July `baseline.json` (last at `8d1d4ec7`) had no auto-memory; the runs on 2.1.283 (17 Dec) had it. The
   runner now sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, and the scorer books
   ERROR for any trial whose transcript still reports an auto-memory path.
 - **Every arm: no user settings** (ticket 67; CLI 2.1.354, 2026-12-23). Only
@@ -272,8 +273,8 @@ that takes in a new subject: whoever widens a row checks this file by hand.
 
 ## Cost
 
-The ledger of past runs: `baseline.json` (n=5 per scenario, guided arm, CLI
-2.1.81, July) gives per-trial medians of $0.17 to $0.67, median $0.26; the 17
+The ledger of past runs: the July `baseline.json` (last at `8d1d4ec7`; n=5 per
+scenario, guided arm, CLI 2.1.81) gives per-trial medians of $0.17 to $0.67, median $0.26; the 17
 baseline scenarios sum to $4.98 per pass. The 17 Dec round (CLI 2.1.283, auto-
 memory on) ran 17 scenarios once for $6.50; its trials fit the plan's pricing
 exactly with cache writes at $6/M tokens, cache reads $0.30/M and output $15/M
@@ -292,14 +293,14 @@ landed inside its estimate):
 | one expert part (at most 24 KB; experts are 16 to 67 KB, 1 to 3 parts) | ~6k tokens | about $0.05 per part |
 | auto-memory, now removed (`MEMORY.md` plus the memory instructions) | ~31 KB, ~8k tokens | saves about $0.07 |
 
-| Arm | Per trial (M = the scenario's guided median) | Four aspirational scenarios once |
+| Arm | Per trial (M = the scenario's guided median) | The four scenarios once (aspirational in the July baseline) |
 |---|---|---|
 | none | M − $0.01 | ~$1.3 |
 | pasted | M | ~$1.3 |
 | skill | M + ~$0.10 when the skill is loaded | ~$1.7 |
 | skill + experts | skill + ~$0.05 per expert part fetched | ~$1.7 to $2.3 |
 
-Those four (s02, s04, s06, s07) have guided medians of $0.27, $0.43, $0.22 and
+Those four (s02, s04, s06, s07) have guided medians, in the July baseline, of $0.27, $0.43, $0.22 and
 $0.39. All four arms once: about $6 to $6.6. One full pass of the 17 baseline
 scenarios: about $5 to $5.6 for none or pasted, $6.7 to $7.3 for skill, more
 with experts. The arms may also change the number of turns, which these

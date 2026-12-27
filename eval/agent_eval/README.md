@@ -69,7 +69,7 @@ drift, `4` `--compare` compared fewer scenarios than `--min-compared` (default
 compared only when it was scored now, the baseline holds a pass rate for it,
 and a FAIL now would turn the run red: its baseline is 5/5 (the FAIL is a
 regression) or it is a gate scenario (its FAIL is red at any pass rate). One
-without a pass rate (s18: blessed trace, never captured), or one recorded below
+without a pass rate (blessed trace, never captured), or one recorded below
 5/5 that is not a gate scenario, is listed as not compared: a model-lane FAIL
 on a scenario recorded at 4/5 is what 4/5 means, so it stays out of the red.
 
@@ -514,10 +514,11 @@ Before tagging any post-remediation release:
 
 1. Run a fresh **full capture**: `run_agent_eval.py --lane model --capture-baseline
    --n 5 --spend-cap 50` (or `--lane model --all --k 3` for a gate check without
-   re-baselining). The cap is needed because 18 scenarios at five trials cost about
-   28 to 32 dollars at API price (5.30 dollars for one trial of each of 17 on
-   2026-12-17), above the 25 dollars of `sweep_spend_cap_usd`, and at that default the
-   sweep stops itself and books every later trial ERROR, the last scenarios (s19 to
+   re-baselining). The cap is needed because 18 scenarios at five trials can cost more
+   than the 25 dollars of `sweep_spend_cap_usd` at API price (the 0.3.0 capture cost
+   18.12 dollars; the estimate before it was 28 to 32, from 5.30 dollars for one trial
+   of each of 17 on 2026-12-17), and a sweep that reaches the cap
+   stops itself and books every later trial ERROR, the last scenarios (s19 to
    s21, all gates) among them.
 2. The gate set must be **green**. A red gate scenario **BLOCKS the tag** unless
    the owner writes an override note that joins the release record (name the
@@ -536,7 +537,7 @@ Before tagging any post-remediation release:
 
 - **Add a scenario**: it enters *aspirational*; earns gate status via a fresh 5/5
   capture. New scenario files need no other ceremony. A scenario may ship with a
-  blessed trace but **no** baseline entry (s18, s19–s21): `--bless` only needs one
+  blessed trace but **no** baseline entry (as s18 did until the 0.3.0 capture): `--bless` only needs one
   PASSing model run, whereas `gate_set` membership is *earned* at n/n in a
   capture. Do **not** hand-add ids to `scenarios`/`gate_set`.
 - **`--capture-baseline` REWRITES `baseline.json` wholesale** — it builds the file
@@ -573,7 +574,8 @@ Before tagging any post-remediation release:
   refuses on them. `_provenance` holds this capture's note only; the earlier
   notes are in the file's history, last at `8d1d4ec7`. Steps 11 to 13 of
   `docs/RELEASING.md` describe the gate set as it stood before this capture
-  (eleven scenarios, s11 at 0/5): they are the rule this release is read by.
+  (eleven scenarios, s11 at 0/5), and step 13 says so: they are the rule this
+  release is read by.
 - **s21 v3: its prompt says `compact=false`** (2026-12-25, ticket 324). Since
   `hybrid_search` answers in the short form by default, "in the default
   (non-compact) mode" named a mode that is no longer the default. The patterns

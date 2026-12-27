@@ -1,9 +1,8 @@
 """Which values of a design reach the builder's menu step.
 
 The builder writes most parameters one way: it reads the value, finds the name the
-parameter is written under and sends the value through its menu step
-(``resolve_menu_value``, which turns a word like ``sine`` into ``sin``). Some never
-get there: a ``resolution`` given as a list, a vector (``t: [1, 2, 3]``), a numbered list
+parameter is written under and sends the value through its menu step (which writes the
+menu's own word, ``sin``, for the label ``Sine``). Some never get there: a ``resolution`` given as a list, a vector (``t: [1, 2, 3]``), a numbered list
 (``fromrange: [0, 1]``) and a name that is no parameter name at all leave before it.
 
 A check of a design's menu values must judge a value if and only if the build writes it
@@ -30,8 +29,12 @@ as one. So the walk is here once (ticket 104), moved as it is out of the builder
       first value (the rest is named by ``left_over``). The table below is for a name the
       operator has no record of, and for every name without a KB.
 
-This module judges nothing. The menu step itself and the two value maps are where they
-were, in the builder.
+  ``design_findings(parts)``
+      the judgement of every value ``menu_step`` yields (tickets 106 and 107), by the rule
+      in ``core/menu_rule.py`` and the lists in ``core/menu_index.py``: td_validate reports
+      it (stage 2.6), and both builders ask it before they write a file, refuse the design
+      on a value the rule refuses, and write the word of each repair. The writer takes its
+      verdict from that one pass (``Judged.verdict``); there is no second judgement.
 """
 from __future__ import annotations
 
@@ -44,6 +47,7 @@ from . import design_parts as _parts
 from . import item_lists as _item_lists
 from . import loaded_component as _loaded
 from . import menu_index as _menu_index
+from . import menu_rule as _rule
 from . import one_plane as _one_plane
 from . import op_paths as _op_paths
 from . import param_groups as _groups
@@ -1095,12 +1099,212 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     if not token or not isinstance(op_type, str):
         return
     params = _parts.writer_params(node, parts, own=own, linked=linked)
-    for entry in entries(params, token, op_type, node.name, resolve=resolve, strict=False):
+    yield from _steps(params, token, op_type, node.name, resolve)
+
+
+def _steps(params: dict, token: str, op_type: str, owner: str, resolve) -> Iterator[Step]:
+    """``menu_step`` for the dictionary the writer gets."""
+    for entry in entries(params, token, op_type, owner, resolve=resolve, strict=False):
         if entry.kind == STEP:
             yield Step(entry.given, entry.written, entry.value, entry.expression)
         elif entry.kind == PARTS and not entry.raw:     # each part as its own parameter
             for part in entry.names:
                 yield Step(entry.given, part, entry.value, entry.expression)
+
+
+# ---------------------------------------------------------------------------------------
+# The judgement of every value that reaches the menu step (tickets 106 and 107)
+# ---------------------------------------------------------------------------------------
+MOST_PLACES = 8         # places named in one of the sentences said once for a design
+MOST_REFUSED = 20       # refusals a refused build names
+
+_REPAIRS = (_rule.OLD_WORD, _rule.CASE, _rule.LABEL, _rule.LETTERS, _rule.POSITION)
+NO_LIST_SAID = "Menu values not checked, no list known: "
+NOT_COMPARED_SAID = ("Menu values not checked: the installed KB's menu lists were not compared "
+                     "with TouchDesigner. Update the KB to have them checked.")
+
+
+class Finding(NamedTuple):
+    """One value the rule refuses (``severity`` "error") or writes as another word
+    ("warning"; also a refusal whose switch in ``menu_rule`` is off, which is written as
+    given). Each caller takes the fields its answer has room for."""
+    code: str               # menu_rule.NUMBER_CODE or WORD_CODE
+    severity: str
+    node: str               # the node's name
+    path: str               # its place below the root, "c/lfo1"
+    operator: str           # the KB entry's name, "LFO CHOP"
+    param_given: str        # the parameter as the design names it
+    param: str              # its current name in TouchDesigner
+    offered: Any            # the value as given
+    offered_type: str       # "number" or "text"
+    words: tuple            # at most menu_rule.MAX_WORDS of the menu's words
+    labels: tuple           # their labels
+    total: int              # how many words the menu has
+    candidates: tuple       # the word written (a repair), or the likely ones (a refusal)
+    rule: str               # how the rule got there (menu_rule's reasons)
+    repair: str             # the piece of a design that says the one word, or ""
+    td_build: str           # the TouchDesigner build the list is from, as the KB spells it
+    message: str
+
+    @property
+    def repaired(self) -> bool:
+        """The build writes another word than the design gives (not: refuses, or warns)."""
+        return self.rule in _REPAIRS
+
+    def as_answer(self) -> dict:
+        """The finding for a refused build's ``refused`` list: every field that holds
+        something, without the sentence, which stands in the answer's ``message``."""
+        return {k: list(v) if isinstance(v, tuple) else v
+                for k, v in self._asdict().items() if k != "message" and v not in ("", ())}
+
+
+class Judged(NamedTuple):
+    """What ``design_findings`` found in one design."""
+    findings: tuple = ()    # in the design's order
+    verdicts: dict = {}     # {(place below the root, name given, name written): Verdict}
+    notes: tuple = ()       # the sentences said once for the design
+    checked: int = 0        # values the rule judged
+    total: int = 0          # parameters the build writes from the design
+
+    @property
+    def refused(self) -> tuple:
+        return tuple(f for f in self.findings if f.severity == "error")
+
+    def verdict(self, path: str, given, written):
+        """The verdict on the value the writer is about to send through the menu step, or
+        None when the pass did not see it."""
+        return self.verdicts.get((path, given, written))
+
+    def refusal(self) -> str:
+        """The whole text of a refused build: every refusal, and what share was checked."""
+        refused = self.refused
+        said = [f.message for f in refused[:MOST_REFUSED]]
+        if len(refused) > MOST_REFUSED:
+            said.append(f"({len(refused) - MOST_REFUSED} more.)")
+        return " ".join(said + [_rule.share_checked(self.checked, self.total)])
+
+
+class Refused(ValueError):
+    """A build stopped on menu values, before it wrote a file. ``refused`` is the list for
+    the answer (``Finding.as_answer``), at most ``MOST_REFUSED``."""
+
+    def __init__(self, judged: Judged):
+        super().__init__(judged.refusal())
+        self.judged = judged
+        self.refused = [f.as_answer() for f in judged.refused[:MOST_REFUSED]]
+
+
+def is_judged(value, expression=None) -> bool:
+    """The menu step judges ``value``: a text or a number the parameter holds as a
+    constant. True and false are written as on and off, a list as its text, and beside an
+    expression the value is only the constant the file keeps for it."""
+    return (expression is None and not isinstance(value, bool)
+            and isinstance(value, (str, int, float)))
+
+
+def repair_said(verdict, value, path: str, given) -> str:
+    """The line for a value written as another word: the build's ``adjusted`` and
+    td_validate's warning."""
+    return _rule.repair_line(verdict, value, node=path, param=given)
+
+
+def _places(places, most: int = MOST_PLACES) -> str:
+    more = f" and {len(places) - most} more" if len(places) > most else ""
+    return ", ".join(places[:most]) + more
+
+
+def design_findings(parts, *, resolve=None) -> Judged:
+    """The judgement of every value of the design (``parts``, ``design_parts.settle``) that
+    reaches the menu step: the one both tools read (tickets 106 and 107).
+
+    A value is judged if and only if the writer sends it through the menu step
+    (``menu_step``), against the record the KB has for the word and the name the build
+    writes (``menu_index``), by ``menu_rule.judge``. Not judged: an expression, true and
+    false, a list, ``{"raw": X}`` (which never gets there), a menu TouchDesigner fills
+    from the computer it runs on (``machine_filled.is_one``), one that keeps any word, a
+    parameter the KB does not know as a menu with a list of words.
+
+    On a list the KB does not mark as compared with TouchDesigner nothing is refused (the
+    owner's ruling of 23 December 2026): what follows from the KB's own data is repaired,
+    everything else is written as given and named in a note. Without a KB every verdict is
+    "nothing"."""
+    from . import machine_filled as _machine    # it reads this module
+    index = _menu_index.installed()
+    findings, verdicts = [], {}
+    no_list, not_compared, misfits = [], [], []
+    checked = total = 0
+    for node in parts.design.in_design_order():
+        token, op_type = _parts.written_token(node), design_type(node)
+        if not token or not isinstance(op_type, str):
+            continue
+        params = _parts.writer_params(node, parts)
+        try:
+            steps = list(_steps(params, token, op_type, node.name, resolve))
+        except OSError:                 # no knowledge base: no name can be read
+            return Judged()
+        total += len(params)
+        for step in steps:
+            if not is_judged(step.value, step.expression):
+                continue
+            found = index.find(token, step.written)
+            machine = found is not None and _machine.is_one(found.operator, found.param,
+                                                             found.menu)
+            verdict = (_rule.Verdict(_rule.NOTHING, _rule.MACHINE) if machine else
+                       _rule.judge(found.menu if found else None, step.value,
+                                   found.measured if found else True))
+            verdicts[(node.rel_path, step.given, step.written)] = verdict
+            place = f"{node.rel_path}.{step.written}"
+            if verdict.kind == _rule.NOTHING:
+                if verdict.why == _rule.NO_LIST:
+                    no_list.append(place)
+                elif verdict.why == _rule.NOT_MEASURED:
+                    misfits.append(place)
+                else:
+                    continue
+            else:
+                checked += 1
+            if found is not None and not machine and not found.measured \
+                    and not _rule.why_silent(found.menu):
+                not_compared.append(found.operator)
+            if verdict.kind in (_rule.REPAIR, _rule.REFUSE, _rule.WARN):
+                findings.append(_finding(node, step, found, verdict, index.td_build))
+    notes = []
+    if no_list:
+        notes.append(f"{NO_LIST_SAID}{_places(no_list)}.")
+    if not_compared:
+        said = NOT_COMPARED_SAID
+        if index.td_build:      # the KB is a compared one: only these operators are not
+            names = list(dict.fromkeys(not_compared))
+            said = (f"Menu values not checked: the KB's menu lists of {_places(names)} were "
+                    f"not compared with TouchDesigner.")
+        if misfits:
+            said += f" Not among the words the KB lists there: {_places(misfits)}."
+        notes.append(said)
+    return Judged(tuple(findings), verdicts, tuple(notes), checked, total)
+
+
+def _finding(node, step, found, verdict, td_build: str) -> Finding:
+    words = tuple(str(w) for w in found.menu.get("menuNames") or ())
+    labels = tuple(str(x).strip() for x in found.menu.get("menuLabels") or ())
+    labels = labels if len(labels) == len(words) else ("",) * len(words)
+    number = not isinstance(step.value, str) or step.value.strip().isdecimal()
+    if verdict.kind == _rule.REPAIR:
+        code = _rule.NUMBER_CODE if number else _rule.WORD_CODE
+        message = repair_said(verdict, step.value, node.rel_path, step.given)
+        candidates = (verdict.word,)
+    else:
+        code, candidates = verdict.code, verdict.candidates
+        message = _rule.refusal_message(verdict, found.menu, step.value, node=node.rel_path,
+                                        operator=found.operator, param=found.param,
+                                        build=td_build)
+    return Finding(
+        code=code, severity="error" if verdict.kind == _rule.REFUSE else "warning",
+        node=node.name, path=node.rel_path, operator=found.operator,
+        param_given=str(step.given), param=found.param, offered=step.value,
+        offered_type="number" if number else "text",
+        words=words[:_rule.MAX_WORDS], labels=labels[:_rule.MAX_WORDS], total=len(words),
+        candidates=tuple(candidates), rule=verdict.why,
+        repair=_rule.to_paste(verdict, found.param), td_build=td_build, message=message)
 
 
 # An expression that reaches a class through a DAT's module (op('./MyExt').module.MyExt(me),

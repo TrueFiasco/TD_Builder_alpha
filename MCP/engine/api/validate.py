@@ -64,6 +64,12 @@ def build_validation_stack():
     return registry, converter, ValidationPipeline(registry)
 
 
+# The stages whose findings give their code, the operator's path and a suggestion in an
+# answer (ticket 106). Every other stage keeps the fields ticket 144 pinned: its
+# suggestions were written when no answer showed them, and no test has followed one.
+_SAYS_MORE = ("menu_values",)
+
+
 def validate_finding(found) -> dict:
     """One error or warning of a validation answer: the validator's stage, message and
     severity, and where it is (``location``) when the validator says where.
@@ -75,11 +81,20 @@ def validate_finding(found) -> dict:
     component, ``operators[1].type`` at the top level, ``connections[0].to`` for a wire.
     A finding the validator gives no location has no such field.
 
+    Ticket 106: a finding of stage 2.6 (a menu value) also carries its ``code``
+    (``INVALID_MENU_VALUE``), the operator's ``path`` and a ``suggestion`` (the piece of a
+    design that says the word the build writes), each only when it has one. The findings of
+    the other stages are as they were, field for field (``_SAYS_MORE``).
+
     Ticket 150: it is here, and not in the server, so that the command line
     (cli/td_validate.py) shapes a finding with the function the tool uses."""
     said = {"stage": found.stage, "message": found.message, "severity": found.severity}
     if found.location:
         said["location"] = found.location
+    if found.stage in _SAYS_MORE:
+        for field in ("code", "path", "suggestion"):
+            if getattr(found, field, None):
+                said[field] = getattr(found, field)
     return said
 
 

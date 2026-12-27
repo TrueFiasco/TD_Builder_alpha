@@ -21,7 +21,6 @@ import bootstrap  # noqa: E402
 
 bootstrap.setup()
 
-from meta_agentic.execution import toe_builder_bridge as tb  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 
 pytestmark = pytest.mark.requires_kb
@@ -65,15 +64,17 @@ def test_a_container_position_is_read_the_same_way(tmp_path):
     assert _tile(tmp_path, "c1") == [50, 60]
 
 
-def test_a_changed_name_or_value_is_listed(tmp_path, monkeypatch):
-    real_name, real_value = tb.resolve_param_name, tb.resolve_menu_value
-    monkeypatch.setattr(tb, "resolve_param_name",
-                        lambda t, f, p: "operand" if p == "Operation" else real_name(t, f, p))
-    monkeypatch.setattr(tb, "resolve_menu_value",
-                        lambda p, v: "mult" if v == "times" else real_value(p, v))
+def test_a_changed_name_or_value_is_listed(tmp_path):
+    """A value is written as another word only where the menu rule repairs it, and the line
+    says why (tickets 106 and 107; the word table that wrote "mult" is gone, and "times",
+    which this test gave before, is no word of the menu and is refused)."""
     b = _build(tmp_path, {"name": "c1", "type": "composite", "family": "TOP",
-                          "parameters": {"Operation": "times", "resmult": True}})
-    assert b.adjusted() == ["c1: Operation written as operand with value 'times' written as 'mult'"]
+                          "parameters": {"Operation": "Hard Light", "resmult": True}})
+    assert b.adjusted() == [
+        "c1: Operation value 'Hard Light' written as 'hardlight' (the label of that word)",
+        "c1: Operation written as operand"]
+    assert "operand 0 hardlight\n" in (tmp_path / "p.tox.dir" / "p" / "c1.parm").read_text(
+        encoding="utf-8")
 
 
 def test_a_design_written_as_asked_lists_nothing(tmp_path):
@@ -89,12 +90,12 @@ def test_a_long_list_is_cut_with_a_count():
     assert len(b.adjusted()) == 21 and b.adjusted()[-1] == "... and 5 more"
 
 
-def test_the_answer_carries_it(can_pack, tmp_path, monkeypatch):
+def test_the_answer_carries_it(can_pack, tmp_path):
     import mcp_server as srv
-    monkeypatch.setattr(tb, "resolve_menu_value", lambda p, v: "mult" if v == "times" else str(v))
     design = {"operators": [{"name": "c1", "type": "composite", "family": "TOP",
-                             "parameters": {"operand": "times"}}]}
+                             "parameters": {"operand": "Hard Light"}}]}
     for mode in ("tox", "toe"):
         out = asyncio.run(srv._run_build(None, design, None, f"r_{mode}", str(tmp_path), mode))
         assert out["status"] == "SUCCESS", out
-        assert out["adjusted"] == ["c1: operand value 'times' written as 'mult'"], mode
+        assert out["adjusted"] == ["c1: operand value 'Hard Light' written as 'hardlight' "
+                                   "(the label of that word)"], mode

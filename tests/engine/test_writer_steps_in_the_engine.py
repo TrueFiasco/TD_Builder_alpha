@@ -196,8 +196,7 @@ def test_the_name_step_can_be_stood_in_for():
 
 def test_the_resolver_keeps_its_public_names():
     for name in ("resolve_param_name", "get_all_aliases", "USER_FRIENDLY_ALIASES",
-                 "MENU_VALUE_MAP", "resolve_menu_value", "kb_lists_parameter", "KB_PATH",
-                 "validate_known_issues"):
+                 "kb_lists_parameter", "KB_PATH", "validate_known_issues"):
         assert hasattr(resolver, name), name
     assert resolver.USER_FRIENDLY_ALIASES is param_names.USER_FRIENDLY_ALIASES
     assert resolver.resolve_param_name("lfo", "CHOP", "freq") == "frequency"
@@ -206,14 +205,18 @@ def test_the_resolver_keeps_its_public_names():
     assert "USER_FRIENDLY_ALIASES = {" not in source       # one alias table, the engine's
 
 
-def test_the_value_maps_stay_where_they_were():
-    """Ticket 104 moves the steps before the menu step. The menu step itself
-    (``resolve_menu_value`` and the two value maps) is not touched until ticket 107."""
-    assert resolver.MENU_VALUE_MAP["operand"]["mult"] == "multiply"
-    assert resolver.resolve_menu_value("wavetype", "Sine") == "sin"
-    assert tb.MENU_VALUE_MAP["perlin"] == "perlin2d"
-    assert tb.resolve_menu_value is resolver.resolve_menu_value
-    assert not hasattr(param_names, "resolve_menu_value")
+def test_the_value_maps_are_gone():
+    """Ticket 104 left the menu step itself (``resolve_menu_value`` and the two value maps)
+    for ticket 107, which takes all three away: the menu step writes what the rule says
+    (core/menu_rule.py), from the lists of the KB. No file under ``MCP/`` names them."""
+    for module in (resolver, tb, param_names, menu_values):
+        assert not hasattr(module, "MENU_VALUE_MAP"), module.__name__
+        assert not hasattr(module, "resolve_menu_value"), module.__name__
+    named = [path.relative_to(_REPO_ROOT).as_posix()
+             for path in sorted((_REPO_ROOT / "MCP").rglob("*.py"))
+             if "MENU_VALUE_MAP" in (text := path.read_text(encoding="utf-8", errors="replace"))
+             or "resolve_menu_value" in text]
+    assert named == []
 
 
 @kb
@@ -351,6 +354,9 @@ def test_the_name_step_handed_in_decides_the_name():
 
 
 def _lines(params, td_type, op_type):
+    """The writer alone, on a builder that settled no design: no value was judged, so
+    every value is written as given (ticket 107; what a build writes for a value the rule
+    repairs is in test_menu_values_judged.py)."""
     b = ToxBuilder("no_such_folder", verbose=False)
     return (b._param_lines(params, td_type, op_type, "p/n1", "p", "n1"),
             list(b.build_warnings), list(b._adjusted))
@@ -367,11 +373,10 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
 @kb
 @pytest.mark.parametrize("params, td_type, op_type, lines, warnings, adjusted", [
     ({"freq": 2, "type": "Sine"}, "CHOP:lfo", "lfo",
-     ["frequency 0 2", "wavetype 0 sin"], [],
-     ["n1: freq written as frequency",
-      "n1: type written as wavetype with value 'Sine' written as 'sin'"]),
-    ({"Operation": "mult"}, "TOP:comp", "composite", ["operand 0 multiply"], [],
-     ["n1: Operation written as operand with value 'mult' written as 'multiply'"]),
+     ["frequency 0 2", "wavetype 0 Sine"], [],
+     ["n1: freq written as frequency", "n1: type written as wavetype"]),
+    ({"Operation": "mult"}, "TOP:comp", "composite", ["operand 0 mult"], [],
+     ["n1: Operation written as operand"]),
     ({"Monochrome": True}, "TOP:noise", "noise", ["mono 0 on"], [],
      ["n1: Monochrome written as mono"]),
     ({"Monochrome": True, "mono": False}, "TOP:noise", "noise",
@@ -387,7 +392,7 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
     ({"type": {"value": "Sparse"}, "period": {"value": 7, "mode": "constant"},
       "amp": {"expr": "absTime.seconds"}, "harmon": "me.digits",
       "seed": {"value": "me.digits", "mode": "constant"}}, "TOP:noise", "noise",
-     ["type 0 sparse", "period 0 7", "amp 49 0 absTime.seconds", "harmon 49 0 me.digits",
+     ["type 0 Sparse", "period 0 7", "amp 49 0 absTime.seconds", "harmon 49 0 me.digits",
       "seed 0 me.digits"], [], []),
     # ticket 254: a parameter of one field gets the first value (the rest is named before
     # the build, by design_parts' left_over)
@@ -737,7 +742,8 @@ def test_a_conversion_operators_source_is_handed_over_as_the_builds_own(tmp_path
     b.build_tox({"operators": [{"name": "box1", "type": "box", "family": "SOP"},
                                {"name": "s1", "type": "sopto", "family": "CHOP"}],
                  "connections": [{"from": "box1", "to": "s1"}]}, "p")
-    more = next(more for at, _, more in handed if at == "p/s1")
+    # the first asking is the pass over the menu values, which names nothing of the build's
+    more = next(more for at, _, more in handed if at == "p/s1" and more)
     assert more["own"] == {"sop": "op('box1')"}
     assert list(dict(got)["p/s1"].items()) == [("sop", "op('box1')"), ("attribscope", "P")]
     text = (tmp_path / "p.tox.dir" / "p" / "s1.parm").read_text(encoding="utf-8")
@@ -809,7 +815,7 @@ def written_twice(folder) -> list:
 
 def compare_one_build(design, as_tox, out):
     """Build ``design`` with the menu step watched; compare, node by node, what reached
-    ``resolve_menu_value`` with what ``menu_step`` yields.
+    the writer's menu step (``_menu_word``) with what ``menu_step`` yields.
 
     -> None when the build settled no design (it is refused before the first node), else a
     dict: ``nodes`` compared, ``values`` that reached the menu step, ``own`` of them only
@@ -822,15 +828,32 @@ def compare_one_build(design, as_tox, out):
                   expression. An addition may take the place of a value the design leaves
                   empty (ticket 174), and of no other
       ``chain``   the builder's own working-out of a dictionary is not ``writer_params``'
-      ``twice``   a parameter a file of the build holds more than once (``written_twice``)"""
-    seen, at, facts, chain = {}, [], {}, []
-    real_value = tb.resolve_menu_value
+      ``twice``   a parameter a file of the build holds more than once (``written_twice``)
+      ``missed``  a value the writer sent through the menu step that the pass before the
+                  build had not judged, or that was written as another word than its
+                  verdict says (tickets 106 and 107)
+      ``judged``  td_validate's judgement of the design's menu values is not the build's
+                  (the findings and the sentences said once), or the file of a finished
+                  build does not hold the word a repair names
+    and three counts of the pass: ``checked`` values, ``repaired`` and ``refused``."""
+    seen, at, facts, chain, missed = {}, [], {}, [], []
+    real_value = tb.ToeBuilderBridge._menu_word
     real_lines = tb.ToeBuilderBridge._param_lines
     real_given = tb.ToeBuilderBridge._writer_params
 
-    def menu_value(name, value):
-        seen[at[-1]].append((name, _shown(value)))
-        return real_value(name, value)
+    def menu_value(self, owner, given, written, value, expression=None):
+        seen[at[-1]].append((written, _shown(value)))
+        menus = getattr(self, "_menus", None)
+        judged = menus is not None and menu_values.is_judged(value, expression)
+        verdict = menus.verdict(owner, given, written) if judged else None
+        if judged and verdict is None:
+            missed.append(f"{owner}.{written}: {_shown(value)} was not judged")
+        word = real_value(self, owner, given, written, value, expression)
+        if verdict is not None and word != (verdict.word if verdict.kind == "repair"
+                                            else str(value)):
+            missed.append(f"{owner}.{written}: {_shown(value)} written as {word!r}, the "
+                          f"verdict is {verdict.kind} {verdict.word!r}")
+        return word
 
     def param_lines(self, params, td_type, op_type, full_path, container_path, name):
         at.append(full_path)
@@ -857,10 +880,10 @@ def compare_one_build(design, as_tox, out):
 
     if os.path.isdir(out):
         shutil.rmtree(out)                 # each build in a folder of its own, like a real one
-    tb.resolve_menu_value = menu_value
+    tb.ToeBuilderBridge._menu_word = menu_value
     tb.ToeBuilderBridge._param_lines = param_lines
     tb.ToeBuilderBridge._writer_params = writer_given
-    built = False
+    built, refused_with = False, None
     try:
         if as_tox:
             b = ToxBuilder(str(out), verbose=False)
@@ -871,17 +894,18 @@ def compare_one_build(design, as_tox, out):
             b._collapse = lambda n: None
             b.build_from_design(copy.deepcopy(design), "p")
         built = True
-    except Exception:  # noqa: BLE001 -- a refused build: what it wrote so far is compared
-        pass
+    except Exception as stopped:  # noqa: BLE001 -- a refused build: what it wrote is compared
+        refused_with = getattr(stopped, "judged", None)
     finally:
-        tb.resolve_menu_value = real_value
+        tb.ToeBuilderBridge._menu_word = real_value
         tb.ToeBuilderBridge._param_lines = real_lines
         tb.ToeBuilderBridge._writer_params = real_given
     parts = getattr(b, "_parts", None)
     if parts is None:
         return None
     result = {"nodes": 0, "values": 0, "own": 0, "differ": [], "alone": [], "chain": chain,
-              "twice": written_twice(out) if built else []}
+              "twice": written_twice(out) if built else [], "missed": missed}
+    result.update(_judged_alike(design, b, refused_with, built, as_tox))
 
     def pair(step):
         return step.written, _shown(step.value)
@@ -911,10 +935,41 @@ def compare_one_build(design, as_tox, out):
     return result
 
 
+def _judged_alike(design, b, refused_with, built, as_tox) -> dict:
+    """The ``judged`` sentences and the three counts of ``compare_one_build``."""
+    from core.format_converter import DesignError, FormatConverter
+    theirs = refused_with if refused_with is not None else getattr(b, "_menus", None)
+    if theirs is None:                  # the build stopped before the pass
+        return {"judged": [], "checked": 0, "repaired": 0, "refused": 0}
+    said = []
+    try:
+        ours = FormatConverter().from_builder(copy.deepcopy(design)).menu_findings
+    except DesignError:                 # td_validate refuses the design before it judges
+        ours = None
+    if ours is not None and (ours.findings, ours.notes) != (theirs.findings, theirs.notes):
+        said.append(f"td_validate says {[f.message for f in ours.findings]} and {ours.notes}, "
+                    f"the build {[f.message for f in theirs.findings]} and {theirs.notes}")
+    if (refused_with is not None) != bool(theirs.refused):
+        said.append("a refusal that did not stop the build, or a stop without one")
+    for found in theirs.findings if built else ():
+        if not found.repaired:
+            continue
+        top = b.project_dir / ("p" if as_tox else "project1")
+        written = [key[2] for key in theirs.verdicts
+                   if key[:2] == (found.path, found.param_given)]
+        lines = (top / f"{found.path}.parm").read_text(encoding="utf-8").split("\n")
+        for name in written:
+            if f"{name} 0 {found.candidates[0]}" not in lines:
+                said.append(f"{found.path}.parm has no line '{name} 0 {found.candidates[0]}'")
+    return {"judged": said, "checked": theirs.checked, "refused": len(theirs.refused),
+            "repaired": sum(f.repaired for f in theirs.findings)}
+
+
 def compare_builds(rows, out):
     """``compare_one_build`` over (label, design) rows, both builders: (totals, sentences)."""
-    total = {"designs": 0, "builds": 0, "nodes": 0, "values": 0, "own": 0}
-    said = {"differ": [], "alone": [], "chain": [], "twice": []}
+    total = {"designs": 0, "builds": 0, "nodes": 0, "values": 0, "own": 0, "checked": 0,
+             "repaired": 0, "refused": 0}
+    said = {"differ": [], "alone": [], "chain": [], "twice": [], "missed": [], "judged": []}
     for label, design in rows:
         total["designs"] += 1
         for as_tox in (False, True):
@@ -922,7 +977,7 @@ def compare_builds(rows, out):
             if got is None:
                 continue
             total["builds"] += 1
-            for key in ("nodes", "values", "own"):
+            for key in ("nodes", "values", "own", "checked", "repaired", "refused"):
                 total[key] += got[key]
             for key in said:
                 said[key] += [f"{label} ({'tox' if as_tox else 'toe'}): {d}" for d in got[key]]
@@ -932,17 +987,20 @@ def compare_builds(rows, out):
 @kb
 def test_the_pass_sees_what_the_writer_sends_through_the_menu_step(tmp_path):
     """For every node of every design, in both builders: ``menu_step`` yields exactly the
-    (written name, value) pairs that reach ``resolve_menu_value``, in the same order. The
+    (written name, value) pairs that reach the writer's menu step, in the same order. The
     only values a check of the design alone does not see are the ones the build adds
     itself at write time (a conversion operator's source from its first wire), each an
-    expression. And no ``.parm`` file holds a parameter twice (ticket 156). Run over a
-    whole corpus with ``TD_DESIGN_CORPUS``."""
+    expression. Every value the menu step judges has the verdict of the pass before the
+    build, and is written as that verdict says; td_validate's judgement of the design is
+    the build's, and the file holds each word a repair names (tickets 106 and 107). And no
+    ``.parm`` file holds a parameter twice (ticket 156). Run over a whole corpus with
+    ``TD_DESIGN_CORPUS``."""
     total, said = compare_builds(_corpus(), tmp_path / "out")
     print(f"\nmenu step, the writer against menu_step: {total}; "
           + "; ".join(f"{key} {len(found)}" for key, found in said.items()))
     assert total["builds"] > 300 and total["values"] > 300, total
     assert {key: found[:10] for key, found in said.items()} == \
-        {"differ": [], "alone": [], "chain": [], "twice": []}
+        {"differ": [], "alone": [], "chain": [], "twice": [], "missed": [], "judged": []}
 
 
 def test_a_parameter_a_file_holds_twice_is_named(tmp_path, fake_kb):
@@ -969,6 +1027,47 @@ def test_the_comparison_notices_a_value_the_pass_would_miss(tmp_path, monkeypatc
                         lambda *a, **k: [s for s in real(*a, **k) if s.written != "type"])
     got = compare_one_build(design, True, tmp_path / "b")
     assert got["values"] == 2 and len(got["differ"]) == 1 and "'type'" in got["differ"][0]
+
+
+def test_the_comparison_notices_a_value_the_pass_did_not_judge(tmp_path, monkeypatch, fake_kb):
+    """And a value the writer sends through the menu step without a verdict of the pass
+    is named (the build stops there: test_menu_values_judged.py)."""
+    design = {"operators": [{"name": "n1", "type": "noise", "family": "TOP",
+                             "parameters": {"type": "sparse", "period": 2}}]}
+    assert compare_one_build(design, True, tmp_path / "a")["missed"] == []
+    real = tb._MENU.design_findings
+
+    def blind(parts, **more):
+        judged = real(parts, **more)
+        return judged._replace(verdicts={k: v for k, v in judged.verdicts.items()
+                                         if k[2] != "type"})
+    monkeypatch.setattr(tb._MENU, "design_findings", blind)
+    got = compare_one_build(design, True, tmp_path / "b")
+    assert len(got["missed"]) == 1 and got["missed"][0].startswith("n1.type: ")
+
+
+@kb
+def test_the_comparison_notices_a_build_that_judges_another_way(tmp_path, monkeypatch):
+    """And a build whose judgement is not td_validate's, or whose file does not hold the
+    word of a repair, is named."""
+    design = {"operators": [{"name": "c1", "type": "composite", "family": "TOP",
+                             "parameters": {"operand": "Hard Light"}}]}
+    got = compare_one_build(design, True, tmp_path / "a")
+    assert (got["judged"], got["checked"], got["repaired"], got["refused"]) == ([], 1, 1, 0)
+    refused = dict(design, operators=[dict(design["operators"][0],
+                                           parameters={"operand": "wobble"})])
+    got = compare_one_build(refused, False, tmp_path / "r")
+    assert (got["judged"], got["repaired"], got["refused"]) == ([], 0, 1)
+    monkeypatch.setattr(tb.ToeBuilderBridge, "_menu_word",
+                        lambda self, owner, given, written, value, expression=None: str(value))
+    got = compare_one_build(design, True, tmp_path / "b")
+    assert got["judged"] == ["c1.parm has no line 'operand 0 hardlight'"]
+    monkeypatch.undo()
+    real = tb._MENU.design_findings
+    monkeypatch.setattr(tb._MENU, "design_findings",
+                        lambda parts, **more: real(parts, **more)._replace(findings=()))
+    got = compare_one_build(design, True, tmp_path / "c")
+    assert len(got["judged"]) == 1 and got["judged"][0].startswith("td_validate says [")
 
 
 @kb

@@ -46,10 +46,13 @@ def designs(repo: Path, stage: Path):
             feeds.append("ntoken")
         for feed in feeds:
             type_in = rec["extracted_type"] if feed == "extracted" else rec["n_token"]
-            yield f"track_a:{name}:{feed}", "opnet", {
+            design = {
                 "operators": [{"name": "op0", "type": type_in, "family": rec["family"],
                                "parameters": ta.load_perturbed(rec["family"], rec["gt_name"])}],
                 "connections": [], "project": "opnet"}
+            if hasattr(ta, "made_up_as_raw"):       # not in a checkout before ticket 107
+                ta.made_up_as_raw(design)
+            yield f"track_a:{name}:{feed}", "opnet", design
 
 
 def run(repo: Path, stage: Path, argv):

@@ -259,9 +259,10 @@ def test_p11_validate_pipeline_stages(probe):
     d = r.json()
     assert "valid" in d
     # Stage set: the original 5 + W3a's advisory stages — 2.5 grounding (family-correctness
-    # vs live-TD KB) and 3.5 component_wiring (a component is never a data source, BUG-3).
+    # vs live-TD KB) and 3.5 component_wiring (a component is never a data source, BUG-3) —
+    # + 2.6 menu_values (tickets 106 and 107: every menu value judged by one rule).
     assert set(d.get("stages", {})) == {
-        "schema", "semantic", "grounding", "reference", "component_wiring",
+        "schema", "semantic", "grounding", "menu_values", "reference", "component_wiring",
         "logical", "td_rules"}
 
 

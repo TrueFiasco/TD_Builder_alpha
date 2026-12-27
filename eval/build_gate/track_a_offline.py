@@ -103,6 +103,31 @@ def load_perturbed(family: str, gt_name: str) -> dict:
     return out
 
 
+def made_up_as_raw(design: dict) -> list:
+    """Send the capture's made-up menu texts unchecked; -> the codes it changed.
+
+    Where a menu takes any text, the capture set it to one ending in ``_perturbed``, and
+    TouchDesigner saved it. Such a text is no word of the menu, so the menu rule refuses
+    the whole design (tickets 106 and 107), and this gate measures how a value is written,
+    not whether it is a good one. ``{"raw": text}`` is what both tools write as given.
+    Every other refusal stays one (ST2110 Device CHOP ``driver``, a known residual)."""
+    gc.ensure_paths()
+    import copy
+    from core import design_parts, menu_values
+    try:
+        judged = menu_values.design_findings(design_parts.settle(copy.deepcopy(design)))
+    except Exception:  # noqa: BLE001 -- a design no build reads: its own verdict says so
+        return []
+    params = design["operators"][0]["parameters"]
+    changed = []
+    for found in judged.refused:
+        value = params.get(found.param_given)
+        if isinstance(value, str) and value.endswith("_perturbed"):
+            params[found.param_given] = {"raw": value}
+            changed.append(found.param_given)
+    return changed
+
+
 def captured_perturbed_parm(family: str, gt_name: str) -> dict:
     """The captured op_perturbed.parm of this op (ground truth for serialized form)."""
     inner = gc.tox_expanded_dir() / f"{family}_{gt_name}.tox.dir" / f"sample_{gt_name}"
@@ -258,12 +283,15 @@ def run_one(op_name: str, rec: dict, feed: str, out_dir: Path, toeexpand: Path) 
 
     set_codes = load_perturbed(family, gt_name)
     design = {"operators": [{"name": "op0", "type": type_in, "family": family,
-                             "parameters": set_codes}],
+                             "parameters": dict(set_codes)}],
               "connections": [], "project": "opnet"}
+    sent_raw = made_up_as_raw(design)
 
     out = {"op": op_name, "family": family, "feed": feed, "track": "A",
            "coverage": rec["coverage"], "type_in": type_in,
            "builder_token": rec["builder_token"], "expected_n_token": rec["n_token"]}
+    if sent_raw:
+        out["sent_raw"] = sent_raw
 
     # A type both tools refuse as retired (ticket 278) is not built.
     validated = td_validate_builder(design)

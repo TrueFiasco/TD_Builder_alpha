@@ -1,10 +1,11 @@
 """Validation Pipeline - Orchestrates multi-stage validation.
 
-Runs all 7 validation stages in sequence and aggregates results: schema,
-semantic, grounding, reference, component-source, logical, TD-rules. The stage
-COMMENTS below number to 5 because two arrived as "2.5" and "3.5" (grounding and
-component-source, added in W3a/BUG-3) -- that labelling is why the count has been
-repeatedly under-read as 5 or 6. The list length is 7; count `stages.append`.
+Runs all 8 validation stages in sequence and aggregates results: schema,
+semantic, grounding, menu values, reference, component-source, logical, TD-rules. The
+stage COMMENTS below number to 5 because three arrived as "2.5", "2.6" and "3.5"
+(grounding and component-source, added in W3a/BUG-3; menu values, tickets 106 and 107)
+-- that labelling is why the count has been repeatedly under-read. The list length is 8;
+count `stages.append`.
 """
 
 import sys
@@ -20,6 +21,7 @@ from core.operator_registry import OperatorRegistry
 from .schema_validator import SchemaValidator
 from .semantic_validator import SemanticValidator
 from .grounding_validator import GroundingValidator
+from .menu_values_validator import MenuValuesValidator
 from .reference_validator import ReferenceValidator
 from .component_source_validator import ComponentSourceValidator
 from .logical_validator import LogicalValidator
@@ -34,6 +36,7 @@ class ValidationPipeline:
     1.  Schema - JSON structure validation
     2.  Semantic - Operator/parameter existence
     2.5 Grounding - operator family-correctness vs live-TD KB grounding (advisory)
+    2.6 Menu values - a menu parameter takes one of its words (never stops the pipeline)
     3.  Reference - Connection/parent validity
     3.5 Component wiring - a component is never itself a data source (BUG-3)
     4.  Logical - Type compatibility, cycles
@@ -57,6 +60,7 @@ class ValidationPipeline:
         self.schema_validator = SchemaValidator()
         self.semantic_validator = SemanticValidator(self.registry)
         self.grounding_validator = GroundingValidator()
+        self.menu_values_validator = MenuValuesValidator()
         self.reference_validator = ReferenceValidator()
         self.component_source_validator = ComponentSourceValidator()
         self.logical_validator = LogicalValidator(self.registry)
@@ -101,6 +105,14 @@ class ValidationPipeline:
         stages.append(grounding_report)
         total_errors += len(grounding_report.errors)
         total_warnings += len(grounding_report.warnings)
+
+        # Stage 2.6: Menu values (core/menu_values.design_findings, the judgement both
+        # builders ask before they write). It never stops the pipeline: a wrong menu word
+        # must not hide a wiring or a reference finding.
+        menu_report = self.menu_values_validator.validate(network_json)
+        stages.append(menu_report)
+        total_errors += len(menu_report.errors)
+        total_warnings += len(menu_report.warnings)
 
         # Stage 3: Reference
         reference_report = self.reference_validator.validate(network_json)
@@ -201,7 +213,8 @@ class ValidationPipeline:
         Run single validation stage.
 
         Args:
-            stage_name: Stage name (schema, semantic, reference, logical, td_rules)
+            stage_name: Stage name (schema, semantic, grounding, menu_values, reference,
+                component_wiring, logical, td_rules)
             network_json: Network JSON
 
         Returns:
@@ -211,6 +224,7 @@ class ValidationPipeline:
             "schema": self.schema_validator,
             "semantic": self.semantic_validator,
             "grounding": self.grounding_validator,
+            "menu_values": self.menu_values_validator,
             "reference": self.reference_validator,
             "component_wiring": self.component_source_validator,
             "logical": self.logical_validator,

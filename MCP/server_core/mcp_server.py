@@ -2163,8 +2163,8 @@ def _validate_lists_that_fit(answer: dict) -> dict:
     ones after it. When all of them fit once the long ones are shortened, there is no
     ``not_listed``.
 
-    What says how the design stands is never cut. It is 352 bytes for 400 errors and 780
-    with the seven stage results, which do not grow with the design. Only a budget set
+    What says how the design stands is never cut. It is 352 bytes for 400 errors and 841
+    with the eight stage results, which do not grow with the design. Only a budget set
     near that or under it (``TD_ANSWER_MAX_BYTES``) has no room for one finding: the lists
     are then empty, ``not_listed`` counts every finding, and the answer is that fixed part,
     which can be longer than such a budget. An answer with no finding has nothing to leave out and is never
@@ -2722,10 +2722,10 @@ async def list_tools() -> list[Tool]:
             annotations=READ_ONLY,
             name="td_validate",
             description=(
-                "Validate a TouchDesigner network JSON against the unified 7-stage validation pipeline. "
+                "Validate a TouchDesigner network JSON against the unified 8-stage validation pipeline. "
                 "Returns validation report with errors, warnings, and suggestions. "
-                "Stages: Schema -> Semantic -> Grounding -> Reference -> Component wiring "
-                "-> Logical -> TD Rules."
+                "Stages: Schema -> Semantic -> Grounding -> Menu values -> Reference "
+                "-> Component wiring -> Logical -> TD Rules."
             ),
             inputSchema={
                 "type": "object",

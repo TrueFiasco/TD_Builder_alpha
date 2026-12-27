@@ -136,7 +136,9 @@ def test_what_nobody_can_read_fails_validate_and_build_in_the_same_words(
     ({"pt0tanin": [1, 2, 3]}, 'interpmethod to "cubicbeziertang"'),
     ({"pt0position": [1, 2]}, "has no such field; it has pt0posx"),
     ({"pt0pointrepeat": 2, "enablepointrepeat": True}, 'interpmethod "bspline"'),
-    ({"pt0foo": 2, "attr0customname": "foo", "attr0type": "matrix"},
+    # (until ticket 107 with ``"attr0type": "matrix"``, which is no word of that menu and
+    # now stops the build by the menu rule; five parts is a size the builder does not know)
+    ({"pt0foo": 2, "attr0customname": "foo", "attr0numcomps": 5},
      "does not know how TouchDesigner stores"),
 ])
 def test_a_field_the_operator_lacks_is_left_out_and_said(tmp_path, parameters, words):

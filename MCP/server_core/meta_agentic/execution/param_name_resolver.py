@@ -6,8 +6,9 @@ using the KB data as source of truth.
 
 The name step itself (the alias table, the KB-derived name map, resolve_param_name)
 lives in the engine since ticket 104: MCP/engine/core/param_names.py, where a check of
-a design reads it too. This module keeps its public names and asks the engine. The
-menu value map and resolve_menu_value are still here.
+a design reads it too. This module keeps its public names and asks the engine. A
+menu's value is judged by the engine as well (core/menu_values.design_findings, tickets
+106 and 107): the table of words this module once held is gone.
 
 Author: TERRY (Tool Manager)
 Date: 2024-12-23
@@ -192,120 +193,6 @@ def get_all_aliases(op_type: str, op_family: str) -> Dict[str, str]:
     Returns combined dict of user-friendly aliases and KB-derived mappings.
     """
     return _engine_names().get_all_aliases(op_type, op_family)
-
-
-# ============================================================================
-# MENU VALUE MAPPINGS
-# For menu/enum parameters, TD expects string values not integers
-# ============================================================================
-
-MENU_VALUE_MAP = {
-    # Composite operand - ONLY string aliases, integers pass through directly to TD
-    # TD menu order: 0=add, 1=atop, 2=average, ... (integers work as-is)
-    # BUG-005 FIX: Removed incorrect integer mappings that corrupted values
-    # Each value is a word of the menu, on all eight TOPs with an "operand", and no word of
-    # the menu becomes another one (ticket 320; the KB has no "mult", "diff", "max", "min").
-    "operand": {
-        # String aliases only - integers pass through
-        "add": "add",
-        "over": "over",
-        "screen": "screen",
-        "multiply": "multiply",
-        "mult": "multiply",
-        "subtract": "subtract",
-        "difference": "difference",
-        "diff": "difference",
-        "atop": "atop",
-        "inside": "inside",
-        "outside": "outside",
-        "max": "maximum",
-        "min": "minimum",
-        "average": "average",
-        "xor": "xor",
-        "under": "under",
-        "softlight": "softlight",
-        "soft_light": "softlight",
-    },
-
-    # LFO wavetype
-    "wavetype": {
-        0: "sin",
-        1: "triangle",
-        2: "square",
-        3: "ramp",
-        4: "pulse",
-        "sin": "sin",
-        "sine": "sin",
-        "triangle": "triangle",
-        "square": "square",
-        "ramp": "ramp",
-        "pulse": "pulse",
-    },
-
-    # Noise type
-    "type": {
-        "perlin": "perlin2d",
-        "simplex": "simplex3d",
-        "sparse": "sparse",
-        "random": "random",
-        "hermite": "hermite",
-        "perlin2d": "perlin2d",
-        "simplex3d": "simplex3d",
-    },
-
-    # Math CHOP combine
-    "combine": {
-        0: "off",
-        1: "add",
-        2: "subtract",
-        3: "multiply",
-        4: "divide",
-        5: "average",
-        6: "maximum",
-        7: "minimum",
-        "off": "off",
-        "add": "add",
-        "average": "average",
-        "multiply": "multiply",
-    },
-}
-
-
-def resolve_menu_value(param_name: str, value) -> str:
-    """
-    Resolve a menu parameter value to TD internal string.
-
-    Args:
-        param_name: Parameter name (e.g., "operand", "wavetype")
-        value: User-provided value (int or string)
-
-    Returns:
-        TD internal menu value string
-    """
-    # Python booleans -> TD's canonical toggle literals: True -> "on", False ->
-    # "off". TD's loader actually accepts "on"/"off", "1"/"0" and even
-    # "True"/"False" interchangeably for toggles, so this is output hygiene (match
-    # what TD itself writes), NOT a correctness fix -- the real .parm corruption is
-    # unquoted whitespace (core/parm_text.py), not the bool spelling. Handled
-    # before the menu lookup so a bool never accidentally matches an int menu key
-    # (False == 0, True == 1).
-    if isinstance(value, bool):
-        return "on" if value else "off"
-
-    # (a list is no word of a menu: written as text, and the builder warns)
-    if param_name not in MENU_VALUE_MAP or isinstance(value, (list, tuple)):
-        return str(value)
-
-    menu_map = MENU_VALUE_MAP[param_name]
-
-    if value in menu_map:
-        return menu_map[value]
-
-    # Try lowercase string
-    if isinstance(value, str) and value.lower() in menu_map:
-        return menu_map[value.lower()]
-
-    return str(value)
 
 
 # ============================================================================

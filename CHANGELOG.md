@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased
+
+Not in a release yet. Ticket numbers refer to the maintainers' own list.
+
+### Changed
+
+- **`td_validate` and the build judge every menu value of a design, by one rule** (tickets 106
+  and 107). `"operand": "wobble"` on a Composite TOP was valid and built, and TouchDesigner then
+  showed another entry of the menu. What the build did repair came from a word table that knew
+  the parameter's name and not the operator: it wrote `triangle` on an LFO CHOP, whose word is
+  `tri`. The table is gone. One pass (`menu_values.design_findings`) judges each value the
+  writer sends through its menu step against the operator's own list in the knowledge base, by
+  the rule of the live edit tools (`core/menu_rule.py`). `td_validate` reports it as a stage of
+  its own, `menu_values`, the eighth; the build asks the same pass before it writes a file. The
+  command-line build does the same.
+  - *Repaired:* a label (`Hard Light`), another letter case, an old word, a word that differs
+    only in its signs (`soft_light`) and a position are written as the menu's own word.
+    `td_validate` warns, with the word to write as `suggestion`; the build names each in
+    `adjusted`, with the reason.
+  - *Refused:* a text that is no word of the menu, and a number that is no position or that two
+    entries could mean (Render TOP `antialias` 4). `td_validate` gives an error with a `code`
+    (`INVALID_MENU_VALUE` or `MENU_INDEX_NOT_TOKEN`). The build stops before it writes a file and
+    leaves the output of the build before it as it was; its answer has every refusal in
+    `message` and up to 20 of them as objects in a new list, `refused`. A refusal names the
+    menu's words, the TouchDesigner build the list was read on, and the word likely meant.
+  - *Not judged:* an expression, true and false, a list, a component's own custom parameter, a
+    menu of numbers, a menu the computer fills, and `{"raw": ...}`, which is how to write a
+    value the check refuses. A menu the knowledge base has no list for is named once in a
+    warning, by both tools.
+  - *Where the knowledge base's lists were not compared with TouchDesigner* nothing is refused:
+    labels, letter case and old words are still repaired, everything else is written as given,
+    and one warning says so. `kb-v0.3.0` carries the mark for every operator but the Web DAT.
+  - *No longer guessed:* the short forms the table knew. `mult`, `diff`, `max` and `min` as an
+    `operand`, and `perlin` and `simplex` on a Noise TOP, stop the build, which names the word
+    meant. A number on a `wavetype` is the position in that menu: 2 on an LFO CHOP was written
+    as `square` and is `tri`.
+  - A finding of the new stage carries `code`, `path` and `suggestion` where it has them; the
+    findings of the other stages are as they were. Refusing can be switched off without a
+    release: `REFUSE_NUMBER` and `REFUSE_WORD` in `core/menu_rule.py` turn the refusals of one
+    kind into warnings.
+  - The build gate's Track A sends the made-up menu texts of its capture as `{"raw": ...}`.
+
 ## 0.3.0
 
 The first release that covers TouchDesigner 2025.33550, and a beta: what has been run and what has

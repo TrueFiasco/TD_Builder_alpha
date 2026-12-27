@@ -19,7 +19,7 @@ from typing import Dict, List, Any, Optional
 import yaml
 import logging
 
-from .param_name_resolver import (resolve_param_name, resolve_menu_value, kb_lists_parameter,
+from .param_name_resolver import (resolve_param_name, kb_lists_parameter,
                                   kb_parameter_default)
 from .output_guard import OutputGuard
 from . import packing, working_folder
@@ -300,7 +300,8 @@ _FILES = _import_engine_core("file_parameters", "style")
 # reads the same three modules, so it judges what the build writes.
 _VALUES = _import_engine_core("param_values", "value_and_expr")
 _NAMES = _import_engine_core("param_names", "written_name")
-_MENU = _import_engine_core("menu_values", "menu_step")
+_MENU = _import_engine_core("menu_values", "design_findings")
+_RULE = _import_engine_core("menu_rule", "judge")
 _OFF = _import_engine_core("switched_off", "findings")
 # Menus TouchDesigner fills from the computer it runs on (ticket 325).
 _MACHINE = _import_engine_core("machine_filled", "finding")
@@ -474,45 +475,6 @@ PARAM_NAME_MAP = {
     "hueoffset": "hueoff",
     "satoffset": "satoff",
     "valoffset": "valoff",
-}
-
-# Menu value mapping (label -> internal value)
-MENU_VALUE_MAP = {
-    # Noise types
-    "perlin noise": "perlin2d",
-    "perlin": "perlin2d",
-    "simplex": "simplex3d",
-    "sparse convolution": "sparse",
-    "sparse": "sparse",
-    # Ramp types
-    "radial": "radial",
-    "circular": "radial",
-    "linear": "linear",
-    # Analyze functions
-    "average": "average",
-    "maximum": "maximum",
-    "minimum": "minimum",
-    "rms": "rmspower",
-    "rms power": "rmspower",
-    # Audio filter types
-    "bandpass": "bandpass",
-    "lowpass": "lowpass",
-    "highpass": "highpass",
-    # Composite operands
-    "add": "add",
-    "over": "over",
-    "screen": "screen",
-    "multiply": "multiply",
-    # Blur filter types
-    "gaussian": "gaussian",
-    "box": "box",
-    "directional": "directional",
-    # Force types
-    "curl noise": "curlnoise",
-    "curl": "curlnoise",
-    # Lookup methods
-    "preset": "preset",
-    "dat": "dat",
 }
 
 # NOTE: CONVERSION_OP_REQUIRED_PARAMS is loaded from expertise at module init (see top of file)
@@ -1047,6 +1009,7 @@ class ToeBuilderBridge:
         self._say_what_is_in_a_files_form()
         self._say_what_is_left_empty()
         self._say_what_is_unchecked()
+        self._say_which_menus_are_not_checked()
         self._say_which_size_is_lost()
         self._say_what_is_switched_off()
         self._say_what_the_computer_fills()
@@ -1434,20 +1397,16 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 # A name that stands for several parameters (core/param_groups.py, ticket
                 # 248): the one value is written to each of them.
                 for part in entry.names:
-                    td_value = (param_value if entry.raw
-                                else resolve_menu_value(part, param_value))
+                    td_value = (param_value if entry.raw else self._menu_word(
+                        owner, param_name, part, param_value, entry.expression))
                     if entry.expression:
                         lines.append(_parm_line(part, 49, td_value, entry.expression))
                         self._note_expression(owner, td_type, part)
                     else:
                         lines.append(_parm_line(part, 0, td_value))
                         self._note_named_file(owner, td_type, part, td_value)
-                revalued = (not entry.expression and not isinstance(param_value, bool)
-                            and str(td_value).lower() != str(param_value).lower())
                 self._adjusted[
-                    f"{name}: {param_name} written as {', '.join(entry.names)}"
-                    + (f" with value {str(param_value)[:40]!r} written as "
-                       f"{str(td_value)[:40]!r}" if revalued else "")] = True
+                    f"{name}: {param_name} written as {', '.join(entry.names)}"] = True
                 continue
 
             if param_name in lost and isinstance(param_value, (list, tuple)):
@@ -1457,15 +1416,11 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             # then the sibling rule) and the expression it runs on, given or detected.
             td_param_name = entry.written
 
-            # Resolve the value to TD's serialized form (menu label -> internal value,
-            # bool -> on/off). The former ground_truth.py param-schema validation layer was
-            # INERT since birth (it pointed at a never-shipped corpus and every lookup
-            # fail-soft returned "invalid", so this menu-resolve branch always ran); it was
-            # quarantined in W3a. Name resolution is done above by resolve_param_name against
-            # the shipped KB — the single source of truth. See quarantine/README.md.
-            # {"raw": X} is written as it is and never gets there (ticket 105).
-            td_value = (param_value if entry.kind == _MENU.RAW
-                        else resolve_menu_value(td_param_name, param_value))
+            # The menu step: the value in TouchDesigner's form, true and false as on and
+            # off, a value the rule repairs as the menu's own word (_menu_word, tickets 106
+            # and 107). {"raw": X} is written as it is and never gets there (ticket 105).
+            td_value = (param_value if entry.kind == _MENU.RAW else self._menu_word(
+                owner, param_name, td_param_name, param_value, entry.expression))
 
             expression = entry.expression
             if expression:
@@ -1481,16 +1436,10 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             if listed:      # None where both tools say list_for_one (ticket 253)
                 self._warn(listed)
             # another name, or the parameter's own in another letter case (ticket 156); the
-            # fields of a list of blocks are named with the list (above)
-            renamed = str(td_param_name) != str(param_name) and not entry.whole
-            revalued = (not expression and not isinstance(param_value, bool)
-                        and str(td_value).lower() != str(param_value).lower())
-            if renamed or revalued:
-                self._adjusted[
-                    f"{name}: {param_name}"
-                    + (f" written as {td_param_name}" if renamed else "")
-                    + (f"{' with' if renamed else ''} value {str(param_value)[:40]!r} "
-                       f"written as {str(td_value)[:40]!r}" if revalued else "")] = True
+            # fields of a list of blocks are named with the list (above). A value written as
+            # another word of its menu has a line of its own (_menu_word).
+            if str(td_param_name) != str(param_name) and not entry.whole:
+                self._adjusted[f"{name}: {param_name} written as {td_param_name}"] = True
 
         return _last_of_each(lines)     # a list (t) and one of its components (tx)
 
@@ -3113,7 +3062,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         has the DAT it is written in (core/design_parts.py, which td_validate shares).
         A part no build would write stops the build here, with td_validate's sentence.
         The design passed in is not written to."""
-        self._parts, self._as_tox = None, as_tox
+        self._parts, self._as_tox, self._menus = None, as_tox, None
         if not isinstance(network, dict):
             return network
         meta = network.get("meta")
@@ -3141,6 +3090,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             self._warn(note)
         self._look_at_the_dat_files(parts)
         self._parts = parts
+        self._judge_menu_values(parts)
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
         # warning too); the build goes ahead.
         for w in parts.warnings:
@@ -3185,6 +3135,55 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         parts = getattr(self, "_parts", None)
         for sentence in _BUILT_EMPTY.findings(parts.design) if parts is not None else []:
             self._warn(sentence)
+
+    def _judge_menu_values(self, parts):
+        """Every value of the design that reaches the menu step, judged once, before a file
+        is written (core/menu_values.design_findings, the judgement td_validate reports:
+        tickets 106 and 107). A value the rule refuses stops the build here with every
+        refusal in one exception, so nothing in the output folder has changed. The verdicts
+        stay for the writer (_menu_word)."""
+        judged = _MENU.design_findings(parts, resolve=resolve_param_name)
+        if judged.refused:
+            raise _MENU.Refused(judged)
+        self._menus = judged
+
+    def _menu_word(self, owner: str, given, written: str, value, expression=None):
+        """What the menu step writes for ``value`` of the parameter ``written`` (``given`` in
+        the design) of the operator at ``owner``, its place below the root: on or off for
+        true or false, the menu's own word where the rule repairs the value, which
+        ``adjusted`` then names with the reason, and the value's text otherwise.
+
+        The verdict is the pass's (_judge_menu_values): the writer judges nothing itself,
+        so td_validate, the pass and the file say the same. A value the pass did not see
+        is a fault of this program and stops the build. A writer called without a settled
+        design (a test that calls _write_operator) has no pass and writes as given."""
+        if isinstance(value, bool):
+            return "on" if value else "off"
+        judged = getattr(self, "_menus", None)
+        if judged is None or not _MENU.is_judged(value, expression):
+            return str(value)
+        verdict = judged.verdict(owner, given, written)
+        if verdict is None:
+            raise AssertionError(f"the menu value {owner}.{written} was not judged before "
+                                 f"the build wrote it")
+        if verdict.kind != _RULE.REPAIR:
+            return str(value)
+        self._adjusted[_MENU.repair_said(verdict, value, owner, given)] = True
+        return verdict.word
+
+    def _say_which_menus_are_not_checked(self):
+        """The sentences said once for a design: menu values the KB has no list for, lists
+        that were not compared with TouchDesigner, and a refusal that the rule's switch
+        turned into a warning, each in td_validate's words (core/menu_values.py, tickets 106
+        and 107)."""
+        judged = getattr(self, "_menus", None)
+        if judged is None:
+            return
+        for found in judged.findings:
+            if found.severity == "warning" and not found.repaired:
+                self._warn(found.message)
+        for note in judged.notes:
+            self._warn(note)
 
     def _say_what_is_unchecked(self):
         """One warning that names every parameter the design gave as {"raw": ...}, written
@@ -3769,23 +3768,14 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                                      log=self.log, on_default=_warn_default_top)
 
     def _format_param_value(self, value: Any) -> str:
-        """Format parameter value for .parm file."""
+        """A part of a list (``t: [1, 2, 3]``) that is no text, as a .parm file has it: true
+        and false as on and off. A text of a list is written as given and never comes here,
+        and no menu is written from a list."""
         if isinstance(value, bool):
             return "on" if value else "off"
         elif isinstance(value, (list, tuple)):
             return " ".join(str(v) for v in value)
-        elif isinstance(value, str):
-            # Handle boolean-like strings
-            if value.lower() in ["on", "off", "true", "false"]:
-                return value.lower()
-            # Map menu labels to internal values
-            normalized = value.lower().strip()
-            if normalized in MENU_VALUE_MAP:
-                return MENU_VALUE_MAP[normalized]
-            # Return lowercase for menu values (most TD menus use lowercase)
-            return normalized
-        else:
-            return str(value)
+        return str(value)
 
     def _write_bytes(self, rel_path: str, data: bytes):
         """Write one file of the working folder and add it to the TOC. A component's folder

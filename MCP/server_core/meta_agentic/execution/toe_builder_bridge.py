@@ -1171,10 +1171,9 @@ class ToeBuilderBridge:
         self._write_file("project1.parm",
                          "?\n" + _parm_line("w", 0, resolution[0]) + "\n"
                          + _parm_line("h", 0, resolution[1]) + "\n?\n")
-        # .panel shares the .parm line grammar; same emitter.
-        self._write_file("project1.panel",
-                         "?\n" + _parm_line("screenw", 0, resolution[0]) + "\n"
-                         + _parm_line("screenh", 0, resolution[1]) + "\n?\n")
+        # No project1.panel: TouchDesigner passed over the one written here (it has a form of
+        # its own), and a container without the file has the size "w" and "h" say (read on
+        # 2025.33550, ticket 283).
 
         (self.project_dir / "project1").mkdir(exist_ok=True)
         self.log("  Created project container")
@@ -2067,6 +2066,9 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 + (f" and loads '{file}' once, on opening, in place of what it holds; where that "
                    f"file is missing it shows the error \"File not found\"" if loads else
                    f": it opens with the text in the project, also where '{file}' is there"))
+        # Read on TouchDesigner 2025.33550 (ticket 283): from inside a loaded .tox a component
+        # file is looked for beside the open project. Beside the .tox only where that was
+        # loaded by "externaltox" and the "relpath" of the component around it says so.
         for how, paths in comps.items():
             parts.append(f"the component file(s) it loads {by[how]}: {', '.join(paths)}")
         for absolute, how in ((False, by["relative"]), (True, by["not relative"])):
@@ -3133,16 +3135,17 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self._inputs_at = _WIRES.inputs_at(network, parts.design.copies)
         for sentence in parts.remarks:
             self._warn(sentence)
-        # a table given as null (ticket 215), a list with values left over (ticket 242)
-        for note in parts.notes + parts.left_over:
+        # a table given as null (ticket 215), a list with values left over (ticket 242), the
+        # size of a project where a component is built (ticket 283)
+        for note in parts.notes + parts.left_over + parts.size_notes:
             self._warn(note)
         # a text where a DAT is named (ticket 270), one that may be lost (ticket 296)
         for note in parts.link_texts + parts.unread_texts:
             self._warn(note)
         self._look_at_the_dat_files(parts)
         self._parts = parts
-        # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
-        # warning too); the build goes ahead.
+        # Ticket 219: a parameter whose text finds no operator of the file, ticket 283: a
+        # path only a .toe has (td_validate's warnings too); the build goes ahead.
         for w in parts.warnings:
             self._warn(w)
         # Ticket 278: an operator of a type TouchDesigner deprecated (td_validate's warning

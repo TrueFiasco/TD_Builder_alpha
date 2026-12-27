@@ -530,6 +530,15 @@ def names_of(op) -> set:
     return declared_names(op, params, token)
 
 
+def operator_defaults(op) -> dict:
+    """{name: the default it declares} of the custom parameters of ``op`` that take the name
+    of an operator (``OPERATOR_STYLES``)."""
+    if not has_custom_pars(op):
+        return {}
+    pars, _pages, _problems = check_custom_pars(op, str(op.get("name") or "?"))
+    return {p["name"]: p["defaults"][0][1] for p in pars if p["style"] in OPERATOR_STYLES}
+
+
 # ---------------------------------------------------------------------------
 # Which parameter a name means
 # ---------------------------------------------------------------------------

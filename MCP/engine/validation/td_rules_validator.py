@@ -122,6 +122,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="OPERATOR_NOT_FOUND", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # The size of a .toe's project in a design that is built as a .tox, or may be, and
+            # more values than a size has (core/design.py, ticket 283): without effect.
+            for note in getattr(network_json, "project_size_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="SIZE_NO_EFFECT", stage="td_rules", severity="warning",
+                    message=note, location="resolution", suggestion=None))
             # An operator of a type TouchDesigner deprecated (core/op_types.py, ticket 278),
             # in the words of the build's own warning. A renamed or replaced one is the
             # semantic stage's error.

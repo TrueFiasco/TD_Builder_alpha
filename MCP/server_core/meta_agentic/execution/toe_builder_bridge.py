@@ -3703,10 +3703,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         entry = self.palette_io_map.get(comp)
         if not inner or entry.get("inputs") is None:
             return
+        wire = {"in_op": inner, "source": source, "family": self._source_family(source)}
         for _kind, sentence, _wire, _in_op in _WIRES.into_loaded(
                 comp, entry.get("tox") or "", [d["name"] for d in entry["inputs"]],
-                entry.get("index_authority", True), [{"in_op": inner, "source": source}],
-                self._to_write(comp))[1]:
+                entry.get("index_authority", True), [wire], self._to_write(comp),
+                {d["name"]: d["family"] for d in entry["inputs"]})[1]:
             raise ValueError(sentence)
 
     def _design_single_output(self, entry: dict, source: str, consumer: str = None) -> str:

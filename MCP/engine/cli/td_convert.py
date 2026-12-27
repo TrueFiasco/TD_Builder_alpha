@@ -21,10 +21,12 @@ UNIFIED_SYSTEM_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(UNIFIED_SYSTEM_ROOT))
 
 from api.validate import build_converter
+from cli import files
 
 
 def main():
     """Main CLI entry point."""
+    files.any_letter()
     parser = argparse.ArgumentParser(
         description="Convert TouchDesigner network JSON between format layers",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -71,7 +73,8 @@ Exit codes:
     parser.add_argument(
         "--output", "-o",
         type=Path,
-        help="Output file path (default: print to stdout)"
+        help="Output file path (default: print to stdout). A file there that this program "
+             "did not write is kept under Backup/ beside it"
     )
 
     parser.add_argument(
@@ -87,20 +90,10 @@ Exit codes:
         print(f"Warning: Source and target layers are the same ({args.source_layer})", file=sys.stderr)
         print("No conversion needed. Outputting input as-is.", file=sys.stderr)
 
-    # Check input file exists
-    if not args.input.exists():
-        print(f"Error: File not found: {args.input}", file=sys.stderr)
-        return 2
-
-    # Load JSON
     try:
-        with open(args.input, 'r', encoding='utf-8') as f:
-            input_json = json.load(f)
-    except json.JSONDecodeError as e:
-        print(f"Error: Invalid JSON: {e}", file=sys.stderr)
-        return 2
-    except Exception as e:
-        print(f"Error: Failed to read file: {e}", file=sys.stderr)
+        input_json = files.read_json(args.input)
+    except files.Unreadable as e:
+        print(f"Error: {e}", file=sys.stderr)
         return 2
 
     # Initialize converter
@@ -129,9 +122,8 @@ Exit codes:
     # Output
     try:
         if args.output:
-            # Write to file
-            with open(args.output, 'w', encoding='utf-8') as f:
-                json.dump(output_json, f, indent=indent)
+            # What is there and is not this program's own is kept under Backup/.
+            files.put(args.output, json.dumps(output_json, indent=indent).encode("utf-8"))
             print(f"Converted {args.source_layer} -> {args.target_layer}: {args.output}", file=sys.stderr)
         else:
             # Print to stdout

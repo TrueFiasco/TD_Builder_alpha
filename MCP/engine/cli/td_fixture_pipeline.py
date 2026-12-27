@@ -2,11 +2,12 @@
 """
 td-fixture-pipeline: End-to-end fixture pipeline for real TouchDesigner files.
 
-Current goal (for reverse engineering / future abstraction work):
   toe -> toeexpand (toc/dir) -> lossless JSON -> builder JSON -> build toc/dir -> toecollapse -> toe
 
 Notes:
-- `toeexpand.exe` appears to return exit code 1 even on success (at least on some builds).
+- The project is unpacked into a new folder on every run, so what is read is the project given.
+  Run again into one --out, the pipeline replaces what it wrote there itself; any other file or
+  folder of such a name is kept under Backup/ and named (ticket 274).
 - This pipeline does not guarantee parameter correctness when opening the rebuilt `.toe` in TouchDesigner.
   It guarantees we can mechanically translate between the file/container formats and our JSON layers.
 """
@@ -15,64 +16,55 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
+import os
 import subprocess
 import sys
-from dataclasses import asdict, is_dataclass
-from enum import Enum
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 # Add unified_system to path
 UNIFIED_SYSTEM_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(UNIFIED_SYSTEM_ROOT))
 
+from cli import files
 from core.format_converter import FormatConverter
 from core.lossless_json import to_lossless_json_dict
-from core.unpacking import half_expanded
+from core.unpacking import half_expanded, unpack
 from parsers.lossless_parser import parse_toe_lossless
 from builders.toe_builder import TOEBuilder
+from meta_agentic.execution import working_folder
+from meta_agentic.execution.output_guard import OutputGuard, OutputKeepError
+
+
+class Stopped(RuntimeError):
+    """The pipeline cannot go on. The text says why."""
 
 
 def _find_td_tool(exe_name: str) -> Optional[Path]:
-    # Delegate to the single resolver in paths.py (repo root). This CLI only puts
-    # MCP/engine on sys.path, so add the repo root before importing paths.
-    _repo_root = Path(__file__).resolve().parents[3]   # cli -> engine -> MCP -> repo root
-    if str(_repo_root) not in sys.path:
-        sys.path.insert(0, str(_repo_root))
-    from paths import resolve_td_tool
+    from paths import resolve_td_tool       # the one resolver, in the repository root
     return resolve_td_tool(exe_name)
 
 
-def _run(args: list[str], cwd: Optional[Path] = None, ok_returncodes: set[int] | None = None) -> int:
-    ok_returncodes = ok_returncodes or {0}
-    proc = subprocess.run(args, cwd=str(cwd) if cwd else None)
-    if proc.returncode not in ok_returncodes:
-        raise RuntimeError(f"Command failed (rc={proc.returncode}): {args}")
-    return proc.returncode
-
-
-def _serialize(obj: Any) -> Any:
-    if isinstance(obj, Enum):
-        return obj.value
-    if is_dataclass(obj):
-        return {k: _serialize(v) for k, v in asdict(obj).items() if v is not None}
-    if isinstance(obj, dict):
-        return {k: _serialize(v) for k, v in obj.items() if v is not None}
-    if isinstance(obj, (list, tuple)):
-        return [_serialize(v) for v in obj]
-    return obj
-
-
-def _unpack(toeexpand, project: Path, out_dir: Path) -> Optional[str]:
-    """Unpack `project` beside itself; the sentence for what is missing then, or None."""
-    done = subprocess.run([str(toeexpand), str(project)], cwd=str(out_dir),
-                          stderr=subprocess.PIPE)
-    said = done.stderr or b""
-    print(said.decode("utf-8", errors="replace"), end="", file=sys.stderr)
-    if done.returncode not in (0, 1):
-        raise RuntimeError(f"Command failed (rc={done.returncode}): {toeexpand} {project}")
-    return half_expanded(project.with_name(project.name + ".dir"), said, toeexpand)
+def _unpack(toeexpand, project: Path, copy: Path) -> Path:
+    """Unpack `project` into a new folder and put that in place as `<copy>.dir`, with its
+    `.toc`. toeexpand writes into no folder that is there: it says so and ends as after a good
+    run, so the pipeline read what an earlier run had unpacked."""
+    work = working_folder.fresh(copy.parent, copy.name)
+    try:
+        folder, done = unpack(project, toeexpand, work, timeout_s=None)
+        # Asked first: where it stops at the first file there is no folder either.
+        missing = half_expanded(folder or work / f"p{project.suffix.lower()}.dir", done.stderr,
+                                toeexpand, project.name)
+        if missing:
+            raise Stopped(f"{missing} Or give --out a folder with a shorter path.")
+        if done.returncode not in (0, 1) or folder is None:
+            said = (done.stderr or b"").decode("utf-8", errors="replace").strip()
+            raise Stopped(f"toeexpand could not unpack '{project.name}' (return code "
+                          f"{done.returncode}): {said or 'it gave no reason'}")
+        return OutputGuard(copy.parent, copy.name, files.warn).put_project(
+            folder, folder.with_suffix(".toc").read_bytes())
+    finally:
+        working_folder.discard(work)
 
 
 def _verify_lossless_roundtrip(network, toe_dir: Path, out_dir: Path):
@@ -83,16 +75,9 @@ def _verify_lossless_roundtrip(network, toe_dir: Path, out_dir: Path):
     toc_disk_paths = network.lossless_data.toc_disk_paths
 
     mode = network.metadata.mode or "toe"
-    out_toc = out_dir / f"lossless_roundtrip.{mode}.toc"
-    out_project = out_dir / f"lossless_roundtrip.{mode}"
-    built_toc = TOEBuilder(network, verbose=False).build(out_project, mode=mode)
-    built_dir = built_toc.parent / built_toc.name.replace(".toc", ".dir")
-    if built_toc != out_toc:
-        # normalize name for expected locations (keep output tidy)
-        built_toc.replace(out_toc)
-        built_dir.replace(out_dir / f"lossless_roundtrip.{mode}.dir")
-        built_toc = out_toc
-        built_dir = out_dir / f"lossless_roundtrip.{mode}.dir"
+    built_toc = TOEBuilder(network, verbose=False).build(
+        out_dir / f"lossless_roundtrip.{mode}", mode=mode)
+    built_dir = built_toc.with_suffix(".dir")
 
     out_toc_lines = [ln.strip() for ln in built_toc.read_text(encoding="utf-8").splitlines() if ln.strip()]
     if out_toc_lines != toc_raw_lines:
@@ -108,18 +93,20 @@ def _verify_lossless_roundtrip(network, toe_dir: Path, out_dir: Path):
 
 
 def main() -> int:
+    files.any_letter()
     parser = argparse.ArgumentParser(description="Run a full fixture pipeline for a TouchDesigner .toe/.tox file.")
     parser.add_argument("project", type=Path, help="Input .toe or .tox file")
-    parser.add_argument("--out", type=Path, required=True, help="Output directory for artifacts")
+    parser.add_argument("--out", type=Path, required=True,
+                        help="Output directory for artifacts. A file there that the pipeline "
+                             "did not write is kept under Backup/ in it")
     parser.add_argument("--no-verify-lossless", action="store_true", help="Skip lossless round-trip verification")
     parser.add_argument("--pretty", action="store_true", help="Pretty-print JSON outputs")
     args = parser.parse_args()
 
-    if not args.project.exists():
+    if not args.project.is_file():
         print(f"Error: input file not found: {args.project}", file=sys.stderr)
         return 2
-    mode = args.project.suffix.lower().lstrip(".")
-    if mode not in ("toe", "tox"):
+    if args.project.suffix.lower() not in (".toe", ".tox"):
         print(f"Error: input must be .toe or .tox (got: {args.project.suffix})", file=sys.stderr)
         return 2
 
@@ -129,63 +116,64 @@ def main() -> int:
         print("Error: TouchDesigner CLI tools not found (toeexpand.exe / toecollapse.exe)", file=sys.stderr)
         return 2
 
-    out_dir = args.out
-    out_dir.mkdir(parents=True, exist_ok=True)
+    # Whole paths: toeexpand and toecollapse run in a folder of their own.
+    project, out_dir = args.project.absolute(), args.out.resolve()
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        _run_all(project, out_dir, toeexpand, toecollapse, args)
+    except (Stopped, OutputKeepError, working_folder.WorkingFolderLocked,
+            files.packing.PackedFileIncomplete, subprocess.SubprocessError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
+    return 0
 
-    base = args.project.stem
-    work_project = out_dir / f"{base}.{mode}"
-    shutil.copy2(args.project, work_project)
+
+def _run_all(project: Path, out_dir: Path, toeexpand, toecollapse, args):
+    base, mode = project.stem, project.suffix.lower().lstrip(".")
 
     # toe -> toc/dir
-    print(f"[1/5] toeexpand: {work_project}")
-    missing = _unpack(toeexpand, work_project, out_dir)
-    if missing:
-        print(f"Error: {missing} Or give --out a folder with a shorter path.", file=sys.stderr)
-        return 2
-
-    toe_dir = out_dir / f"{base}.{mode}.dir"
-    if not toe_dir.exists():
-        # toeexpand always uses exact input name; if input already had a different extension naming, fall back.
-        toe_dir = out_dir / f"{work_project.name}.dir"
+    print(f"[1/5] toeexpand: {project}, saved {files.saved(project)}")
+    copy = out_dir / f"{base}.{mode}"
+    toe_dir = _unpack(toeexpand, project, copy)
+    if not (copy.exists() and os.path.samefile(copy, project)):     # --out beside the project
+        files.put(copy, project.read_bytes())
 
     # toc/dir -> lossless JSON
     print(f"[2/5] parse (lossless): {toe_dir}")
     network = parse_toe_lossless(toe_dir, registry=None, verbose=False)
+    print(f"      read: {len(network.operators)} operators{files.stamped(network.metadata)}")
 
     indent = 2 if args.pretty else None
 
     lossless_json_path = out_dir / f"{base}.lossless.json"
-    lossless_payload = to_lossless_json_dict(network)
-    lossless_json_path.write_text(json.dumps(lossless_payload, indent=indent), encoding="utf-8")
+    files.put(lossless_json_path,
+              json.dumps(to_lossless_json_dict(network), indent=indent).encode("utf-8"))
     print(f"      wrote: {lossless_json_path}")
 
     # Optional: verify lossless round-trip
     if not args.no_verify_lossless:
-        print(f"[3/5] verify lossless round-trip")
+        print("[3/5] verify lossless round-trip")
         _verify_lossless_roundtrip(network, toe_dir, out_dir)
         print("      ok")
     else:
-        print(f"[3/5] verify lossless round-trip (skipped)")
+        print("[3/5] verify lossless round-trip (skipped)")
 
     # lossless -> builder JSON
-    print(f"[4/5] convert -> builder JSON")
-    converter = FormatConverter()
-    builder_json = converter.to_builder(network)
+    print("[4/5] convert -> builder JSON")
     builder_json_path = out_dir / f"{base}.builder.json"
-    builder_json_path.write_text(json.dumps(builder_json, indent=indent), encoding="utf-8")
+    files.put(builder_json_path,
+              json.dumps(FormatConverter().to_builder(network), indent=indent).encode("utf-8"))
     print(f"      wrote: {builder_json_path}")
 
-    # builder JSON -> toc/dir -> toe
-    # FIX: Use original lossless network (with raw_files), not rebuilt_network from builder JSON
-    # The builder JSON has no lossless_data, so TOEBuilder refuses it (and it lacks the
-    # .network/.gnode/.panel files)
-    print(f"[5/5] build + toecollapse")
-    rebuilt_project = out_dir / f"{base}.rebuilt.{mode}"
-    rebuilt_toc = TOEBuilder(network, verbose=False).build(rebuilt_project, mode=mode)
-    _run([str(toecollapse), str(rebuilt_toc)], cwd=out_dir)
-    print(f"      wrote: {rebuilt_project}")
-
-    return 0
+    # The parsed project -> toc/dir -> toe. Not the builder JSON: it has no lossless_data, so
+    # TOEBuilder refuses it (and it lacks the .network/.gnode/.panel files).
+    print("[5/5] build + toecollapse")
+    rebuilt_toc = TOEBuilder(network, verbose=False).build(out_dir / f"{base}.rebuilt.{mode}", mode=mode)
+    log = []
+    rebuilt = files.pack(toecollapse, rebuilt_toc, log.append)
+    if rebuilt is None:
+        raise Stopped(" ".join([*log, files.from_before(rebuilt_toc.with_suffix(""))]).strip())
+    print(f"      wrote: {rebuilt}")
 
 
 if __name__ == "__main__":

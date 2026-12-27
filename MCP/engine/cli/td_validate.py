@@ -20,11 +20,20 @@ from pathlib import Path
 UNIFIED_SYSTEM_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(UNIFIED_SYSTEM_ROOT))
 
-from api.validate import build_validation_stack, refused_answer, validate_finding
+from api.validate import (  # noqa: F401  (validate_finding: the tests look for it here)
+    build_validation_stack, refused_answer, report_answer, validate_finding)
+from cli import files
+from core import design as design_reader
+
+
+def _place(found) -> str:
+    """Where a finding is, behind its message, as td_build_project writes it."""
+    return f" ({found.location})" if found.location else ""
 
 
 def main():
     """Main CLI entry point."""
+    files.any_letter()
     parser = argparse.ArgumentParser(
         description="Validate TouchDesigner network JSON",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -79,20 +88,10 @@ Without --json it is one sentence on the error channel, code 2.
 
     args = parser.parse_args()
 
-    # Check input file exists
-    if not args.input.exists():
-        print(f"Error: File not found: {args.input}", file=sys.stderr)
-        return 2
-
-    # Load JSON
     try:
-        with open(args.input, 'r', encoding='utf-8') as f:
-            network_json = json.load(f)
-    except json.JSONDecodeError as e:
-        print(f"Error: Invalid JSON: {e}", file=sys.stderr)
-        return 2
-    except Exception as e:
-        print(f"Error: Failed to read file: {e}", file=sys.stderr)
+        network_json = files.read_json(args.input)
+    except files.Unreadable as e:
+        print(f"Error: {e}", file=sys.stderr)
         return 2
 
     # Initialize components
@@ -129,29 +128,9 @@ Without --json it is one sentence on the error channel, code 2.
 
     # Output results
     if args.json:
-        # JSON output
-        result = {
-            "valid": report.valid,
-            "total_errors": report.total_errors,
-            "total_warnings": report.total_warnings,
-            # One shape for a finding here and in the td_validate tool (ticket 150):
-            # stage, message, severity, and the location when the validator has one.
-            # Every finding is listed: no answer budget cuts a terminal or a file.
-            "errors": [validate_finding(e) for e in report.get_errors()],
-            "warnings": [validate_finding(w) for w in report.get_warnings()]
-        }
-
-        if args.verbose:
-            result["stages"] = {
-                stage.stage: {
-                    "status": stage.status,
-                    "errors": len(stage.errors),
-                    "warnings": len(stage.warnings)
-                }
-                for stage in report.stages
-            }
-
-        print(json.dumps(result, indent=2))
+        # The td_validate tool's answer (tickets 150 and 274), with every finding listed: no
+        # answer budget cuts a terminal or a file.
+        print(json.dumps(report_answer(report, args.verbose), indent=2))
     else:
         # Human-readable output
         use_color = not args.no_color and sys.stdout.isatty()
@@ -183,8 +162,12 @@ Without --json it is one sentence on the error channel, code 2.
         print()
         print(f"Errors: {report.total_errors}")
         print(f"Warnings: {report.total_warnings}")
-        print(f"Operators: {len(network.operators)}")
-        print(f"Connections: {len(network.connections)}")
+        # At any depth, as a build counts them. The converted network holds the top level.
+        operators, connections = (
+            design_reader.counted(network_json) if args.format == "builder" else
+            (len(network.operators), len(network.connections)))
+        print(f"Operators: {operators}")
+        print(f"Connections: {connections}")
 
         # Verbose: Stage details
         if args.verbose:
@@ -205,7 +188,7 @@ Without --json it is one sentence on the error channel, code 2.
             print(f"{RED}{BOLD}Errors:{RESET}")
             print("-" * 70)
             for error in report.get_errors():
-                print(f"  {RED}-{RESET} [{error.stage}] {error.message}")
+                print(f"  {RED}-{RESET} [{error.stage}] {error.message}{_place(error)}")
 
         # Warnings
         if report.total_warnings > 0:
@@ -213,7 +196,7 @@ Without --json it is one sentence on the error channel, code 2.
             print(f"{YELLOW}{BOLD}Warnings:{RESET}")
             print("-" * 70)
             for warning in report.get_warnings():
-                print(f"  {YELLOW}-{RESET} [{warning.stage}] {warning.message}")
+                print(f"  {YELLOW}-{RESET} [{warning.stage}] {warning.message}{_place(warning)}")
 
         print()
 

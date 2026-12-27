@@ -17,6 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+_ENGINE_ROOT = str(Path(__file__).resolve().parents[1])
+if _ENGINE_ROOT not in sys.path:
+    sys.path.insert(0, _ENGINE_ROOT)
+
+from cli import files  # noqa: E402
+
 
 @dataclass(frozen=True)
 class ExpandedValidationResult:
@@ -117,6 +123,7 @@ def _to_json(result: ExpandedValidationResult) -> dict[str, Any]:
 
 
 def main() -> int:
+    files.any_letter()
     parser = argparse.ArgumentParser(
         description="Validate that a TouchDesigner expanded `.toe/.tox.dir` matches its `.toc` file."
     )

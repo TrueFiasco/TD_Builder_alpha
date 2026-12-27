@@ -14,9 +14,14 @@ Each script bootstraps the engine import path and calls into `MCP/engine/cli/`. 
 with `python` as shown above — the install is deps-only (`pyproject.toml` has `packages = []`), so
 **no console commands are installed**.
 
-**What `td_validate.py` answers.** Without `--json` a report to read; with `--json` the answer of
+**What they read.** A JSON file in UTF-8, with or without a byte order mark, or in UTF-16, which
+Windows PowerShell 5.1 writes with `>`. A letter the console cannot show is printed as its code
+(`\u821e`).
+
+**What `td_validate.py` answers.** Without `--json` a report to read, with the number of operators and
+wires at any depth and the place of each finding behind its message; with `--json` the answer of
 the `td_validate` tool: `valid`, `total_errors`, `total_warnings`, `errors` and `warnings`, every
-finding listed. The exit codes:
+finding listed, and `stages` with `--verbose`. The exit codes:
 
 | Code | Means | With `--json` the output holds |
 |---|---|---|
@@ -25,7 +30,8 @@ finding listed. The exit codes:
 | 2 | The command could not check it: a file that is missing or not JSON, no knowledge base, wrong arguments | Nothing; the reason is on the error channel |
 
 A design that is refused before its checks (an operator without a type, a value no build reads, a
-wrapper no build reads) has errors like any other with `--json`: code 1. Without `--json` it is one
+wrapper no build reads, a builder design given with `--format canonical`) has errors like any other with
+`--json`: code 1. Without `--json` it is one
 sentence on the error channel and code 2.
 
 `td_convert.py` ends with 0 when it converted, and with 2 when it did not; the reason is on the
@@ -56,8 +62,10 @@ names each copy. A design that is refused changes nothing. A DAT cannot link a f
 for itself (`show.toe`, `show.toe.dir/...`, `show.components.md`, the folder's record
 `.td_builder_written.json`), and a `.tox` is not built over a component file
 that its own design loads. While a build is at work its files are in `show.toe.new`; such a folder left
-by a program that was stopped can be deleted. `--format lossless` (below) does none of this yet: it
-replaces the unpacked folder and the `.toc` of that name.
+by a program that was stopped can be deleted.
+`--format lossless` (below) and `td_convert.py --output` keep such files in the same way and name each
+copy on the error channel. After a run that built nothing, `td_build.py` says so when a packed file of
+that name is there from before, and when that was saved.
 
 The packed file is read back with `toeexpand`, which comes with `toecollapse`: a file that lacks a part
 of the project is removed, and the answer names the part.
@@ -72,3 +80,7 @@ The older shape with `"nodes"` is refused with a message that shows the one to w
 **Writing a parsed file back.** `--format lossless` takes the `.lossless.json` that
 `MCP/engine/cli/td_fixture_pipeline.py` writes from an existing `.toe`/`.tox` and writes every file back as
 it was read (byte-identical). It writes the folder and the `.toc`; run `toecollapse` on the `.toc`.
+
+`td_fixture_pipeline.py project.tox --out folder` unpacks the project anew on every run, says which file
+it read and when that was saved, and can be run again into the same folder: it replaces what it wrote
+there itself and keeps any other file under `Backup/`.

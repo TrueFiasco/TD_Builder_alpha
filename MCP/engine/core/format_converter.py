@@ -1196,9 +1196,14 @@ class FormatConverter:
 
         Returns:
             TDNetwork in Extended format
+
+        Raises DesignError for what is no canonical file (core/design.py, ticket 274).
         """
-        string_table = canonical_json.get("string_table", [])
-        compressed_nodes = canonical_json.get("compressed_nodes", [])
+        problems = _design.canonical_problems(canonical_json)
+        if problems:
+            raise DesignError(problems)
+        string_table = canonical_json["string_table"]
+        compressed_nodes = canonical_json["compressed_nodes"]
 
         # Create metadata
         meta = canonical_json.get("metadata", {})

@@ -29,7 +29,7 @@ import mcp_server as srv  # noqa: E402
 import paths  # noqa: E402
 import stand_in_tools  # noqa: E402
 from cli import td_fixture_pipeline as pipeline  # noqa: E402
-from core import component_manifest  # noqa: E402
+from core import component_manifest, unpacking  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from parsers.lossless_parser import parse_toe_lossless  # noqa: E402
 
@@ -354,14 +354,10 @@ def test_lengths_and_line_ends_are_read_as_they_are(tmp_path):
 
 
 def _pipeline(monkeypatch, packed, out):
-    monkeypatch.setattr(pipeline, "_find_td_tool", lambda name: Path(name.partition(".")[0]))
-
-    def run(args, cwd=None, **kw):
-        code, said = getattr(stand_in_tools, {"toeexpand": "expand", "toecollapse": "collapse"}[
-            Path(args[0]).name])(Path(args[1]))
-        return SimpleNamespace(returncode=code, stdout=b"", stderr=said.encode())
-
-    monkeypatch.setattr(subprocess, "run", run)
+    from meta_agentic.execution import packing
+    stand_in_tools.install(monkeypatch)
+    monkeypatch.setattr(unpacking, "subprocess", packing.subprocess)
+    monkeypatch.setattr(pipeline, "_find_td_tool", lambda name: name.partition(".")[0])
     monkeypatch.setattr(sys, "argv", ["td_fixture_pipeline.py", str(packed), "--out", str(out)])
     return pipeline.main()
 

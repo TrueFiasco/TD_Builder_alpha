@@ -9,7 +9,8 @@ They behave as the real programs of 2025.33550 were measured to (ticket 209):
   case both come back under one spelling where the disk does not tell them apart.
 - toeexpand writes ``<file>.dir`` and ``<file>.toc`` beside the file and returns 1. At the
   first path that is too long for Windows it stops, says "Unable to create file '...'", lists
-  what it wrote so far and returns 0 (tickets 228 and 252).
+  what it wrote so far and returns 0 (tickets 228 and 252). Into a folder that is there it
+  writes nothing, says so, and ends as after a good run (tickets 175 and 274).
 The packed file itself has a form of its own (MAGIC and JSON); no test may depend on it.
 
 In one process: ``install(monkeypatch)``. As programs: ``write_programs(folder)``.
@@ -67,6 +68,9 @@ def expand(packed: Path) -> "tuple[int, str]":
         return 1, f"{packed.name} is not a file toeexpand can read\r\n"
     held = json.loads(data[len(MAGIC):].splitlines()[0])
     folder = packed.with_name(packed.name + ".dir")
+    if folder.exists():
+        return 1, (f"Warning. Directory {folder.as_posix()} already exists\r\n"
+                   f"Please remove it before continuing\r\n")
     code, said = 1, f"{packed.name} expanded into directory {packed.name}.dir\r\n"
     lines = [held["header"]] if held["header"] else []
     for rel, content in held["files"]:

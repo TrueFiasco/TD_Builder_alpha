@@ -83,6 +83,25 @@ def validate_finding(found) -> dict:
     return said
 
 
+def report_answer(report, verbose: bool = False) -> dict:
+    """The answer for a design that was checked, with every finding listed. The td_validate
+    tool and ``td_validate.py --json`` both answer with it (ticket 274: ``stages`` had
+    another shape on the command line)."""
+    answer = {
+        "valid": report.valid,
+        "total_errors": report.total_errors,
+        "total_warnings": report.total_warnings,
+        "errors": [validate_finding(e) for e in report.get_errors()],
+        "warnings": [validate_finding(w) for w in report.get_warnings()],
+    }
+    if verbose:
+        answer["stages"] = {stage.stage: {"passed": stage.status == "PASS",
+                                          "errors": len(stage.errors),
+                                          "warnings": len(stage.warnings)}
+                            for stage in report.stages}
+    return answer
+
+
 def refused_answer(problems) -> dict:
     """The answer for a design that is refused before its checks: one error per sentence of
     ``problems`` (``core.format_converter.DesignError``). The sentences name the node and

@@ -7,11 +7,28 @@ import sys
 from pathlib import Path as PathLib
 sys.path.insert(0, str(PathLib(__file__).parent.parent))
 
+import difflib
 from typing import List, Dict, Any
+from core.component_registry import palette_name
+from core import op_types
 from core.item_lists import is_item
+from core.menu_values import names_written
+from core.one_plane import reads as is_a_turn
 from core.param_groups import block_zero
+from core.param_names import TAKEN_BUT_NOT_LISTED
 from core.models import ValidationError, StageReport, OperatorFamily, TDNetwork
+from core.op_types import resolve as token_of
 from core.operator_registry import OperatorRegistry
+
+
+def _below_root(path: str, name) -> str:
+    """The operator's path below the root, as the design reader's warnings give it
+    (``rig/f1``): a nested operator's path starts with the root (``/project1/rig/f1``), a
+    top-level one's is its name (``/f1``)."""
+    parts = str(path or "").strip("/").split("/") if str(path or "").startswith("/") else []
+    if not parts or not parts[-1]:
+        return str(name or path)
+    return "/".join(parts[1:] if len(parts) > 1 else parts)
 
 
 class SemanticValidator:
@@ -53,8 +70,11 @@ class SemanticValidator:
             # (FormatConverter.from_builder, by its place in ``operators``): its own,
             # never unknown.
             declared = getattr(network_json, "custom_par_names", None) or {}
-            operators_data = [self._operator_to_dict(op, declared.get(place))
-                              for place, op in enumerate(network_json.operators)]
+            uniforms = getattr(network_json, "uniform_names", None) or {}
+            operators_data = [
+                {**self._operator_to_dict(op, declared.get(place)),
+                 "uniform_names": uniforms.get(place)}
+                for place, op in enumerate(network_json.operators)]
             # The nodes of a builder design below its top-level operators (containers and
             # what is inside them, at any depth): FormatConverter.from_builder keeps them
             # here, read by core/design.py as the builder writes them. They come with
@@ -112,6 +132,9 @@ class SemanticValidator:
             # are in no KB list. On another family they have no effect and declare nothing.
             custom = (set(operator.get("custom_parameters") or ())
                       if family == OperatorFamily.COMP else set())
+            # A value under the name of a uniform the operator lists is that uniform's
+            # (core/glsl_uniforms.py, ticket 272).
+            custom |= set(operator.get("uniform_names") or ())
             param_errors = self._validate_parameters(family, type_name, parameters, index, path,
                                                      where, custom)
             errors.extend(param_errors)
@@ -168,19 +191,49 @@ class SemanticValidator:
 
         # Check if operator exists in registry
         if not self.registry.validate_operator_type(family, type_name):
-            # Try to find similar operators
+            # The near names and a palette component of that name stand in the sentence,
+            # which td_build_project gives too (ticket 251).
             similar = self._find_similar_operators(family, type_name)
             suggestion = f"Did you mean one of: {', '.join(similar[:3])}?" if similar else \
                         f"Check available {family_str} operators in registry"
+            message = f"Operator type '{family_str}:{type_name}' does not exist"
+            # 'Noise' with "family": "TOP" is the Noise TOP in another letter case, not the
+            # palette's noise component: that advice only where the family has no such type.
+            component = palette_name(type_name)
+            if component and not self.registry.validate_operator_type(
+                    family, str(type_name).lower()):
+                message += (f". '{component}' is a component of the palette: write "
+                            f"\"palette\": \"{component}\" in place of \"type\" and "
+                            f"\"family\"")
+            if similar:
+                message += f". {suggestion}"
 
             errors.append(ValidationError(
                 code="UNKNOWN_OPERATOR_TYPE",
                 stage="semantic",
                 severity="error",
-                message=f"Operator type '{family_str}:{type_name}' does not exist",
+                message=message,
                 location=f"{where}.type",
                 path=path,
                 suggestion=suggestion
+            ))
+            return errors, family
+
+        # Ticket 278: a type TouchDesigner renamed or replaced is refused, in the words the
+        # lookup tools use (core/op_types.py). A deprecated one is a warning of the design
+        # reader's (core/design_parts.py), which the build gives too.
+        gone = op_types.retired(f"{family_str}:{type_name}")
+        if gone is not None and gone.refused:
+            errors.append(ValidationError(
+                code="RETIRED_OPERATOR_TYPE",
+                stage="semantic",
+                severity="error",
+                message=op_types.retired_sentence(_below_root(path, operator.get("name")),
+                                                  f"{family_str}:{type_name}"),
+                location=f"{where}.type",
+                path=path,
+                suggestion=(f'Use "type": "{gone.successor_type}" with "family": '
+                            f'"{gone.successor_family}"') if gone.successor_type else None
             ))
 
         return errors, family
@@ -196,6 +249,7 @@ class SemanticValidator:
         # Get parameter specs from registry
         param_specs = self.registry.get_parameters(family, type_name)
         param_codes = {spec.code for spec in param_specs}
+        written = None      # {name as given: the names a build writes it under}, once needed
 
         # Check each parameter
         for param_name, param_value in parameters.items():
@@ -209,6 +263,20 @@ class SemanticValidator:
                 # field (``vec1name`` beside ``vec0name``): the KB lists block 0 (ticket 248).
                 zero = block_zero(f"{family.value}:{type_name}", param_name)
                 if zero and self.registry.has_parameter(family, type_name, zero):
+                    continue
+                # ``rz`` on an operator with one angle: the build writes it as that angle, or
+                # says what it leaves out, and so does the td_rules stage (ticket 291).
+                if is_a_turn(f"{family.value}:{type_name}", param_name):
+                    continue
+                # A word or a label the build writes under another name is judged by that one
+                # (``freq`` of an LFO CHOP, ``translate`` of a Geometry COMP, "Filter Size" of a
+                # Blur TOP), and one it leaves out is the td_rules stage's (ticket 273).
+                if written is None:
+                    written = self._names_written(family, type_name, parameters)
+                token, names = written
+                if param_name in names and all(
+                        name != param_name and self._is_parameter(family, type_name, token, name)
+                        for name in names[param_name]):
                     continue
                 spec = self.registry.get_operator(family, type_name)
                 current = spec.current_name(param_name) if spec else None
@@ -239,18 +307,56 @@ class SemanticValidator:
 
         return errors
 
+    @staticmethod
+    def _names_written(family: OperatorFamily, type_name: str, parameters: Dict[str, Any]):
+        """(the operator's build token, ``menu_values.names_written`` of its parameters);
+        nothing written where no KB can be asked."""
+        token = token_of(type_name, explicit_family=family.value)
+        try:
+            return token, names_written(parameters, token, type_name)
+        except (OSError, ValueError):
+            return token, {}
+
+    def _is_parameter(self, family: OperatorFamily, type_name: str, token: str,
+                      name: str) -> bool:
+        """Whether ``name`` is a parameter the operator has: one the KB lists, one of a later
+        block of a sequence, one the KB is known to lack or an old name (``param_names``)."""
+        zero = block_zero(token, name)
+        return (self.registry.has_parameter(family, type_name, name)
+                or bool(zero) and self.registry.has_parameter(family, type_name, zero)
+                or name in TAKEN_BUT_NOT_LISTED.get(token, ()))
+
     def _find_similar_operators(self, family: OperatorFamily, type_name: str) -> List[str]:
-        """Find similar operator types (for suggestions)."""
-        all_ops = self.registry.get_operators_by_family(family)
-
-        # Simple string matching
-        similar = []
-        for op in all_ops:
-            op_type = op.op_type.split(':')[1]
-            if type_name.lower() in op_type.lower() or op_type.lower() in type_name.lower():
-                similar.append(op_type)
-
-        return similar[:5]  # Return top 5
+        """Up to five types of ``family`` near ``type_name``: the one it is in another letter
+        case (``Noise``: ``noise``), the ones that hold it (``moviefile``: ``moviefilein``,
+        ``moviefileout``), then the ones it holds that are longer than three letters
+        (``noisetop``: ``noise``), then the closest by spelling. A short type such as ``in``
+        is in many words and says nothing (ticket 251). A type TouchDesigner retired
+        (``core/op_types.py``) is never one: in its place comes the type the KB names as its
+        successor in the family (``forcee``: ``forceradial``, not ``force``), or nothing."""
+        known = {}
+        for op in self.registry.get_operators_by_family(family):
+            op_type = op.op_type.split(':', 1)[-1]
+            known.setdefault(op_type.lower(), op_type)
+        low = str(type_name).lower()
+        same = [low] if low in known and known[low] != type_name else []
+        holds = sorted(k for k in known if low and low in k and k != low)
+        held = sorted((k for k in known if len(k) > 3 and k in low and k != low),
+                      key=len, reverse=True)
+        close = difflib.get_close_matches(low, list(known), n=5, cutoff=0.8)
+        fam = getattr(family, "value", family)
+        near = []
+        for k in dict.fromkeys(same + holds + held + close):
+            gone = op_types.retired(f"{fam}:{k}")
+            if gone is None:
+                near.append(known[k])
+                continue
+            # the word the retired type's own sentence gives (glsladv for GLSL Advanced POP)
+            after = str(gone.successor_type or "").lower()
+            if after and gone.successor_family == fam and not op_types.retired(f"{fam}:{after}") \
+                    and self.registry.validate_operator_type(family, after):
+                near.append(known.get(after, after))
+        return list(dict.fromkeys(near))[:5]
 
 
 def validate_semantics(network_json: Dict[str, Any], registry: OperatorRegistry = None) -> StageReport:

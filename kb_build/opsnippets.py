@@ -105,11 +105,9 @@ def decode_td_text(data: bytes) -> Optional[str]:
 
 
 def _clean_value(v):
-    """A .parm value string as the corpus records it: one pair of quotes
-    stripped, numbers as numbers."""
+    """A parameter's value as the corpus records it: numbers as numbers. The parser gives
+    the text itself, without the file's quotes."""
     s = str(v)
-    if len(s) >= 2 and s[0] == s[-1] == '"':
-        s = s[1:-1]
     if re.fullmatch(r"-?\d+", s):
         return int(s)
     if re.fullmatch(r"-?(\d+\.\d*|\.\d+|\d+)(e-?\d+)?", s, re.I):

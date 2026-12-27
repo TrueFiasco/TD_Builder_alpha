@@ -53,10 +53,16 @@ A failed `onCook` of a Script CHOP or Script DAT is in `errors()` of that operat
 next cook (2025.33550). A failed callback of an Execute DAT leaves `errors()` and
 `warnings()` empty; its traceback is only in `scriptErrors()` of that DAT. **Any write to
 the DAT's text clears it**, the same broken text too: let the callback run before you call
-it repaired (read on a Parameter Execute DAT, 2025.33550). `get_error_summary`,
-`get_cook_errors` and `get_td_node_errors` find both. A Script operator that cooks once and
-never again, cooks every frame or needs state between cooks: see the Script operator rows
-of [errors-and-symptoms.md](errors-and-symptoms.md).
+it repaired (read on the Parameter, CHOP and DAT Execute DAT and the Execute DAT,
+2025.33550). A syntax error in the new text is not reported when you write it, only when the
+callback should run; `errors()` may show it then too (read on the last three).
+`get_error_summary`, `get_cook_errors` and `get_td_node_errors` find both.
+
+An `onStart` that your own script runs with `par.startpulse.pulse()` is the exception: its
+failure is not on the DAT, so look in that script's Stderr (2025.33550).
+
+A Script operator that cooks once and never again, cooks every frame or needs state between
+cooks: see the Script operator rows of [errors-and-symptoms.md](errors-and-symptoms.md).
 
 What `onCook` reads makes the operator cook again when it changes: a TOP's `.width`, a
 channel, a parameter's value, a DAT's `.text`, `fetch()`. `passive(op(...))` did not

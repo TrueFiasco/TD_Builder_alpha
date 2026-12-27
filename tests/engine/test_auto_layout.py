@@ -56,7 +56,7 @@ def _overlaps(design):
 
 
 def _glsl(name, **kw):
-    return {"name": name, "type": "glsl", "family": "TOP",
+    return {"name": name, "type": "glsl", "family": "TOP", "keep_helpers": True,    # ticket 337
             "shader": "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n", **kw}
 
 

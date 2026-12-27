@@ -4,7 +4,7 @@ The ``import_modules`` DAT inside ``mcp_webserver_base.tox`` finds the modules
 (a ``modules`` folder on disk, or the copy embedded in the standalone .tox; see
 ``MCP/td-webserver/import_modules.py``) and then delegates here.
 
-``setup(modules_path, schema_text=None, source=None)`` takes everything as
+``setup(modules_path, schema_text=None, source=None, risk_text=None)`` takes everything as
 arguments (no ``parent()``, no ``td``), so it is importable and testable offline.
 """
 
@@ -12,7 +12,7 @@ import json
 import os
 
 
-def setup(modules_path, schema_text=None, source=None):
+def setup(modules_path, schema_text=None, source=None, risk_text=None):
 	"""Load the OpenAPI schema and publish it on the ``mcp`` package.
 
 	Called by the ``import_modules`` bootstrap AFTER the modules are importable.
@@ -23,9 +23,13 @@ def setup(modules_path, schema_text=None, source=None):
 
 	``schema_text`` is the schema's contents when it comes from the copy embedded
 	in the .tox; otherwise the schema is looked up on disk under ``modules_path``.
+	``risk_text`` is the same for ``live_tool_risk.json``: it goes to
+	``mcp.live_tool_risk_text``, where the API controller takes it for read-only mode
+	(None: ``tier_policy`` looks for the file on disk).
 	"""
 	import mcp
 
+	mcp.live_tool_risk_text = risk_text
 	mcp.modules_source = dict(source) if source else {"kind": "disk", "path": modules_path}
 	if schema_text is not None:
 		schema_path = "the copy embedded in the .tox"

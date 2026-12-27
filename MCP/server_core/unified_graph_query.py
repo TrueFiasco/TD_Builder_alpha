@@ -69,6 +69,8 @@ class UnifiedGraphQuery:
 
         # Also load enriched wiki (with ground truth params)
         self.enriched_wiki = {}
+        self._operators_file = None          # the operators.json this graph has parsed
+        self._operator_identities = []
         self.enriched_loaded = False
         # The wiki pages of operators.json's `concepts` list, as stored: the offline
         # server reads them through get_operator_info (guide_pages.py, ticket 56).
@@ -187,6 +189,13 @@ class UnifiedGraphQuery:
                 print(f"  Loading enriched wiki (ground truth params)...")
                 with open(enriched_path, 'r', encoding='utf-8') as f:
                     enriched_data = json.load(f)
+                # For the search's router, which else parses these 38 MB a second time
+                # (operator_identities_in).
+                self._operators_file = enriched_path.resolve()
+                self._operator_identities = [
+                    {'name': op.get('name'), 'python_class': op.get('python_class'),
+                     'family': op.get('family')}
+                    for op in enriched_data.get('operators', []) if isinstance(op, dict)]
 
                 # Index by operator name
                 for op in enriched_data.get('operators', []):
@@ -294,6 +303,23 @@ class UnifiedGraphQuery:
     def edges(self):
         """Return edges from enhanced graph (for compatibility)"""
         return self.enhanced_graph_query.edges
+
+    def operator_identities_in(self, kb_root) -> Optional[List[Dict]]:
+        """Name, class and family of every operator, if this graph has parsed
+        ``<kb_root>/operators.json``; else None, and the caller reads its own file.
+
+        The search's router needs these three of each operator. Handing them over saves
+        it a second parse of the file (about 1 s at the start)."""
+        # getattr: a graph made without its load (the tests) has parsed nothing
+        identities = getattr(self, "_operator_identities", None)
+        parsed = getattr(self, "_operators_file", None)
+        if not identities or parsed is None:
+            return None
+        try:
+            same = (Path(kb_root) / "operators.json").resolve() == parsed
+        except OSError:
+            return None
+        return identities if same else None
 
     def get_operator_info(self, operator_name: str) -> Optional[Dict]:
         """
@@ -608,23 +634,29 @@ class UnifiedGraphQuery:
         hits = difflib.get_close_matches(_compact_op_key(name), list(by_key), n=n, cutoff=0.6)
         return [by_key[h] for h in hits]
 
-    def operator_names_by_family(self, family: str) -> Dict[str, List[str]]:
+    def operator_names_by_family(self, family: str) -> Dict[str, list]:
         """Documented operator names of a family, from operators.json.
 
-        {"operators": names with a live build token (creatable in the TouchDesigner
-        build the KB was grounded on), "no_build_token": documented names without
-        one (retired, renamed or never creatable)}. Empty lists when the
+        {"operators": the names a design may build, "retired": [{"name", "lifecycle",
+        "successor"}] for each one TouchDesigner renamed, replaced or deprecated}. The
+        KB's ``lifecycle`` decides, never a missing build token: Annotate, Button and
+        Slider COMP have none and are sound (ticket 278). Empty lists when the
         documentation did not load."""
         fam = (family or '').strip().upper()
-        real, other = [], []
+        real, retired = set(), {}
         for info in getattr(self, 'enriched_wiki', {}).values():
             if (info.get('family') or '').upper() != fam:
                 continue
             name = info.get('operator_name')
-            if name:
-                (real if ':' in (info.get('build_token') or '') else other).append(name)
-        return {"operators": sorted(set(real), key=str.lower),
-                "no_build_token": sorted(set(other), key=str.lower)}
+            if not name:
+                continue
+            if info.get('lifecycle'):
+                retired[name] = {"name": name, "lifecycle": info['lifecycle'],
+                                 "successor": info.get('successor')}
+            else:
+                real.add(name)
+        return {"operators": sorted(real, key=str.lower),
+                "retired": [retired[n] for n in sorted(retired, key=str.lower)]}
 
     def parameter_usage_summary(self, ref: Dict[str, Any], parameter_name: Optional[str],
                                 top_values: int = 8, example_ids: int = 3) -> Dict[str, Any]:

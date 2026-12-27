@@ -108,6 +108,8 @@ def fake_kb(monkeypatch):
     monkeypatch.setattr(param_names, "_kb_cache", {str(kb_operators_path()): _FAKE_KB})
     monkeypatch.setattr(param_names, "_param_cache", {})
     monkeypatch.setattr(resolver, "_kb_cache", None)
+    # nor the starting values the KB in use may hold (0.3.0 has them, 0.2.2 had none)
+    monkeypatch.setattr(tb._STARTS, "load", lambda source=None: tb._STARTS.read(_FAKE_KB))
 
 
 def _op(kind, params, *, key="parameters", name="n1"):
@@ -163,7 +165,7 @@ def _parm(root, op="n1"):
     return [line for line in text.splitlines() if line not in ("?", "")]
 
 
-NEITHER = [0.3, 2, -1, 0.9, "0.3", "2", "-1", "", "nosuch", "disabled", "on off", [1], [0, 1], []]
+NEITHER = [0.3, 2, -1, 0.9, "0.3", "2", "-1", "", "nosuch", "disabled", "on off", []]
 
 
 @both
@@ -176,6 +178,18 @@ def test_what_is_neither_on_nor_off_is_left_out_and_both_tools_say_the_same(
         f"'n{i}': \"threshold\" is a switch (Release = Trigger Threshold), and "
         f"{json.dumps(value)} is neither on nor off, so it was left out. Write true or false."
         for i, value in enumerate(NEITHER)]
+
+
+@both
+def test_a_list_with_values_is_judged_by_its_first_value(tmp_path, fake_kb, mode):
+    """A list for a parameter of one field is its first value (ticket 254): that value is
+    judged as if it were given alone, and the rest of the list has its own warning."""
+    lines, said = _build_each(tmp_path, [("CHOP:trigger", {"threshold": value})
+                                         for value in ([1], [0, 1], [True], [0.3])], mode)
+    assert lines == [["threshold 0 1"], ["threshold 0 0"], ["threshold 0 on"], []]
+    assert [m.split(" If a ")[0] for m in said] == [
+        "'n3': \"threshold\" is a switch (Release = Trigger Threshold), and 0.3 is neither on "
+        "nor off, so it was left out. Write true or false."]
 
 
 @both
@@ -289,7 +303,8 @@ ALIKE = [
     ("CHOP:beat", "beat", 4, None),             # nothing sounds like it
     ("CHOP:trail", "resample", "fast", None),   # nothing that takes a text
     ("CHOP:trail", "resample", "", None),
-    ("CHOP:trail", "resample", [200], None),
+    # a list of one value is that value (ticket 254), so it is a number here
+    ("CHOP:trail", "resample", [200], "If a number was meant, see samples (Resample)."),
 ]
 
 

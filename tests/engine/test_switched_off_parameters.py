@@ -74,12 +74,11 @@ def _said(answer):
 def _findings(design, as_tox=False):
     """What the rule says of a design, without the two tools."""
     from core import design_parts, node_layout, switched_off, wires
-    design = copy.deepcopy(design)
+    tree = design_parts.settle(copy.deepcopy(design), as_tox=as_tox).design
     reached: set = set()
-    wires.design_wire_problems(design, lambda node: None, lambda node: None, [],
-                               docked_specs=node_layout.load_docked_specs(), as_tox=as_tox,
-                               reached=reached)
-    return switched_off.findings(design_parts.settle(design, as_tox=as_tox).design, reached)
+    wires.design_wire_problems(tree.network, lambda node: None, lambda node: None, [],
+                               docked_specs=node_layout.load_docked_specs(), reached=reached)
+    return switched_off.findings(tree, reached)
 
 
 # ---------------------------------------------------------------------------

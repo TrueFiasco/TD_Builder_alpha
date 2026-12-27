@@ -28,9 +28,20 @@ What each name is, and the proof:
   on the component and works only inside it.
 - The Lister has no CHOP output: its outputs are the DATs `out_table` and
   `out_selected`; the selection is its `Selectedrows` parameter.
+- A palette widget's channel is not called `v1` or `u`. It is `Value` on most, and what its
+  parameter `Valname0` says; a drop-down menu gives no channel at `valueOut`, a table (all
+  fourteen widgets of the catalogue read on 25 December 2026, ticket 316).
 - `TDTexCoord()` gives no texture coordinates on POP geometry, with no error.
 - In a parameter, `../name` climbs out of the operator's network; a sibling is
   its bare name.
+- A SOP to CHOP takes in `renamescope` one name for each value of the attributes
+  in `attribscope`. With `tx ty tz u v` for `P uv` it fails and gives no channel
+  at all: `uv` has three values (read on 24 December 2026, ticket 220). `Cd` has
+  four by TouchDesigner's own list of attributes; that row was not run.
+- A uniform that no page assigns does not always read 0 on a GLSL TOP: two of them
+  read 0.5 and 1 in one shader, the same in two readings, and 0 in three others
+  (read on 24 December 2026, ticket 302). Only `warnings()` tells. What a uniform
+  assigned on the wrong page holds was not read there.
 """
 from __future__ import annotations
 
@@ -249,6 +260,66 @@ def test_lister_outputs_are_its_dats():
     assert lister_faults(lister) == []
 
 
+# --- The channels and sizes of the palette's widgets ----------------------------
+
+# (channels, width and height) as read at the outputs of the widgets, 2025.33550
+WIDGETS_READ = {
+    "sliderVert": (["Value"], [450, 150]), "sliderHorz": (["Value"], [450, 20]),
+    "slider2D": (["X", "Y"], [450, 180]), "buttonToggle": (["Value"], [450, 26]),
+    "buttonMomentary": (["Value"], [450, 26]), "buttonRadio": (["Value"], [450, 26]),
+    "buttonCheckbox": (["Value"], [450, 26]), "knobFixed": (["Value"], [450, 110]),
+    "knobEndless": (["Value"], [450, 110]), "float1": (["Value"], [450, 26]),
+    "float2": (["Value0", "Value1"], [450, 26]),
+    "float3": (["Value0", "Value1", "Value2"], [450, 26]),
+    "float4": (["Value0", "Value1", "Value2", "Value3"], [450, 26]),
+    "dropDownMenu": (["menuIndex"], [450, 26]),
+}
+
+
+def widget_faults(catalog: dict) -> list[str]:
+    """Each widget of the catalogue whose channels or size are not the ones read. The Lister
+    has no channels and a check of its own."""
+    bad = []
+    for name in sorted((set(catalog) | set(WIDGETS_READ)) - {"lister"}):
+        entry, read = catalog.get(name), WIDGETS_READ.get(name)
+        if entry is None or read is None:
+            bad.append(f"{name}: " + ("not in the catalogue" if read else "nobody has read it"))
+            continue
+        given = [o["channel"] for o in entry["outputs"] if "channel" in o]
+        if (given, entry["default_size"]) != read:
+            bad.append(f"{name}: {given} {entry['default_size']}, read: {read[0]} {read[1]}")
+    menu = catalog.get("dropDownMenu") or {}
+    if "out_menu0Index" not in [o.get("op") for o in menu.get("outputs", []) if "channel" in o]:
+        bad.append("dropDownMenu: its channel is at out_menu0Index; its valueOut is a table")
+    return bad
+
+
+def _catalog() -> dict:
+    return yaml.safe_load(_read(EXPERTISE / "ui_design_patterns.yaml"))["widget_catalog"]
+
+
+def test_widget_check_catches_the_old_entries():
+    old = dict(_catalog(), sliderVert={"outputs": [{"channel": "v1"}], "default_size": [60, 200]},
+               dropDownMenu={"outputs": [{"channel": "menuIndex"}], "default_size": [450, 26]},
+               newWidget={"outputs": [{"channel": "Value"}], "default_size": [450, 26]})
+    old.pop("float4")
+    said = "\n".join(widget_faults(old))
+    assert all(x in said for x in ("sliderVert: ['v1']", "dropDownMenu: its channel is at",
+                                   "newWidget: nobody has read it", "float4: not in"))
+
+
+def test_the_catalogue_names_the_channels_the_widgets_have():
+    assert widget_faults(_catalog()) == []
+
+
+def test_no_example_renames_a_channel_by_a_name_no_widget_has():
+    """`renamefrom: "v1 v1 v1"` renamed nothing. Every widget's channel is called the same, so
+    the example takes them all (`*`), with one Rename CHOP for each widget."""
+    doc = yaml.safe_load(_read(EXPERTISE / "ui_design_patterns.yaml"))
+    assert doc["wiring_patterns"]["named_outputs"]["example"]["rename_params"] == {
+        "renamefrom": "*", "renameto": "brightness"}
+
+
 # --- TDTexCoord on POP geometry -------------------------------------------------
 
 def texcoord_faults(text: str) -> list[str]:
@@ -285,3 +356,81 @@ def test_texcoord_carries_the_pop_caveat(name):
     bad = texcoord_faults(_read(EXPERTISE / name))
     assert bad == [], ("TDTexCoord gives no UVs on POP geometry; say so:\n  "
                        + "\n  ".join(bad))
+
+
+# --- the names of a SOP to CHOP's channels -------------------------------------
+
+VALUES = {"P": 3, "N": 3, "uv": 3, "Cd": 4}     # how many numbers one point has
+
+
+def _names_too_few(attribscope: str, names: list) -> bool:
+    return len(names) != sum(VALUES[a] for a in attribscope.split())
+
+
+def test_one_name_too_few_is_found():
+    assert _names_too_few("P uv", ["tx", "ty", "tz", "u", "v"])         # as it was printed
+    assert not _names_too_few("P uv", ["tx", "ty", "tz", "u", "v", "w"])
+
+
+def test_a_sop_to_chop_gets_one_name_for_each_value():
+    options = _options(yaml.safe_load(_read(EXPERTISE / "td_network_building.yaml")))
+    rows = {scope: row["output_channels"] for scope, row in options.items()
+            if set(scope.split()) <= set(VALUES)}
+    table = re.findall(r"^\| [^|]+ \| `\"([^\"]+)\"` \| (tx, [^|]+) \|$",
+                       _read(AGENTS / "experts" / "td_designer" / "build.md"), re.M)
+    printed = {scope: names.split(", ") for scope, names in table
+               if set(scope.split()) <= set(VALUES)}
+    assert set(rows) == {"P", "P N", "P uv", "P Cd"} and set(printed) == {"P", "P N", "P uv"}
+    for where in (rows, printed):
+        assert not [scope for scope, names in where.items() if _names_too_few(scope, names)]
+
+
+def _options(tree):
+    """``attribscope_options``, wherever it stands in the file."""
+    if isinstance(tree, dict):
+        if "attribscope_options" in tree:
+            return tree["attribscope_options"]
+        tree = list(tree.values())
+    for part in tree if isinstance(tree, list) else []:
+        found = _options(part)
+        if found:
+            return found
+    return None
+
+
+# --- what a uniform holds that no page assigns ----------------------------------
+
+READS_0 = re.compile(r"\breads?(?: silently)?(?: as)? 0\b(?!\.\d)(?! or a stray value)")
+
+
+def zero_claims(text: str) -> list[str]:
+    """Every "reads 0" said of a uniform or a shader without "or a stray value"."""
+    flat = re.sub(r"\s+", " ", re.sub(r"[`*>]", "", text))
+    return [flat[max(0, m.start() - 90): m.end() + 20] for m in READS_0.finditer(flat)
+            if re.search(r"uniform|shader|compile", flat[max(0, m.start() - 160): m.start()], re.I)]
+
+
+@pytest.mark.parametrize("was", [
+    '"Compiled Successfully"+warnings = silent no-op (uniform on wrong page reads 0).',
+    "> A uniform declared in source but **not** assigned on a page reads silently as `0` \u2014 only\n> `op`",
+    "Mixing up the two is a common cause of \"compiles but reads 0\".",
+    "The shader runs; the uniform you assigned silently reads as 0 (GLSL TOP).",
+    "in the info DAT) and the uniform will silently read as 0. This",
+    'source of "shader compiles but uniform\nreads as 0" bugs',
+])
+def test_the_zero_check_finds_what_was_written(was):
+    assert len(zero_claims(was)) == 1
+
+
+def test_the_zero_check_leaves_the_right_words_alone():
+    assert zero_claims("A uniform no page assigns reads `0` or a stray value.") == []
+    assert zero_claims("The shader's uniform reads 0.5 there.") == []
+    assert zero_claims("A Constant CHOP with no value set reads 0.") == []
+
+
+def test_no_text_says_an_unassigned_uniform_reads_0():
+    files = [*_guidance_files(), REPO / "docs" / "NON_NEGOTIABLES.md",
+             *sorted((REPO / "KB" / "wiki_supplemental").glob("*.md")),
+             REPO / "MCP" / "live_client" / "td_live_client.py", REPO / "MCP" / "server_core" / "mcp_server.py"]
+    bad = [f"{p.relative_to(REPO).as_posix()}: {claim}" for p in files for claim in zero_claims(_read(p))]
+    assert bad == [], "it reads 0 or a stray value:\n  " + "\n  ".join(bad)

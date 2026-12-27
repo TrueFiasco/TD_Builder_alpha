@@ -112,6 +112,11 @@ NO_OUT = _comp("b", [_op("x")])
 # wire stands in decides); the wire and the example are as that list writes them.
 SEVERAL_IN = ("Cannot wire {wire} into component '<b>': '<b>' has {n} In ops: {ins}. Name "
               "the target explicitly, e.g. \"to\": \"b/in1\".")
+# One In op and two wires: it takes one wire (ticket 251).
+ONE_IN_TWO = ("Cannot wire {wire} into component '<b>': '<b>' has one In op, 'in1', so it "
+              "takes one wire, and 2 come. Wire one of them to it, e.g. \"to\": \"b/in1\"; "
+              "for the others, combine the wires into one before it (a Composite TOP, or a "
+              "Merge CHOP, SOP or POP), or give each wire an In op of its own.")
 SEVERAL_OUT = ("Cannot wire '{to}' from component '<b>': a component is never itself a data "
                "source; name its Out op. '<b>' has 2 Out ops: ['out1', 'out2']. Use an "
                "explicit source, e.g. \"from\": \"b/out1\".")
@@ -126,10 +131,10 @@ REFUSED = {
         SEVERAL_IN.format(wire="'a' -> 'b'", n=2, ins="['in1', 'in2']")),
     "two wires with no In op named, one In op": (
         [_op("a"), _op("a2"), ONE_IN], [_wire("a", "b"), _wire("a2", "b")],
-        SEVERAL_IN.format(wire="'a' -> 'b'", n=1, ins="['in1']")),
+        ONE_IN_TWO.format(wire="'a' -> 'b'")),
     "the only In op named by one wire and left to another": (
         [_op("a"), _op("a2"), ONE_IN], [_wire("a", "b"), _wire("a2", "b/in1")],
-        SEVERAL_IN.format(wire="'a' -> 'b'", n=1, ins="['in1']")),
+        ONE_IN_TWO.format(wire="'a' -> 'b'")),
     "one wire with a number, one with no In op named": (
         [_op("a"), _op("a2"), TWO_IN], [_wire("a", "b", to_input=0), _wire("a2", "b")],
         SEVERAL_IN.format(wire="'a2' -> 'b'", n=2, ins="['in1', 'in2']")),
@@ -298,6 +303,15 @@ CONVERSIONS = [
     ("SOP", "chopto", "chop", ("CHOP", "noise")),
     ("DAT", "chopto", "chop", ("CHOP", "noise")),
     ("DAT", "sopto", "sop", ("SOP", "sphere")),
+    ("POP", "chopto", "chop", ("CHOP", "noise")),       # these nine since ticket 286
+    ("POP", "sopto", "sop", ("SOP", "sphere")),
+    ("POP", "topto", "input0top", ("TOP", "noise")),
+    ("POP", "datto", "pointsdat", ("DAT", "table")),
+    ("SOP", "datto", "pointsdat", ("DAT", "table")),
+    ("CHOP", "popto", "pop", ("POP", "sphere")),
+    ("SOP", "popto", "pop", ("POP", "sphere")),
+    ("TOP", "popto", "pop", ("POP", "sphere")),
+    ("DAT", "popto", "pop", ("POP", "sphere")),
 ]
 
 

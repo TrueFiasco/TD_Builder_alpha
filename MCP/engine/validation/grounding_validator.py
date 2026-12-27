@@ -35,6 +35,7 @@ from pathlib import Path as _Path
 sys.path.insert(0, str(_Path(__file__).parent.parent))
 
 from core import kb_operators as _kb_operators  # noqa: E402
+from core.component_registry import palette_name as _palette_name  # noqa: E402
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
 
 _OP_FAMILIES = ("CHOP", "TOP", "SOP", "DAT", "COMP", "MAT", "POP")
@@ -146,6 +147,8 @@ class GroundingValidator:
             if (fam, t) in self.known_keys:
                 continue  # real operator in the declared family — grounded / OK
             other = sorted(self.families_by_type.get(t, set()) - {fam})
+            if other and fam == "COMP" and _palette_name(typ):
+                continue  # a component of the palette: the semantic stage says "palette"
             if other:
                 sugg = self.token_by_key.get((other[0], t)) or f"{other[0]}:{typ}"
                 fams_str = ", ".join(other)

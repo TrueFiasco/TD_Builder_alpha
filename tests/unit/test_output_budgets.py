@@ -81,7 +81,9 @@ def test_hybrid_over_budget_sheds_params_but_keeps_results():
     assert len(out["semantic_results"]) == 5
     for hit in out["semantic_results"]:
         assert "parameters" not in hit                  # the flood was shed
-        assert "ground_truth_param_count" not in hit
+        # The count read from TouchDesigner stays: the short form of an answer holds it,
+        # and a long answer that loses its records may not hold less (ticket 324).
+        assert hit["ground_truth_param_count"] == 60
         assert hit["parameters_omitted"] is True
         assert hit["parameter_count"] == 60             # count preserved as a pointer
     # top-level non-error signal, and the envelope genuinely shrank

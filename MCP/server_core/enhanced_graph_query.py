@@ -13,23 +13,52 @@ from typing import List, Dict, Any, Optional, Set, Tuple, Union
 from collections import defaultdict
 
 
-def _kb_integrity():
-    """File-relative import of server_core/kb_integrity.py (W2d trust boundary).
+def _by_path(key: str, path: Path):
+    """The module at ``path``, kept under the distinctive name ``key``.
 
     This module is itself exec'd standalone via spec_from_file_location
     (unified_graph_query / unified_search / hybrid_search all do so), so
-    package-relative imports are unavailable; resolve the sibling by path and
-    memoize under a distinctive key.
+    package-relative imports are unavailable.
     """
     import importlib.util
-    mod = sys.modules.get("td_kb_integrity")
+    mod = sys.modules.get(key)
     if mod is None:
-        p = Path(__file__).resolve().parent / "kb_integrity.py"
-        spec = importlib.util.spec_from_file_location("td_kb_integrity", str(p))
+        spec = importlib.util.spec_from_file_location(key, str(path))
         mod = importlib.util.module_from_spec(spec)
-        sys.modules["td_kb_integrity"] = mod
+        sys.modules[key] = mod
         spec.loader.exec_module(mod)
     return mod
+
+
+def _kb_integrity():
+    """server_core/kb_integrity.py (W2d trust boundary)."""
+    return _by_path("td_kb_integrity", Path(__file__).resolve().parent / "kb_integrity.py")
+
+
+def values_as_texts(graph: Dict[str, Any]) -> None:
+    """Make every parameter value of ``graph`` the text it is, and say so in its metadata,
+    so that it is done once. The knowledge base took most of them from .parm files as they
+    stand there, with the file's quotation marks and backslashes ('"Play Sound"', '""'); a
+    design copies what an answer shows, and there they are part of the text (ticket 260).
+    The server does it to the graph it loads, the KB build to the one it writes."""
+    meta = graph.setdefault("metadata", {})
+    if meta.get("parameter_values") == "texts":
+        return
+    read = _by_path("td_parm_text", Path(__file__).resolve().parents[1]
+                    / "engine" / "core" / "parm_text.py").read
+    tables = {}         # an example and its operators' own nodes share a table: read it once
+    for node in graph["nodes"].values():
+        if node.get("type") == "ParameterConfig":
+            tables[id(node)] = node, ("value",)
+        for holder in (node, *(node.get("operators") or ())):
+            params = holder.get("parameters") if isinstance(holder, dict) else None
+            if isinstance(params, dict):
+                tables[id(params)] = params, tuple(params)
+    for table, names in tables.values():
+        for name in names:
+            if isinstance(table.get(name), str):
+                table[name] = read(table[name])
+    meta["parameter_values"] = "texts"
 
 
 # Family suffixes recognised by the op-type normalizer. Order matters — longer
@@ -126,6 +155,7 @@ class EnhancedGraphQuery:
             verdict = _kb_integrity().verify_pickle_bytes(graph_bytes, graph_file, graph_file.parent)
             if verdict.ok:
                 self.graph_data = pickle.loads(graph_bytes)
+                values_as_texts(self.graph_data)
             else:
                 self.integrity_failed = True
                 self.integrity_reason = verdict.reason

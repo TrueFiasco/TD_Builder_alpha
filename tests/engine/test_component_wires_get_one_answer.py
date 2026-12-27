@@ -476,7 +476,7 @@ def test_the_root_in_front_of_a_name_hides_nothing(tools, root, palette, wire, w
 
 
 def _in_a_parent(palette, *wires):
-    """A palette component and two operators placed in p by their "parent" (a .tox)."""
+    """A palette component and two operators placed in p by their "parent"."""
     design = _beside(palette, 0, wires)
     for op in design["operators"]:
         op["parent"] = "p"
@@ -488,8 +488,9 @@ def _in_a_parent(palette, *wires):
 def test_a_palette_component_in_a_parent_takes_a_wire(tools, wire):
     design = _in_a_parent("one", wire)
     assert tools.errors(design) == []
-    assert tools.build(design, "tox")["status"] == "SUCCESS"
-    assert _rows(tools, "tox") == [("n", "in1")]
+    for mode in ("toe", "tox"):
+        assert tools.build(design, mode)["status"] == "SUCCESS"
+        assert _rows(tools, mode) == [("n", "in1")]
 
 
 @pytest.mark.parametrize("source", ["pal", "p/pal", "p/pal/out1"])
@@ -497,23 +498,25 @@ def test_a_wire_from_a_palette_component_in_a_parent_names_its_out_op(tools, sou
     """Ticket 204: ``p/pal`` was written without its Out op."""
     design = _in_a_parent("one", (source, "k"))
     assert tools.errors(design) == []
-    assert tools.build(design, "tox")["status"] == "SUCCESS"
-    (found,) = (tools.out_dir / "tox").rglob("k.n")
-    assert "0\tpal/out1" in found.read_text(encoding="utf-8")
+    for mode in ("toe", "tox"):
+        assert tools.build(design, mode)["status"] == "SUCCESS"
+        (found,) = (tools.out_dir / mode).rglob("k.n")
+        assert "0\tpal/out1" in found.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("wire,words", [
     (("p/pal/out9", "k"), "has no out op named 'out9'"),
     (("n", "p/pal/in9"), "has no in op named 'in9'"),
     (("pal", "top"), "takes its source from inside component 'p'"),
-    (("top", "pal"), "enters component 'p' from outside"),
+    (("top", "pal"), "reaches inside component 'p'"),
 ])
 def test_a_palette_component_in_a_parent_refuses_in_one_sentence(tools, wire, words):
     design = _in_a_parent("one", wire)
     ((message, _),) = tools.errors(design)
     assert words in message, message
-    answer = tools.build(design, "tox")
-    assert answer["status"] == "ERROR" and message.rstrip(".") in answer["message"]
+    for mode in ("toe", "tox"):
+        answer = tools.build(design, mode)
+        assert answer["status"] == "ERROR" and message.rstrip(".") in answer["message"]
 
 
 @pytest.mark.parametrize("key", ["operators", "containers"])

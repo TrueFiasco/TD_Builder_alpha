@@ -6,7 +6,8 @@ its list of operators:
 
   ``core/operator_registry.py``             the operators and parameters td_validate knows
   ``validation/grounding_validator.py``     the family an operator name belongs to
-  ``core/op_types.py``                      the token the build writes for a name
+  ``core/op_types.py``                      the token the build writes for a name, and the
+                                            operators TouchDesigner retired (ticket 278)
   ``core/input_limits.py``                  the operator type a token stands for
 
 ``entries(path)`` gives them that list: the first call reads the file, keeps the texts the
@@ -43,6 +44,8 @@ class KbOperator(NamedTuple):
     build_token: Optional[str]          # "CHOP:noise", what TouchDesigner saves
     python_class: Optional[str]         # "noiseCHOP_Class"
     parameters: Tuple[KbParameter, ...]
+    lifecycle: Optional[str] = None     # "renamed", "replaced", "deprecated": retired
+    successor: Optional[str] = None     # "Force Radial POP", the KB's name of what replaced it
 
 
 # The list last read, with the path, time and size of its file.
@@ -59,7 +62,8 @@ def _read(path: Path) -> Tuple[KbOperator, ...]:
             tuple(KbParameter(p.get("code", ""), p.get("display_name", ""),
                               p.get("description", ""), p.get("section", ""),
                               tuple(p.get("former_names") or ()))
-                  for p in o.get("parameters", [])))
+                  for p in o.get("parameters", [])),
+            o.get("lifecycle"), o.get("successor"))
         for o in data.get("operators", []))
 
 

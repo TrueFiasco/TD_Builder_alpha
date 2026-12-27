@@ -28,6 +28,8 @@ sys.path.insert(0, os.path.dirname(__file__))  # make `measure` importable
 from compiled_files import keep_compiled_files  # noqa: E402
 keep_compiled_files()       # before the imports below, so that they are kept too
 
+import every_file_runs  # noqa: E402
+from every_file_runs import pytest_configure  # noqa: E402,F401
 from measure._server import load_server  # noqa: E402
 from measure.probe import Probe  # noqa: E402
 from old_runs import pytest_unconfigure  # noqa: E402,F401  their folders, four at a time
@@ -45,6 +47,7 @@ def pytest_addoption(parser):
         "--promote", action="store_true", default=False,
         help="Update the stored baseline(s) with this run's numbers.",
     )
+    every_file_runs.pytest_addoption(parser)
 
 
 # Anything driving the in-process OFFLINE server needs the fetched KB (the
@@ -68,7 +71,7 @@ def pytest_collection_modifyitems(items):
 @pytest.fixture(scope="session", autouse=True)
 def _user_dir_pin(tmp_path_factory):
     """W7 hermeticity (belt-and-suspenders): no test may read or write the
-    maintainer's real ~/.td_builder OR their real TD palette root. Two
+    maintainer's real ~/.td_builder OR their real TD palette root. Three
     independent env overrides, both resolved at CALL time, so this session-wide
     pin covers tests/unit + tests/engine too (the measure/_server loader
     force-pins TD_BUILDER_USER_DIR again before the server import):
@@ -80,12 +83,16 @@ def _user_dir_pin(tmp_path_factory):
         real Documents/Derivative/Palette; register_component(save_to_palette=
         true) mkdirs a folder there before it copies, so an unpinned test that
         fails mid-commit orphans an empty folder in a real user's palette.
+      * TD_RESTORE_DIR -> where the webserver component's code copies the project
+        file before the first edit, and removes copies older than 30 days
+        (~/.td_builder/restore_points without it; ticket 230).
 
     Tests that need their own dir monkeypatch.setenv over this; the pin is the
     safety net for the ones that forget (tests/unit/test_hermeticity_pins.py
     holds the line structurally rather than by convention)."""
     os.environ["TD_BUILDER_USER_DIR"] = str(tmp_path_factory.mktemp("td_user_pin"))
     os.environ["TD_USER_PALETTE_DIR"] = str(tmp_path_factory.mktemp("td_palette_pin"))
+    os.environ["TD_RESTORE_DIR"] = str(tmp_path_factory.mktemp("td_restore_pin"))
 
 
 def _stand_in_tools():
@@ -236,13 +243,16 @@ def no_packing(monkeypatch):
     second on a free computer, two and more on a busy one, for a file such a test never
     opens. Where it is not installed, as on GitHub, nothing is packed anyway.
 
-    A linked build (``"standalone": false``) needs ``can_pack``: it writes the files it links
-    with the packed one, so without packing "that file is as it was" is true of any build."""
+    The files a build links are written with the packed one, so here they never are, and "that
+    file is as it was" is true of any build. A test about them asks for ``can_pack``; one that
+    builds with ``"standalone": false`` is stopped here, since it is about them."""
     from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
     from meta_agentic.execution.tox_builder import ToxBuilder
 
     def end_here(self, name):
-        assert self.standalone, "a linked build under no_packing: ask for can_pack instead"
+        from core.design import yes_or_no
+        asked = yes_or_no(self._parts.design.network.get("standalone"))
+        assert asked is not False, "a linked build under no_packing: ask for can_pack instead"
 
     monkeypatch.setattr(ToeBuilderBridge, "_collapse", end_here)
     monkeypatch.setattr(ToxBuilder, "_collapse_tox", end_here)

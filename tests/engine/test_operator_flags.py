@@ -309,9 +309,9 @@ def _by_validate(design):
     return [w.message for w in report.warnings if w.code == "GEOMETRY_DRAWS_NOTHING"]
 
 
-def _by_the_rule(design, as_tox=False):
+def _by_the_rule(design):
     """What td_validate is given to say, read without a knowledge base."""
-    return [said for code, said in operator_flags.design_flag_findings(design, as_tox)
+    return [said for code, said in operator_flags.design_flag_findings(design)
             if code == "GEOMETRY_DRAWS_NOTHING"]
 
 
@@ -344,10 +344,11 @@ def test_neither_tool_speaks_when_it_draws_or_nobody_can_tell(tmp_path, case):
     assert _by_build(builder) == []
 
 
-def test_the_parent_form_is_read_as_the_build_reads_it(tmp_path):
+@pytest.mark.parametrize("kind", ["toe", "tox"])
+def test_the_parent_form_is_read_as_the_build_reads_it(tmp_path, kind):
     design = {"operators": [_geo(), _sop(parent="geo1")]}
-    builder, _ = _build(tmp_path, design, "tox")
-    assert _by_the_rule(design, as_tox=True) == _by_build(builder) == [NOT_ON.format("geo1", "'sphere1'")]
+    builder, _ = _build(tmp_path, design, kind)
+    assert _by_the_rule(design) == _by_build(builder) == [NOT_ON.format("geo1", "'sphere1'")]
 
 
 def test_many_of_them_are_counted_not_listed(tmp_path):

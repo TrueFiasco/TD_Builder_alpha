@@ -513,6 +513,16 @@ def test_a_size_in_an_object_is_judged_like_the_list(server, tmp_path, monkeypat
     assert _said(answer) == [said] and said.startswith("'l1': resolution counts for nothing")
 
 
+@BOTH_MODES
+def test_a_size_in_an_object_inside_a_component_is_built_with_the_menu(server, tmp_path,
+                                                                       monkeypatch, mode):
+    design = {"operators": [_op("c", "base", "COMP", **_behind(resolution={"value": [64, 32]}))]}
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out", design, mode)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    assert _size(parms["l1"]) == [CUSTOM, "resolutionh 0 32", "resolutionw 0 64"]
+    assert _said(verdict) == _said(answer) == []
+
+
 ONE_VALUE = {"a text": "64x32", "an expression": {"expr": "[64, 32]"}, "one number": 512,
              "a text in an object": {"value": "64x32"}}
 

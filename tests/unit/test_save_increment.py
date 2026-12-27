@@ -16,10 +16,15 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import copy
 import importlib.util
 import json
 import os
+import pickle
+import re
 import sys
+import threading
+import time
 import types
 from unittest import mock
 
@@ -96,6 +101,8 @@ class _Op:
 
 
 class _Root:
+    path = "/"
+
     def __init__(self, ops):
         self.ops = ops
 
@@ -1524,3 +1531,410 @@ def test_a_script_nested_too_deep_for_the_guard_is_refused_with_a_reason(
     finally:
         sys.setrecursionlimit(limit)
     assert refusal and "too deeply" in refusal and "Nothing was run" in refusal
+
+
+# ---- ticket 230: a stored value TouchDesigner cannot save ---------------------------
+#
+# Storage is saved in the file. A value in it that cannot be saved opens a dialog at the
+# save, which stops every later request until someone clicks it. So the save looks first,
+# at the moment it runs, names the operator and the key, and does not save.
+
+class _ReadAgain:
+    """An instance of a class whose DAT was edited since: the name leads to a new class."""
+
+
+_old = _ReadAgain()
+
+
+class _ReadAgain:  # noqa: F811
+    pass
+
+
+class _NeverSaved:
+    def __reduce_ex__(self, protocol):
+        raise RuntimeError("a word of its own")
+
+
+_NOT_SAVED = {
+    "a lock": threading.Lock,
+    "a function made in place": lambda: (lambda: 1),
+    "a generator": lambda: (n for n in "ab"),
+    "a module": lambda: os,
+    "deep inside a good one": lambda: {"rows": [1, 2, {"held": threading.Lock()}]},
+    "of a class that was edited since": lambda: _old,
+    "an error of its own": _NeverSaved,
+}
+
+
+def _bad(path="/project1/logger", key="held", **others):
+    return _Op(path, comp=True, storage={**others, key: threading.Lock()})
+
+
+@pytest.mark.parametrize("kind", _NOT_SAVED)
+def test_a_stored_value_that_cannot_be_saved_refuses_the_save_and_is_named(setup, kind):
+    held = _Op("/project1/logger", storage={"level": 3, "held": _NOT_SAVED[kind]()})
+    svc, proj = setup(ops=[_Op("/project1/fine", storage={"a": [1, "b"]}), held])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == []
+    said = r["error"]
+    assert "/project1/logger" in said and "'held'" in said and "dialog" in said
+    assert said.startswith("Not saved: ") and ".storage.pop('held')" in said
+    assert "/project1/fine" not in said and "'level'" not in said
+    assert "\n" not in said
+
+
+def test_the_refusal_says_what_the_value_is_and_what_python_says(setup):
+    svc, _ = setup(ops=[_bad()])
+    said = svc.save_project(mode="increment")["error"]
+    assert ("/project1/logger, key 'held' (_thread.lock, TypeError: cannot pickle "
+            "'_thread.lock' object). Take it out") in said
+    assert "storeStartupValue" in said and "ask the user to save" in said
+
+
+class _Secret:
+    def __init__(self, error):
+        self.error = error
+
+    def __repr__(self):
+        return "<hunter2>"
+
+    def __reduce_ex__(self, protocol):
+        raise self.error
+
+
+@pytest.mark.parametrize("error", [
+    ValueError("bad value hunter2"), pickle.PicklingError("Can't pickle <hunter2>: no\nhunter2"),
+])
+@pytest.mark.parametrize("inside", [lambda v: v, lambda v: {"rows": [v]}], ids=["alone", "in a list"])
+def test_no_part_of_the_value_is_in_the_answer(setup, error, inside):
+    """An error a class raises itself can hold the value. Its type is named, its words are not."""
+    svc, _ = setup(ops=[_Op("/project1/logger", storage={"held": inside(_Secret(error))})])
+    said = svc.save_project(mode="increment")["error"]
+    assert type(error).__name__ in said and "hunter2" not in said and "\n" not in said
+
+
+def test_python_s_own_words_are_left_out_when_the_class_says_them(setup):
+    """``cannot pickle '...' object`` is let through as pickle's own. A class can put its
+    value between the quotes."""
+    held = _Secret(TypeError("cannot pickle 'hunter2' object"))
+    svc, _ = setup(ops=[_Op("/project1/logger", storage={"held": held}), _bad("/project1/b")])
+    said = svc.save_project(mode="increment")["error"]
+    assert "_Secret, TypeError)" in said and "hunter2" not in said
+    assert "cannot pickle '_thread.lock' object" in said
+
+
+class _ByName(dict):
+    """A common way to write ``settings.speed``. ``copy.deepcopy`` asks it for
+    ``__deepcopy__`` and gets a KeyError; pickle does not ask."""
+
+    def __getattr__(self, name):
+        return self[name]
+
+
+class _RaisesForEveryName:
+    def __getattr__(self, name):
+        raise RuntimeError("hunter2 is not here")
+
+
+class _Polite(dict):
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+@pytest.mark.parametrize("made", [_ByName, _RaisesForEveryName])
+@pytest.mark.parametrize("inside", [lambda v: v, lambda v: {"rows": [v]}], ids=["alone", "in a list"])
+def test_a_value_that_can_be_pickled_and_not_copied_is_refused(setup, made, inside):
+    """TouchDesigner copies the storage before it saves it (its dialog names ``deepcopy``)."""
+    pickle.dumps(made())
+    with pytest.raises((KeyError, RuntimeError)):
+        copy.deepcopy(made())
+    svc, proj = setup(ops=[_Op("/project1/logger", storage={"held": inside(made())})])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == []
+    assert "key 'held'" in r["error"] and "hunter2" not in r["error"]
+
+
+def test_a_class_that_answers_politely_and_the_usual_values_are_saved(setup):
+    held = {"a": _Polite(speed=1), "b": [1, 2.0, "x", None, True, (b"y", {3})], "c": _ReadAgain,
+            "d": len}
+    svc, proj = setup(ops=[_Op("/project1/logger", storage=held)])
+    assert svc.save_project(mode="increment")["success"] is True and proj.calls
+
+
+class _Nameless(type):
+    @property
+    def __module__(cls):
+        raise RuntimeError("no name")
+
+
+def test_a_class_without_a_readable_name_is_refused_and_ends_no_look(setup):
+    class Odd(metaclass=_Nameless):
+        def __reduce_ex__(self, protocol):
+            raise RuntimeError("no")
+    held = {"held": Odd(), "after": threading.Lock()}
+    svc, proj = setup(ops=[_Op("/project1/logger", storage=held)])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == []
+    said = r["error"]
+    assert said.startswith("Not saved: 2 stored values")
+    assert "key 'held' (an object whose class has no readable name, RuntimeError)" in said
+    assert "key 'after' (_thread.lock" in said
+
+
+@pytest.mark.parametrize("error", [SystemExit(1), KeyboardInterrupt(), GeneratorExit()],
+                         ids=lambda e: type(e).__name__)
+def test_a_value_that_ends_the_program_when_it_is_saved_is_refused(setup, error):
+    svc, proj = setup(ops=[_Op("/project1/logger", storage={"held": _Secret(error)})])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == []
+    assert "key 'held'" in r["error"] and type(error).__name__ in r["error"]
+
+
+@pytest.mark.parametrize("key, value", [
+    ("k" * 100_000, threading.Lock()),
+    ("held", type("Long" * 5000, (_NeverSaved,), {})()),
+], ids=["key", "name of the class"])
+def test_what_is_long_is_cut(setup, key, value):
+    svc, _ = setup(ops=[_Op("/project1/logger", storage={key: value})])
+    said = svc.save_project(mode="increment")["error"]
+    assert "/project1/logger" in said and "..." in said and len(said) < 1500
+
+
+def test_many_are_counted_and_the_first_five_named(setup):
+    svc, _ = setup(ops=[_bad(f"/project1/c{i}") for i in range(8)])
+    said = svc.save_project(mode="increment")["error"]
+    assert "8 stored values" in said and "and 3 more" in said
+    assert "/project1/c4" in said and "/project1/c5" not in said
+
+
+def test_the_storage_of_the_root_counts_too(setup, monkeypatch):
+    svc, proj = setup()
+    root = _Root(())
+    root.path, root.storage = "/", {"held": threading.Lock()}
+    monkeypatch.setattr(api.td, "op", lambda p: root if p == "/" else None)
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == []
+    assert "op('/').storage.pop('held')" in r["error"]
+
+
+def test_a_save_refused_for_a_stored_value_leaves_the_viewers_alone(setup, monkeypatch):
+    gone = []
+    monkeypatch.setattr(api.temp_viewers, "remove_all", lambda: gone.append(1))
+    svc, _ = setup(ops=[_bad()])
+    assert svc.save_project(mode="increment")["success"] is False
+    assert gone == []
+
+
+def test_the_look_keeps_to_the_time_limit(setup, monkeypatch):
+    """Past the limit nothing more is read: the save goes ahead and says that it did."""
+    monkeypatch.setattr(api, "_SAVE_CHECK_SECONDS", 0.0)
+    svc, proj = setup(ops=[_bad()])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is True and proj.calls
+    assert any("stopped" in w and "stored values" in w for w in r["data"]["warnings"])
+
+
+def _run(td_like, monkeypatch, tmp_path, script, ops):
+    svc, proj = td_like(name="other.toe", files={"other.toe": b"open"})
+    root = _Root(ops)
+    by_path = {"/": root, **{o.path: o for o in ops}}
+    monkeypatch.setattr(api.td, "op", by_path.get)
+    return svc.exec_python_script(script.replace("<dir>", str(tmp_path).replace("\\", "/"))), proj
+
+
+@pytest.mark.parametrize("script", [
+    "before = 1\nproject.save('<dir>/new.1.toe')",
+    "before = 1\ntd.project.save(path='<dir>/new.1.toe')",
+    "before = 1\ndone = project.save('new.1.toe')\nresult = done",
+    "def keep():\n    project.save('<dir>/new.1.toe')\nkeep()",
+    "p = '<dir>/new' + '.1.toe'\nproject.save(p)",
+])
+def test_a_save_by_script_is_stopped_by_such_a_value(td_like, monkeypatch, tmp_path, script):
+    r, proj = _run(td_like, monkeypatch, tmp_path, script, [_bad()])
+    assert r["success"] is False and proj.calls == []
+    said = r["error"]
+    assert "/project1/logger" in said and "'held'" in said and "dialog" in said
+    assert "line 2" in said and "project.save" in said
+
+
+def test_a_script_that_takes_the_value_out_first_may_save(td_like, monkeypatch, tmp_path):
+    script = "op('/project1/logger').storage.pop('held')\nproject.save('<dir>/new.1.toe')"
+    r, proj = _run(td_like, monkeypatch, tmp_path, script, [_bad(level=3)])
+    assert r["success"] is True, r.get("error")
+    assert len(proj.calls) == 1
+
+
+def test_a_script_that_stores_such_a_value_and_saves_is_stopped(td_like, monkeypatch, tmp_path):
+    script = ("import threading\nop('/project1/a').storage['held'] = threading.Lock()\n"
+              "project.save('<dir>/new.1.toe')")
+    r, proj = _run(td_like, monkeypatch, tmp_path, script, [_Op("/project1/a", storage={"n": 1})])
+    assert r["success"] is False and proj.calls == [] and "line 3" in r["error"]
+
+
+def test_of_two_saves_in_a_script_the_second_alone_is_stopped(td_like, monkeypatch, tmp_path):
+    script = ("import threading\nproject.save('<dir>/new.1.toe')\n"
+              "op('/project1/a').storage['held'] = threading.Lock()\n"
+              "project.save('<dir>/later.1.toe')")
+    r, proj = _run(td_like, monkeypatch, tmp_path, script, [_Op("/project1/a", storage={"n": 1})])
+    assert r["success"] is False and len(proj.calls) == 1
+    assert "line 4" in r["error"] and "Nothing was saved" not in r["error"]
+
+
+def test_a_script_that_catches_the_refusal_still_did_not_save(td_like, monkeypatch, tmp_path):
+    script = "try:\n    project.save('<dir>/new.1.toe')\nexcept Exception as e:\n    result = str(e)"
+    r, proj = _run(td_like, monkeypatch, tmp_path, script, [_bad()])
+    assert r["success"] is True and proj.calls == [] and "/project1/logger" in r["data"]["result"]
+
+
+def test_the_answer_of_a_save_by_script_is_the_one_touchdesigner_gives(td_like, monkeypatch, tmp_path):
+    r, proj = _run(td_like, monkeypatch, tmp_path, "project.save('<dir>/new.1.toe')", [])
+    assert r["success"] is True and r["data"]["result"] is True and len(proj.calls) == 1
+
+
+def test_a_script_without_a_save_looks_at_no_storage(td_like, monkeypatch, tmp_path):
+    monkeypatch.setattr(api, "_look_before_save", lambda seconds: pytest.fail("looked"))
+    r, _ = _run(td_like, monkeypatch, tmp_path, "result = 1 + 1", [_bad()])
+    assert r["success"] is True and r["data"]["result"] == 2
+
+
+class _NoWord:
+    """A key whose text cannot be made."""
+
+    def __repr__(self):
+        raise RuntimeError("no word")
+
+
+@pytest.mark.parametrize("key", [
+    "held", "cache*", "cache?", "cache[a]", "it's", ("a", 1), 7, "k" * 500, _NoWord(),
+], ids=lambda k: type(k).__name__ if not isinstance(k, str) else k[:9])
+def test_the_advice_takes_out_that_entry_and_no_other(setup, key):
+    """Ran as it stands. ``unstore`` takes a pattern by TouchDesigner's help, so for the key
+    ``cache*`` it would take ``cache_a`` along."""
+    held = _Op("/project1/logger", storage={"cache_a": 1, key: threading.Lock(), "cachea": 2})
+    svc, proj = setup(ops=[held])
+    said = svc.save_project(mode="increment")["error"]
+    advice = re.search(r"for example (op\(.*\)), then save again", said).group(1)
+    exec(advice, {"op": {"/project1/logger": held}.get})  # noqa: S102 - the point of the test
+    assert held.storage == {"cache_a": 1, "cachea": 2}
+    assert svc.save_project(mode="increment")["success"] is True and proj.calls
+
+
+def test_a_key_that_cannot_be_saved_is_refused_too(setup):
+    svc, proj = setup(ops=[_Op("/project1/logger", storage={"a": 1, threading.Lock(): 2})])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == []
+    assert "/project1/logger" in r["error"] and "the key itself" in r["error"]
+
+
+class _Unread(_Op):
+    """An operator that raises when its storage is read."""
+
+    @property
+    def storage(self):
+        raise RuntimeError("not now")
+
+    @storage.setter
+    def storage(self, value):
+        pass
+
+
+def test_an_error_without_words_is_refused_too(setup):
+    svc, proj = setup(ops=[_Op("/project1/logger", storage={"held": _Secret(ValueError(_NoWord()))})])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == []
+    assert "/project1/logger" in r["error"] and "ValueError" in r["error"]
+
+
+def test_an_operator_that_cannot_be_read_is_named_and_the_checks_are_not_complete(setup):
+    svc, proj = setup(ops=[_Unread("/project1/odd"), _Op("/project1/fine", storage={"a": 1})])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is True and proj.calls
+    assert r["data"]["checks_complete"] is False
+    said = [w for w in r["data"]["warnings"] if "could not be read" in w]
+    assert len(said) == 1 and "/project1/odd (RuntimeError)" in said[0]
+    assert "/project1/fine" not in said[0]
+
+
+def test_one_that_cannot_be_read_does_not_hide_a_bad_one(setup):
+    svc, proj = setup(ops=[_Unread("/project1/odd"), _bad()])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == [] and "/project1/logger" in r["error"]
+
+
+def test_a_save_by_script_says_that_the_checks_stopped(td_like, monkeypatch, tmp_path):
+    monkeypatch.setattr(api, "_SAVE_CHECK_SECONDS", 0.0)
+    r, proj = _run(td_like, monkeypatch, tmp_path, "project.save('<dir>/new.1.toe')", [_bad()])
+    assert r["success"] is True and len(proj.calls) == 1
+    assert "stopped" in r["data"]["stderr"] and "stored values" in r["data"]["stderr"]
+    assert r["data"]["result"] is True and r["data"]["stdout"] == ""
+
+
+def test_a_save_by_script_names_the_operators_that_could_not_be_read(td_like, monkeypatch, tmp_path):
+    r, proj = _run(td_like, monkeypatch, tmp_path, "project.save('<dir>/new.1.toe')",
+                   [_Unread("/project1/odd")])
+    assert r["success"] is True and len(proj.calls) == 1
+    assert "/project1/odd (RuntimeError)" in r["data"]["stderr"]
+
+
+def test_a_save_by_script_with_nothing_to_say_says_nothing(td_like, monkeypatch, tmp_path):
+    """The other warnings are the save tool's; a script that saves often would repeat them."""
+    ops = [_Op("/project1/off", comp=True, cooking=False), _Op("/project1/fine", storage={"a": 1})]
+    r, _ = _run(td_like, monkeypatch, tmp_path, "project.save('<dir>/new.1.toe')", ops)
+    assert r["success"] is True and r["data"]["stderr"] == ""
+
+
+class _Slow:
+    def __init__(self, seconds=0.0):
+        self.seconds, self.read = seconds, 0
+
+    def __reduce_ex__(self, protocol):
+        self.read += 1
+        time.sleep(self.seconds)
+        return (list, ())
+
+
+def test_the_time_limit_holds_between_the_values_of_one_operator(setup, monkeypatch):
+    monkeypatch.setattr(api, "_SAVE_CHECK_SECONDS", 0.2)
+    first, second = _Slow(0.4), _Slow(0.4)
+    svc, _ = setup(ops=[_Op("/project1/a", storage={"1": first, "2": second, "3": threading.Lock()})])
+    r = svc.save_project(mode="increment")
+    assert (first.read, second.read) == (1, 0)
+    assert r["success"] is True and r["data"]["checks_complete"] is False
+
+
+def test_what_was_found_before_the_limit_still_refuses(setup, monkeypatch):
+    monkeypatch.setattr(api, "_SAVE_CHECK_SECONDS", 0.2)
+    svc, proj = setup(ops=[_Op("/project1/a", storage={"held": threading.Lock(), "slow": _Slow(0.4)})])
+    assert svc.save_project(mode="increment")["success"] is False and proj.calls == []
+
+
+def test_no_value_is_pickled_twice(setup):
+    good = [_Slow(), _Slow()]
+    svc, _ = setup(ops=[_Op("/project1/a", storage={"1": good[0], "held": threading.Lock(), "2": good[1]})])
+    svc.save_project(mode="increment")
+    assert [g.read for g in good] == [1, 1]
+
+
+def test_a_large_value_is_left_in_the_middle_when_the_time_is_up(setup, monkeypatch):
+    clock = iter(range(10_000))
+    monkeypatch.setattr(api.time, "monotonic", lambda: next(clock) * 0.1)
+    parts = [_Slow() for _ in range(2)]
+    large = [parts[0], [f"{n:0200d}" for n in range(100_000)], parts[1]]     # 20 MB
+    svc, _ = setup(ops=[_Op("/project1/a", storage={"large": large})])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is True and r["data"]["checks_complete"] is False
+    assert (parts[0].read, parts[1].read) == (1, 0)
+
+
+def test_the_bytes_of_an_array_are_counted(setup):
+    """pickle hands a large buffer over as it is, and that has no ``len()``."""
+    class Array:
+        def __reduce_ex__(self, protocol):
+            return bytearray, (pickle.PickleBuffer(bytearray(3 * 1024 * 1024)),)
+    svc, _ = setup(ops=[_Op("/project1/a", storage={"pixels": Array()})])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is True
+    assert any("/project1/a (3072 KB)" in w for w in r["data"]["warnings"]), r["data"]["warnings"]

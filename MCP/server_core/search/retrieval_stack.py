@@ -34,7 +34,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 
 def _kb_integrity():
@@ -97,7 +97,7 @@ def _registry_staleness(hashes: Dict[str, str], reg_p: Path):
     if not reg_p.is_file():
         return [], sorted(hashes), None, set()
     try:
-        spec = json.loads(reg_p.read_text(encoding="utf-8"))
+        spec = json.loads(reg_p.read_text(encoding="utf-8-sig"))
         comps = spec.get("components") if isinstance(spec, dict) else None
         if not isinstance(comps, dict):
             raise ValueError('missing "components" object')
@@ -179,6 +179,31 @@ def _env_flag(name: str, default: bool) -> bool:
     return v.strip().lower() in ("1", "true", "yes", "on")
 
 
+_OPERATOR_WORDS_RE = re.compile(r"\(\w+ operator\)")
+
+
+def _copy_key(content: Optional[str], meta: dict) -> Optional[str]:
+    """The text of a parameter page without the operator it belongs to, with the page's
+    parameter codes, or None for any other chunk type. Two operators that share a page
+    ("Common") get the same key. Two pages that read alike and differ in a code do not:
+    the Layout page of Parameter COMP has two codes more than Container COMP's."""
+    if meta.get("type") != "parameter_group":
+        return None
+    text = content or ""
+    names = {meta.get(k) for k in ("name", "operator_name", "python_class")}
+    # the longest first: one name can be a part of another
+    for name in sorted((n for n in names if n and isinstance(n, str)),
+                       key=lambda n: (-len(n), n)):
+        text = text.replace(name, "\0")
+    text = _OPERATOR_WORDS_RE.sub("(\0 operator)", text)
+    key = re.sub(r"\s+", " ", text).strip().lower()
+    codes = meta.get("parameters")
+    if key and codes and isinstance(codes, str):
+        # the set, not the order: two builds of one page may list the codes differently
+        key += "\0" + "|".join(sorted(set(codes.split("|"))))
+    return key
+
+
 def _sigmoid(x: float) -> float:
     if x >= 0:
         z = math.exp(-x)
@@ -196,6 +221,8 @@ class RetrievalConfig:
         self.use_router = _env_flag("RS_USE_ROUTER", True)
         self.use_floor = _env_flag("RS_USE_FLOOR", True)
         self.use_dedup = _env_flag("RS_USE_DEDUP", True)
+        # a parameter page that repeats on several operators is shown once (ticket 324)
+        self.use_copy_dedup = _env_flag("RS_USE_COPY_DEDUP", True)
         self.use_graph = _env_flag("RS_USE_GRAPH", False)   # measured; off by default
         self.debug = _env_flag("RS_DEBUG", False)
 
@@ -207,6 +234,8 @@ class RetrievalConfig:
         self.threads = int(os.environ.get("RS_THREADS", "4"))
         self.rrf_k = int(os.environ.get("RS_RRF_K", "60"))
         self.rrf_prior = float(os.environ.get("RS_RRF_PRIOR", str(RRF_PRIOR)))
+        self.op_param_boost = float(os.environ.get("RS_OP_PARAM_BOOST", str(OP_PARAM_BOOST)))
+        self.concept_demote = float(os.environ.get("RS_CONCEPT_DEMOTE", str(CONCEPT_DEMOTE)))
         # W7 user-component injection: dense pre-select cap (bounds cross-encoder
         # cost on bulk-heavy stores; exact-name direct-injection bypasses it) and
         # the no-CE fallback scale (dense_score × scale into the rrf*100 fallback
@@ -271,12 +300,19 @@ INTENT_TYPES = {
 # 5 24 -> 0. The sizes are the existing demote, not tuned. The palette's own blocks
 # (block_*) answer palette questions; a page stays reachable by name through
 # get_operator_info(operator_name='guide:<page>').
+# Ticket 324: RS_CONCEPT_DEMOTE sets another size for the first step. 5 is tried on the
+# gate of the next knowledge base: a re-score over stored candidates (gate, held-out set,
+# 81 everyday questions) gave held-out palette 0.792 -> 0.833 and held-out operator
+# +0.008 with no question lower. The constant stays 3 until that gate confirms it.
 CONCEPT_DEMOTE = TYPE_DEMOTE
 PALETTE_CONCEPT_DEMOTE = TYPE_DEMOTE
 
 # The one decisive, justified DATA lever (Phase-1 finding): a NAMED operator being
 # configured -> strongly prefer THAT operator's parameter_group; a python query that
 # names an operator -> its class_method (e.g. AudiofileinCHOP_Class.metadata).
+# Ticket 324: RS_OP_PARAM_BOOST sets another size. 5 is tried on the gate of the next
+# knowledge base (the same re-score: the gate's parameter first-place score 0.958 ->
+# 1.000, no question lower). The constant stays 3 until that gate confirms it.
 OP_PARAM_BOOST = 3.0
 OP_METHOD_BOOST = 2.0
 
@@ -304,8 +340,12 @@ SCORE_SHIFT = 1.5
 
 
 class RetrievalStack:
+    # copy key -> the names of the operators with that page; made at the first need
+    _copy_names: Optional[Dict[str, List[str]]] = None
+
     def __init__(self, kb_root, vector_search, knowledge_graph=None, config: Optional[RetrievalConfig] = None,
-                 user_store: Optional[Path] = None):
+                 user_store: Optional[Path] = None, *,
+                 operators: Optional[List[dict]] = None):
         self.kb_root = Path(kb_root)
         self.vector_search = vector_search           # TDDocSearch: .collection, .model
         self.collection = getattr(vector_search, "collection", None)
@@ -327,7 +367,7 @@ class RetrievalStack:
         self._user_store_path: Optional[Path] = Path(user_store) if user_store else None
 
         self._load_bm25()
-        self._load_identity()
+        self._load_identity(operators)
         # the reranker is heavy, so load it at init only when rerank is enabled
         # (_load_reranker itself no-ops on repeat calls / after a failed load)
         if self.cfg.use_rerank:
@@ -398,18 +438,22 @@ class RetrievalStack:
             print(f"[retrieval_stack] reranker load failed ({e}); rerank disabled")
             self._reranker_failed = True
 
-    def _load_identity(self):
-        """operators.json -> normalized-name -> {name, python_class, family} for the router."""
+    def _load_identity(self, operators: Optional[List[dict]] = None):
+        """operators.json -> normalized-name -> {name, python_class, family} for the router.
+
+        ``operators`` is that file's "operators" list when the caller has already
+        parsed it; the file is then not read again."""
         self._op_by_norm: Dict[str, dict] = {}
         self._op_norms_by_len: List[str] = []
-        opj = self.kb_root / "operators.json"
-        if not opj.exists():
-            return
-        try:
-            ops = json.loads(opj.read_text(encoding="utf-8")).get("operators", [])
-        except Exception:
-            return
-        for o in ops:
+        if operators is None:
+            opj = self.kb_root / "operators.json"
+            if not opj.exists():
+                return
+            try:
+                operators = json.loads(opj.read_text(encoding="utf-8")).get("operators", [])
+            except Exception:
+                return
+        for o in operators:
             nm = o.get("name")
             if not nm:
                 continue
@@ -860,7 +904,7 @@ class RetrievalStack:
         # concept entries rank lower on every question, `Palette:` ones lower still
         # (ticket 86; see CONCEPT_DEMOTE): a nudge on this sum, nothing leaves the index
         if ctype == "concept":
-            bonus -= CONCEPT_DEMOTE
+            bonus -= self.cfg.concept_demote
             if str(meta.get("term") or "").casefold().startswith("palette:"):
                 bonus -= PALETTE_CONCEPT_DEMOTE
 
@@ -874,7 +918,7 @@ class RetrievalStack:
             pyc = op["python_class"]
             if route.get("do_param_filter") and ctype == "parameter_group" \
                     and meta.get("python_class") == pyc:
-                bonus += OP_PARAM_BOOST
+                bonus += self.cfg.op_param_boost
             if route.get("has_python") and ctype == "class_method":
                 klass = pyc[:1].upper() + pyc[1:]
                 if meta.get("class") == klass:
@@ -949,13 +993,43 @@ class RetrievalStack:
         return out
 
     # -- dedup ---------------------------------------------------------------
+    @staticmethod
+    def _operator_of(meta: dict) -> Tuple[Optional[str], str]:
+        """(what makes an operator one operator, the name shown for it)."""
+        ident = meta.get("python_class") or meta.get("name")
+        return ident, str(meta.get("name") or meta.get("operator_name") or ident or "")
+
+    def _operators_per_page(self) -> Dict[str, List[str]]:
+        """copy key -> the names of the distinct operators with that page in the whole
+        knowledge base, by name. Empty when the BM25 rows are not loaded."""
+        if self._copy_names is None:
+            metas = getattr(self, "_bm25_metas", None)
+            if not metas:
+                return {}
+            ops: Dict[str, Dict[Optional[str], str]] = {}
+            for text, meta in zip(self._bm25_texts, metas):
+                meta = meta or {}
+                key = _copy_key(text, meta)
+                if key:
+                    ident, shown = self._operator_of(meta)
+                    ops.setdefault(key, {}).setdefault(ident, shown)
+            # one assignment of the finished map: searches may run in several threads
+            self._copy_names = {key: sorted(names.values()) for key, names in ops.items()}
+        return self._copy_names
+
     def _dedup(self, cands: List[dict], n_results: int) -> List[dict]:
         """Collapse exact-duplicate ids / near-identical text. Results are NEVER dropped
         by a score floor here — abstention is handled by score calibration (SCORE_SHIFT)
-        so a vague-but-valid query keeps its results (the dense baseline's behavior)."""
+        so a vague-but-valid query keeps its results (the dense baseline's behavior).
+
+        A parameter page that repeats on several operators is kept once, the best ranked;
+        its metadata says on how many others it stands (``also_on_operators``) and names
+        up to three of them (``also_on``), those this question had among its candidates
+        first. RS_USE_DEDUP=0 turns off this too; RS_USE_COPY_DEDUP=0 this alone."""
         out: List[dict] = []
         seen_ids = set()
         seen_text = set()
+        copies: Dict[str, list] = {}             # copy key -> [place in out, names skipped]
         for c in cands:
             cid = c["id"]
             if cid in seen_ids:
@@ -965,10 +1039,31 @@ class RetrievalStack:
                 if tkey and tkey in seen_text:
                     continue
                 seen_text.add(tkey)
+            if self.cfg.use_dedup and self.cfg.use_copy_dedup:
+                ckey = _copy_key(c["content"], c["metadata"])
+                if ckey:
+                    if ckey in copies:
+                        copies[ckey][1].append(self._operator_of(c["metadata"])[1])
+                        continue
+                    copies[ckey] = [len(out), []]
             seen_ids.add(cid)
             out.append(c)
             if len(out) >= n_results:
                 break
+        if copies:
+            per_page = self._operators_per_page()
+            for ckey, (place, skipped) in copies.items():
+                hit = out[place]
+                own = self._operator_of(hit["metadata"])[1]
+                others: List[str] = []
+                for name in skipped + per_page.get(ckey, []):
+                    if name and name != own and name not in others:
+                        others.append(name)
+                if others:
+                    # a copy: the candidate's own metadata may be shared
+                    out[place] = {**hit, "metadata": {**hit["metadata"],
+                                                      "also_on_operators": len(others),
+                                                      "also_on": ", ".join(others[:3])}}
         return out
 
     # -- public --------------------------------------------------------------

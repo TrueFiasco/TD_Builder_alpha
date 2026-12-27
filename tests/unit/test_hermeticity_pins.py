@@ -42,6 +42,14 @@ def test_user_dir_pin_is_in_effect():
     assert paths.user_index_dir().parent == Path(pinned)
 
 
+def test_restore_copies_are_kept_off_the_real_folder(tmp_path_factory):
+    """TD_RESTORE_DIR is pinned: the component's code copies the project file there before
+    its first edit and removes old copies, also when a test only wanted to run a script."""
+    pinned = os.environ.get("TD_RESTORE_DIR", "")
+    assert pinned.strip(), "conftest._user_dir_pin must pin TD_RESTORE_DIR"
+    assert Path(pinned).resolve().is_relative_to(tmp_path_factory.getbasetemp().resolve())
+
+
 def test_palette_pin_is_in_effect(tmp_path_factory):
     """TD_USER_PALETTE_DIR is pinned to a throwaway temp location.
 

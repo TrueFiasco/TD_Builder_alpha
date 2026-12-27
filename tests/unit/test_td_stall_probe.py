@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import socket
+import struct
 import sys
 
 import pytest
@@ -485,6 +486,31 @@ def test_command_line_prints_json(capsys, monkeypatch):
     assert probe.main(["--url", URL]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["verdict"] == "minimized" and out["sentence"] and "signals" in out
+
+
+# ---- the two lists of Windows, IPv4 and IPv6 ------------------------------------
+
+def _row(length, port_at, pid_at, port, pid):
+    row = bytearray(length)
+    struct.pack_into("!H", row, port_at, port)          # the port stands in network order
+    struct.pack_into("<I", row, pid_at, pid)
+    return bytes(row)
+
+
+@pytest.mark.parametrize("missing, pids, both", [
+    ((), {44, 66}, True), (("IPv6",), {44}, False), (("IPv4",), {66}, False),
+    (("IPv4", "IPv6"), None, False)], ids=["none missing", "no IPv6", "no IPv4", "neither"])
+def test_one_list_of_two_is_not_the_whole_answer(monkeypatch, missing, pids, both):
+    api = object.__new__(probe._WinApi)
+    rows = {api._AF_INET: ("IPv4", _row(24, 8, 20, 9981, 44)),
+            api._AF_INET6: ("IPv6", _row(56, 20, 52, 9981, 66))}
+
+    def table(family):
+        name, row = rows[family]
+        return None if name in missing else struct.pack("<I", 1) + row
+
+    monkeypatch.setattr(api, "_tcp_table", table, raising=False)
+    assert api.listening(9981) == (pids, both)
 
 
 # ---- the real Windows calls, against this test process ------------------------

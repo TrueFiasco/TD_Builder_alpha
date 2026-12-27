@@ -17,6 +17,9 @@ knowledge base for it.
       that was read is not a design: its flags are taken as they stand in it.
   ``tokens(token, flags)``
       the same as the words of the ``.n`` file's flags line.
+  ``yes_or_no(value)``
+      what one value says: on, off or neither. A clamp of a custom parameter takes the same
+      words (core/custom_pars.py)
   ``unreadable(flags)``
       the values that say neither on nor off; both tools refuse them (design_parts).
   ``findings(design)``
@@ -69,6 +72,17 @@ def starting(token: str) -> Dict[str, bool]:
     return dict.fromkeys(starts_on().get(token, ()) + (SHOWN,), True)
 
 
+def yes_or_no(value) -> Optional[bool]:
+    """What a switch of a design says: true or false, 1 or 0, or one of the words for them;
+    None for a value that says neither."""
+    if isinstance(value, str):
+        word = value.strip().lower()
+        return True if word in _ON_WORDS else False if word in _OFF_WORDS else None
+    if isinstance(value, (bool, int, float)) and value in (0, 1):
+        return bool(value)
+    return None
+
+
 def is_on(value) -> bool:
     """A flag's value as the design means it: ``"off"`` is off."""
     return value.strip().lower() not in _OFF_WORDS if isinstance(value, str) else bool(value)
@@ -89,13 +103,9 @@ def unreadable(flags) -> List[Tuple[str, object]]:
     """The flags of ``flags`` whose value says neither on nor off, as (name, value). Every
     build refuses them by name (design_parts): ``"banana"`` would be written as on. A name
     the build does not write is not judged."""
-    def readable(value) -> bool:
-        if isinstance(value, str):
-            return value.strip().lower() in _OFF_WORDS | _ON_WORDS
-        return value is None or (isinstance(value, (bool, int, float)) and value in (0, 1))
-
     return [(name, value) for name, value in flags.items()
-            if str(name).lower() in NAMES + (SHOWN,) and not readable(value)] \
+            if str(name).lower() in NAMES + (SHOWN,)
+            and value is not None and yes_or_no(value) is None] \
         if isinstance(flags, dict) else []
 
 

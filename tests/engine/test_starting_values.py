@@ -297,6 +297,9 @@ def test_an_entry_that_is_no_value_is_left_out_and_never_stops_a_build(start):
     ("COMP:annotate", "encloseops", "BUILT_IN"),
     ("COMP:annotate", "layerzone", "BUILT_IN"),
     ("COMP:time", "clone", "BUILT_IN"),
+    # a plain value, but a line of a note: the build adds none (ticket 282)
+    ("COMP:annotate", "parentshortcut", "NOTE_LINE"),
+    ("COMP:annotate", "ext0promote", "NOTE_LINE"),
     # the link to a helper DAT: the docking table writes it (ticket 103 for the three
     # operators that get no helper)
     ("CHOP:script", "callbacks", "HELPER"),
@@ -349,8 +352,8 @@ def test_the_plain_values_beside_a_left_out_one_are_written():
         "w": (100, None), "h": (20, None), "value0": (0.5, None),
         "enablecloning": (False, None), "enableexternaltox": (False, None)}
     assert got.values["COMP:table"] == {"w": (200, None), "tablealign": ("horizlr", None)}
-    assert got.values["COMP:annotate"] == {"parentshortcut": ("Annotate", None),
-                                           "ext0promote": (True, None)}
+    # ... but on an Annotate COMP, whose lines the build does not add (ticket 282)
+    assert "COMP:annotate" not in got.values
     assert got.values["TOP:text"] == {"resmult": (False, None)}
 
 
@@ -401,6 +404,13 @@ def test_a_name_the_file_already_has_is_never_written(line):
     assert starts.complete(text, {"timeslice": (True, None)}, _parm_line) == (text, 0)
 
 
+def test_the_second_line_of_a_text_is_no_parameter():
+    """A title of two lines whose second one begins like a parameter's name (ticket 260)."""
+    text, wrote = starts.complete('?\ntext 0 "one\nfont two"\n?\n', {"font": ("Arial", None)},
+                                  _parm_line)
+    assert (text, wrote) == ('?\ntext 0 "one\nfont two"\nfont 0 Arial\n?\n', 1)
+
+
 @pytest.mark.parametrize("text", ["", "?\n", "lag1 0 0.5\n", "?\nlag1 0 0.5\n", "?\r\n?\r\n"])
 def test_a_file_of_another_shape_is_left_alone(text):
     assert starts.complete(text, {"timeslice": (True, None)}, _parm_line) == (text, 0)
@@ -413,11 +423,13 @@ def test_a_file_of_another_shape_is_left_alone(text):
 # kb_build/corrections.py writes this file's values on the parameter records, as they are.
 THE_DATA = _REPO_ROOT / "kb_build" / "corrections_data" / "starting-values-2025.33550.json"
 
-# Of its 199 values on 135 operators, the 17 a build never writes.
+# Of its 199 values on 135 operators, the 20 a build never writes.
 LEFT_OUT_OF_THE_DATA = {
     "Animation COMP": {"opviewer": "INSIDE"},
     "Annotate COMP": {"opviewer": "INSIDE", "ext0object": "BUILT_IN", "clone": "BUILT_IN",
-                      "encloseops": "BUILT_IN", "layerzone": "BUILT_IN"},
+                      "encloseops": "BUILT_IN", "layerzone": "BUILT_IN",
+                      "includeinorder": "NOTE_LINE", "ext0promote": "NOTE_LINE",
+                      "parentshortcut": "NOTE_LINE"},
     "Button COMP": {"clone": "BUILT_IN"},
     "Field COMP": {"top": "INSIDE"},
     "Slider COMP": {"top": "INSIDE", "clone": "BUILT_IN"},
@@ -426,7 +438,7 @@ LEFT_OUT_OF_THE_DATA = {
     "Time COMP": {"clone": "BUILT_IN"},
     "Line POP": {"pt1posx": "ITEM", "pt1posy": "ITEM"},
 }
-WRITTEN_PER_FAMILY = {"CHOP": 88, "COMP": 41, "TOP": 35, "DAT": 17, "MAT": 1}
+WRITTEN_PER_FAMILY = {"CHOP": 88, "COMP": 38, "TOP": 35, "DAT": 17, "MAT": 1}
 
 
 def _the_data() -> dict:
@@ -457,7 +469,7 @@ def test_each_value_of_the_kb_half_is_written_or_left_out_for_a_reason():
         family = name.rsplit(" ", 1)[1]
         written[family] = written.get(family, 0) + len(codes)
     assert {family: n for family, n in written.items() if n} == WRITTEN_PER_FAMILY
-    assert sum(WRITTEN_PER_FAMILY.values()) == 182 and len(got.values) == 132
+    assert sum(WRITTEN_PER_FAMILY.values()) == 179 and len(got.values) == 131
 
     # every value the KB marks as pointing at an operator is among the ones left out
     marked = {(name, code) for name, parameters in data["operators"].items()
@@ -502,7 +514,7 @@ def kb_with_the_data(tmp_path_factory):
 @BOTH
 def test_a_design_holding_every_operator_of_the_kb_half(tmp_path, monkeypatch,
                                                         kb_with_the_data, tox):
-    """One design that holds all 135 operators and sets nothing: 182 values are written,
+    """One design that holds all 135 operators and sets nothing: 179 values are written,
     the same by both builders, each once."""
     path, nodes, operator_of = kb_with_the_data
     data = _the_data()["operators"]
@@ -519,13 +531,13 @@ def test_a_design_holding_every_operator_of_the_kb_half(tmp_path, monkeypatch,
         family = operator.rsplit(" ", 1)[1]
         per_family[family] = per_family.get(family, 0) + len(set(data[operator]) - left_out)
     assert {family: n for family, n in per_family.items() if n} == WRITTEN_PER_FAMILY
-    assert b.starting_values == 182
-    # among the 135, with nothing inside: a Geometry COMP, and the six TouchDesigner fills
+    assert b.starting_values == 179
+    # among the 135, with nothing inside: a Geometry COMP, and the seven TouchDesigner fills
     bare = [w for w in b.build_warnings if " COMP) will be empty" in w]
     [empty] = [w for w in b.build_warnings if w not in bare]
     assert "(Geometry COMP) will draw nothing" in empty
     assert sorted(w.partition(" COMP) will be empty")[0].partition("(")[2] for w in bare) == [
-        "Animation", "Button", "Field", "Slider", "Table", "Time"]
+        "Animation", "Annotate", "Button", "Field", "Slider", "Table", "Time"]
 
 
 # --------------------------------------------------------------------------------------
@@ -742,12 +754,13 @@ def test_a_parameter_the_design_sets_is_never_overwritten(tmp_path, kb, tox, op,
 @pytest.mark.requires_kb
 @BOTH
 def test_a_name_the_design_reader_refuses_is_a_parameter_left_out(tmp_path, kb, tox):
-    """The reader takes no label with a space in it: the build says the value was left out,
-    and what is left out starts where a new operator starts."""
-    b, top = _build(tmp_path, {"operators": [_lag(parameters={"Time Slice": False})]}, tox)
+    """A label the operator does not have: the build says the value was left out, and what is
+    left out starts where a new operator starts. (The label it has, "Time Slice", is a name
+    like any other since ticket 273.)"""
+    b, top = _build(tmp_path, {"operators": [_lag(parameters={"Time Slicing": False})]}, tox)
     assert _parm(top, "lag1") == {"timeslice": "0 on", **SNAP}
     assert b.starting_values == 1
-    assert any("'Time Slice'" in w and "left out" in w for w in b.build_warnings)
+    assert any("'Time Slicing'" in w and "left out" in w for w in b.build_warnings)
 
 
 @pytest.mark.requires_kb

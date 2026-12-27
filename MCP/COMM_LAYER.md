@@ -77,26 +77,32 @@ read by TouchDesigner, so the MCP client's `env` block is the wrong place for it
 It needs a webserver component with MCP API 1.8.0 or later (`get_td_info` shows
 the version); an older one ignores the variable and says nothing. With the lock on:
 - **The port is bound to this machine.** The WebServer DAT's Local Address
-  parameter is set to `127.0.0.1`; `netstat -an | findstr 9981` then shows
+  parameter is `127.0.0.1`, since MCP API 1.27.0 by an expression in the component,
+  so it is there when the server starts; `netstat -an | findstr 9981` then shows
   `127.0.0.1:9981` where it showed `0.0.0.0:9981`, and another machine's
   connection is refused.
+- **The bridge answers only while it listens on this machine's own address** (since
+  1.27.0). On any other one, and while the server moves to it, every request gets 403
+  with what to do. Only the bare address counts (`127.0.0.1`, without a port). A TouchDesigner
+  build whose WebServer DAT has no Local Address parameter answers nobody with the
+  lock on (2025.33070 has it; the 2025.32820 parameter capture does not).
 - **Any other caller is refused with 403**, before the token check and on the
   health route too: a caller whose address is not this machine, a request with an
   `Origin` header (a web page in a browser), and a request addressed to a name
-  other than `127.0.0.1` / `localhost`. This second layer covers a TouchDesigner
-  build whose WebServer DAT has no Local Address parameter (2025.33070 has it; the
-  2025.32820 parameter capture does not), and a connection that was already open
-  when the port moved.
+  other than `127.0.0.1` / `localhost`.
 - **The textport says which it is** each time the server starts:
   `[MCP] HTTP server started on port 9981: local only. …` or
   `…: open to the network (token required). …`.
 
 Removing the variable and restarting TouchDesigner puts the Local Address back as
-it was. An address you typed into that parameter yourself is never changed. Use
+it was. **An address of your own** goes into the component's Local Address (empty:
+every interface); the lock does not change it, and a reload of the component leaves
+it (`td-webserver/README.md`, "What a reload does to the switches"). Use
 `127.0.0.1` in `TD_API_URL`, not `localhost`: the DAT has no IPv6 listener, so
 `localhost` costs about two seconds a call on Windows. A component that runs the
 new code from disk but still has its older callbacks DAT sets the address when its
-first request arrives, not at server start; drag the new `.tox` in to get both.
+first request arrives, not at server start, and answers nobody for a second after that;
+drag the new `.tox` in to get both.
 
 **Scheme.** Every request must carry `Authorization: Bearer <token>`; the
 controller verifies it (constant-time) **before routing** and returns **401**
@@ -145,6 +151,18 @@ cross-origin responses or complete a preflight for the `Authorization` header.
   token and every script in plain text. If the machine had a proxy set while you used the
   live tools, rotate the token (above). A TouchDesigner that can only be reached through a
   proxy needs an SSH tunnel.
+- **Who is on the port.** Before a call goes out with the token, the client looks who is
+  there. On Windows, with TouchDesigner on the same computer, every program that listens
+  on the port has to run under the account of the client; if one does not, the call is not
+  sent and the answer names the program. For a TouchDesigner under another account, one
+  started as administrator (Windows may not tell its account to a program that is not), or
+  a port that Windows forwards, set `TD_BUILDER_LIVE_ANY_ACCOUNT=1` in the client's `env`
+  block. On every system the first call of a client, and the first one after a connection
+  failed, asks the open route without the token, and the answer has to be the webserver
+  component's. When Windows does not say who listens, or says it in part, and when the
+  address in `TD_API_URL` is not known as this computer (`localhost`, a loopback address,
+  the computer's own name), the call goes out, and `get_td_info` says that this was not
+  checked.
 - **The token does not expire.** Rotate it by hand (above).
 - **Request size.** Since MCP API 1.11.0 a body over 8 MiB
   (`TD_BUILDER_LIVE_MAX_REQUEST_BYTES`) is refused with HTTP 413 before it is

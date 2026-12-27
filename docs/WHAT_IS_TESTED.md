@@ -1,6 +1,6 @@
 # What is tested, and what is not
 
-Last updated 2026-12-24, for `main` after v0.2.1 (checked on `34c32f27`).
+Last updated 2026-12-27, for release 0.3.0.
 
 This page says what TD Builder has been run on and what it has never been run on, so you can
 decide how far to rely on it. Every line comes from the test suite, the CI lanes in
@@ -13,9 +13,8 @@ decide how far to rely on it. Every line comes from the test suite, the CI lanes
 - **Everything that needs TouchDesigner has been run on Windows only**, on the maintainer's
   machine. The CI runners (Windows and Linux) have no TouchDesigner. Nothing has been run on macOS.
 - **Python 3.11 only.**
-- **The published knowledge base (0.2.2) follows TouchDesigner 2025.33070.** The operator census,
-  the builder's input limits and the corrections for the next KB build follow 2025.33550, and most
-  live checks since 2026-12-18 ran there. Built files opened in 2025.33550: one `.tox`, three
+- **The published knowledge base (0.3.0) follows TouchDesigner 2025.33550**, as the operator census
+  and the builder's input limits do, and most live checks since 2026-12-18 ran there. Built files opened in 2025.33550: one `.tox`, three
   `.toe` files, the components of the starting-value measurement, the ten `.tox` files that proved
   the builder writes those starting values, the files of the build-number measurement, those of
   tickets 102 and 156 (read with cooking off and on), and the 23 stored GLSL builds of the second
@@ -30,7 +29,7 @@ decide how far to rely on it. Every line comes from the test suite, the CI lanes
 | System | What has run there | What has never run there |
 |---|---|---|
 | Windows, GitHub `windows-latest` runner | Every pull request and push: the hermetic lane (engine and unit tests without the knowledge base, then the agent eval's harness tests) and the engine-kb lane (the engine and unit tests with it). Nightly: the chroma guard, the acceptance and smoke gate, the retrieval tests and eval, the agent eval's scorer tests and its replay lane. Weekly: a fresh install from nothing (run once so far, see below). Pull requests that touch search: the retrieval-pr lane. | TouchDesigner. A hosted runner cannot have it, so every test that needs it skips there. |
-| Windows, the maintainer's machine | Everything that needs TouchDesigner (the build gate, the live acceptance probes, the live checks of the webserver component, the census and parameter measurements, the component parser against the palette TouchDesigner ships), and the agent eval's model lane, including the 48 trials of the second skills A/B round (see "Clients"). A second build into a folder that OneDrive syncs, with OneDrive running (ticket 71). | The three live eval scenarios (s15–s17): never captured, so no scored run of the live tools. No record of a fresh install from nothing there (only the weekly CI job has run one). No record of a full build-gate run on 2025.33070 or 2025.33550: the gate still compares against the 2025.32820 ground truth. No client on another machine (see "Network setups"). |
+| Windows, the maintainer's machine | Everything that needs TouchDesigner (the build gate, the live acceptance probes, the live checks of the webserver component, the census and parameter measurements, the component parser against the palette TouchDesigner ships), and the agent eval's model lane, including the 48 trials of the second skills A/B round (see "Clients"). A second build into a folder that OneDrive syncs, with OneDrive running (ticket 71). | The three live eval scenarios (s15–s17): never captured, so no scored run of the live tools. No record of a fresh install from nothing there (only the weekly CI job has run one). The build gate still compares against the 2025.32820 ground truth, also when it runs with 2025.33550. No client on another machine (see "Network setups"). |
 | Linux, GitHub `ubuntu-latest` runner | Every pull request and push: the docs lint, the skill lint and the hermetic lane (engine and unit tests without the knowledge base, then the agent eval's harness tests). | The servers with the knowledge base, the acceptance gate, a fresh install, anything with TouchDesigner. |
 | macOS | Nothing. | No CI lane runs on macOS and no run is recorded. The macOS paths in the setup pages have never been run. |
 
@@ -72,10 +71,10 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
 
 | Build | What has been run | What has not |
 |---|---|---|
-| 2025.32460 | The knowledge base of v0.2.0 was indexed from it. | Not used since: the knowledge base now follows 2025.33070. |
+| 2025.32460 | The knowledge base of v0.2.0 was indexed from it. | Not used since: the knowledge base now follows 2025.33550. |
 | 2025.32820 | Release 0.2.1 was certified against it, with a census of 647 operators. The build gate's live ground truth was captured on it, and the palette registry (277 components) was harvested from it. | It is no longer installed on the maintainer's machine (pull request 144), and no run after release 0.2.1 is recorded on it: none of the webserver components from MCP API 1.7.0 on and none of the builder's changes since. |
-| 2025.33070 (the published knowledge base, 0.2.2, follows it) | Census of 650 operators. Parameter names were measured on it, and the input counts of all 650 operators read from it. The live tools were reworked after the upgrade to it (webserver MCP API 1.7.0). Built custom parameters and POP point lists were loaded in it and read back. The webserver's listen address was measured on it: every interface by default, this machine only with the local-only lock. On 2026-12-18: four guidance facts (pull request 104), each edit as one undo step (106, MCP API 1.9.0) and where a GLSL compile failure shows (107). The numbered save was measured on it too (122). On 2026-12-23 the component parser read its palette (see "Existing files read offline"). Also on 2026-12-23, the build number a built file names (ticket 100, pull request 198): built `.toe` files, each opened in a 2025.33070 process of its own whose Execute DAT read the operators and quit. One that names 2025.33070 and one that names 2025.31760 (the number every built file names; here with ticket 100's 12 parameters written) opened with no dialog. The 33070-numbered `.toe`, renumbered 2025.33550, opened only after a "File load version conflict" dialog, which held the load until the owner pressed OK, and then read like the 33070-numbered one. A script's `loadTox()` of a `.tox` that names 2025.33550 stopped on the same dialog, and nothing after it ran. In the 31760-numbered file the seven parameters that exist in 2025.33070 read as written; the five that are new in 2025.33550 each put a "Skipping unrecognized parameter" warning on their node. | No record of a full build-gate run on this build; the gate still compares against the 2025.32820 ground truth. No record of a webserver component from MCP API 1.11.0 on running in it. |
-| 2025.33550 (the census, the builder's input limits and the next KB build follow it) | The census, the parameter measurements, most live checks since 2026-12-18 and the built files opened in it: listed by date below this table. | No acceptance probe and no agent eval scenario has run in it; the stored A/B builds were loaded by hand after their trials. MCP API 1.16.0, 1.17.0 and 1.18.0 ran only as second copies beside the installed 1.15.0 one (pull requests 165, 200 and 222); 1.19.0, 1.20.0, 1.22.0, 1.24.0 and 1.25.0 also ran in the open project. 1.21.0 and 1.23.0 never ran by themselves; what they changed ran as part of 1.22.0 and 1.24.0. MCP API 1.26.0, the component on `main`, was rebuilt offline and has not run in TouchDesigner. The measurements of tickets 92 and 93 left out the 65 device and window operators, and the proof of ticket 101 did not load 48 network, device, audio and SDK operators (58 written values; pull request 192). The published knowledge base lacks its 5 new operators and 40 new parameters until the next KB build. The Follow Agent toggle (pull request 127) was not checked with the owner watching, as its ticket asked. |
+| 2025.33070 (knowledge base 0.2.2 followed it) | Census of 650 operators. Parameter names were measured on it, and the input counts of all 650 operators read from it. The live tools were reworked after the upgrade to it (webserver MCP API 1.7.0). Built custom parameters and POP point lists were loaded in it and read back. The webserver's listen address was measured on it: every interface by default, this machine only with the local-only lock. On 2026-12-18: four guidance facts (pull request 104), each edit as one undo step (106, MCP API 1.9.0) and where a GLSL compile failure shows (107). The numbered save was measured on it too (122). On 2026-12-23 the component parser read its palette (see "Existing files read offline"). Also on 2026-12-23, the build number a built file names (ticket 100, pull request 198): built `.toe` files, each opened in a 2025.33070 process of its own whose Execute DAT read the operators and quit. One that names 2025.33070 and one that names 2025.31760 (the number every built file names; here with ticket 100's 12 parameters written) opened with no dialog. The 33070-numbered `.toe`, renumbered 2025.33550, opened only after a "File load version conflict" dialog, which held the load until the owner pressed OK, and then read like the 33070-numbered one. A script's `loadTox()` of a `.tox` that names 2025.33550 stopped on the same dialog, and nothing after it ran. In the 31760-numbered file the seven parameters that exist in 2025.33070 read as written; the five that are new in 2025.33550 each put a "Skipping unrecognized parameter" warning on their node. | No record of a full build-gate run on this build; the gate still compares against the 2025.32820 ground truth. No record of a webserver component from MCP API 1.11.0 on running in it. |
+| 2025.33550 (the published knowledge base, 0.3.0, the census and the builder's input limits follow it) | The census, the parameter measurements, most live checks since 2026-12-18 and the built files opened in it: listed by date below this table. | No acceptance probe and no agent eval scenario has run in it; the stored A/B builds were loaded by hand after their trials. MCP API 1.16.0, 1.17.0 and 1.18.0 ran only as second copies beside the installed 1.15.0 one (pull requests 165, 200 and 222); 1.19.0, 1.20.0, 1.22.0, 1.24.0 and 1.25.0 also ran in the open project. 1.21.0 and 1.23.0 never ran by themselves; what they changed ran as part of 1.22.0 and 1.24.0. 1.26.0 and 1.27.0 ran in empty projects on 2026-12-26, and 1.28.0, the component of this release, beside 1.27.0 there. The measurements of tickets 92 and 93 left out the 65 device and window operators, and the proof of ticket 101 did not load 48 network, device, audio and SDK operators (58 written values; pull request 192). The Follow Agent toggle (pull request 127) was not checked with the owner watching, as its ticket asked. |
 | Any other build, and builds before 2025 | Nothing recorded. | [PREREQUISITES.md](../PREREQUISITES.md) asks for 2025 or later. |
 
 **On 2025.33550, by date.**
@@ -84,7 +83,7 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
   - The webserver component (MCP API 1.8.0) answered an info call, 13 scripts and the operator
     census (655 operators, committed with pull request 113).
   - Every parameter of every creatable operator was measured and compared with 2025.33070; the
-    corrections of the next KB build are made from that measurement (113). Old names of renamed
+    corrections of knowledge base 0.3.0 are made from that measurement (113). Old names of renamed
     parameters, and 28 menu words the measurement no longer lists, were tried (113).
   - One `.tox` built offline with the five new operators, a wire and three menu values was opened
     in it with no error (113).
@@ -118,12 +117,22 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     with no error or warning and drew the colour the shader writes. The control, the linked build
     without its folder, showed the compile error. Pull request 134's own text says this run was
     still owed; it ran after the merge.
+  - A DAT that holds its text and is linked to a file with sync on (ticket 336), read in 2025.33550
+    for Text, Table and Execute DATs, callbacks, a Ramp's table and the shaders of a GLSL TOP, POP and
+    MAT. File there: it wins over the text inside, also when it is older or empty, in a `.toe` and in a
+    `.tox`. File missing: the text inside runs and every shader compiles, with no error and no window,
+    and the DAT warns "File not found for sync"; the first edit writes the file. A `.tox` looks beside
+    the open `.toe`. Then a `.toe` and a `.tox` as ticket 336 builds them were opened, with and without
+    their files: all 11 linked texts ran, no error, no window, and edits made on disk while the project
+    was closed were taken. A folder copied in after the opening was followed by some of the DATs only
+    (1 of 8 to 9 of 11), until the project was saved and opened again. Not read: `"standalone": false`
+    and `"sync": false`, a `.tox` dragged in or named in External .tox.
   - The 23 stored s06 and s07 builds of the second skills A/B round were loaded: 6 of the 19 booked
     PASS do not compile (pull request 159).
   - The value an operator starts with (ticket 92): every visible built-in parameter of 590
     operators (20,493 parameters), read on an operator made by script and on one a built file
     loaded with the parameter left out, against the declared default. By script, 203 parameters
-    start elsewhere; in a built file, 29. The 199 values the next KB build carries are generated
+    start elsewhere; in a built file, 29. The 199 values knowledge base 0.3.0 carries are generated
     into `kb_build/corrections_data/starting-values-2025.33550.json` (pull request 175).
   - What a menu does with a word it does not list (ticket 93): one made-up word set by script on
     5,357 menus of the same 590 operators. 72 menus on 41 operators kept it; they are in
@@ -256,16 +265,37 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     such a one opens the dialog is not tried. Not run: GLSL MATs that the next script deletes, and
     a GLSL TOP made and given its text in one script. Read too: an expression that raises is not
     named by the check after the edit while nothing cooks its operator.
+  - MCP API 1.28.0 (ticket 337: where docked DATs are placed) ran in TouchDesigner 2025.33550 on
+    2026-12-26, beside 1.27.0 in an empty project. The ten operators with two or more docked DATs
+    stood as the rule says, made live and loaded from a built file; with the distance the advice
+    names nothing overlapped; `place()` gave a DAT the same place in the row on a built operator
+    and on one made live; and Mode Compute, a pixel DAT of the design's own and
+    `create_td_node` without a place were read. With 1.27.0 the client made all ten and said its sentence at
+    the eight that component places differently. Not read: whether the shaders compile after
+    placing (the operators hardly cooked), undo, operators made live after a save and reopen,
+    1.28.0 in the place of 1.27.0, and the advice for long and mixed rows in its present words,
+    which tests follow word by word with stand-ins.
+  - MCP API 1.27.0 (tickets 218 and 321: the address the bridge listens on) was rebuilt offline and
+    ran in an empty project on 2026-12-26. Not read when it was built: that the expression on the
+    Web Server DAT's Local Address counts before its server starts, that an address typed into the component's Local
+    Address moves the server at once, and what the mode of a parameter with an expression is called
+    there. That a load over unsaved work is held back (ticket 326) is tried with a stand-in
+    only. The client's look at who is on the port ran against the test's own port in Windows 11,
+    under one account; a program under another account was a stand-in.
   - MCP API 1.26.0 (tickets 195, 196 and 200: closing a project over unsaved work, read-only mode,
-    answers without the token) was rebuilt offline and has not run in TouchDesigner. Read there on
-    2026-12-24, in 2025.33550: `project.modified` has 92 names in an untouched project, a numbered
+    answers without the token) was rebuilt offline. Read in
+    TouchDesigner 2025.33550 on 2026-12-24: `project.modified` has 92 names in an untouched project, a numbered
     save leaves all of them, and a new operator adds its own; `project.quit()` right after a save
     opens no window and its answer still arrives; so does the answer to `project.quit(force=True)`
     with unsaved edits. Not read: whether a changed parameter adds a name to the list, what a save
     does to the Undo menu, whether the plain `quit()` asks when something is unsaved,
-    `project.load`, and which changes by hand leave neither an Undo step nor a name in the list (a
-    control on a panel, a callback, a text typed into a DAT). That `project.save` gives False when
-    it wrote no file is what TouchDesigner's help says; tried with a stand-in only.
+    and which changes by hand leave neither an Undo step nor a name in the list (a control on a
+    panel, a callback, a text typed into a DAT). Read with 1.26.0 in a second TouchDesigner the same
+    day: `project.load(...)` right after a save opens no window, ends the process and starts a new
+    one; over two unsaved edits with `unsaved_work_is_lost=true` the window "Confirm.." opened 0.15 s
+    after the call, and the answer had said success (repaired in 1.27.0, ticket 326).
+    That `project.save` gives False when it wrote no file is what TouchDesigner's help says; tried
+    with a stand-in only.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved
@@ -499,8 +529,10 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     (the write: Script CHOP only); of a Script TOP that a script cooked it was only in that
     script's Stderr. Not read: the start of a whole project, and 2025.33070.
 
-Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
-tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);
+Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section);
+[the changelog before it was shortened](https://github.com/TrueFiasco/TD_Builder_alpha/blob/ebfe198f61eb3f821c0c97bc11886724069f605d/CHANGELOG.md)
+("The knowledge base is rebuilt"; "Live tools after the TouchDesigner 2025.33070 upgrade"; the
+custom-parameter and POP-point entries);
 [eval/build_gate/README.md](../eval/build_gate/README.md); [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
 (palette components, live-server auth); `kb_build/corrections_data/`; `MCP/engine/core/op_inputs.json`;
 `KB/manifest.json` (`td_build`); `eval/ground_truth/td_census.json`;
@@ -549,7 +581,7 @@ requests 105, 138, 157 and 159.
 
 | Kind | What has been run | What has not |
 |---|---|---|
-| One operator at a time, built offline | The build gate builds each operator offline, collapses and expands it with TouchDesigner's own tools and compares it with a live capture. The README reports 636 of 636 operator tokens exact. | It runs in no CI lane: it is a local check before merging a builder change. |
+| One operator at a time, built offline | The build gate builds each operator offline, collapses and expands it with TouchDesigner's own tools and compares it with a live capture. Last full run on record: 2026-12-26, for release 0.3.0 (knowledge base 0.3.0, the tools of 2025.33550), against the capture from 2025.32820: 636 of 636 operator tokens exact, 667 of 674 entries passed with their parameters, and the other 7 are names TouchDesigner retired, which a build refuses. The same day the live track made 671 entries in TouchDesigner 2025.33550 or found them retired: 641 of the 652 it judged passed. The other 11 lack a parameter that newer builds no longer have. For 19 of the 641 the capture holds no type to compare, and three operators that open a port or a browser (Web Server DAT, WebRTC DAT, Web Render TOP) were left out. | It runs in no CI lane: it is a local check before merging a builder change. |
 | Small networks built offline by an agent | 11 build scenarios: a CHOP chain with an expression, TOP feedback, SOP displacement, instancing, a palette component (audioAnalysis), a GLSL TOP and a GLSL POP shader, a CHOP Execute callback, an external `.tox` reference, one design as both `.tox` and `.toe`, and a scene of 12 or more operators in three families. Plus three scenarios that register a user's component and find it again. Scored from the files on disk and a separate run of the validator. The second skills A/B round ran four of them (s02, s04, s06, s07) twelve times each, and the twelve trials after it ran the same four three times each. | The eval does not open the built files in TouchDesigner; the 23 GLSL builds of the A/B round and the six of the twelve trials after it were loaded by hand afterwards. On the CI runner the nightly replay skips every scenario that builds a file (no TouchDesigner tools there): only s09, s14 and s19–s21 are compared (s18 is replayed, but has no pass rate in the baseline, so it cannot fail the run). |
 | Built files opened in TouchDesigner | Custom parameters and POP point lists, built and read back in 2025.33070. Wires into and out of palette components survive loading. In 2025.33550: a `.tox` with the five operators new there, opened with the right types, wire and values (pull request 113); three `.toe` files of ticket 72, with embedded and with linked shaders; components built with no parameters set, whose 590 operators were read back for ticket 92; ten `.tox` files whose 87 operators started like the same operators made by script, on all 124 starting values written (ticket 101, pull request 192); `.tox` files whose eleven operators equalled the made ones on every parameter once cooking was allowed (ticket 102, pull request 221); `.tox` files under three build numbers and a `.toe` that names 2025.33550 (ticket 100, pull request 198); the 23 stored GLSL builds of the A/B round (pull request 159) and the six of the twelve trials after it, whose shaders all compile (ticket 149). In 2025.33070: `.toe` files that name 2025.31760, 2025.33070 and 2025.33550, each in a process of its own, and a script's `loadTox()` of a `.tox` that names 2025.33550, which stopped on the dialog (ticket 100). | A component that is only partly wired from outside "is not yet confirmed in TD". The `.toe` files of ticket 72 were opened in 2025.33550 only. No built `.toe` that names 2025.31760 with ticket 100's seven parameters written has been opened in 2025.33550 (ticket 142 carries it). |
 | Live edits in an open project | The acceptance probes P10 and P16–P21: class docs, identity, topology, capture, diagnostics, mutation status, a create-edit-delete round trip inside a throwaway container (P19) and a save checkpoint (P20). P19 and P20 run only with `TD_ACCEPT_LIVE=1`; with TouchDesigner closed the others pass on the "not running" answer. The release checklist names two manual live suites (ladder phases 3–5, Penrose P10–P12). From 2026-12-18 the changes to the webserver component's behaviour were checked by hand before merging, in a scratch component of a test project, and each pull request's description records the steps and results (pull requests 106, 122, 125, 126, 127, 129, 131, 140, 151, 165). The quality pass of pull request 128 changed the component's code without a live check. | Never against a running TouchDesigner in CI. The three live eval scenarios have never been captured. The steps and results of the manual suites are not in this repository. |

@@ -10,11 +10,12 @@ import json
 import pytest
 
 import live_answers_harness as harness
-from test_live_script_over_unsaved_work import FORMS, PLAIN
+from test_live_script_over_unsaved_work import FORMS, LOADS, PLAIN, QUITS
 
 live = harness.load_client()
 OLDER = {"data": {"mcpApiVersion": "1.25.0"}}
-CURRENT = {"data": {"mcpApiVersion": "1.26.0", "looksBeforeClosing": True}}
+BEFORE = {"data": {"mcpApiVersion": "1.26.0", "looksBeforeClosing": True}}
+CURRENT = {"data": {"mcpApiVersion": "1.27.0", "looksBeforeClosing": True, "loadWaitsForASave": True}}
 RAN = {"data": {"result": None, "stdout": "", "stderr": ""}}
 
 
@@ -41,8 +42,32 @@ def test_a_current_component_gets_it_and_decides(script):
     assert ask(script, CURRENT, RAN)[1] == [script]
 
 
-def test_with_the_statement_nobody_is_asked():
-    assert ask("project.quit()", RAN, unsaved_work_is_lost=True)[1] == ["project.quit()"]
+@pytest.mark.parametrize("script", [*QUITS.values(), *PLAIN.values()], ids=[*QUITS, *PLAIN])
+def test_with_the_statement_nobody_is_asked_of_a_quit(script):
+    assert ask(script, RAN, unsaved_work_is_lost=True)[1] == [script]
+
+
+@pytest.mark.parametrize("script", LOADS.values(), ids=LOADS)
+def test_a_component_that_takes_the_statement_for_a_load_does_not_get_one_with_it(script):
+    """1.26.0 runs it over unsaved work, and TouchDesigner asks in a window (ticket 326)."""
+    said, sent = ask(script, BEFORE, unsaved_work_is_lost=True)
+    assert sent == [] and "NOT sent" in said and "window" in said
+    assert 'save_td_project(mode="increment")' in said and "without unsaved_work_is_lost" in said
+    assert ask(script, BEFORE, RAN)[1] == [script]      # it looks for itself
+    assert ask(script, CURRENT, RAN, unsaved_work_is_lost=True)[1] == [script]
+
+
+def test_a_load_is_not_called_done_before_it_is():
+    """The answer comes first; then TouchDesigner closes and starts again with the file."""
+    said, _sent = ask(LOADS["load"], CURRENT, {"data": {**RAN["data"], "loading": True}})
+    assert "after this answer" in said and "get_td_info" in said
+    assert "after this answer" not in ask(LOADS["load"], CURRENT, RAN)[0]
+
+
+@pytest.mark.parametrize("script", LOADS.values(), ids=LOADS)
+def test_a_component_that_does_not_look_gets_a_load_with_the_statement(script):
+    """After a save, or when the user says that nothing is unsaved: there is no other way."""
+    assert ask(script, OLDER, RAN, unsaved_work_is_lost=True)[1] == [script]
 
 
 @pytest.mark.parametrize("value", ["yes", 1, "true"])

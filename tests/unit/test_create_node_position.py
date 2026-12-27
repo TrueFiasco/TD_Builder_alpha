@@ -101,7 +101,8 @@ def test_position_is_set_at_creation_and_reported(service, monkeypatch):
 def test_docked_helpers_move_with_their_host(service, monkeypatch):
     info = _Op("glsl1_info", 5, 5)
     pixel = _Op("glsl1_pixel", 5, 5)
-    node = _Op("glsl1", docked=[pixel, info])
+    info.OPType, pixel.OPType = "infoDAT", "textDAT"
+    node = _Op("glsl1", docked=[info, pixel])           # the order of a built file
     _with_parent(monkeypatch, node)
     service.create_node("/project1", "glslTOP", "glsl1", node_x=400, node_y=200)
     assert (pixel.nodeX, pixel.nodeY) == (400, 80)

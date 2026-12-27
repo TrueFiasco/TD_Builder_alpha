@@ -859,10 +859,15 @@
     {
       "suffix": "_info1",
       "dat": "info",
+      "family": "CHOP",
       "role": "info1",
       "child_param": "op",
+      "params": {
+        "infotype": "enginestatus"
+      },
       "flags": "viewer 1 showDocked off",
-      "file_dir": null
+      "file_dir": null,
+      "note": "an Info CHOP, the one helper that is no DAT: it reads the engine's status"
     },
     {
       "suffix": "_info2",
@@ -1069,9 +1074,13 @@
       "dat": "dmxmap",
       "role": "dmxmap",
       "child_param": "dmxpop",
+      "params": {
+        "active": "off",
+        "excludeunused": "on"
+      },
       "flags": "viewer 1 showDocked off",
       "file_dir": null,
-      "note": "special type dmxmap; embedded"
+      "note": "a DMX Map DAT; TouchDesigner makes it switched off"
     }
   ],
   "POP:glsladv": [

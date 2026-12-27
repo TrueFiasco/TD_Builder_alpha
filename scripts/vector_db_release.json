@@ -1,12 +1,12 @@
 {
   "repo": "TrueFiasco/TD_Builder_alpha",
-  "tag": "kb-v0.2.2",
-  "asset": "td_builder_kb_v0.2.2.zip",
-  "sha256": "9a2f518318087e5c161c1a1bbcb3fdf89e6eaa0dc76d2a39244e7743dca0ba2f",
-  "size_mb": 108.68,
+  "tag": "kb-v0.3.0",
+  "asset": "td_builder_kb_v0.3.0.zip",
+  "sha256": "d3eff347b2bff0fc5e77e7c4453587690e5d1114702946eef878d28a3c9f4044",
+  "size_mb": 287.22,
   "artifact_sha256": {
-    "knowledge_graph_enhanced.gpickle": "e06b364be308833485e22672ebe62467497f4c4e0d4bf583f4484e531ea55295",
-    "lexical_index/bm25.pkl": "70fef9ebefe0959f14db9d123adbb9ec24887bc09af5e3dd4aa4c53b94e31841"
+    "knowledge_graph_enhanced.gpickle": "036088431a222c87d3da09411dae3a28c17a9025f5ae77022725b81b60f35325",
+    "lexical_index/bm25.pkl": "5a7e0933d2a13b5db7cc14ef850831b3d2e27b63819597098b0ba5f809785bc0"
   },
   "contents": [
     "operators.json",
@@ -15,7 +15,11 @@
     "lexical_index/",
     "models/",
     "sources.lock.json",
-    "docked_contents.json"
+    "docked_contents.json",
+    "operators.base.json.xz",
+    "param_lane/",
+    "models/all-MiniLM-L6-v2/model.onnx",
+    "models/ms-marco-MiniLM-L-6-v2/model.onnx"
   ],
   "_note": "fetch_vector_db.py downloads https://github.com/<repo>/releases/download/<tag>/<asset> (public, no auth) and extracts into KB/. If you publish under a different repo or tag, change those two fields. Set an explicit 'url' field to override the derived download link entirely. artifact_sha256 pins the pickled artifacts INSIDE the zip: the runtime refuses to unpickle KB files that match neither these pins nor KB/kb_receipt.json (see MCP/server_core/kb_integrity.py). When publishing a new KB release, update these pins alongside the zip sha256 (scripts/receipt_kb.py --print-pins emits them)."
 }

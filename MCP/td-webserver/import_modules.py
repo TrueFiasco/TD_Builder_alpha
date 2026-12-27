@@ -41,6 +41,7 @@ import importlib.util
 import ipaddress
 import json
 import os
+import re
 import sys
 import traceback
 
@@ -344,11 +345,10 @@ def boot(
 		else:
 			looked = "; ".join(tried) if tried else "no folder on disk was named"
 			raise ModuleNotFoundError(
-				f"modules folder not found. Looked in: {looked}; and "
-				f"{embedded_missing or 'this .tox has no embedded copy'}. Fix: put "
-				f"the 'modules' folder beside the .tox, set {MODULES_ENV} to it, or "
-				f"use a standalone .tox made by build_standalone_tox.py; then restart "
-				f"TouchDesigner."
+				f"modules folder not found. Fix: put the 'modules' folder beside the .tox, "
+				f"set {MODULES_ENV} to it, or use a standalone .tox made by "
+				f"build_standalone_tox.py; then restart TouchDesigner. Looked in: {looked}; "
+				f"and {embedded_missing or 'this .tox has no embedded copy'}."
 			)
 		names = module_names(files)
 		state = ImportState({n.split(".", 1)[0] for n in names})
@@ -385,7 +385,7 @@ def boot(
 			"source": None,
 			"path": modules_path,
 			"message": message,
-			"controller": FailureController(message),
+			"controller": FailureController(message, _without_folders(e)),
 		}
 
 	state.restore_machinery()
@@ -409,9 +409,27 @@ def _describe(source):
 def _print_banner(message, tb):
 	print("=" * 64)
 	print("[MCP][ERROR] " + message)
-	print("[MCP][ERROR] every route will answer 503, with this message on this computer only.")
+	print("[MCP][ERROR] every route will answer 503 until this is repaired.")
 	print(tb.rstrip())
 	print("=" * 64)
+
+
+def _without_folders(error):
+	"""What went wrong, up to the first path in it."""
+	said, *path = re.split(r"[A-Za-z]:[\\/]|[\\/]", str(error), maxsplit=1)
+	return f"{error.__class__.__name__}: {said}" + ("..." if path else "")
+
+
+def _listens_on_this_computer(webServerDAT):
+	"""Whether the server's Local Address is this computer's own address and nothing else
+	(``utils/net_policy.py``, ``is_own_address``). No where that cannot be read."""
+	try:
+		value = webServerDAT.par.localaddress.eval()
+		address = ipaddress.ip_address(value)
+		return (isinstance(value, str) and "%" not in value and address.is_loopback
+				and getattr(address, "ipv4_mapped", None) is None)
+	except Exception:  # noqa: BLE001
+		return False
 
 
 def _host_is_this_computer(text, a_name_will_do=False):
@@ -448,12 +466,14 @@ def _asked_from_this_computer(request):
 class FailureController:
 	"""Stand-in for ``api_controller_openapi``: answers every route with 503.
 
-	No token is checked here, and the reason names folders: only a caller on this computer
-	gets it (ticket 200). With the local-only lock on the others get a refusal and not even
-	that the start failed."""
+	No token is checked here, and the reason names folders: they go out only to a caller on
+	this computer (ticket 200) and while the server listens on this computer's own address;
+	else such a caller gets the reason without them. With the local-only lock on all others
+	get a refusal and not even that the start failed."""
 
-	def __init__(self, message):
+	def __init__(self, message, without_folders=""):
 		self.message = message
+		self.without_folders = without_folders
 
 	def onHTTPRequest(self, webServerDAT, request, response):
 		error = self.message
@@ -463,14 +483,19 @@ class FailureController:
 			here = _asked_from_this_computer(request)
 		except Exception:  # noqa: BLE001 - always answer
 			here = False
-		if not here:
+		own = _listens_on_this_computer(webServerDAT)
+		if not (here and own):
 			error = "TD Builder webserver failed to load; see the textport."
+			if here and self.without_folders:
+				error = (f"TD Builder webserver failed to load: {self.without_folders} "
+						 "(the textport has the whole message)")
 			if os.environ.get(LOCAL_ONLY_ENV, "").strip().lower() in ("1", "true", "yes", "on"):
 				response["statusCode"] = 403
 				response["statusReason"] = "Forbidden"
 				error = (
 					"Forbidden: this TouchDesigner answers callers on its own machine only "
-					f"({LOCAL_ONLY_ENV} is set).")
+					f"({LOCAL_ONLY_ENV} is set)" + ("." if own else ", and the Local Address of "
+					"its Web Server DAT is not 127.0.0.1, so it answers nobody."))
 		response["headers"] = {"Content-Type": "application/json"}
 		response["data"] = json.dumps(
 			{

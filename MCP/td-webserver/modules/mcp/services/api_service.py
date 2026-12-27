@@ -41,6 +41,7 @@ from utils.td_errors import (
 	project_roots,
 	script_error_text,
 )
+from utils import docked as docked_dats
 from utils import follow as follow_editor
 from utils import menu_rule
 from utils import script_reads
@@ -124,13 +125,18 @@ def place(host, x, y):
 
 	TD has no native group-move (only op.docked + per-op nodeX/nodeY). One
 	implementation for both callers: create_node's nodeX/nodeY and the ``place``
-	helper injected into execute_python_script. See the td-builder-howto skill,
-	"Place every node".
+	helper injected into execute_python_script. The rule is the offline build's
+	(utils/docked.py, ticket 337). See the td-builder-howto skill, "Place every node".
 	"""
-	host.nodeX, host.nodeY = x, y
-	for i, child in enumerate(host.docked):
-		child.nodeX, child.nodeY = x + i * 160, y - 120
-	return host
+	return docked_dats.place(host, x, y)
+
+
+def _docked_places(node) -> list:
+	"""The docked DATs of a node with their places; [] when they cannot be read."""
+	try:
+		return docked_dats.places(node)
+	except Exception:  # noqa: BLE001 - a word less, never an edit without its answer
+		return []
 
 
 def _safe_parent():
@@ -2270,6 +2276,8 @@ class TouchDesignerApiService(IApiService):
 			# Ticket 195 (MCP API 1.26.0): the client asks this before it sends a script
 			# that closes the project; an older component closes at once.
 			"looksBeforeClosing": True,
+			# Ticket 326 (MCP API 1.27.0): project.load waits for a save, whatever the call says.
+			"loadWaitsForASave": True,
 		}
 
 		return success_result(server_info)
@@ -3538,6 +3546,9 @@ class TouchDesignerApiService(IApiService):
 			"nodeX": new_node.nodeX,
 			"nodeY": new_node.nodeY,
 			"placed": placed,
+			# Ticket 337 (MCP API 1.28.0): where its docked DATs lie, in the order
+			# they are placed; read back too.
+			"dockedPlaces": _docked_places(new_node),
 			# Since MCP API 1.10.0 a taken name is refused before create(), so a name
 			# that differs from the one asked was changed for its characters only.
 			"nameChecked": name_checked,
@@ -3905,8 +3916,8 @@ class TouchDesignerApiService(IApiService):
 		    script_id: The client's id for this script. Its result and printed
 		        output are kept under it (see _keep_script_result), so a client that
 		        stopped waiting collects them with get_mutation_status.
-		    unsaved_work_is_lost: True: a script that closes or replaces the project may
-		        do so over unsaved work (ticket 195). Anything else is no.
+		    unsaved_work_is_lost: True: a script may quit over unsaved work (ticket 195).
+		        Anything else is no. It does not cover project.load (ticket 326).
 
 		Returns:
 		    Result: Success result with execution output or error result with message
@@ -4022,11 +4033,10 @@ class TouchDesignerApiService(IApiService):
 
 		# Ticket 195: closing or replacing the project throws unsaved work away.
 		known = unsaved_work_is_lost is True
-		if not known:
-			held_back = unsaved_work.before_it_runs(
-				tree, _is_project_save, self._unsaved_work, time.monotonic())
-			if held_back:
-				return error_result(held_back)
+		held_back = unsaved_work.before_it_runs(
+			tree, _is_project_save, self._unsaved_work, time.monotonic(), known)
+		if held_back:
+			return error_result(held_back)
 		unsaved_work.follow(tree, _is_project_save)
 		gate = local_vars[unsaved_work.GATE] = unsaved_work.Gate(
 			td.project, known, self._unsaved_work, time.monotonic)
@@ -4106,6 +4116,8 @@ class TouchDesignerApiService(IApiService):
 				partial_stderr = stderr_capture.getvalue()
 				message = _script_error(exec_error, script, local_vars)
 				message += undo_steps.failure_note(undo_report)
+				if gate.loading:
+					message += unsaved_work.LOADS_NOW
 				self._keep_script_result(
 					script_id, script, started, time.perf_counter() - clock, "error",
 					stdout=partial_stdout, stderr=partial_stderr, error=message,
@@ -4132,6 +4144,8 @@ class TouchDesignerApiService(IApiService):
 			if unread:
 				data["resultError"] = unread
 			data.update({"stdout": stdout_val, "stderr": stderr_val, "undo": undo_report})
+			if gate.loading:
+				data["loading"] = True
 			answer = self._stamp_mutation(data, "execute_python_script", "<script>",
 										  shown=undo_steps.script_excerpt(script),
 										  is_edit=not only_read)

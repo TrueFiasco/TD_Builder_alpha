@@ -405,3 +405,83 @@ def test_the_second_output_of_a_palette_component_is_there(server, tmp_path):
                                 {"name": "n", "type": "null", "family": "CHOP"}],
                   "connections": [{"from": wire, "to": "n"}]}
         assert _said(server, design, tmp_path / Path(where).parent.name) == [], where
+
+
+# --- a panel with several widgets of the palette (ticket 316) ----------------------
+
+# The words of ``align`` that lay the children out; ``none``, the default, does not.
+LAID_OUT = {"horizlr", "horizrl", "verttb", "vertbt", "gridrows", "gridcols", "nodes"}
+
+
+def _widgets():
+    """The palette's components that are panels, by name (the folder ``UI``)."""
+    listed = json.loads((REPO / "KB" / "palette_components.json").read_text(encoding="utf-8"))
+    return {name for name, spec in listed["components"].items()
+            if str(spec.get("tox_path")).replace("\\", "/").startswith("UI/")}
+
+
+def panels_not_laid_out(node, where="", widgets=None):
+    """The place of each panel in ``node`` that holds two or more palette widgets and has no
+    ``align``. A build can neither place nor size such a widget and all of them are saved at
+    the same place, so without it they lie on one another (read in 2025.33550). Read are a
+    design (``operators``), a pattern (``children``) and a layout or a region of a plan, whose
+    ``widgets`` can be names alone. A design's own top level is a network, not a panel."""
+    widgets = _widgets() if widgets is None else widgets
+    if isinstance(node, list):
+        for i, item in enumerate(node):
+            name = item.get("name", i) if isinstance(item, dict) else i
+            yield from panels_not_laid_out(item, f"{where}/{name}", widgets)
+        return
+    if not isinstance(node, dict):
+        return
+    inside = [k for key in ("operators", "children") for k in node.get(key) or []
+              if isinstance(k, dict) and k.get("palette") in widgets]
+    if "regions" not in node and isinstance(node.get("widgets"), list):
+        inside += node["widgets"]       # of a plan with regions, those are the panels
+    values = node.get("parameters") if isinstance(node.get("parameters"), dict) else {}
+    top = "name" not in node and "operators" in node
+    given = {str(values.get("align")), str(node.get("align"))}
+    if len(inside) > 1 and not top and not LAID_OUT & given:
+        yield where
+    for key, value in node.items():
+        yield from panels_not_laid_out(value, f"{where}/{key}", widgets)
+
+
+def test_a_panel_that_is_not_laid_out_is_found():
+    two = [{"name": "a", "palette": "sliderVert"}, {"name": "b", "palette": "buttonToggle"}]
+
+    def panel(kids=two, **more):
+        return {"operators": [{"name": "ui", "type": "containerCOMP", "operators": kids, **more}]}
+
+    def found(node):
+        return list(panels_not_laid_out(node))
+
+    assert found(panel()) == ["/operators/ui"]
+    assert found(panel(parameters={"w": 800, "align": "none"})) == ["/operators/ui"]
+    assert found(panel(parameters={"align": "verttb"})) == []
+    assert found(panel(kids=two[:1])) == []
+    assert found(panel(kids=[two[0], {"name": "n", "palette": "audioAnalysis"}])) == []
+    assert found({"operators": two}) == []                      # a network, not a panel
+    assert found({"p": {"hierarchy": [{"name": "c", "children": two}]}}) == ["/p/hierarchy/c"]
+    assert found({"mixer": {"widgets": two}}) == ["/mixer"]
+    assert found({"mixer": {"align": "horizlr", "widgets": two}}) == []
+    plan = {"regions": [{"name": "fx", "widgets": ["a", "b"]}], "widgets": two}
+    assert found({"ui_plan": plan}) == ["/ui_plan/regions/fx"]
+
+
+def test_every_printed_panel_with_several_widgets_is_laid_out():
+    read, found = 0, []
+    for path in sorted(AGENTS.rglob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        for m in FENCE.finditer(text):
+            data = _data(re.sub(r"^> ?", "", m["body"], flags=re.M)) \
+                if m["lang"] in ("", "json", "yaml") else None
+            line = text[:m.start()].count("\n") + 1
+            read += "sliderVert" in json.dumps(data, default=str)
+            found += [f"{_name(path)}:{line}{at}" for at in panels_not_laid_out(data)]
+    for path in sorted((AGENTS / "expertise").glob("*.yaml")):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        read += "sliderVert" in json.dumps(data, default=str)
+        found += [f"{_name(path)}{at}" for at in panels_not_laid_out(data)]
+    assert read >= 7, "the reader has gone quiet: did the pages change their form?"
+    assert found == [], "its widgets lie on one another; give the panel \"align\""

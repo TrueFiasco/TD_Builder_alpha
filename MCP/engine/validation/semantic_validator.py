@@ -12,8 +12,12 @@ from typing import List, Dict, Any
 from core.component_registry import palette_name
 from core import op_types
 from core.item_lists import is_item
+from core.menu_values import names_written
+from core.one_plane import reads as is_a_turn
 from core.param_groups import block_zero
+from core.param_names import TAKEN_BUT_NOT_LISTED
 from core.models import ValidationError, StageReport, OperatorFamily, TDNetwork
+from core.op_types import resolve as token_of
 from core.operator_registry import OperatorRegistry
 
 
@@ -66,10 +70,10 @@ class SemanticValidator:
             # (FormatConverter.from_builder, by its place in ``operators``): its own,
             # never unknown.
             declared = getattr(network_json, "custom_par_names", None) or {}
-            # and the ones a loaded .tox declares, which no design lists (ticket 251)
-            loaded = getattr(network_json, "loaded_par_names", None) or {}
-            operators_data = [self._operator_to_dict(
-                op, [*(declared.get(place) or ()), *(loaded.get(place) or ())])
+            uniforms = getattr(network_json, "uniform_names", None) or {}
+            operators_data = [
+                {**self._operator_to_dict(op, declared.get(place)),
+                 "uniform_names": uniforms.get(place)}
                 for place, op in enumerate(network_json.operators)]
             # The nodes of a builder design below its top-level operators (containers and
             # what is inside them, at any depth): FormatConverter.from_builder keeps them
@@ -128,6 +132,9 @@ class SemanticValidator:
             # are in no KB list. On another family they have no effect and declare nothing.
             custom = (set(operator.get("custom_parameters") or ())
                       if family == OperatorFamily.COMP else set())
+            # A value under the name of a uniform the operator lists is that uniform's
+            # (core/glsl_uniforms.py, ticket 272).
+            custom |= set(operator.get("uniform_names") or ())
             param_errors = self._validate_parameters(family, type_name, parameters, index, path,
                                                      where, custom)
             errors.extend(param_errors)
@@ -242,6 +249,7 @@ class SemanticValidator:
         # Get parameter specs from registry
         param_specs = self.registry.get_parameters(family, type_name)
         param_codes = {spec.code for spec in param_specs}
+        written = None      # {name as given: the names a build writes it under}, once needed
 
         # Check each parameter
         for param_name, param_value in parameters.items():
@@ -255,6 +263,20 @@ class SemanticValidator:
                 # field (``vec1name`` beside ``vec0name``): the KB lists block 0 (ticket 248).
                 zero = block_zero(f"{family.value}:{type_name}", param_name)
                 if zero and self.registry.has_parameter(family, type_name, zero):
+                    continue
+                # ``rz`` on an operator with one angle: the build writes it as that angle, or
+                # says what it leaves out, and so does the td_rules stage (ticket 291).
+                if is_a_turn(f"{family.value}:{type_name}", param_name):
+                    continue
+                # A word or a label the build writes under another name is judged by that one
+                # (``freq`` of an LFO CHOP, ``translate`` of a Geometry COMP, "Filter Size" of a
+                # Blur TOP), and one it leaves out is the td_rules stage's (ticket 273).
+                if written is None:
+                    written = self._names_written(family, type_name, parameters)
+                token, names = written
+                if param_name in names and all(
+                        name != param_name and self._is_parameter(family, type_name, token, name)
+                        for name in names[param_name]):
                     continue
                 spec = self.registry.get_operator(family, type_name)
                 current = spec.current_name(param_name) if spec else None
@@ -284,6 +306,25 @@ class SemanticValidator:
                 ))
 
         return errors
+
+    @staticmethod
+    def _names_written(family: OperatorFamily, type_name: str, parameters: Dict[str, Any]):
+        """(the operator's build token, ``menu_values.names_written`` of its parameters);
+        nothing written where no KB can be asked."""
+        token = token_of(type_name, explicit_family=family.value)
+        try:
+            return token, names_written(parameters, token, type_name)
+        except (OSError, ValueError):
+            return token, {}
+
+    def _is_parameter(self, family: OperatorFamily, type_name: str, token: str,
+                      name: str) -> bool:
+        """Whether ``name`` is a parameter the operator has: one the KB lists, one of a later
+        block of a sequence, one the KB is known to lack or an old name (``param_names``)."""
+        zero = block_zero(token, name)
+        return (self.registry.has_parameter(family, type_name, name)
+                or bool(zero) and self.registry.has_parameter(family, type_name, zero)
+                or name in TAKEN_BUT_NOT_LISTED.get(token, ()))
 
     def _find_similar_operators(self, family: OperatorFamily, type_name: str) -> List[str]:
         """Up to five types of ``family`` near ``type_name``: the one it is in another letter

@@ -737,8 +737,9 @@ BOXES = {
 @pytest.mark.parametrize("what", list(BOXES))
 def test_a_component_is_asked_unless_it_is_loaded(tmp_path, what, kind):
     """One the build writes as an ordinary component is asked, whatever else it names; one
-    it writes as loaded from a file or the palette is not. The file says which it is: ticket
-    97 changes that for the second one, and refuses the last two."""
+    from the palette is not. One loaded from a file is asked by the type it is written
+    with: ``"type": "COMP:container"`` is kept (ticket 281) and has ``opacity``, the Base
+    COMP of an entry that gives no type has none. Ticket 97 refuses the last two."""
     try:
         b, top = _build(tmp_path, BOXES[what], kind)
     except ValueError as refused:
@@ -746,7 +747,7 @@ def test_a_component_is_asked_unless_it_is_loaded(tmp_path, what, kind):
         return
     lines = {line.name for line in read((top / "box.parm").read_text(encoding="utf-8"))}
     said = [w for w in b.build_warnings if w.startswith("'box'") and "'opacity'" in w and "a number" in w]
-    assert len(said) == (0 if "externaltox" in lines else 1)
+    assert len(said) == (1 if what in ("listed", "with a file") else 0)
     assert "externaltox" in lines or "opacity" in lines
 
 

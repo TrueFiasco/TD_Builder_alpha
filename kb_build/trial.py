@@ -1,4 +1,4 @@
-"""A trial build of the KB: it starts from a finished KB and needs no TouchDesigner (ticket 349).
+"""A trial build of the KB: it starts from a finished KB and needs no TouchDesigner (tickets 349, 350).
 
     python kb_build/build_kb.py --trial-from <KB folder> --out <new folder> --sections operators,build
 
@@ -11,6 +11,13 @@ A trial is for trying a changed chunker and scoring the result. It is never publ
   to an empty place while a trial runs: also on a computer that has the corpus, a trial reads none
   of it, so it gives the same chunks everywhere.
 - The graph, the models and the registry are copied from the starting KB, not rebuilt.
+- A section that is not named in ``--sections``, or whose source a trial does not have, takes its
+  chunks unchanged from the starting KB. So does one guide without its page. No chunk disappears
+  because a source is missing. A section that IS named must be cut anew, or the trial stops.
+- Palette and concepts are cut anew from inputs recovered from the starting KB's chunks.
+- A text the starting KB holds keeps its vector. First 100 of its texts are embedded and compared
+  with the vectors it holds; a difference over 1e-5 stops the trial. With another embedding model
+  or setting, every text is embedded anew.
 - The manifest says ``trial: true`` and names the starting KB. ``scan_this_computer.py`` and the
   zip step of docs/RELEASING.md refuse such a folder.
 
@@ -24,6 +31,7 @@ import hashlib
 import importlib
 import inspect
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -50,8 +58,26 @@ REPOINTED = ("RES", "HAIKU", "PAL_LOSSLESS", "SNIPPETS", "GT", "PARAMS_GT", "GT_
              "CONFIG", "WIKI", "WIKI_DOCS", "SHIPPED_KB", "WIKI_SUPPL", "GT_OPERATOR_TYPES", "GT_CENSUS")
 
 
+# The most a number of a vector may differ between the starting KB and the model of the trial,
+# and how many texts are compared. Rounding gave 2.8e-7 over all texts of kb-v0.2.2 (ticket 340);
+# a model that left out the step which sets vectors to length 1 was off by far more.
+VECTOR_LIMIT = 1e-5
+COMPARED = 100
+
+# Which section made a chunk, by the store its metadata names.
+SECTION_OF_STORE = {
+    C.STORE_BLOCK: "palette", C.STORE_RECIPE: "recipes", C.STORE_GUIDE: "guides",
+    C.STORE_EXAMPLE: "examples", C.STORE_OPERATOR: "operators", C.STORE_PARAM: "operators",
+    C.STORE_PYTHON: "python", C.STORE_CONCEPT: "concepts", C.STORE_BUILD: "build",
+}
+
+
 class TrialError(RuntimeError):
     """Why a trial does not run, in one sentence. Nothing was written."""
+
+
+class CannotRecover(RuntimeError):
+    """Why a section's inputs could not be taken out of the starting KB's chunks."""
 
 
 def _sha256(path: Path) -> str:
@@ -234,15 +260,20 @@ class _OnnxModel:
         return self.model.embed(list(texts))
 
 
-def load_model(start: Path, torch_way: Callable = _TorchModel, onnx_way: Callable = _OnnxModel):
+def load_model(start: Path, torch_way: Callable = _TorchModel, onnx_way: Callable = _OnnxModel,
+               kb_model_fits: bool = True):
     """The embedding model of a trial: ``count(text)`` and ``encode(texts)``.
 
     Loaded as a real build loads it. Where that fails (no sentence-transformers, or the model
-    cannot be fetched), the ONNX file of the same model in the starting KB is used."""
+    cannot be fetched), the ONNX file of the same model in the starting KB is used: unless the
+    trial embeds with another model or setting than that KB (``kb_model_fits`` False)."""
     try:
         return torch_way()
     except Exception as e:              # its message can hold a folder of this computer
         why = type(e).__name__
+    if not kb_model_fits:
+        raise TrialError(f"the embedding model {C.MODEL_ID} could not be loaded ({why}), and the file the "
+                         f"starting KB holds is of another model or setting")
     if not (Path(start) / EMBEDDER).is_file():
         raise TrialError(f"the embedding model {C.MODEL_ID} could not be loaded ({why}), and the starting "
                          f"KB holds no ONNX file of it ({EMBEDDER})")
@@ -341,16 +372,276 @@ def wanted_sections(sections: str) -> Optional[set[str]]:
     return want
 
 
-def cut(label: str, mod_name: str, idn: C.Identity, model) -> Optional[list[dict]]:
-    """The rows of one section from the files a trial has; None when the section has no module."""
+def corpus_needs(label: str) -> list[Path]:
+    """The corpus files a section opens, beside the registry and tracked files. Under sources()
+    they lie in the trial's own empty folder, so one is there only when the trial put it there.
+    The guides are not here: each guide has a page of its own (ingest_guides.build, ``missing``).
+    tests/unit/test_kb_build_trial_carry_over.py holds this list against the modules' INPUTS."""
+    return {
+        "palette": [C.PAL_LOSSLESS / "enriched_index.json", C.HAIKU / "palette_descriptions.yaml"],
+        "concepts": [C.HAIKU / "concept_semantic_descriptions.yaml"],
+        "examples": [C.SNIPPETS / "index.tsv"],
+        "python": [C.HAIKU / name for name in (
+            "base_class_semantics.yaml", "class_semantic_descriptions.yaml",
+            "python_patterns_semantics.yaml", "python_callbacks_semantics.yaml")],
+    }.get(label, [])
+
+
+def cut(label: str, mod_name: str, idn: C.Identity, model) -> Optional[tuple[list[dict], list[str]]]:
+    """(the rows of one section from the files a trial has, the page stems of the guides it
+    could not read); None when the section has no module. FileNotFoundError when a source of
+    the section is missing: the module is then not run at all, so nothing of an installed
+    TouchDesigner is read on a computer that has one."""
     try:
         mod = importlib.import_module(mod_name)
     except ModuleNotFoundError:
         return None
-    more = {}
-    if "count" in inspect.signature(mod.build).parameters:
+    for path in corpus_needs(label):
+        if not path.is_file():
+            raise FileNotFoundError(2, "a source of the section is missing", str(path))
+    takes = inspect.signature(mod.build).parameters
+    more, missing = {}, []
+    if "count" in takes:
         more["count"] = model.count
-    return mod.build(idn, **more)
+    if "missing" in takes:
+        more["missing"] = missing
+    return mod.build(idn, **more), missing
+
+
+def by_section(chunks: list[dict], manifest: dict) -> dict[str, list[dict]]:
+    """The chunks of the starting KB by the section that made them, each in the KB's order.
+    TrialError when a chunk is of no known section, or the KB's manifest counts otherwise."""
+    groups: dict[str, list[dict]] = {}
+    for c in chunks:
+        store = c["meta"].get("__source_store")
+        if store not in SECTION_OF_STORE:
+            raise TrialError(f"a chunk of the starting KB names the store {store!r}, which is of no "
+                             f"section this code knows (trial.SECTION_OF_STORE)")
+        groups.setdefault(SECTION_OF_STORE[store], []).append(c)
+    told = manifest.get("sections")
+    if isinstance(told, dict):
+        got = {label: len(found) for label, found in groups.items()}
+        want = {label: n for label, n in told.items() if n}
+        differ = sorted(label for label in {*got, *want} if got.get(label, 0) != want.get(label, 0))
+        if differ:
+            raise TrialError("the chunks of the starting KB are not what its manifest counts: " + "; ".join(
+                f"{label} has {got.get(label, 0)} chunks, the manifest says {want.get(label, 0)}"
+                for label in differ))
+    return groups
+
+
+# --- vectors ----------------------------------------------------------------------------------
+def embedding_setting() -> dict:
+    """What decides a vector: the model, the length it reads, and whether the build asks the
+    model to set the vector to length 1 (common.build_vector_db does not: the model does it)."""
+    import chunking
+    return {"model": C.MODEL_ID, "normalize": False, "max_tokens": chunking.EMBED_MAX_TOKENS}
+
+
+def setting_of(manifest: dict) -> dict:
+    """The embedding setting of a finished KB. A trial's manifest records it; a KB from a real
+    build names its model, and every such build so far read 256 tokens and asked for no length."""
+    kept = manifest.get("embedding")
+    if isinstance(kept, dict):
+        return kept
+    return {"model": manifest.get("embedding_model"), "normalize": False, "max_tokens": 256}
+
+
+def compare_vectors(chunks: list[dict], model) -> tuple[int, float]:
+    """Embed COMPARED texts of the starting KB, spread over all of it, and compare with the
+    vectors it holds: (how many, the largest difference in any number). TrialError over the limit."""
+    import numpy as np
+    n = len(chunks)
+    k = min(COMPARED, n)
+    sample = [chunks[i * n // k] for i in range(k)]
+    got = np.asarray(model.encode([c["text"] for c in sample]), dtype="float32")
+    held = np.asarray([c["vector"] for c in sample], dtype="float32")
+    wrong = "the embedding model gives other vectors than the starting KB holds"
+    then = ("No vector of that KB can be kept, so the trial stops. Check the model first: a model "
+            "cache that is not whole can leave out the step that sets vectors to length 1")
+    if got.shape != held.shape:
+        raise TrialError(f"{wrong}: {got.shape[-1]} numbers for a text, where the KB has {held.shape[-1]}. {then}")
+    most = float(np.abs(got - held).max())
+    if not most <= VECTOR_LIMIT:            # nan is caught too
+        raise TrialError(f"{wrong}: in {k} texts the largest difference of a number is {most:.2g}, "
+                         f"and {VECTOR_LIMIT:.2g} is allowed. {then}")
+    return k, most
+
+
+# --- inputs recovered from the starting KB's chunks -------------------------------------------
+# The corpus files of two sections can be taken out of the chunks a real build made from them.
+# These functions know the form of those chunks, as kb-v0.3.0 holds them. They give the chunkers
+# what the chunks show, which is not always what the file held:
+#   - a palette description that came from the tracked catalog is recovered as a description,
+#     so a later edit of the catalog's own summary does not show for that component;
+#   - a concept whose page has a written stub shows that stub, not the term file's line;
+#   - a concept note that was taken out of the code since stays in the recovered line.
+_READ_CALL = re.compile(r" \[read: get_operator_info\(.*\)\]$")
+_RELATED = re.compile(r" Related operators: [^.]+\.$")
+
+
+def _write_as_read(path: Path, doc, as_yaml: bool) -> None:
+    """Write ``doc`` and make sure the section module reads back the very same."""
+    import yaml
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = (yaml.safe_dump(doc, allow_unicode=True, sort_keys=False, width=10 ** 9) if as_yaml
+            else json.dumps(doc, ensure_ascii=False))
+    path.write_text(text, encoding="utf-8")
+    back = yaml.safe_load(path.read_text(encoding="utf-8")) if as_yaml else json.loads(path.read_text(encoding="utf-8"))
+    if back != doc or (isinstance(doc, dict) and list(back) != list(doc)):
+        path.unlink()
+        raise CannotRecover(f"{path.name} does not read back as it was written")
+
+
+def _palette_summary(text: str, name: str, category) -> str:
+    head = f"PALETTE USE-CASE: {name} ({category}). "
+    rest = text[len(head):]
+    # The tags stand in small letters before this, so the last "When you need" opens them.
+    end = rest.rfind(f", use the prebuilt {name} component rather than building it from scratch. Tags: ")
+    cut_at = rest.rfind(" When you need ", 0, end + 1) if end >= 0 else -1
+    if not text.startswith(head) or cut_at < 0:
+        raise CannotRecover("a palette use-case chunk is not in the form this code knows")
+    return rest[:cut_at]
+
+
+def recover_palette(chunks: list[dict], corpus: Path) -> None:
+    """Write ``palette_lossless/enriched_index.json`` and ``haiku_output/palette_descriptions.yaml``
+    under ``corpus`` from the palette chunks of the starting KB. CannotRecover when they are not
+    in the form this code knows."""
+    if not chunks:
+        raise CannotRecover("the starting KB holds no palette chunks")
+    inner: dict[str, dict] = {}
+    described: dict[str, str] = {}
+    for c in chunks:
+        meta = c["meta"]
+        name, kind = meta.get("name"), meta.get("type")
+        if not isinstance(name, str) or not name:
+            raise CannotRecover("a palette chunk names no component")
+        entry = inner.setdefault(name, {})
+        if kind == "block_overview":
+            entry.update({key: meta[key] for key in ("operator_count", "complexity") if key in meta})
+        elif kind == "block_io":
+            listed = meta.get("contained_operators")
+            if not isinstance(listed, str) or not listed:
+                raise CannotRecover("a palette chunk does not list its inner operators as a build lists them")
+            entry["contained_operators"] = listed.split("|")
+        elif kind == "block_usecase":
+            described[name] = _palette_summary(c["text"], name, meta.get("category"))
+        else:
+            raise CannotRecover(f"a palette chunk has the type {kind!r}, which this code does not know")
+    if set(described) != set(inner):
+        raise CannotRecover("a palette component has no use-case chunk")
+    # The section looks both up by the name without case and marks: two names that read the
+    # same there must say the same.
+    for table in (inner, described):
+        seen: dict[str, object] = {}
+        for name, value in table.items():
+            if seen.setdefault(C._norm(name), value) != value:
+                raise CannotRecover("two palette components share a name and differ")
+    _write_as_read(Path(corpus) / "palette_lossless" / "enriched_index.json", {"palettes": inner}, as_yaml=False)
+    _write_as_read(Path(corpus) / "haiku_output" / "palette_descriptions.yaml",
+                   {"recovered from the chunks of the starting KB": {n: d for n, d in described.items() if d}},
+                   as_yaml=True)
+
+
+def recover_concepts(chunks: list[dict], corpus: Path, idn) -> None:
+    """Write ``haiku_output/concept_semantic_descriptions.yaml`` under ``corpus``: for every
+    term of the term file, the line its chunk shows. A chunk made from a page record
+    (``entry_source``) is not of the file: the section makes it again from the registry.
+
+    A chunk reads ``CONCEPT: <term> — <line><related operators><note><call>``. The related
+    operators and the note are worked out as the section does it, and taken off when the chunk
+    ends in them. When it does not (the code changed since), they are found by their words."""
+    import ingest_concepts
+    if not chunks:
+        raise CannotRecover("the starting KB holds no concept chunks")
+    related = ingest_concepts._concept_to_ops(idn)
+    terms: dict = {}
+    for c in chunks:
+        meta = c["meta"]
+        if meta.get("type") != "concept":
+            raise CannotRecover(f"a concept chunk has the type {meta.get('type')!r}, which this code does not know")
+        if meta.get("entry_source"):
+            continue
+        term = meta.get("term")
+        head = f"CONCEPT: {term} — "
+        if term is None or term in terms or not c["text"].startswith(head):
+            raise CannotRecover("a concept chunk is not in the form this code knows")
+        rest = _READ_CALL.sub("", c["text"][len(head):])
+        names = related.get(C._norm(term), [])[:5]
+        tail = ((f" Related operators: {', '.join(names)}." if names else "")
+                + (f" {ingest_concepts.CONCEPT_NOTES[term]}" if term in ingest_concepts.CONCEPT_NOTES else ""))
+        if tail and rest.endswith(tail):
+            rest = rest[:-len(tail)]
+        elif tail:
+            note = rest.rfind(" NOTE: ")
+            rest = _RELATED.sub("", rest[:note] if note >= 0 else rest)
+        terms[term] = rest
+    if not terms:
+        raise CannotRecover("the starting KB holds no concept chunk of a term")
+    _write_as_read(Path(corpus) / "haiku_output" / "concept_semantic_descriptions.yaml", terms, as_yaml=True)
+
+
+RECOVERED = {"palette": lambda chunks, corpus, idn: recover_palette(chunks, corpus),
+             "concepts": recover_concepts}
+FROM_CHUNKS = "inputs recovered from the starting KB's chunks, and tracked files"
+
+
+def assemble(idn, groups: dict[str, list[dict]], want: Optional[set[str]], model, repo: Path) -> tuple[list[dict], dict]:
+    """(the chunks of the trial, {section: {"made", "carried_over", ...}}). A chunk that is made
+    has no vector yet; one that is carried over is the starting KB's own."""
+    chunks: list[dict] = []
+    told: dict[str, dict] = {}
+    taken: set[str] = set()
+    with sources(repo) as corpus:
+        for mod_name, label in section_modules():
+            held = groups.get(label, [])
+            named = want is not None and label in want
+            rows, carried, why, source = [], [], None, None
+            if want is not None and not named:
+                if not held:
+                    continue
+                carried, why = held, "not named in --sections"
+            else:
+                try:
+                    if label in RECOVERED:
+                        RECOVERED[label](held, corpus, idn)
+                        source = FROM_CHUNKS
+                    got = cut(label, mod_name, idn, model)
+                    if got is None and not held:
+                        continue                    # a section without a module, as in a real build
+                    if got is None:
+                        why = "the build has no module for this section"
+                    else:
+                        rows, missing = got
+                        if missing and not rows:
+                            why = "the pages of all its guides are missing"
+                        elif missing:
+                            prefixes = tuple(f"guide:{C.slug(stem)}:" for stem in missing)
+                            carried = [c for c in held if c["id"].startswith(prefixes)]
+                            why = (f"the pages of {len(missing)} guides are missing "
+                                   f"({', '.join(stem.replace('_', ' ') for stem in missing)})")
+                except CannotRecover as e:
+                    why = f"its inputs could not be recovered from the starting KB's chunks: {e}"
+                except FileNotFoundError as e:
+                    why = f"its source {Path(e.filename or '').name or '(a file)'} is missing"
+                if why and not rows:
+                    if named:
+                        raise TrialError(f"the section {label} is named in --sections, but a trial cannot cut "
+                                         f"it anew: {why}. Leave its name out and it is carried over from "
+                                         f"the starting KB")
+                    carried, source = held, None
+            chunks.extend(as_stored(rows, taken))
+            for c in carried:
+                if c["id"] in taken:
+                    raise TrialError(f"two chunks of the trial have the id {c['id']}")
+                taken.add(c["id"])
+                chunks.append(dict(c))
+            told[label] = {"made": len(rows), "carried_over": len(carried),
+                           **({"why": why} if why else {}), **({"from": source} if source else {})}
+            print(f"[trial] {label:12s} {len(rows):5d} made, {len(carried):5d} carried over"
+                  + (f"  ({why})" if why else ""))
+    return chunks, told
 
 
 def _checkout(repo: Path) -> dict:
@@ -418,35 +709,42 @@ def run(start: Path, out: Optional[Path], sections: str = "all", version: Option
     graph = _vouched_graph(start)
     store = store if store is not None else ChromaStore()
     store.check()
-    model = model if model is not None else load_model(start)
+    start_chunks = store.read(start)
+    groups = by_section(start_chunks, start_manifest)
+    setting = embedding_setting()
+    keep = setting == setting_of(start_manifest)
+    model = model if model is not None else load_model(start, kb_model_fits=keep)
     print(f"[trial] registry of the starting KB: operators={len(idn.operators)} "
           f"concepts={len(idn.concepts)}, TouchDesigner {idn.td_build}; "
           f"{idn.machine_menus_changed} menu records lost values of a computer")
+    vectors = {"kept": 0, "embedded": 0, "compared": 0}
+    if keep and start_chunks:
+        vectors["compared"], vectors["largest_difference"] = compare_vectors(start_chunks, model)
+        vectors["allowed"] = VECTOR_LIMIT
+        print(f"[trial] {vectors['compared']} texts of the starting KB embedded and compared: the largest "
+              f"difference is {vectors['largest_difference']:.2g} ({VECTOR_LIMIT:.2g} is allowed)")
+    elif not keep:
+        vectors["why"] = ("the embedding model or a setting is not the starting KB's "
+                          f"({json.dumps(setting_of(start_manifest))} there), so every text is embedded anew")
+        print(f"[trial] {vectors['why']}")
 
-    chunks: list[dict] = []
-    counts: dict[str, int] = {}
-    taken: set[str] = set()
-    with sources(repo):
-        for mod_name, label in section_modules():
-            if want is not None and label not in want:
-                continue
-            try:
-                rows = cut(label, mod_name, idn, model)
-            except FileNotFoundError as e:
-                raise TrialError(f"the section {label} cannot be cut in a trial: its source "
-                                 f"{Path(e.filename or '').name or 'file'} is missing") from None
-            if rows is None:
-                continue
-            chunks.extend(as_stored(rows, taken))
-            counts[label] = len(rows)
-            print(f"[trial] {label:12s} -> {len(rows):5d} chunks")
+    chunks, told = assemble(idn, groups, want, model, repo)
     if not chunks:
         raise TrialError("no section gave a chunk")
+    if idn.machine_menus_changed and told.get("operators", {}).get("carried_over"):
+        raise TrialError(f"{idn.machine_menus_changed} menu records of the starting registry held values of a "
+                         f"computer, and the operators chunks of that KB were cut from them: name operators "
+                         f"in --sections, so that they are cut anew")
 
+    known = {c["text"]: c["vector"] for c in start_chunks} if keep else {}
+    for c in chunks:
+        c["vector"] = known.get(c["text"])
     todo = [c for c in chunks if c["vector"] is None]
-    for c, v in zip(todo, model.encode([c["text"] for c in todo])):
-        c["vector"] = v
-    print(f"[trial] {len(todo)} texts embedded with {model.how}")
+    if todo:
+        for c, v in zip(todo, model.encode([c["text"] for c in todo])):
+            c["vector"] = v
+    vectors["kept"], vectors["embedded"] = len(chunks) - len(todo), len(todo)
+    print(f"[trial] {vectors['kept']} vectors kept, {vectors['embedded']} texts embedded with {model.how}")
 
     # --- everything is checked; now the folder is written ---
     out.mkdir(parents=True, exist_ok=True)
@@ -490,7 +788,10 @@ def run(start: Path, out: Optional[Path], sections: str = "all", version: Option
         "collection": C.COLLECTION,
         "chunk_count": len(chunks),
         "vectordb_count": count,
-        "sections": counts,
+        "sections": {label: rec["made"] + rec["carried_over"] for label, rec in told.items()},
+        "trial_sections": told,
+        "embedding": setting,
+        "vectors": vectors,
         "chunk_type_histogram": dict(Counter(c["meta"].get("type") for c in chunks)),
         "store_histogram": dict(Counter(c["meta"].get("__source_store") for c in chunks)),
         "copied_from_the_starting_kb": copied,

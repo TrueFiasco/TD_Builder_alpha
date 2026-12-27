@@ -194,6 +194,14 @@ def test_version_is_refused(start, tmp_path, monkeypatch, capsys):
     assert not out.exists()
 
 
+@pytest.mark.parametrize("option", ["--no-vectordb", "--no-models"])
+def test_the_switches_that_leave_parts_out_are_refused(option, start, tmp_path, monkeypatch, capsys):
+    out = tmp_path / "trial"
+    code, said = _main(monkeypatch, capsys, "--trial-from", str(start), "--out", str(out), option)
+    assert code == 2 and "REFUSED" in said and option in said
+    assert not out.exists()
+
+
 @pytest.mark.parametrize("where", ["the starting folder", "inside the starting folder", "KB/", "inside KB/",
                                    "the default output folder", "no --out"])
 def test_an_out_folder_that_is_not_the_trial_s_own_is_refused(where, start, tmp_path, monkeypatch, capsys):

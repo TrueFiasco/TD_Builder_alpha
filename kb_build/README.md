@@ -56,7 +56,7 @@ The release pull request moves the server, the package, that manifest and the pi
 | `ingest_concepts.py` | 6.5 | `concept` (the stub terms, then one entry for every page with real text and no stub) |
 | `ingest_build.py` | 6.9 | `build_instruction` |
 
-**A trial build** (ticket 349, `trial.py`). It is for trying a changed chunker and scoring the
+**A trial build** (tickets 349 and 350, `trial.py`). It is for trying a changed chunker and scoring the
 result. It starts from a finished KB and needs no TouchDesigner, no main tree and no corpus, on
 Linux or Windows, from any branch:
 
@@ -73,6 +73,29 @@ python kb_build/build_kb.py --trial-from <the copy> --out <new folder> --section
   corpus folders point to an empty place, also on a computer that has the corpus.
 - The registry, the graph, `models/`, `docked_contents.json` and `param_lane/` are copied from the
   starting KB, not rebuilt. The graph must be the one that KB's receipt, or the release, names.
+- **Made or carried over.** A section named in `--sections` is cut anew by the chunkers of the
+  checkout. Every other section takes its chunks unchanged from the starting KB, with their
+  vectors. With `--sections all`, each section is cut anew when a trial has its source, and
+  carried over when not. Today a trial has no source for `examples` and `python`, and for the seven
+  guides whose pages are in the corpus: such a guide is carried over by itself, the three GLSL
+  guides are cut. No chunk disappears because a source is missing.
+- A section that is named must be cut anew. When it can only be carried over, the trial stops and
+  says so: it does not copy in silence.
+- `palette` and `concepts` are cut anew from inputs recovered from the starting KB's chunks
+  (`recover_palette`, `recover_concepts`). The chunkers get what the chunks show. That is not always
+  what the corpus file held: a palette description that came from the tracked catalog is recovered
+  as a description, so a later edit of the catalog's own summary does not show; a concept whose
+  page has a written stub shows that stub; a concept note taken out of the code since stays in.
+- The output and the manifest (`trial_sections`) list, for each section, how many chunks were made
+  and how many carried over, and why. `sections` holds the sum, as in a real build.
+- **Vectors.** A text the starting KB holds keeps its vector; only new texts are embedded. First
+  100 texts of the starting KB, spread over all of it, are embedded and compared with the vectors
+  it holds. A difference over 1e-5 in any number stops the trial with one sentence, before anything
+  is written (`vectors` in the manifest has the largest difference). When the embedding model or a
+  setting is not the starting KB's (`embedding` in the manifest: model, tokens read, length 1 asked
+  for), nothing is compared and every text is embedded anew.
+- When the rule of `machine_menus.py` changed a record, the `operators` section must be named: its
+  chunks in the starting KB were cut from the values the rule took out.
 - The embedding model is loaded as a real build loads it. Where that fails, the trial uses the
   ONNX file of the same model that the starting KB holds (`kb-v0.3.0` has it), and says so.
 - It refuses `--version`, `--no-vectordb` and `--no-models`; an `--out` that is the starting folder,
@@ -86,7 +109,10 @@ python kb_build/build_kb.py --trial-from <the copy> --out <new folder> --section
   zip step of `docs/RELEASING.md` writes nothing for it.
 
 A real build is as strict as before: without `--trial-from` the preflight runs, and no option or
-environment variable moves the main tree (`tests/unit/test_kb_build_trial.py`).
+environment variable moves the main tree (`tests/unit/test_kb_build_trial.py`). The tests of the
+trial need no KB and no model: a made-up KB folder and a stand-in for the model and the index
+(`tests/kb_trial_kit.py`, `tests/unit/test_kb_build_trial_carry_over.py`). What they cannot show is
+on record in `docs/WHAT_IS_TESTED.md` ("Operating systems"): a trial from the published KB.
 
 **The registry a build starts from.** A build changes its registry in place: notes are added,
 phrases replaced, corrections applied. Its output is no starting point for the next build: a

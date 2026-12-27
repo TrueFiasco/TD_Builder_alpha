@@ -117,9 +117,9 @@ CASES = {
     "the project is named like a component wired into another": (
         "b", _top([_box("b"), _through("d"), _op("t")], [("b", "d"), ("d", "t")]),
         {"d": [("in1", "b/out1")], "t": [(0, "d/out1")]}),
-    "a slash in the project's name": (
-        "x/b", _top([_box("b"), _op("t"), _comp("x", [_box("b"), _op("t")], [("b", "t")])],
-                    [("b", "t")]),
+    "b at the top level, and b in x": (         # the project was named "x/b": refused, 271
+        "p", _top([_box("b"), _op("t"), _comp("x", [_box("b"), _op("t")], [("b", "t")])],
+                  [("b", "t")]),
         {"t": [(0, "b/out1")], "x/t": [(0, "b/out1")]}),
     "b in a, and b in x/a": (
         "p", _top([_comp("a", [_box("b"), _op("t")], [("b", "t")]),

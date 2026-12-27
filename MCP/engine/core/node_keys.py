@@ -41,13 +41,15 @@ from . import menu_values as _menus
 from . import node_layout as _layout
 from . import operator_flags as _flags
 from . import param_names as _names
+from . import unused_stages as _stages
 
 # Read on every operator, or judged by a rule of its own (``uniforms`` by glsl_uniforms,
-# ``file`` by dat_files, the fields of a text and the lists of what is inside by design_parts).
+# ``file`` by dat_files, ``keep_helpers`` by unused_stages, the fields of a text and the
+# lists of what is inside by design_parts).
 _READ = frozenset((
     "name", "type", "family", "parent", "position", "flags", "parameters", "params",
     "expressions", "inputs", "uniforms", "palette", "external_tox", "externaltox",
-    "customPars", "custom_pars", "customPages", "file",
+    "customPars", "custom_pars", "customPages", "file", _stages.KEEP,
     *_design.INSIDE_KEYS, *_parts.TEXT_FIELDS))
 # What td_convert writes beside them, and what older tools did.
 _WRITTEN_BY_TOOLS = frozenset(("path", "td", "extra_files", "python_class", "build_token"))

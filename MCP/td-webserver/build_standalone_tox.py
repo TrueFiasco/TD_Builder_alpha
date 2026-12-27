@@ -41,6 +41,9 @@ DEFAULT_OUT = HERE / "mcp_webserver_base.tox"
 # Content hashes of what DEFAULT_OUT embeds, so a test can tell the committed .tox
 # is stale without TouchDesigner's toeexpand (see hashes_path_for).
 HASHES_OUT = HERE / "mcp_webserver_base.hashes.json"
+# Which live operation only reads: what read-only mode goes by (ticket 196). It stands
+# outside ``modules/`` because the live client's annotations are checked against it too.
+RISK_FILE = REPO / "MCP" / "live_tool_risk.json"
 
 COMP = "mcp_webserver_base"
 EMBEDDED_COMP = "embedded"
@@ -78,10 +81,13 @@ _ROOT_CPARM = (
 	'772804869 Restart Restart 1 1 0 0 1 1 1 2 0 "" "" params 1\n'
 	# Ticket 50 (MCP API 1.13.0): the network editor follows the agent; a toggle,
 	# off (0) when the component is dragged in. Read on every edit (utils/follow.py).
-	'772804867 Followagent "Follow Agent" 1 1 0 0 1 1 1 2 0 "" "" params 3\n?\n'
+	'772804867 Followagent "Follow Agent" 1 1 0 0 1 1 1 2 0 "" "" params 3\n'
+	# Ticket 218 (MCP API 1.27.0): the address the server listens on, empty for all of them.
+	# The Web Server DAT inside takes it (_LISTEN_ON), so a reload leaves it as it was set.
+	'772804868 Localaddress "Local Address" 1 1 0 0 1 1 1 2 0 "" "" params 4\n?\n'
 )
-# reloadcustom off: Re-Init Network leaves Port, Active and Follow Agent as they were set in
-# the project; its default, on, gives them the file's values. A parameter only the new file
+# reloadcustom off: Re-Init Network leaves Port, Active, Follow Agent and Local Address as they
+# were set in the project; its default, on, gives them the file's values. A parameter only the new file
 # has still arrives (both run on 2025.33550, 2026-12-24). A component already in a project
 # keeps its own setting of the option: see the README, "Reloading the component".
 _ROOT_PARM = (
@@ -97,14 +103,33 @@ _WEBSERVER_N = (
 )
 # minprotocol is not written: left at TouchDesigner's default (TLS 1.2 on 2025.33070
 # and 2025.33550). It was "tls10"; no effect while the server is plain HTTP (ticket 35).
+# Where the server listens: the component's own Local Address, or this computer's own address
+# while the local-only lock is on. The variable and its words are the ones of
+# modules/utils/net_policy.py, which cannot be asked before the modules are loaded; a test
+# holds the two together. An expression, so the address is there when the server starts.
+_LISTEN_ON = (
+	"'127.0.0.1' if __import__('os').environ.get('TD_BUILDER_LIVE_LOCAL_ONLY', '')"
+	".strip().lower() in ('1', 'true', 'yes', 'on') else parent().par.Localaddress.eval()"
+)
 _WEBSERVER_PARM = (
 	"?\nactive 48 on op('parameter1')['Active',1]\n"
 	"restart 49 0 op('parameter1')['Restart',1]\n"
 	"port 49 1 op('parameter1')['Port',1]\n"
+	f'localaddress 49 "" "{_LISTEN_ON}"\n'
 	"callbacks 32 mcp_webserver_script\n"
 	'password 1024 ""\nlanguage 0 json\n?\n'
 )
 _PYTHON_PARM = "?\nlanguage 0 python\n?\n"
+# The files whose text stands in this script: the component, its parameters and its two DATs.
+OWN_FILES = {
+	".build": _BUILD,
+	f"{COMP}.n": _ROOT_N,
+	f"{COMP}.cparm": _ROOT_CPARM,
+	f"{COMP}.parm": _ROOT_PARM,
+	f"{COMP}/parameter1.n": _PARAMETER_N,
+	f"{COMP}/mpc_webserver.n": _WEBSERVER_N,
+	f"{COMP}/mpc_webserver.parm": _WEBSERVER_PARM,
+}
 
 
 def _text_n(tile_x: int, tile_y: int, w: int = 200, h: int = 100, extra_flags: str = "") -> str:
@@ -137,10 +162,13 @@ def _normalize(text: str) -> str:
 def collect_module_files(modules_dir: Path = MODULES_DIR) -> dict[str, str]:
 	"""``{relpath: text}`` for every file under ``modules_dir`` that the .tox
 	embeds: the bootstrap's own reading rules, minus the legacy callbacks script
-	(the .tox's callbacks DAT comes from ``webserver_callbacks.py``)."""
+	(the .tox's callbacks DAT comes from ``webserver_callbacks.py``), plus the list of
+	what only reads (``RISK_FILE``)."""
 	boot = _bootstrap_module()
 	files = boot.read_folder(str(modules_dir))
-	return {rel: text for rel, text in files.items() if rel not in boot.NOT_IMPORTED}
+	files = {rel: text for rel, text in files.items() if rel not in boot.NOT_IMPORTED}
+	files[boot.RISK_RELPATH] = _normalize(RISK_FILE.read_text(encoding="utf-8"))
+	return files
 
 
 def dat_name_for(relpath: str) -> str:
@@ -164,13 +192,8 @@ def compose_tox_dir(
 		out[rel] = content.encode("utf-8") if isinstance(content, str) else content
 		toc.append(rel)
 
-	put(".build", _BUILD)
-	put(f"{COMP}.n", _ROOT_N)
-	put(f"{COMP}.cparm", _ROOT_CPARM)
-	put(f"{COMP}.parm", _ROOT_PARM)
-	put(f"{COMP}/parameter1.n", _PARAMETER_N)
-	put(f"{COMP}/mpc_webserver.n", _WEBSERVER_N)
-	put(f"{COMP}/mpc_webserver.parm", _WEBSERVER_PARM)
+	for rel, text in OWN_FILES.items():
+		put(rel, text)
 	put(f"{COMP}/import_modules.n", _text_n(1550, 325, 650, 360, " activate on"))
 	put(f"{COMP}/import_modules.parm", _PYTHON_PARM)
 	put(f"{COMP}/import_modules.text", binary_text(_normalize(bootstrap_text)))
@@ -190,7 +213,8 @@ def compose_tox_dir(
 	manifest = {
 		"about": (
 			"TD Builder webserver modules embedded by build_standalone_tox.py. "
-			"Each DAT holds one file of MCP/td-webserver/modules/."
+			"Each DAT holds one file of MCP/td-webserver/modules/, and one holds "
+			"MCP/live_tool_risk.json."
 		),
 		"built_from": built_from,
 		"files": names,
@@ -219,10 +243,13 @@ def sha256_bytes(blob: bytes) -> str:
 
 def content_hashes(files: dict[str, str], bootstrap_text: str, callbacks_text: str) -> dict[str, str]:
 	"""``{path: sha256}`` of every file the .tox embeds (UTF-8, CRLF folded to LF):
-	``modules/<relpath>`` for each module, plus the bootstrap and the callbacks."""
-	texts = {f"modules/{rel}": text for rel, text in files.items()}
+	``modules/<relpath>`` for each module, plus the bootstrap, the callbacks, the
+	list of what only reads, and ``OWN_FILES``."""
+	outside = _bootstrap_module().RISK_RELPATH
+	texts = {rel if rel == outside else f"modules/{rel}": text for rel, text in files.items()}
 	texts[BOOTSTRAP.name] = bootstrap_text
 	texts[CALLBACKS.name] = callbacks_text
+	texts.update(OWN_FILES)
 	return {k: sha256_bytes(_normalize(v).encode("utf-8")) for k, v in sorted(texts.items())}
 
 
@@ -232,7 +259,7 @@ def hashes_path_for(out_path: Path) -> Path:
 
 
 def built_from_label() -> str:
-	"""``<MCP API version> @ <git commit>``, flagged when modules/ has local edits."""
+	"""``<MCP API version> @ <git commit>``, flagged when a file it embeds has local edits."""
 	sys.path.insert(0, str(MODULES_DIR))
 	try:
 		from utils.version import MCP_API_VERSION
@@ -246,7 +273,7 @@ def built_from_label() -> str:
 			cwd=REPO, capture_output=True, text=True, check=True,
 		).stdout.strip()
 		dirty = subprocess.run(
-			["git", "status", "--porcelain", "--", str(HERE)],
+			["git", "status", "--porcelain", "--", str(HERE), str(RISK_FILE)],
 			cwd=REPO, capture_output=True, text=True, check=True,
 		).stdout.strip()
 	except Exception:  # noqa: BLE001

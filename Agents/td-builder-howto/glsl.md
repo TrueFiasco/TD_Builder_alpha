@@ -33,7 +33,7 @@ happens), and reports each one's status in one call.
 
 - `ERROR:` / `Compile Failed`: fatal, the shader is not running. Fix it before anything else.
 - `WARNING:`: not fatal, but read them (an unassigned uniform, a deprecated feature, type narrowing) and surface them to the user even when there are no errors.
-- **"Compiled Successfully" in the Info DAT + non-empty `op.warnings()` is a silent failure.** The Info DAT carries the compile output; `op.warnings()` the op's parameter and binding warnings. Typical cause: a uniform assigned on the wrong UI page (Constants instead of Vectors on a GLSL TOP), an unbound sampler. The shader runs; the uniform you assigned silently reads as 0 (GLSL TOP; on a GLSL MAT its value is undefined, seen on 2025.33550 only). Surface `op.warnings()` to the user whenever it is populated, even on a clean compile.
+- **"Compiled Successfully" in the Info DAT + non-empty `op.warnings()` is a silent failure.** The Info DAT carries the compile output; `op.warnings()` the op's parameter and binding warnings. Typical cause: a uniform assigned on the wrong UI page (Constants instead of Vectors on a GLSL TOP) or on none, an unbound sampler. The shader runs all the same. Never look for a 0 to find it: a uniform that no page assigns reads 0 or a stray value on a GLSL TOP (0.5 and 1 in one shader), and an undefined one on a GLSL MAT (both seen on 2025.33550 only). Surface `op.warnings()` to the user whenever it is populated, even on a clean compile.
 
 ## A small GLSL TOP pixel shader
 
@@ -52,7 +52,7 @@ void main() {
 }
 ```
 
-With an input wired, sample it: `texture(sTD2DInputs[0], uv)`. `uTD2DInfos` exists only then; with no input it is an undeclared identifier. A uniform that is declared but not set on a page reads 0, and only `op.warnings()` says so.
+With an input wired, sample it: `texture(sTD2DInputs[0], uv)`. `uTD2DInfos` exists only then; with no input it is an undeclared identifier. A uniform that is declared but not set on a page reads 0 or a stray value, and only `op.warnings()` says so.
 
 In an open project the text goes into the DAT that the operator's `pixeldat` names. In a design for `td_build_project` it goes into the operator's `shader` field (a compute shader on a GLSL TOP into `compute_shader`, whatever `mode` says), and the value into its `uniforms`: `[{"name": "uGain", "value": 1.0}]`.
 

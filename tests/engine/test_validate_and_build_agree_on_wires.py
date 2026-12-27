@@ -303,6 +303,15 @@ CONVERSIONS = [
     ("SOP", "chopto", "chop", ("CHOP", "noise")),
     ("DAT", "chopto", "chop", ("CHOP", "noise")),
     ("DAT", "sopto", "sop", ("SOP", "sphere")),
+    ("POP", "chopto", "chop", ("CHOP", "noise")),       # these nine since ticket 286
+    ("POP", "sopto", "sop", ("SOP", "sphere")),
+    ("POP", "topto", "input0top", ("TOP", "noise")),
+    ("POP", "datto", "pointsdat", ("DAT", "table")),
+    ("SOP", "datto", "pointsdat", ("DAT", "table")),
+    ("CHOP", "popto", "pop", ("POP", "sphere")),
+    ("SOP", "popto", "pop", ("POP", "sphere")),
+    ("TOP", "popto", "pop", ("POP", "sphere")),
+    ("DAT", "popto", "pop", ("POP", "sphere")),
 ]
 
 

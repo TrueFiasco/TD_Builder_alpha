@@ -130,7 +130,7 @@ def test_a_text_under_parameters_belongs_beside_the_name(tmp_path, kind, key, te
     sentence = said(tmp_path, op)
     assert f'"{key}" is no parameter of a {kind}' in sentence, sentence
     top, b = built(tmp_path, follow(op, sentence))
-    assert shown(top, dat) == text
+    assert shown(top, dat, tmp_path / "followed") == text
     assert not [w for w in b.build_warnings if "no parameter" in w]
 
 
@@ -141,7 +141,8 @@ def test_rows_where_a_table_dat_has_a_number(tmp_path):
     sentence = said(tmp_path, op, about="so the rows")
     assert '"rows" of a DAT:table holds one value' in sentence, sentence
     top, b = built(tmp_path, follow(op, sentence))
-    assert shown(top, "x") == [["a", "b"], ["1", "2"]] and not b.build_warnings
+    assert shown(top, "x", tmp_path / "followed") == [["a", "b"], ["1", "2"]] \
+        and not b.build_warnings
 
 
 @pytest.mark.requires_kb
@@ -369,7 +370,7 @@ def test_the_headings_of_a_table_are_its_first_row(tmp_path, key, value):
     sentence = said(tmp_path, _op("DAT:table", rows=[["1", "2"]], **{key: value}))
     assert 'The headings of a table are the first row of its "rows".' in sentence, sentence
     top, _b = built(tmp_path, _op("DAT:table", rows=[value, ["1", "2"]]))
-    assert shown(top, "x") == [["a", "b"], ["1", "2"]]
+    assert shown(top, "x", tmp_path / "followed") == [["a", "b"], ["1", "2"]]
 
 
 def test_a_build_without_the_kb_names_the_keys_too(tmp_path):

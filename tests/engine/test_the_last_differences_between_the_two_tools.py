@@ -296,7 +296,7 @@ def _wire_rows(folder, name) -> list:
     (("a", "b"), "0\ta"), (("p/a", "p/b"), "0\ta"), (("p/a", "b"), "0\ta"),
     (("a", "p/b"), "0\ta"), (("/project1/p/a", "p/b/in1"), "0\ta"),
     (("g_info", "m"), "0\tg_info"), (("p/g_info", "p/m"), "0\tg_info"),
-    (("p/o", "k"), "0\tp/o"), (("o", "k"), "0\tp/o"), (("p", "k"), "0\tp/o"),
+    (("p/o", "k"), "0\tp/o"), (("p", "k"), "0\tp/o"),
 ])
 @AS_LIST
 @BOTH
@@ -322,6 +322,8 @@ def test_a_wire_enters_a_parent_through_its_in_op(target, tox, tmp_path):
     (("a", "k"), ["takes its source from inside component 'p'"]),
     (("p/a", "k"), ["takes its source from inside component 'p'"]),
     (("p/x", "k"), ["takes its source from inside component 'p'"]),
+    (("o", "k"), ["It is inside 'p', and a wire from outside names it by its path: 'p/o'"]),
+    (("n", "i"), ["It is inside 'p', and a wire from outside names it by its path: 'p/i'"]),
     (("q", "k"), ["'q' contains no Out operators"]),
     (("n", "b"), ["a wire enters a component only through one of its In ops"]),
     (("p", "b"), ["wires component 'p' into itself"]),

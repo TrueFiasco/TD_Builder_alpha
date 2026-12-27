@@ -385,16 +385,52 @@ def test_from_one_filled_component_into_another(tmp_path, source, target, into, 
 
 @BOTH
 def test_the_external_tox_field_is_as_it_was(tmp_path, mode):
-    """The build reads that file itself, so the warning is td_validate's alone."""
+    """The build reads that file itself, so the warning is td_validate's alone. Here it finds
+    none, and that is all it says (ticket 267)."""
     design = _at("", [_comp("c", external_tox="x.tox"), _op("d", "null", inputs=["c/out1"])])
     b, folder = _build(tmp_path, design, mode)
-    assert _rows(folder, "d") == [["0", "c/out1"]] and not b.build_warnings
+    assert _rows(folder, "d") == [["0", "c/out1"]]
+    said, = b.build_warnings
+    assert said.startswith("external_tox component 'c': its .tox was not found"), said
     assert [code for code, _, _ in _warned(design)] == ["EXTERNAL_TOX_NOT_CHECKED"]
 
 
 def test_no_wire_no_word():
     """A filled component nobody wires is no finding, nor one only wired by a wrong wire."""
     assert _warned(_at("", [FILLED["externaltox"][1], _op("d", "null")])) == []
+
+
+def _said_and_warned(design):
+    """What td_validate refuses of the wires, and what it says of those nobody checked."""
+    network = FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
+    return ([m["sentence"] for m in network.missing_ends + network.two_family_wires],
+            [u["sentence"] for u in network.unchecked_sources])
+
+
+@LEVELS
+@pytest.mark.parametrize("wire, words", [
+    (("c/out1", "d"), "Cannot connect an Out op to COMP"),
+    (("c/out1", "zz"), "names no operator"), (("c/out1", "e/x"), "names no operator")],
+    ids=["into an empty component", "to a name that is not there", "to nothing in a TOP"])
+def test_a_refused_wire_is_not_called_written(wire, words, path):
+    """The refusal stood beside "The build writes them as given". Written twice or not, the
+    wire is only refused; another out of the same component is still not checked."""
+    ops = [FILLED["externaltox"][1], _comp("d"), _op("e", "null")]
+    for times in (1, 2):
+        (said,), warned = _said_and_warned(_at(path, ops, [_wire(*wire)] * times))
+        assert words in said and warned == []
+        (_,), (still,) = _said_and_warned(_at(
+            path, ops, [_wire(*wire)] * times + [_wire("c/out2", "e")]))
+        assert "1 wire(s) were not checked: 'c/out2' -> 'e'." in still
+
+
+def test_a_wire_written_alike_in_another_component_is_still_named():
+    """One of the two is refused; the other is only not checked, and reads the same."""
+    inside = [FILLED["clone"][1], _comp("d", [_op("in1", "in")])], [_wire("c/out1", "d")]
+    empty = [FILLED["clone"][1], _comp("d")], inside[1]
+    (said,), (warned,) = _said_and_warned(
+        {"operators": [MASTER, _comp("v", *empty), _comp("w", *inside)]})
+    assert "'v/d'" in said and warned.startswith("'w/c' gets") and "'c/out1' -> 'd'" in warned
 
 
 # --------------------------------------------------------------------------------------

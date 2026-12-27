@@ -13,11 +13,11 @@ parent is, so three kinds of design were valid and SUCCESS and gave a wrong file
 * ``"parent": "x"``, with ``x`` a Noise TOP, a Wave CHOP or a Text DAT: an operator written
   inside an operator that is no component.
 
-Both tools refuse the third. The first two were refused too until ticket 97 let both builds
-read the form in one way (core/parent_form.py): the operator goes where the path says.
-``/project1/geo1`` and ``project1/geo1`` are still ``geo1``, and so is ``/t/geo1``: a path from
-``/`` begins with the top level, whatever its name. A parent the design does not have is
-still a Base COMP the build makes for it, one for each part of a path.
+Both tools refuse the last two, in one sentence each. The first was refused too until ticket
+97 let both builds read the form in one way (core/parent_form.py): the operator goes where the
+path says. ``/project1/geo1`` and ``project1/geo1`` are still ``geo1``, and so is ``/t/geo1``: a
+path from ``/`` begins with the top level, whatever its name. A parent the design does not have
+is still a Base COMP the build makes for it.
 """
 import asyncio
 import copy
@@ -155,16 +155,10 @@ def test_a_path_to_a_component_inside_another_is_followed(validate, tmp_path, pa
     assert {"p", "p/q", "p/q/k", "p/q/m"} <= set(written) and "q" not in written, written
 
 
-@KINDS
-def test_a_path_to_nothing_is_made_and_said(validate, tmp_path, kind):
+def test_a_path_to_nothing_is_refused(validate, tmp_path):
     """Before: ``b`` at the top level, and no ``a``."""
     design = {"operators": [_op("n", parent="a/b")]}
-    answer = validate(design)
-    assert answer["valid"] is True, answer["errors"]
-    assert any("no component 'a/b'" in w["message"] for w in answer["warnings"]), answer
-    written, refused = _build(design, tmp_path, kind)
-    assert refused is None, refused
-    assert {"a", "a/b", "a/b/n"} <= set(written) and "b" not in written, written
+    _refused_alike(validate, tmp_path, design, '"parent": "a/b"', "'n'")
 
 
 @pytest.mark.parametrize("parent", ["geo1", "/project1/geo1", "project1/geo1", "/geo1",

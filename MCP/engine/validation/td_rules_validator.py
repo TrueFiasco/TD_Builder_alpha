@@ -189,6 +189,11 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="TEXT_WHERE_A_DAT_IS_NAMED", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # A text on an Art-Net DAT (core/design_parts.py, ticket 296): written, and said.
+            for note in getattr(network_json, "unread_text_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="TEXT_MAY_BE_LOST", stage="td_rules", severity="warning",
+                    message=note, location="content", suggestion=None))
             # A value under a name that stands for several parameters, with no place there
             # (core/param_groups.py, ticket 248): the build leaves it out.
             for note in getattr(network_json, "several_findings", None) or []:
@@ -200,6 +205,12 @@ class TDRulesValidator:
             for note in getattr(network_json, "extension_findings", None) or []:
                 warnings.append(ValidationError(
                     code="EXTENSION_AS_EXPRESSION", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
+            # Values that stand as a .parm file has them (core/menu_values.py, ticket 260):
+            # the build writes their quotation marks and backslashes as part of the text.
+            for note in getattr(network_json, "file_form_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="VALUE_IN_FILE_FORM", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
             # A table "table_data" gives null or an empty text (core/design_parts.py,
             # ticket 215): the build writes an empty one.
@@ -213,6 +224,13 @@ class TDRulesValidator:
             for note in getattr(network_json, "left_over_findings", None) or []:
                 warnings.append(ValidationError(
                     code="VALUES_LEFT_OVER", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
+            # A plain text the build writes as a text though it holds a word of an
+            # expression or stands on a number, and an expression written without its "="
+            # (core/menu_values.py, ticket 259): written as said, never refused.
+            for note in getattr(network_json, "text_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="TEXT_OR_EXPRESSION", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
             # Nodes that would sit on top of each other once built, docked helper DATs
             # counted (core/node_layout.py, ticket 17): advice, never an error; none at
@@ -242,6 +260,13 @@ class TDRulesValidator:
             for note in getattr(network_json, "switched_off_findings", None) or []:
                 warnings.append(ValidationError(
                     code="PARAMETER_SWITCHED_OFF", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
+            # Values for menus TouchDesigner fills from the computer it runs on, one
+            # sentence for the design (core/machine_filled.py, ticket 325).
+            note = getattr(network_json, "machine_filled_finding", None)
+            if note:
+                warnings.append(ValidationError(
+                    code="MACHINE_FILLED_MENU", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
 
         status = "PASS" if len(errors) == 0 else "FAIL"

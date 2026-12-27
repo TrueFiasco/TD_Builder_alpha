@@ -46,7 +46,9 @@ class _Reranker:
 
 def _stack(monkeypatch, reranker=None, rerank=True):
     for k in ("RS_USE_ROUTER", "RS_USE_RERANK", "RS_USE_FLOOR", "RS_USE_DEDUP",
-              "RS_USE_GRAPH", "RS_USE_BM25", "RS_RRF_PRIOR", "RS_DEBUG"):
+              "RS_USE_GRAPH", "RS_USE_BM25", "RS_RRF_PRIOR", "RS_DEBUG",
+              # a gate trial may leave these set in the shell (ticket 324)
+              "RS_CONCEPT_DEMOTE", "RS_OP_PARAM_BOOST", "RS_USE_COPY_DEDUP"):
         monkeypatch.delenv(k, raising=False)
     st = rs.RetrievalStack.__new__(rs.RetrievalStack)
     st.cfg = rs.RetrievalConfig()

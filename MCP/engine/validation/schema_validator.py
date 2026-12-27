@@ -179,13 +179,31 @@ class SchemaValidator:
             # by its place in ``operators`` (FormatConverter.from_builder)
             declared = getattr(network_json, "custom_par_names", None) or {}
 
+            def _blocks(name, value, said):
+                """The fields of a list of blocks (``"fills": [{"names": "a"}]``), as both
+                builds write them (``fills0names``), or None (tickets 254 and 245)."""
+                if not isinstance(value, list) or not any(isinstance(x, dict) for x in value):
+                    return None
+                try:
+                    from core.menu_values import block_pairs
+                    return block_pairs(name, value, f"{said.get('family')}:{said.get('type')}")
+                except Exception:  # noqa: BLE001 -- no KB: the schema says what it says
+                    return None
+
             def _operator(place, op):
                 """An operator, each parameter value as the build reads it (ticket 166): the
-                schema's list of ways to write one fits an object twice and refuses it."""
+                schema's list of ways to write one fits an object twice and refuses it. A
+                list of blocks is read as its fields, as the build writes them."""
                 said = _serialize(op)
                 params = said.get("parameters") if isinstance(said, dict) else None
                 if isinstance(params, dict):
                     own = declared.get(place) or ()
+                    for name in [k for k in params if k not in own]:
+                        pairs = _blocks(name, params[name], said)
+                        if pairs:
+                            del params[name]
+                            for field, one in pairs:
+                                params.setdefault(field, one)
                     for name, value in params.items():
                         value = _as_read(value, name in own)
                         if isinstance(value, list):

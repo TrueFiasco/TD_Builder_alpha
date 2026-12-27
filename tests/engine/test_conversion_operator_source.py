@@ -39,6 +39,15 @@ CONVERSIONS = [
     ("SOP", "chopto", "chop", ("CHOP", "noise")),
     ("DAT", "chopto", "chop", ("CHOP", "noise")),
     ("DAT", "sopto", "sop", ("SOP", "box")),
+    ("POP", "chopto", "chop", ("CHOP", "noise")),       # these nine since ticket 286
+    ("POP", "sopto", "sop", ("SOP", "box")),
+    ("POP", "topto", "input0top", ("TOP", "noise")),
+    ("POP", "datto", "pointsdat", ("DAT", "table")),
+    ("SOP", "datto", "pointsdat", ("DAT", "table")),
+    ("CHOP", "popto", "pop", ("POP", "box")),
+    ("SOP", "popto", "pop", ("POP", "box")),
+    ("TOP", "popto", "pop", ("POP", "box")),
+    ("DAT", "popto", "pop", ("POP", "box")),
 ]
 EACH = pytest.mark.parametrize("family,kind,parameter,source", CONVERSIONS,
                                ids=[f"{k} {f}" for f, k, _, _ in CONVERSIONS])

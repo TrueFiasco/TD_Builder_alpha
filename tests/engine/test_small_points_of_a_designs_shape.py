@@ -61,10 +61,15 @@ def one(folder, about, *operators, **design):
     ({}, "COMP:base"), ({"type": "noise", "family": "TOP"}, "COMP:base")])
 @pytest.mark.requires_kb
 def test_a_component_loaded_from_a_file_keeps_its_type(tmp_path, given, token):
-    op = {"name": "x", "external_tox": "parts/x.tox", **given}
-    top, _b, _words = both(tmp_path, op)
-    assert (top / "x.n").read_text().split("\n")[0] == token
-    assert parm(top / "x.parm")["externaltox"] == "0 parts/x.tox"
+    design = {"operators": [{"name": "x", "external_tox": "parts/x.tox", **given}]}
+    # Not ``both``: each build names the missing file by its own project, so the two say
+    # different words here.
+    for tox in (False, True):
+        top, _b = run(tmp_path / ("tox" if tox else "toe"), design, tox)
+        assert (top / "x.n").read_text().split("\n")[0] == token
+        assert parm(top / "x.parm")["externaltox"] == "0 parts/x.tox"
+    converter, validator = _stack()
+    assert not validator.validate(converter.from_builder(copy.deepcopy(design))).errors
 
 
 # ---------------------------------------------------------------------------

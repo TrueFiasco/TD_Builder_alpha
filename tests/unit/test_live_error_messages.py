@@ -68,8 +68,10 @@ def test_unknown_exception_with_empty_message_still_has_class_name():
 # ---- statuses --------------------------------------------------------------
 
 def test_401_names_both_causes():
+    """The token first: cooking was the reason in 2025.32820 only."""
     msg = live._status_message(_resp(401))
     assert "401" in msg and "token" in msg.lower() and "cooking" in msg.lower()
+    assert msg.index("token") < msg.index("2025.32820") < msg.index("cooking")
 
 
 def test_404_without_a_json_body_means_modules_not_found():

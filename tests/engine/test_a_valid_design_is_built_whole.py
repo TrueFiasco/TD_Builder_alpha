@@ -72,14 +72,18 @@ WHOLE = {
     "a shader DAT named in the text field": (
         {"operators": [_op("g", "TOP:glsl", pixel_shader="my_frag"),
                        _op("my_frag", "DAT:text", content=SHADER)]},
-        {"g": "TOP:glsl", "g_compute": "DAT:text", "g_info": "DAT:info", "my_frag": "DAT:text"},
+        {"g": "TOP:glsl", "g_info": "DAT:info", "my_frag": "DAT:text"},
         {"my_frag": SHADER}, {"g": {"pixeldat": "0 my_frag"}}),
     "a shader DAT named in the field and in the parameter": (
         {"operators": [_op("g", "TOP:glsl", pixel_shader="my_frag",
                            parameters={"pixeldat": "my_frag"}),
                        _op("my_frag", "DAT:text", content=SHADER)]},
-        {"g": "TOP:glsl", "g_compute": "DAT:text", "g_info": "DAT:info", "my_frag": "DAT:text"},
+        {"g": "TOP:glsl", "g_info": "DAT:info", "my_frag": "DAT:text"},
         {"my_frag": SHADER}, {"g": {"pixeldat": "0 my_frag"}}),
+    "a DAT that keeps no text, named in the text field": (          # (ticket 296)
+        {"operators": [_op("g", "TOP:glsl", pixel_shader="sent"), _op("sent", "DAT:oscout")]},
+        {"g": "TOP:glsl", "g_info": "DAT:info", "sent": "DAT:oscout"},
+        {}, {"g": {"pixeldat": "0 sent"}}),
     # finding 31: one folder for the files of a linked build
     "two shaders for one name, linked": (
         _two({"shader": SHADER}, {"shader": OTHER}), None,
@@ -126,7 +130,8 @@ def _judge(top, folder, case, prefix=""):
 @pytest.mark.parametrize("case", with_kb(
     WHOLE, "a component described twice, its inside only containers",
     "the callbacks DAT named in the text field", "a shader DAT named in the text field",
-    "a shader DAT named in the field and in the parameter"))
+    "a shader DAT named in the field and in the parameter",
+    "a DAT that keeps no text, named in the text field"))
 def test_it_is_built_whole(tmp_path, case, tox):
     top, _b = run(tmp_path, WHOLE[case][0], tox)
     _judge(top, tmp_path, case)
@@ -203,13 +208,15 @@ def test_expressions_that_are_no_list_get_one_warning(tmp_path, entries, tox):
 
 @BOTH
 def test_a_second_text_of_one_name_gets_a_file_under_its_component(tmp_path, tox):
-    """The first keeps the name it had. A shader that is the same is one file."""
+    """The first keeps the name it had, in a .tox in its component's folder. A shader that is
+    the same is one file."""
+    own = "p/" if tox else ""
     run(tmp_path / "two", _two({"shader": SHADER}, {"shader": OTHER}), tox)
     pixel = sorted(p for p in files_in(tmp_path / "two" / "shaders") if "pixel" in p)
-    assert pixel == ["c2/glsl1_pixel.glsl", "glsl1_pixel.glsl"]
+    assert pixel == [f"{own}c2/glsl1_pixel.glsl", f"{own}glsl1_pixel.glsl"]
     run(tmp_path / "one", _two({"shader": SHADER}, {"shader": SHADER}), tox)
     pixel = sorted(p for p in files_in(tmp_path / "one" / "shaders") if "pixel" in p)
-    assert pixel == ["glsl1_pixel.glsl"]
+    assert pixel == [f"{own}glsl1_pixel.glsl"]
 
 
 @BOTH
@@ -298,6 +305,11 @@ REFUSED = {
     "one line of a script in a list, and rows as objects": (
         {"operators": [_op("s7", "DAT:text", content=["one"]), _op("s8", "DAT:text", rows=[{"a": 1}])]},
         ["'s7' gives \"content\" as a list", "'s8' gives \"rows\" as a list"]),
+    # (whether this one keeps its rows is not read, ticket 296: rows alone are written and said)
+    "what is no rows alone on an Art-Net DAT": (
+        {"operators": [_op("n0", "DAT:artnet", rows=[["a"]], content="x"),
+                       _op("n1", "DAT:artnet", script=["a", "b"])]},
+        ["'n0' gives \"rows\" as a list", "'n1' gives \"script\" as a list"]),
     "a script given as a list of its lines in table_data": (
         {"operators": [_op("s9", "DAT:text")], "table_data": {"s9": ["a = 1", "b = 2"]}},
         ["\"table_data\" gives rows for 's9', which is a DAT:text and holds a text"]),
@@ -382,6 +394,69 @@ def _of_another_kind():
 REFUSED["something else than what is read there"] = (
     {"operators": [node for node, _said in _of_another_kind()]},
     [said for _node, said in _of_another_kind()])
+# A sentence proposes only what works. label: (the design, the words that propose something,
+# the design with that done word by word)
+_N8, _ROWS, _TABLE = _op("n8", "TOP:noise"), [["a", "b"]], _op("t1", "DAT:table", rows=[["a", "b"]])
+_CALLED = _op("d1", "DAT:script", callbacks="def onCook(scriptOp):\n\treturn\n")
+_TEXT = _op("d1", "DAT:text", content="x = 1")
+ADVICE = {
+    "a name in a component's own list": (
+        {"operators": [_op("c1", "COMP:base", children=["n8"]), _N8]},
+        ['"parent": "<the component\'s name>" on \'n8\'', "take its name out of this list"],
+        {"operators": [_op("c1", "COMP:base", children=[]), {**_N8, "parent": "c1"}]}),
+    "rows beside the script, the rows out": (
+        {"operators": [{**_CALLED, "rows": _ROWS}]},
+        ['Its script is the one in "callbacks"', 'Take "rows" out'], {"operators": [_CALLED]}),
+    "rows beside the script, in a table of their own": (
+        {"operators": [{**_CALLED, "rows": _ROWS}]},
+        ['give the rows to a Table DAT of their own ("type": "table")'],
+        {"operators": [_CALLED, _TABLE]}),
+    "rows beside the text": (
+        {"operators": [{**_TEXT, "rows": _ROWS}]},
+        ['Its text is the one in "content"', 'Take "rows" out'], {"operators": [_TEXT]}),
+    "rows beside a script in \"content\"": (       # (which is a Script DAT's script: ticket 270)
+        {"operators": [_op("d1", "DAT:script", content=_CALLED["callbacks"], rows=_ROWS)]},
+        ['Its script is the one in "content"', 'Take "rows" out'],
+        {"operators": [_op("d1", "DAT:script", content=_CALLED["callbacks"])]}),
+    "rows in table_data beside the script": (
+        {"operators": [_CALLED], "table_data": {"d1": _ROWS}},
+        ['Its script is the one in "callbacks"', "Take 'd1' out of \"table_data\""],
+        {"operators": [_CALLED]}),
+    "rows in table_data beside the text": (
+        {"operators": [_TEXT], "table_data": {"d1": _ROWS}},
+        ['Its text is the one in "content"', "Take 'd1' out of \"table_data\""],
+        {"operators": [_TEXT]}),
+    "rows alone, a script instead": (
+        {"operators": [_op("d1", "DAT:script", rows=_ROWS)]},
+        ['Give its script in "callbacks" as one string'], {"operators": [_CALLED]}),
+    "rows alone, a Table DAT instead": (
+        {"operators": [_op("d1", "DAT:script", rows=_ROWS)]},
+        ['make \'d1\' a Table DAT ("type": "table")'],
+        {"operators": [_op("d1", "DAT:table", rows=_ROWS)]}),
+}
+
+
+@BOTH
+@pytest.mark.parametrize("case", list(ADVICE))
+def test_what_a_refusal_proposes_is_built(tmp_path, case, tox):
+    """(reviews of 24 December 2026: with the "parent" added the same refusal came again, and a
+    Script DAT was told to give the script it gives)"""
+    design, words, done = ADVICE[case]
+    said = refusal(tmp_path / "refused", design, tox)
+    assert all(word in said for word in words), said
+    assert "holds rows. Give" not in said or "alone" in case, said
+    _top, b = run(tmp_path / "done", done, tox)
+    assert not b.build_warnings, b.build_warnings
+
+
+@pytest.mark.requires_kb
+def test_both_tools_propose_it(server, tmp_path):
+    for i, (design, words, done) in enumerate(ADVICE.values()):
+        said = refused(server, tmp_path / f"r{i}", design)
+        assert all(word in said for word in words), said
+        built(server, tmp_path / f"d{i}", done)
+
+
 TWO_TEXTS = {"standalone": False, "operators": [
     _op("t1", "DAT:text", content="one", file="scripts/a.txt"),
     _op("t2", "DAT:text", content="two", file="scripts/a.txt")]}
@@ -511,7 +586,7 @@ def test_a_list_given_to_a_menu_is_no_python_error(server, tmp_path):
     for top in built(server, tmp_path, design).values():
         assert parm(top / "n1.parm")["type"] == "0 [1]"
     _top, b = run(tmp_path / "alone", design, True)
-    assert any("'type' was given a list" in w for w in b.build_warnings), b.build_warnings
+    assert any("'type'" in w and "a list" in w for w in b.build_warnings), b.build_warnings
 
 
 # ---------------------------------------------------------------------------
@@ -556,8 +631,12 @@ EXTERNALS = {"operators": [
 @pytest.mark.requires_kb
 def test_the_tools_build_external_components_with_their_custom_parameters(server, tmp_path):
     """The builder writes the declaration and the value beside the path. td_validate said
-    "custom parameters have no effect here"."""
-    assert not [w for w in validate(server, EXTERNALS)["warnings"] if "no effect" in w["message"]]
+    "custom parameters have no effect here" of the declaration. What it says now is that the
+    values saved in the file replace these (read in TouchDesigner, ticket 267)."""
+    said = [w["message"] for w in validate(server, EXTERNALS)["warnings"]]
+    assert not [s for s in said if "custom parameters have no effect here" in s]
+    lost = [s for s in said if "['Speed'] have no effect" in s]
+    assert [s.split(" ")[0] for s in lost] == ["'e1'", "'e2'"], said
     for mode, top in built(server, tmp_path, EXTERNALS).items():
         for e in ("e1", "e2"):
             lines = parm(top / f"{e}.parm")

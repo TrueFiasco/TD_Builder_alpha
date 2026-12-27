@@ -89,8 +89,8 @@ def test_no_record_holds_a_read_only_member_so_every_answer_says_it_is_not_whole
 
 def test_the_classes_of_the_tdu_module_are_those_its_page_lists(kg):
     page = next(p for p in kg.guide_records if p["name"] == "TDU Class")
-    listed = set(re.findall(r"\w+ \u2192 tdu\. ?(\w+) \(Read Only\)", page["sections"][0]["content"],
-                            re.I))
+    text = "\n".join(s["content"] for s in page["sections"])      # whichever section lists them
+    listed = set(re.findall(r"\w+ \u2192 tdu\. ?(\w+) \(Read Only\)", text, re.I))
     assert listed == set(srv.python_classes.IN_TDU)
     assert "get_td_module_help(target='tdu.Matrix'" in _info("Matrix")["incomplete"]
 

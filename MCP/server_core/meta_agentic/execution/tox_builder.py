@@ -10,13 +10,14 @@ logger = logging.getLogger(__name__)
 
 from paths import resolve_td_tool, td_tool_missing_error
 
-from . import packing
-from .toe_builder_bridge import ToeBuilderBridge, _truthy, _LAYOUT, _OP_NAMES, build_file_text
+from . import packing, working_folder
+from .toe_builder_bridge import (ToeBuilderBridge, _LAYOUT, _OP_NAMES, build_file_text)
 
 
 class ToxBuilder(ToeBuilderBridge):
     """Builder for TOX (component) files."""
 
+    @working_folder.in_its_turn
     def build_tox(self, design: dict, project_name: str = None) -> Optional[Path]:
         """Convert TD Designer network_design JSON to TOX file.
 
@@ -27,12 +28,9 @@ class ToxBuilder(ToeBuilderBridge):
         self.log("=" * 60)
 
         network = self._design_itself(design)
-        project_name = project_name or network.get("project", "component")
+        project_name = self._file_name(project_name, network, "component")
         component_name = _OP_NAMES.legal_name(project_name)
-        # Ticket 17: a .tox is a standalone component by default -- shader/script text is
-        # embedded in its DATs and nothing is linked on disk (a .toe too, since ticket 72).
-        # "standalone": false (a .tox meant for one project) links files relatively instead.
-        self.standalone = _truthy(network.get("standalone", True))
+        self._links_from(network)
         self._reset_file_tracking()
         self._artifact = f"{project_name}.tox"
         if component_name != str(project_name):
@@ -44,7 +42,7 @@ class ToxBuilder(ToeBuilderBridge):
         # before any file is written, on a part of the design no build would write.
         network = self._settle(network, as_tox=True, root=component_name)
 
-        self.output_dir.mkdir(parents=True, exist_ok=True)
+        working_folder.make_output_folder(self.output_dir)
         self.project_dir = self._fresh_working_folder(self._artifact)
         self.toc_entries = []
         self._placed = {}
@@ -84,20 +82,12 @@ class ToxBuilder(ToeBuilderBridge):
         # Ticket 17: nodes this build put on top of each other -- advice, never a failure.
         self._advise_overlaps()
 
-        if not self.standalone and self._linked_files:
-            folders = sorted({p.split("/")[0] + "/" if "/" in p else p
-                              for p in self._linked_files})
-            w = (f"This .tox links {len(self._linked_files)} file(s) by relative path and "
-                 f"TouchDesigner resolves them against the folder of the open .toe: copy "
-                 f"{', '.join(repr(f) for f in folders)} from the output folder to sit "
-                 f"beside the .toe that loads this component.")
-            self.build_warnings.append(w)
-            self.log(f"    WARNING: {w}")
         # Ticket 72: name files an earlier linked build left that this one ignores.
         self._report_unused_files()
 
         toc_path = self._write_tox_toc(project_name)
         self._write_component_summary(project_name)
+        self._put_in_place()
         tox_path = self._collapse_tox(project_name)
 
         if tox_path:
@@ -128,7 +118,7 @@ class ToxBuilder(ToeBuilderBridge):
         lines = [header] + sorted_entries
         toc_content = "\n".join(lines) + "\n"
         toc_path = self.output_dir / f"{project_name}.tox.toc"
-        toc_path.write_text(toc_content, encoding="utf-8", newline="\n")
+        self._toc = toc_content.encode("utf-8")
         self.log(f"  Created TOC with {len(sorted_entries)} entries")
         return toc_path
 

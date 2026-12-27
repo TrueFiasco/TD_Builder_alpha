@@ -771,6 +771,11 @@ case("info.restore_point_unavailable", "get_td_info", {},
 case("info.project_withheld", "get_td_info", {},
      D(plus(TD_INFO, project={"withheld": "no token"}, timeline=None, restorePoint={})))
 case("info.bare", "get_td_info", {}, D({"server": "TouchDesigner"}))
+# Two programs listen on the port (ticket 318).
+case("info.two_touchdesigners", "get_td_info", {}, D(TD_INFO),
+     listeners=["TouchDesigner.exe", "TouchDesigner.exe"])
+case("info.another_program_on_the_port", "get_td_info", {}, D(TD_INFO),
+     listeners=["TouchDesigner.exe", "python.exe"])
 case("info.older_no_project", "get_td_info", {}, D(without(TD_INFO, "project")),
      lacks="project_block", twin="info.current")
 case("info.older_no_follow", "get_td_info", {}, D(without(TD_INFO, "followAgent")),
@@ -914,7 +919,7 @@ case("parameters.data_is_a_list", "get_td_node_parameters",
 # create_td_node
 # =============================================================================
 CREATED = plus(EDIT, name="noise1", type="noiseTOP", path="/project1/noise1", nodeX=200,
-               nodeY=-100, placed=True, nameChecked=True)
+               nodeY=-100, placed=True, nameChecked=True, dockedPlaces=[])
 _CREATE = {"parent_path": "/project1", "node_type": "noiseTOP"}
 
 case("create.placed", "create_td_node", {**_CREATE, "node_name": "noise1", "nodeX": 200,
@@ -955,12 +960,19 @@ _CREATED_GLSL = plus(
     glsl_sidecars={"docked": [{"name": "glsl1_pixel", "type": "textDAT"},
                               {"name": "glsl1_info", "type": "infoDAT"}, {}],
                    "shader_source_pars": {"pixeldat": "glsl1_pixel"}},
+    dockedPlaces=[{"name": f"glsl1_{role}", "type": kind, "nodeX": 160 * i, "nodeY": -120,
+                   "w": 130, "h": 90, "shown": role != "compute"}
+                  for i, (role, kind) in enumerate((("pixel", "textDAT"), ("info", "infoDAT"),
+                                                    ("compute", "textDAT")))],
     glslStatus={"checked_node": "/project1/glsl1", "is_glsl": True,
                 "compiled": True, "compile_failed": False})
 case("create.glsl_sidecars_ok", "create_td_node", _CREATE_GLSL, D(_CREATED_GLSL))
 case("create.older_no_glsl_sidecars", "create_td_node", _CREATE_GLSL,
      D(without(_CREATED_GLSL, "glsl_sidecars")),
      lacks="glsl_sidecars", twin="create.glsl_sidecars_ok")
+case("create.older_docked_places", "create_td_node", _CREATE_GLSL,
+     D(without(_CREATED_GLSL, "dockedPlaces")),
+     lacks="docked_places", twin="create.glsl_sidecars_ok")
 case("create.older_no_glsl_receipt", "create_td_node", _CREATE_GLSL,
      D(without(_CREATED_GLSL, "glslStatus")),
      lacks="glsl_receipt_on_create", twin="create.glsl_sidecars_ok")
@@ -1471,6 +1483,26 @@ case("script.follow_did_not_move_no_error", "execute_python_script", _RUN,
      D(plus(SCRIPT, follow={"moved": False, "why": "busy"})))
 case("script.older_no_undo", "execute_python_script", _RUN, D(without(SCRIPT, "undo")))
 case("script.as_1_4_1", "execute_python_script", _RUN, D({"result": 2, "stdout": "", "stderr": ""}))
+# A script that closes the project: the component is asked first (ticket 195).
+_CLOSE = {"script": "project.quit(force=True)"}
+_LOOKS = D({"mcpApiVersion": "1.26.0", "looksBeforeClosing": True})
+case("script.closing", "execute_python_script", _CLOSE, _LOOKS, D(plus(SCRIPT, result=None)))
+case("script.closing_held_back", "execute_python_script", _CLOSE, _LOOKS,
+     E("The script was not run: it calls project.quit(...), and the project has unsaved work."))
+case("script.closing_older", "execute_python_script", _CLOSE, D({"mcpApiVersion": "1.25.0"}),
+     D(plus(SCRIPT, result=None)),            # not used: the script is not sent
+     lacks="closing_over_unsaved_work", twin="script.closing")
+case("script.closing_older_said_so", "execute_python_script",
+     {**_CLOSE, "unsaved_work_is_lost": True}, D(plus(SCRIPT, result=None)))
+case("script.closing_not_asked", "execute_python_script", _CLOSE, X("ReadTimeout"))
+# A load with the statement: a component that takes it for one does not get it (ticket 326).
+_LOAD = {"script": "project.load('C:/shows/other.toe')", "unsaved_work_is_lost": True}
+case("script.loading", "execute_python_script", _LOAD,
+     D({"mcpApiVersion": "1.27.0", "looksBeforeClosing": True, "loadWaitsForASave": True}),
+     D(plus(SCRIPT, result=None, loading=True)))
+case("script.loading_older", "execute_python_script", _LOAD, _LOOKS,
+     D(plus(SCRIPT, result=None)),            # not used: the script is not sent
+     lacks="load_waits_for_a_save", twin="script.loading")
 case("script.cut", "execute_python_script", _RUN, D(plus(SCRIPT, stdout=LONG)),
      answer_max_bytes=SMALL)
 case("script.long_whole", "execute_python_script", _RUN, D(plus(SCRIPT, stdout=LONG)))

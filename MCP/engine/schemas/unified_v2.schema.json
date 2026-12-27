@@ -210,7 +210,7 @@
               "items": {"type": "integer"},
               "minItems": 2,
               "maxItems": 4,
-              "description": "Tile position [x, y, width, height]; a design may leave out the size"
+              "description": "Tile position [x, y, width, height]; a design may leave out the size. The build writes the size of an Annotate COMP; any other operator gets its usual tile"
             }
           }
         },
@@ -317,7 +317,7 @@
                   },
                   "mode": {
                     "type": "string",
-                    "enum": ["constant", "expression", "export", "bind"],
+                    "enum": ["constant", "expression"],
                     "default": "constant",
                     "description": "Parameter mode"
                   },

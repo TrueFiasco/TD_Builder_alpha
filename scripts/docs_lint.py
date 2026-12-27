@@ -152,8 +152,8 @@ def check_operator_counts(rules: dict, findings: list[Finding]) -> None:
 
     THREE numbers are legitimate and mean different things (owner ruling):
         655 = operators in TouchDesigner  (eval/ground_truth/td_census.json, 2025.33550)
-        650 = KB coverage                 (669 entries minus 19 fossils)
-        669 = KB entries                  (KB/manifest.json)
+        655 = KB coverage                 (674 entries minus 19 fossils)
+        674 = KB entries                  (KB/manifest.json)
     A naive "number near the word operator" rule cannot tell them apart, and
     would also fire on `636/636 operator tokens` (a build-gate metric), `Sweet 16
     operators`, and `7 real operators` -- an allowlist of every plausible number
@@ -161,13 +161,13 @@ def check_operator_counts(rules: dict, findings: list[Finding]) -> None:
 
     So this pins the SHAPE instead. PR #47 left every corrected surface with one
     rigid compound phrase carrying all three numbers AND the build in fixed
-    positions ("650 of TouchDesigner 2025.33550's 655 ... operators"). Matching
+    positions ("655 of TouchDesigner 2025.33550's 655 ... operators"). Matching
     that phrase yields exactly the real claims and nothing else.
 
     Ground truth is read from two TRACKED files, so this runs in the KB-free
     docs-lint lane: the census snapshot, and KB/manifest.json for the entry count
     (KB/operators.json is gitignored and absent on that runner). The KB-side
-    half -- len(operators) == 669 and coverage == 650 -- is asserted in
+    half -- len(operators) == 674 and coverage == 655 -- is asserted in
     tests/unit/test_census_guard.py, which runs in the KB-bearing lane. Same
     two-sided shape as check_tool_counts above.
     """

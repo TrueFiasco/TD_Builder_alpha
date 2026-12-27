@@ -107,10 +107,11 @@ class LogicalValidator:
         try:
             got = _input_limits.limits_for_token(
                 f"{target_op.get('family')}:{target_op.get('type')}")
-            parameter = _input_limits.reference_param(got[0]) if got else None
+            reads = got and _input_limits.reference_param(got[0]) \
+                and _input_limits.source_family(got[0])
         except Exception:  # noqa: BLE001 -- a type that cannot be read converts nothing
             return None
-        return str(parameter).upper() if parameter else None
+        return reads or None
 
     def _check_circular_hierarchy(self, operators: List[Dict[str, Any]]) -> List[ValidationError]:
         """Check for circular parent-child relationships."""

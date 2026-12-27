@@ -195,11 +195,12 @@ def sources(repo: Path) -> Iterator[Path]:
     before = {name: getattr(C, name) for name in REPOINTED}
     with tempfile.TemporaryDirectory(prefix="kb-trial-") as tmp:
         empty = Path(tmp) / "no corpus"
+        truth = empty / "operator_ground_truth"
         new = {
             "RES": empty, "HAIKU": empty / "haiku_output", "PAL_LOSSLESS": empty / "palette_lossless",
-            "SNIPPETS": empty / "snippets", "GT": empty / "operator_ground_truth",
-            "PARAMS_GT": empty / "operator_ground_truth" / "params",
-            "GT_OPERATOR_TYPES_LEGACY": empty / "operator_ground_truth" / "operator_types.json",
+            "SNIPPETS": empty / "snippets", "GT": truth, "PARAMS_GT": truth / "params",
+            # The old corpus copy of the operator types: it is not there, and nothing may read it.
+            "GT_OPERATOR_TYPES_LEGACY": truth / C.GT_OPERATOR_TYPES_LEGACY.name,
             "CONFIG": empty / "Config", "WIKI": empty / "Learn" / "OfflineHelp",
             "WIKI_DOCS": empty / "Learn" / "OfflineHelp" / "https.docs.derivative.ca",
             "SHIPPED_KB": repo / "KB", "WIKI_SUPPL": repo / "KB" / "wiki_supplemental",

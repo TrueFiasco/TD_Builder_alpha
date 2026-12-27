@@ -212,10 +212,14 @@ def test_no_key_the_builder_reads_ends_in_pythons_own_error(tmp_path):
     """Every key of an operator the builder knows, also one it learns later: the half is
     written nowhere, or the build stops before its first file. (``type`` and ``family``:
     td_build_project has its own check of them before it calls a builder.)"""
-    from meta_agentic.execution.toe_builder_bridge import _NODE_KEYS
+    from core import design, node_keys
     from meta_agentic.execution.tox_builder import ToxBuilder
+    # The keys are in core/node_keys.py now (ticket 250); the last five are those the
+    # builder's old list also had.
+    known = (node_keys._READ | node_keys._WRITTEN_BY_TOOLS | set(design.REMARK_KEYS)
+             | {"sync", "tile", "viewport", "embed_tox", "palette_runtime", "shader_dat"})
     wrong = []
-    for key in sorted(_NODE_KEYS - {"type", "family"}):
+    for key in sorted(known - {"type", "family"}):
         for node in (_op(), _comp(), _op("d", "text", "DAT")):
             for given in (CUT, [[CUT]], {"a": CUT}):
                 folder = tmp_path / str(len(wrong))

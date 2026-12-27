@@ -689,8 +689,8 @@ def design_uniform_findings(builder_json):
             findings.extend(("error", p) for p in problems + settled.problems)
             findings.extend(("warning", said) for said in settled.lost)
         elif has_uniforms(uniforms):
-            label = (f"palette '{raw['palette']}'" if raw.get("palette")
-                     else node.token
-                     or f"{raw.get('family') or ''}:{raw.get('type') or ''}".strip(":"))
+            label = f"palette '{raw['palette']}'" if raw.get("palette") else (
+                node.written_token
+                or f"{raw.get('family') or ''}:{raw.get('type') or ''}".strip(":"))
             findings.append(("warning", no_effect_message(name, label)))
     return findings

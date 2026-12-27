@@ -251,11 +251,26 @@ def tile_size(op: dict, token: str, default: tuple) -> tuple:
     return default
 
 
+def placed_by_node_xy(op: dict) -> bool:
+    """The node gives its place as ``nodeX`` and ``nodeY``, the words of TouchDesigner's own
+    Python, which name the same corner: two numbers, and no ``position`` (ticket 250)."""
+    return op.get("position") is None and all(
+        isinstance(op.get(key), (int, float)) and not isinstance(op.get(key), bool)
+        and math.isfinite(op[key]) for key in ("nodeX", "nodeY"))
+
+
+def stated_position(op: dict):
+    """What a node gives for its place, as it gives it, or None: ``position``, else
+    ``nodeX`` and ``nodeY`` (``placed_by_node_xy``)."""
+    return [op["nodeX"], op["nodeY"]] if placed_by_node_xy(op) else op.get("position")
+
+
 def read_position(op: dict, default) -> Tuple[list, bool]:
     """([x, y] of a node, whether its position was readable). A design may write [x, y],
-    {"x", "y"}, or the {"tile": [x, y, ...]} that td_convert gives; no position, or one
-    that is not [x, y], takes ``default`` (the builder warns about the second)."""
-    pos = op.get("position")
+    {"x", "y"}, or the {"tile": [x, y, ...]} that td_convert gives, or ``nodeX`` and
+    ``nodeY`` beside the name (``stated_position``); no position, or one that is not
+    [x, y], takes ``default`` (the builder warns about the second)."""
+    pos = stated_position(op)
     if pos is None:
         return list(default), True
     if isinstance(pos, dict):
@@ -394,7 +409,7 @@ _TARGET_KEYS = ("to", "target")
 def given_position(node) -> Optional[list]:
     """[x, y] the design gives a node, or None when it gives none it can be read as (such a
     node is placed for you)."""
-    if not isinstance(node, dict) or node.get("position") is None:
+    if not isinstance(node, dict) or stated_position(node) is None:
         return None
     got, readable = read_position(node, (None, None))
     if not readable or got[0] is None:

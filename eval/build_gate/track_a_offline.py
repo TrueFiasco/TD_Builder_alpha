@@ -118,6 +118,8 @@ def made_up_as_raw(design: dict) -> list:
         judged = menu_values.design_findings(design_parts.settle(copy.deepcopy(design)))
     except Exception:  # noqa: BLE001 -- a design no build reads: its own verdict says so
         return []
+    if judged is None:                  # no knowledge base: nothing is judged
+        return []
     params = design["operators"][0]["parameters"]
     changed = []
     for found in judged.refused:

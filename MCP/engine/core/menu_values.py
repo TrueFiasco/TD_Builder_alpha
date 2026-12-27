@@ -1153,9 +1153,11 @@ class Finding(NamedTuple):
 
     def as_answer(self) -> dict:
         """The finding for a refused build's ``refused`` list: every field that holds
-        something, without the sentence, which stands in the answer's ``message``."""
+        something, without the sentence, which stands in the answer's ``message``. What was
+        offered is always there: an empty text is a value too, and it is the one refused."""
         return {k: list(v) if isinstance(v, tuple) else v
-                for k, v in self._asdict().items() if k != "message" and v not in ("", ())}
+                for k, v in self._asdict().items()
+                if k != "message" and (k == "offered" or v not in ("", ()))}
 
 
 class Judged(NamedTuple):
@@ -1213,7 +1215,7 @@ def _places(places, most: int = MOST_PLACES) -> str:
     return ", ".join(places[:most]) + more
 
 
-def design_findings(parts, *, resolve=None) -> Judged:
+def design_findings(parts, *, resolve=None) -> Optional[Judged]:
     """The judgement of every value of the design (``parts``, ``design_parts.settle``) that
     reaches the menu step: the one both tools read (tickets 106 and 107).
 
@@ -1226,8 +1228,11 @@ def design_findings(parts, *, resolve=None) -> Judged:
 
     On a list the KB does not mark as compared with TouchDesigner nothing is refused (the
     owner's ruling of 23 December 2026): what follows from the KB's own data is repaired,
-    everything else is written as given and named in a note. Without a KB every verdict is
-    "nothing"."""
+    everything else is written as given and named in a note.
+
+    None where the knowledge base cannot be read: no name can be told, so nothing is judged.
+    td_validate then says nothing in this stage, and a build writes as it did before the
+    check, which ends where it reads the knowledge base itself, with the file's name."""
     from . import machine_filled as _machine    # it reads this module
     index = _menu_index.installed()
     findings, verdicts = [], {}
@@ -1241,7 +1246,7 @@ def design_findings(parts, *, resolve=None) -> Judged:
         try:
             steps = list(_steps(params, token, op_type, node.name, resolve))
         except OSError:                 # no knowledge base: no name can be read
-            return Judged()
+            return None
         total += len(params)
         for step in steps:
             if not is_judged(step.value, step.expression):

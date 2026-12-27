@@ -3141,9 +3141,10 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         is written (core/menu_values.design_findings, the judgement td_validate reports:
         tickets 106 and 107). A value the rule refuses stops the build here with every
         refusal in one exception, so nothing in the output folder has changed. The verdicts
-        stay for the writer (_menu_word)."""
+        stay for the writer (_menu_word). Without a knowledge base there is no judgement
+        (None): the writer then writes as given and stops where it reads the file itself."""
         judged = _MENU.design_findings(parts, resolve=resolve_param_name)
-        if judged.refused:
+        if judged is not None and judged.refused:
             raise _MENU.Refused(judged)
         self._menus = judged
 

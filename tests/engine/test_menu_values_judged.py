@@ -70,6 +70,9 @@ def _operators():
             {"code": "chanmask", "type": "menu", "default": "15"}]},
         {"name": "Screen Grab TOP", "family": "TOP", "build_token": "TOP:screengrab",
          "parameters": [{"code": "source", "type": "menu", "machine_menu": True}]},
+        {"name": "Attribute POP", "family": "POP", "build_token": "POP:attribute",
+         "parameters": [_menu("attr0name", ("custom", "n", "color"), ("Custom", "N", "Color"),
+                              "custom")]},
     ]
 
 
@@ -412,6 +415,61 @@ def test_the_writer_takes_its_word_from_the_pass_and_stops_without_one(kb, tmp_p
         tools.run(tmp_path, _composite("over"), tox=True)
 
 
+def test_a_menu_of_a_later_block_of_a_list_is_not_judged(server, kb, tmp_path):
+    """The knowledge base holds the record of a list's first block only (``attr0name``), so
+    the same menu in a later block (``attr1name``) has no list to be judged by: both tools
+    say nothing and the build writes the value as given, as before the check. Judging block
+    N by block 0's record is its own ticket; until then this is how it stands."""
+    def design(**params):
+        return {"operators": [_op("a", "attribute", "POP", **params)]}
+    later = design(attr0name="color", attr1name="Cd")
+    assert _menu_findings(tools.validate(server, later)) == ([], [])
+    answer = tools.build(server, tmp_path / "a", later, "tox")
+    assert answer["status"] == "SUCCESS" and not answer.get("adjusted")
+    assert _line(tmp_path / "a", "tox", "a", "attr1name") == "0 Cd"
+    first = design(attr0name="Cd")
+    assert [e["code"] for e in _menu_findings(tools.validate(server, first))[0]] == [
+        "INVALID_MENU_VALUE"]
+    assert tools.build(server, tmp_path / "b", first, "tox")["status"] == "ERROR"
+
+
+def test_an_empty_text_is_refused_and_named_as_what_was_offered(server, kb, tmp_path):
+    """An empty text is no word of a menu. It is a value all the same: the entry of
+    ``refused`` says that it was the one offered."""
+    design = _composite("")
+    error, = _menu_findings(tools.validate(server, design))[0]
+    assert error["code"] == "INVALID_MENU_VALUE" and "has no word ''" in error["message"]
+    answer = tools.build(server, tmp_path / "a", design, "tox")
+    assert answer["status"] == "ERROR"
+    refused, = answer["refused"]
+    assert refused["offered"] == "" and refused["param"] == "operand"
+    assert "repair" not in refused          # an empty field of another kind stays out
+
+
+@BOTH_MODES
+def test_without_a_knowledge_base_the_answer_names_the_missing_file(server, tmp_path,
+                                                                  monkeypatch, mode):
+    """No knowledge base, no judgement: the build must end as it did before the menu check,
+    with the file that is missing, and not as a fault of this program."""
+    from core import param_names
+    from meta_agentic.execution import param_name_resolver as resolver
+    missing = tmp_path / "KB" / "operators.json"
+
+    def no_file(path=None):
+        raise FileNotFoundError(2, "No such file or directory", str(missing))
+    monkeypatch.setattr(param_names, "load_kb", no_file)
+    monkeypatch.setattr(resolver, "_kb_cache", None)
+    monkeypatch.setattr(menu_index, "installed", lambda: menu_index.MenuIndex({}))
+    design = {"operators": [_op("a", "lfo", "CHOP", freq=2),
+                            _op("c1", "composite", "TOP", operand="Hard Light")]}
+    answer = tools.build(server, tmp_path / "a", design, mode)
+    assert answer["status"] == "ERROR"
+    said = json.dumps(answer)
+    assert "operators.json" in said and "No such file" in said
+    assert "was not judged" not in said and "AssertionError" not in said
+    assert "internal error" not in said.lower()
+
+
 # ---------------------------------------------------------------------------
 # The advice of a refusal, followed word by word
 # ---------------------------------------------------------------------------
@@ -519,19 +577,28 @@ def test_the_gate_knows_what_the_menu_rule_does_to_its_capture(monkeypatch):
         monkeypatch.syspath_prepend(str(_REPO_ROOT / folder))
     import gate_common
 
-    def kind(op, verdict, codes=(), said=None):
+    def kind(op, verdict, built=None, said=None):
         return gate_common.classify_residual({
             "op": op, "verdict": verdict, "build_error": said,
-            "params": {"value_mismatches": [{"code": code} for code in codes]}})["kind"]
+            "params": {"value_mismatches": [{"code": code, "built": line}
+                                            for code, line in (built or {}).items()]}})["kind"]
     refusal = "exception: op0 (ST2110 Device CHOP): 'driver' has no word 'deltacast' in ..."
     assert kind("ST2110 Device CHOP", "BUILD_FAIL", said=refusal) == "expected"
     assert kind("ST2110 Device CHOP", "BUILD_FAIL", said="exception: no folder") == "principled"
-    assert kind("ST2110 Device CHOP", "PARAM_VALUE", ["driver"]) == "principled"
-    assert kind("Render TOP", "PARAM_VALUE", ["antialias"]) == "expected"
-    assert kind("Render TOP", "PARAM_VALUE", ["antialias", "camera"]) == "principled"
-    assert kind("Circle POP", "PARAM_VALUE", ["tangent", "texture"]) == "expected"
-    assert kind("Blob Track CHOP", "PARAM_VALUE", ["searchmode"]) == "expected"
-    assert kind("Noise TOP", "PARAM_VALUE", ["type"]) == "principled"
+    assert kind("ST2110 Device CHOP", "PARAM_VALUE", {"driver": "0 aja"}) == "principled"
+    assert kind("Render TOP", "PARAM_VALUE", {"antialias": "0 aa4"}) == "expected"
+    # only the word the rule writes there: another value on the same parameter is a failure
+    assert kind("Render TOP", "PARAM_VALUE", {"antialias": "0 aa8"}) == "principled"
+    assert kind("Render TOP", "PARAM_VALUE", {"antialias": "0 aa4",
+                                              "camera": "0 cam1"}) == "principled"
+    assert kind("Render TOP", "BUILD_FAIL") == "principled"
+    assert kind("Circle POP", "PARAM_VALUE", {"tangent": "0 point",
+                                              "texture": "0 vert"}) == "expected"
+    assert kind("Circle POP", "PARAM_VALUE", {"tangent": "0 vert"}) == "principled"
+    assert kind("Blob Track CHOP", "PARAM_VALUE", {"searchmode": "0 consecutive"}) == "expected"
+    assert kind("Blob Track CHOP", "PARAM_VALUE", {"searchmode": "0 1"}) == "principled"
+    assert kind("Noise TOP", "PARAM_VALUE", {"type": "0 sparse"}) == "principled"
+    assert kind("Lookup DAT", "PARAM_DROPPED", {"valuelocation": "0 x"}) == "expected"
 
 
 # ---------------------------------------------------------------------------

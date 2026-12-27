@@ -19,23 +19,29 @@ Not in a release yet. Ticket numbers refer to the maintainers' own list.
     only in its signs (`soft_light`) and a position are written as the menu's own word.
     `td_validate` warns, with the word to write as `suggestion`; the build names each in
     `adjusted`, with the reason.
-  - *Refused:* a text that is no word of the menu, and a number that is no position or that two
-    entries could mean (Render TOP `antialias` 4). `td_validate` gives an error with a `code`
-    (`INVALID_MENU_VALUE` or `MENU_INDEX_NOT_TOKEN`). The build stops before it writes a file and
+  - *Refused:* a text that is no word of the menu (an empty text is one), and a number that is
+    no position or that two entries could mean (Render TOP `antialias` 4). `td_validate` gives
+    an error with a `code` (`INVALID_MENU_VALUE` or `MENU_INDEX_NOT_TOKEN`). The build stops before it writes a file and
     leaves the output of the build before it as it was; its answer has every refusal in
     `message` and up to 20 of them as objects in a new list, `refused`. A refusal names the
-    menu's words, the TouchDesigner build the list was read on, and the word likely meant.
+    menu's words and the TouchDesigner build the list was read on. Where one word is likely
+    meant it names that word and what to write; where several are, it lists them and chooses
+    none.
   - *Not judged:* an expression, true and false, a list, a component's own custom parameter, a
     menu of numbers, a menu the computer fills, and `{"raw": ...}`, which is how to write a
     value the check refuses. A menu the knowledge base has no list for is named once in a
     warning, by both tools.
+  - *Not judged either, and not said:* a menu in a later block of a list of blocks. The
+    knowledge base holds the record of the first block only, so `attr0name` of an Attribute
+    POP is judged and `attr1name` is written as given, as before.
   - *Where the knowledge base's lists were not compared with TouchDesigner* nothing is refused:
     labels, letter case and old words are still repaired, everything else is written as given,
     and one warning says so. `kb-v0.3.0` carries the mark for every operator but the Web DAT.
   - *No longer guessed:* the short forms the table knew. `mult`, `diff`, `max` and `min` as an
-    `operand`, and `perlin` and `simplex` on a Noise TOP, stop the build, which names the word
-    meant. A number on a `wavetype` is the position in that menu: 2 on an LFO CHOP was written
-    as `square` and is `tri`.
+    `operand` stop the build, which names the one word meant. `perlin` and `simplex` on a
+    Noise TOP stop it too; three words begin with each (`perlin2d`, `perlin3d`, `perlin4d`),
+    and the refusal lists the three without choosing. A number on a `wavetype` is the position
+    in that menu: 2 on an LFO CHOP was written as `square` and is `tri`.
   - A finding of the new stage carries `code`, `path` and `suggestion` where it has them; the
     findings of the other stages are as they were. Refusing can be switched off without a
     release: `REFUSE_NUMBER` and `REFUSE_WORD` in `core/menu_rule.py` turn the refusals of one

@@ -43,6 +43,7 @@ import argparse
 import json
 import pickle
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -263,6 +264,17 @@ def apply_lifecycle(nodes: dict, edges: list, idn: C.Identity) -> dict:
     return {"removed": sorted(removed), "tagged": sorted(tagged)}
 
 
+def _values_as_texts(graph: dict) -> None:
+    """The values of the shipped graph as texts, by the rule the server reads it with
+    (MCP/server_core/enhanced_graph_query.py)."""
+    if str(C.REPO) not in sys.path:
+        sys.path.insert(0, str(C.REPO))
+    import bootstrap
+    bootstrap.setup()
+    from enhanced_graph_query import values_as_texts
+    values_as_texts(graph)
+
+
 def build(idn: C.Identity, out_dir: Path | None = None,
           fresh: dict[str, list[dict]] | None = None) -> dict:
     """Rebuild the graph into ``out_dir`` (default C.OUT, the stand-alone
@@ -274,6 +286,7 @@ def build(idn: C.Identity, out_dir: Path | None = None,
         fresh = opsnippets.recaptured()
     src = C.SHIPPED_KB / "knowledge_graph_enhanced.gpickle"
     g = pickle.loads(src.read_bytes())
+    _values_as_texts(g)             # what is read again below are texts already
     nodes, edges = g["nodes"], g["edges"]
     recaptured = inject_recaptured(nodes, edges, fresh)
 

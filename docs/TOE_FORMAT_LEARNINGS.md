@@ -73,7 +73,9 @@ end
 
 The offline builder takes every `tile` number from `MCP/engine/core/node_layout.py`: a
 node is 130 x 90 and a container 200 x 150; docked helper DATs go 120 below their operator,
-160 apart. A design's `"position"` is written as given. A node without one is placed for
+160 apart: first the shader that runs, then the other ones TouchDesigner shows (shaders and
+scripts before an Info DAT), hidden ones last, with no place left empty for one that is not
+there. A design's `"position"` is written as given. A node without one is placed for
 you: columns by signal flow (the longest wiring path from a source), a row for each branch,
 160 per docked helper before the next column, unwired nodes in one row below, the same
 rules inside each container, and everything placed for you below the nodes the design

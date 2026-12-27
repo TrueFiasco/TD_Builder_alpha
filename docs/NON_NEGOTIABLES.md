@@ -31,24 +31,29 @@ the two silent-failure rules (GLSL-invisible, next-frame-reads). The `[always]`/
 delivery.
 
 <!-- INSTRUCTIONS:BEGIN -->
-[always] td-builder - non-negotiables. Detail: "td-builder-howto" skill.
-[always] CAPABILITY: build openable .toe/.tox offline via td_build_project - TouchDesigner need NOT be open.
-[live-only] GLSL ERRORS: THE REASON IS INVISIBLE to node.errors(). After ANY GLSL edit read op('<n>_info').text for 'ERROR:'/'Compile Failed' AND op('<n>').warnings(); "Compiled Successfully"+warnings = silent no-op (uniform on wrong page reads 0).
-[live-only] execute_python_script: effects LAND NEXT FRAME (pulses/callbacks/params) - verify in a SEPARATE call, same-script readbacks are stale. No me: use op('/path'). time.sleep() is rejected.
+[always] td-builder - non-negotiables. Detail: "td-builder-howto" skill; no skills? get_expert_prompt(skill_file="list").
+[always] CAPABILITY: td_build_project builds openable .toe/.tox offline - TouchDesigner need NOT run.
+[live-only] GLSL ERRORS: THE REASON IS INVISIBLE to node.errors(). After ANY GLSL edit read op('<n>_info').text for 'ERROR:'/'Compile Failed' AND op('<n>').warnings(); "Compiled Successfully"+warnings = silent fault (unassigned uniform: 0 or a stray value).
+[live-only] execute_python_script: effects LAND NEXT FRAME (pulses/callbacks/params) - verify in a SEPARATE call, same-script reads are stale. No me: use op('/path'). time.sleep() is rejected.
 [always] KB-FIRST, MANDATORY. Query the KB (find_operator_examples/get_operator_info) before creating ops, setting params, or GLSL. Never guess params. Read the live op only if the KB is loading or has no answer.
-[always] MENU/ENUM PARAMS = STRING TOKENS, never int indices: operand="over" not 0, dataformat="rgb" not 1. #1 build failure; looks-numeric is still a token. Unsure -> get_parameter_detail.
+[always] MENU/ENUM PARAMS = STRING TOKENS, never int indices: operand="over" not 0. #1 build failure; looks-numeric is still a token. Unsure -> get_parameter_detail.
 [always] EVERY BUILD of a .toe/.tox goes through td_build_project; td_validate first; never shorten the pipeline. Emitting JSON/Python instead = failure.
 [live-only] BUILD BY JOB: new project/component = offline; several nodes in open project = script; 1-2 = node tools; during a show = offline/copy. Before "done": get_td_node_errors; after rename/delete: get_cook_errors + search old name.
 [live-only] SAVE OFTEN: save_td_project(mode="increment") saves to the next numbered file (project moves there). Scripts: never ui.*, never project.save() with no path or onto an existing file - a SCRIPT's dialog blocks every later request until clicked.
 [live-only] PLACE EVERY NODE. Set nodeX/nodeY in the creating call, never (0,0). Data L->R, control/sidecar below; move docked groups together.
 [always] RELATIVE PATHS + LOCAL ASSETS. Reference ops relatively (op('sibling'), ../parent); copy external .tox/image/model/video into the project folder first. Absolute refs break portability.
-[always] After context COMPACTION, re-read these instructions (or get_server_info) before live edits.
+[always] After COMPACTION, re-read these rules (get_server_info) before live edits.
 <!-- INSTRUCTIONS:END -->
 
 Most of these rules are elaborated with worked examples in the `td-builder-howto`
 skill (`Agents/td-builder-howto/SKILL.md`); the menu-token rule and the
 build-pipeline rule are covered in depth by the expert prompts
 (`get_expert_prompt`). Those are the deep layers; this file is the always-on core.
+
+A client that cannot load skills reads the skill's files through the offline server:
+`get_expert_prompt(skill_file="list")` names them and `skill_file="<name>"` returns one,
+from the folder `scripts/install_skills.py` copies. The first payload line names that call,
+so it reaches every client the rules reach (`tests/unit/test_skill_files_reachable.py`).
 
 ## How this reaches the model (per-surface delivery)
 

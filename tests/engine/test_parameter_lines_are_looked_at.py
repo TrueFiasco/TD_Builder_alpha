@@ -31,7 +31,8 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
-from core import design_parts, kb_operators, menu_values, param_names, parm_lines  # noqa: E402
+from core import (design_parts, kb_operators, loaded_component, menu_values, param_names,  # noqa: E402
+                  parm_lines)
 from core.parm_lines import (COUNTER, NUMBER, QUOTE, ROW, SLASH, SLASH_INSIDE,  # noqa: E402
                              SWITCH, UNKNOWN, Line, judge, read)
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
@@ -339,6 +340,15 @@ def test_what_is_said_of_a_line(tmp_path, what):
 def test_what_touchdesigner_does_with_a_wrong_value(tmp_path, line, does):
     [said] = _look(tmp_path, [_op("TOP:noise")], {"op1": line})
     assert does in said, said
+
+
+@pytest.mark.requires_kb
+def test_the_sentence_and_the_loaded_component_have_one_rule_for_off(tmp_path, monkeypatch):
+    """Which text switches off is asked of core/loaded_component.py, not written down twice."""
+    monkeypatch.setattr(loaded_component, "reads_as_off", lambda text: text == "2")
+    for text, does in (("2", "off"), ("0.5", "on")):
+        [said] = _look(tmp_path, [_op("TOP:noise")], {"op1": f"mono 0 {text}"})
+        assert f"TouchDesigner switches it {does}." in said, said
 
 
 @pytest.mark.requires_kb

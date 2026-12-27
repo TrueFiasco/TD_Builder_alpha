@@ -22,7 +22,7 @@ import sys
 import types
 
 import pytest
-from live_fakes import load_webserver_module
+from live_fakes import load_webserver_module, neighbours_of_the_handlers
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MODULES = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules")
@@ -642,6 +642,7 @@ def handlers(monkeypatch):
         for key, value in attrs.items():
             setattr(module, key, value)
         monkeypatch.setitem(sys.modules, name, module)
+    neighbours_of_the_handlers()
     spec = importlib.util.spec_from_file_location(
         "generated_handlers_menu_guard", os.path.join(_CONTROLLERS, "generated_handlers.py"))
     module = importlib.util.module_from_spec(spec)

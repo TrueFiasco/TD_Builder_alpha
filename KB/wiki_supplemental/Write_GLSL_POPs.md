@@ -687,7 +687,7 @@ implications:
 
 This is the OPPOSITE of the GLSL TOP convention (see
 Write_a_GLSL_TOP.md addendum), where you MUST declare manually. Mixing the two
-in your head produces a "compiles but reads as 0" symptom on the TOP and a
+in your head produces a "compiles but reads 0 or a stray value" symptom on the TOP and a
 "redefinition error" on the POP. They're symmetric inverse traps.
 
 ## Output-attribute declaration order matters

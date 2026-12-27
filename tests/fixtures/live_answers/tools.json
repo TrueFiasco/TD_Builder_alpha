@@ -320,7 +320,7 @@
   },
   {
    "name": "get_td_info",
-   "description": "The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open, its save number, whether it has unsaved changes, and the timeline (frame, rate, playing or paused) with the cook rate. After a timeout, call it once: it says why TouchDesigner does not answer.",
+   "description": "The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open (also when a second TouchDesigner listens on the same port), its save number, whether it has unsaved changes, and the timeline (frame, rate, playing or paused) with the cook rate. After a timeout, call it once: it says why TouchDesigner does not answer.",
    "inputSchema": {
     "type": "object",
     "properties": {},
@@ -563,6 +563,10 @@
      "check_path": {
       "type": "string",
       "description": "The component the script changes, e.g. /project1/comp. The error check after the script reads only there. Without it the whole project is checked (TouchDesigner's own /ui and /sys left out)."
+     },
+     "unsaved_work_is_lost": {
+      "type": "boolean",
+      "description": "Only for repeating a held-back script with project.quit(). With component 1.26.0 or newer, one with project.quit() or project.load(path) does not run over unsaved work, and the answer lists that work; right after save_td_project(mode=\"increment\") it runs at once. To an older component such a script is not sent without this, since it would close at once and list nothing. true says you know unsaved work will be lost, for this call only. It does not cover project.load: save first."
      }
     },
     "required": [

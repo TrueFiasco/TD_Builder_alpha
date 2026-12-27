@@ -254,7 +254,7 @@ def test_a_value_of_two_lines_is_read_to_its_closing_quote(tmp_path):
     parm = folder / "p" / "title.parm"
     parm.write_bytes(b'?\ntext 0 "Main Stage\nDoors open at 8"\nfontsizex 0 40\n?\n')
     values = _values(folder, "/p/title")
-    assert values == {"text": '"Main Stage\nDoors open at 8"', "fontsizex": "40"}
+    assert values == {"text": "Main Stage\nDoors open at 8", "fontsizex": "40"}
 
 
 @pytest.mark.parametrize("line, value", [
@@ -278,15 +278,15 @@ def test_an_expression_beside_a_constant_of_two_lines(tmp_path):
     assert _op(folder, "/p/noise1")["params"] == [
         {"name": "seed", "value": "me.time.frame", "mode": "expression"}]
     full = _op(folder, "/p/noise1", mode="full")["parameters"]["seed"]
-    assert (full["value"], full["expression"]) == ('"a b\nc"', "me.time.frame")
+    assert (full["value"], full["expression"]) == ("a b\nc", "me.time.frame")
 
 
 @pytest.mark.requires_kb
 def test_other_marks_that_look_like_a_line_end_are_text(tmp_path):
     folder = _built(tmp_path, {"name": "title", "type": "text", "family": "TOP",
                                "parameters": {"text": "x"}})
-    text = '"one\u2028two three four\u0085five six seven"'
-    (folder / "p" / "title.parm").write_bytes(f"?\ntext 0 {text}\n?\n".encode("utf-8"))
+    text = "one\u2028two three four\u0085five six seven"
+    (folder / "p" / "title.parm").write_bytes(f'?\ntext 0 "{text}"\n?\n'.encode("utf-8"))
     assert _values(folder, "/p/title") == {"text": text}
 
 

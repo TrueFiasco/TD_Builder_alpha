@@ -21,13 +21,18 @@ It only looks: it never restores a window or sends TouchDesigner anything but a
 no-op window message. It never reports the main window's title, process ids or
 full paths.
 
+``who_listens(url)`` answers another question with the same calls: which programs listen on the
+port, and which of them do not run under this account (``port_check.py``).
+
 By hand:  py -3.11 MCP/live_client/td_stall_probe.py [--url URL] [--stage STAGE]
 """
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
+import socket
 import struct
 import sys
 import time
@@ -42,7 +47,7 @@ NOOP_S = 1.0      # the no-op window message's limit
 MAX_TITLES = 5
 TITLE_CHARS = 80
 DIALOG_CLASS = "#32770"
-LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+NOT_SAID = "Windows did not say which programs listen on the port"
 STAGES = ("timeout", "refused", "lost", "connect")
 
 
@@ -66,6 +71,7 @@ class _WinApi:
     _ERROR_TIMEOUT = 1460
     _ERROR_INSUFFICIENT_BUFFER = 122
     _TCP_TABLE_OWNER_PID_LISTENER = 3
+    _TOKEN_QUERY, _TOKEN_USER = 0x0008, 1
     _AF_INET, _AF_INET6 = 2, 23
 
     def __init__(self):
@@ -77,6 +83,7 @@ class _WinApi:
         k = ctypes.WinDLL("kernel32", use_last_error=True)
         p = ctypes.WinDLL("psapi", use_last_error=True)
         ip = ctypes.WinDLL("iphlpapi", use_last_error=True)
+        a = ctypes.WinDLL("advapi32", use_last_error=True)
         self._WNDENUMPROC = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 
         def sig(fn, res, *args):
@@ -110,7 +117,44 @@ class _WinApi:
                                         ctypes.POINTER(W.DWORD), W.BOOL, W.ULONG,
                                         ctypes.c_int, W.ULONG)
 
+        self._GetCurrentProcess = sig(k.GetCurrentProcess, W.HANDLE)
+        self._OpenProcessToken = sig(a.OpenProcessToken, W.BOOL, W.HANDLE, W.DWORD,
+                                     ctypes.POINTER(W.HANDLE))
+        self._GetTokenInformation = sig(a.GetTokenInformation, W.BOOL, W.HANDLE, ctypes.c_int,
+                                        ctypes.c_void_p, W.DWORD, ctypes.POINTER(W.DWORD))
+        self._EqualSid = sig(a.EqualSid, W.BOOL, ctypes.c_void_p, ctypes.c_void_p)
+
     # -- processes --
+    def _account(self, process):
+        """The account a process runs under, as Windows' own record of it, or None. The record
+        begins with a pointer into itself: keep it whole."""
+        c, W = self._c, self._W
+        token = W.HANDLE()
+        if not self._OpenProcessToken(process, self._TOKEN_QUERY, c.byref(token)):
+            return None
+        try:
+            size = W.DWORD()
+            self._GetTokenInformation(token, self._TOKEN_USER, None, 0, c.byref(size))
+            record = c.create_string_buffer(max(size.value, 1))
+            ok = self._GetTokenInformation(token, self._TOKEN_USER, record, size, c.byref(size))
+            return record if ok else None
+        finally:
+            self._CloseHandle(token)
+
+    def own_account(self, pid: int) -> Optional[bool]:
+        """Whether ``pid`` runs under the account of this process; None: cannot be read."""
+        h = self._open(pid)
+        if not h:
+            return None
+        try:
+            theirs, ours = self._account(h), self._account(self._GetCurrentProcess())
+        finally:
+            self._CloseHandle(h)
+        if theirs is None or ours is None:
+            return None
+        sid = [self._c.cast(r, self._c.POINTER(self._c.c_void_p))[0] for r in (theirs, ours)]
+        return bool(self._EqualSid(*sid))
+
     def _open(self, pid: int):
         return self._OpenProcess(self._PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
 
@@ -170,7 +214,11 @@ class _WinApi:
 
     def listening_pids(self, port: int) -> Optional[set]:
         """Owners of a listening socket on ``port`` (IPv4 and IPv6); None if unknown."""
-        found, any_ok = set(), False
+        return self.listening(port)[0]
+
+    def listening(self, port: int):
+        """(``listening_pids``, whether Windows gave both of its lists: IPv4 and IPv6)."""
+        found, given = set(), 0
         # MIB_TCPROW_OWNER_PID: state, laddr, lport, raddr, rport, pid (6 DWORDs).
         # MIB_TCP6ROW_OWNER_PID: laddr[16], scope, lport, raddr[16], scope, rport, state, pid.
         for family, row, port_at, pid_at in ((self._AF_INET, 24, 8, 20),
@@ -178,7 +226,7 @@ class _WinApi:
             raw = self._tcp_table(family)
             if raw is None or len(raw) < 4:
                 continue
-            any_ok = True
+            given += 1
             (count,) = struct.unpack_from("<I", raw, 0)
             for i in range(count):
                 off = 4 + i * row
@@ -188,7 +236,7 @@ class _WinApi:
                 (pid,) = struct.unpack_from("<I", raw, off + pid_at)
                 if ((lport & 0xFF) << 8 | (lport >> 8) & 0xFF) == port:
                     found.add(int(pid))
-        return found if any_ok else None
+        return found if given else None, given == 2
 
     # -- windows --
     def windows(self, pid: int) -> List[Dict[str, Any]]:
@@ -262,12 +310,63 @@ def _target(url: str):
     return host, port
 
 
+def on_this_computer(host: str) -> bool:
+    """Whether ``host`` names this computer by itself: "localhost", a loopback address in any
+    form, the address of all its interfaces, or its own name. No name server is asked."""
+    name = host.rstrip(".").lower()
+    if name in ("localhost", socket.gethostname().rstrip(".").lower()):
+        return True
+    try:
+        address = ipaddress.ip_address(name.split("%", 1)[0])
+    except ValueError:
+        try:
+            address = ipaddress.ip_address(socket.inet_aton(name))      # "127.1"
+        except (OSError, ValueError):
+            return False
+    address = getattr(address, "ipv4_mapped", None) or address
+    return address.is_loopback or address.is_unspecified
+
+
+def port_of(url: str) -> int:
+    return _target(url)[1]
+
+
+@dataclass
+class Listeners:
+    """Who listens on a port of this computer. ``pids`` is None when Windows does not say;
+    ``not_done`` says what is missing."""
+    port: int
+    not_done: str = ""
+    pids: Optional[frozenset] = None
+    names: List[Optional[str]] = field(default_factory=list)        # None: Windows gives no name
+    strangers: List[Optional[str]] = field(default_factory=list)    # not under this account
+
+
+def who_listens(url: str, system=None) -> Optional[Listeners]:
+    """The programs that listen on the port of ``url``, or None off Windows. An account that
+    cannot be read counts as another one."""
+    host, port = _target(url)
+    system = system if system is not None else _system()
+    if system is None:
+        return None
+    if not on_this_computer(host):
+        return Listeners(port, f"{host} is not known as this computer, and Windows names only "
+                               "the programs of this one")
+    pids, whole = system.listening(port)
+    not_done = "" if whole else NOT_SAID
+    if pids is None:
+        return Listeners(port, not_done)
+    named = {pid: system.exe_name(pid) for pid in sorted(pids)}
+    return Listeners(port, not_done, frozenset(pids), list(named.values()),
+                     [name for pid, name in named.items() if system.own_account(pid) is not True])
+
+
 def gather_signals(url: str, stage: str = "timeout", system=None,
                    sample_s: float = SAMPLE_S) -> Dict[str, Any]:
     """Look at TouchDesigner from outside. Plain data, no ids, no main-window title."""
     host, port = _target(url)
     s: Dict[str, Any] = {"stage": stage, "port": port}
-    if host not in LOCAL_HOSTS:
+    if not on_this_computer(host):
         return dict(s, looked=False, why_not="TouchDesigner is on another machine")
     if system is None:
         return dict(s, looked=False, why_not="not Windows")

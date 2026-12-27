@@ -32,7 +32,7 @@ for _p in (str(_REPO_ROOT), str(_REPO_ROOT / "MCP" / "server_core")):
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
-from core import input_limits, wires  # noqa: E402
+from core import design_parts, input_limits, wires  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 
@@ -132,6 +132,12 @@ def _inputs(root, op):
 def _rules(design, notes=None):
     return wires.design_wire_problems(copy.deepcopy(design), None, input_limits.limits_for_node,
                                       notes=notes)
+
+
+def _as_built(design):
+    """The design the wire rules are asked about: an operator that names a ``"parent"`` is
+    inside it (core/parent_form.py)."""
+    return design_parts.settle(copy.deepcopy(design)).design.network
 
 
 # ---------------------------------------------------------------------------
@@ -349,14 +355,14 @@ def test_a_palette_component_and_a_docked_dat_are_judged_too(tmp_path, monkeypat
             assert not list(folder.rglob("*.n"))
 
 
-def test_an_operator_of_the_parent_form_is_refused_too(tmp_path):
+@BOTH
+def test_an_operator_of_the_parent_form_is_refused_too(tmp_path, mode):
     design = _top(_op("a", "COMP", "base"), _op("g", "CHOP", "noise", parent="a"),
                   _op("s", "CHOP", "CHOP:sopto", parent="a"), conns=[("a/g", "a/s")])
-    said, = wires.design_wire_problems(copy.deepcopy(design), None, input_limits.limits_for_node,
-                                       as_tox=True)
+    said, = _rules(_as_built(design))
     assert "an input it does not have" in said
     with pytest.raises(ValueError, match="an input it does not have"):
-        _write(tmp_path, design, "tox")
+        _write(tmp_path, design, mode)
 
 
 @BOTH
@@ -393,16 +399,19 @@ def test_a_source_above_the_operator_still_sets_the_parameter(tmp_path, mode):
     assert _lines(_write(tmp_path, design, mode), "x/s", "chop") == ["chop 49 0 op('../n')"]
 
 
-def test_a_sop_of_the_parent_form_is_an_input_too(tmp_path):
+@BOTH
+def test_a_sop_of_the_parent_form_is_an_input_too(tmp_path, mode):
     design = _top(_op("a", "COMP", "base"), _op("g", "SOP", "grid", parent="a"),
                   _op("s", "SOP", "SOP:chopto", parent="a"), conns=[("g", "s")])
-    root = _write(tmp_path, design, "tox")
+    root = _write(tmp_path, design, mode)
     assert _lines(root, "a/s", "chop") == [] and _inputs(root, "a/s") == ["0\tg"]
 
 
+@BOTH
 @pytest.mark.parametrize("order", [1, -1], ids=["a first", "b first"])
 @pytest.mark.parametrize("family,lines", [("SOP", []), ("CHOP", ["chop 49 0 op('{}')"])])
-def test_a_source_of_the_parent_form_is_looked_up_in_its_parent(tmp_path, family, lines, order):
+def test_a_source_of_the_parent_form_is_looked_up_in_its_parent(tmp_path, mode, family, lines,
+                                                                order):
     """``a/out1``, and an operator whose name another parent uses too: the family is the
     one of the operator the wire comes from."""
     other = "CHOP" if family == "SOP" else "SOP"
@@ -413,17 +422,14 @@ def test_a_source_of_the_parent_form_is_looked_up_in_its_parent(tmp_path, family
             ("a/s", "a/out1", "out1", _op("s", "SOP", "SOP:chopto", parent="a"))):
         target = "s" if at == "s" else "a/s"
         design = _top(*comps, *ops, node, conns=[(wire, target)])
-        root = _write(tmp_path / at.replace("/", "_"), design, "tox")
+        root = _write(tmp_path / at.replace("/", "_"), design, mode)
         assert _lines(root, at, "chop") == [ln.format(source) for ln in lines], at
         assert _inputs(root, at) == [f"0\t{source}"], at
         notes = []
-        assert wires.design_wire_problems(design, None, input_limits.limits_for_node,
-                                          notes=notes, as_tox=True) == []
-        # td_validate gives no note at all about an operator that names a parent
-        assert len(notes) == (family == "SOP" and at == "s"), at
+        assert _rules(_as_built(design), notes) == []
+        assert len(notes) == (family == "SOP") and all(f"'{at}'" in n for n in notes), notes
         node["parameters"] = {"chop": source}   # the wire's own source, and no other one
-        assert wires.design_wire_problems(design, None, input_limits.limits_for_node,
-                                          as_tox=True) == [], at
+        assert _rules(_as_built(design)) == [], at
 
 
 # ---------------------------------------------------------------------------

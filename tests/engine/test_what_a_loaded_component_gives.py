@@ -28,6 +28,7 @@ bootstrap.setup()
 
 from core import input_limits, wires  # noqa: E402
 from core.component_registry import load_registry  # noqa: E402
+from core.design import read  # noqa: E402
 from core.format_converter import FormatConverter  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
@@ -250,7 +251,7 @@ def test_the_note_about_no_source_knows_the_output_too():
 
 @pytest.mark.parametrize("order", [1, -1], ids=["p first", "q first"])
 def test_of_one_name_in_two_parents_each_has_its_own_output(tmp_path, order):
-    """The "parent" form of a .tox: ``b`` in ``p`` gives a TOP, ``b`` in ``q`` a CHOP."""
+    """The "parent" form: ``b`` in ``p`` gives a TOP, ``b`` in ``q`` a CHOP."""
     found = [{"name": "b", "palette": "pictures", "parent": "p"},
              {"name": "b", "palette": "slider", "parent": "q"}][::order]
     comps = _op("p", "COMP", "base"), _op("q", "COMP", "base")
@@ -258,7 +259,7 @@ def test_of_one_name_in_two_parents_each_has_its_own_output(tmp_path, order):
         design = _top(*comps, *found, _op("n", "TOP", "noise", parent=parent),
                       _op("x", "CHOP", "CHOP:topto", parent=parent, parameters={"top": "n"}),
                       conns=[(f"{parent}/b", f"{parent}/x")])
-        said = _rules(design, as_tox=True)
+        said = _rules(read(design).network)      # both builds read the form so (ticket 97)
         assert ["name two operators, " in s for s in said] == [True] * refused, said
 
 

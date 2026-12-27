@@ -1,0 +1,91 @@
+name: Report a problem
+description: Something does not install, does not build, or does the wrong thing in TouchDesigner.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Is it a known one? See [Known issues](https://github.com/TrueFiasco/TD_Builder_alpha/blob/main/docs/KNOWN_ISSUES.md).
+
+        **Everything here is public.** Do not paste a token (the text in `~/.td_builder/api_token`, or `TD_API_TOKEN` in your client's settings), a licence key, a password, a person's name, or a folder path with your user name in it. Write `<HOME>` in place of such a path.
+        If a token did get out: delete `~/.td_builder/api_token` and restart TouchDesigner; it makes a new one.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What did you do, and what happened?
+      description: What you asked for in your own words, and what came out. Say so if it happens every time.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: call
+    attributes:
+      label: The design or the call
+      description: The design given to `td_validate` or `td_build_project`, or the name of the tool and what it was given. Ask your assistant to print it. The smallest one that still shows the problem helps most.
+      render: json
+  - type: textarea
+    id: answer
+    attributes:
+      label: The answer
+      description: What the tool answered, or the error text, in full. For a wrong file, what TouchDesigner shows. Folder paths taken out.
+      render: text
+  - type: textarea
+    id: server-info
+    attributes:
+      label: Versions, from get_server_info
+      description: Ask your assistant to call `get_server_info` and copy only these lines. The rest of the answer holds folder paths. If the server does not start, paste what `check_deps.py` prints.
+      value: |
+        version:
+        kb_version:
+        compat (its "status"):
+        kb_status:
+        kb_reason:
+        python:
+    validations:
+      required: true
+  - type: textarea
+    id: td-info
+    attributes:
+      label: TouchDesigner, from get_td_info
+      description: Ask your assistant to call `get_td_info` and copy only these lines. Leave out "Project file" and "Restore point", which can hold a folder path. If the live tools were not used, write the TouchDesigner build that opened the file, or "none".
+      value: |
+        Version:
+        OS:
+        MCP API:
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Which AI app?
+      options:
+        - Claude Code (command line)
+        - Claude app, Code tab
+        - Claude Desktop, chat
+        - Cursor
+        - ChatGPT Desktop
+        - Another one (name it above)
+    validations:
+      required: true
+  - type: input
+    id: code
+    attributes:
+      label: Which copy of TD Builder?
+      description: The output of `git log -1 --format=%h` in its folder, or the release you downloaded, or the day you downloaded the ZIP.
+  - type: textarea
+    id: record
+    attributes:
+      label: Anything else
+      description: A picture, or the `.zip` of the redacted record (README, "Report a problem"). Read it through before you attach it.
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked through the text and the files, and there is no token, licence key, password, name or private folder path in them.
+          required: true

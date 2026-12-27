@@ -388,9 +388,8 @@ def test_td_validate_and_the_build_report_the_same(server, kb, tmp_path, mode):
     for w in repairs:
         assert w["message"] in answer["adjusted"]
     once = [w["message"] for w in warnings if not w.get("suggestion")]
-    assert once == ["Menu values not checked, no list known: blur1.chanmask.",
-                    "Written unchecked, as asked: comp2.operand."]
-    for said in once:
+    assert once == ["Menu values not checked, no list known: blur1.chanmask."]
+    for said in once + ["Written unchecked, as asked: comp2.operand."]:   # the build's own
         assert said in _told(answer)
     top = tmp_path / f"p.{mode}.dir" / ("p" if mode == "tox" else "project1")
     for w in repairs:                           # the file holds the word td_validate names
@@ -437,8 +436,7 @@ def test_the_raw_form_a_refusal_names_is_written_as_given_and_said(server, kb, t
     design = _composite(json.loads(raw))
     said = "Written unchecked, as asked: comp1.operand."
     verdict = tools.validate(server, design)
-    assert verdict["valid"] is True
-    assert [w["message"] for w in _menu_findings(verdict)[1]] == [said]
+    assert verdict["valid"] is True and _menu_findings(verdict) == ([], [])
     again = tools.build(server, tmp_path / "b", design, "tox")
     assert again["status"] == "SUCCESS" and said in _told(again)
     assert _line(tmp_path / "b", "tox", "comp1", "operand") == "0 wobble"

@@ -390,8 +390,10 @@ def test_a_value_of_two_quoted_parts_is_written_as_one_token():
 
 @pytest.mark.requires_kb          # the build writes a parameter
 def test_a_built_parm_line_with_two_quoted_parts_stays_one_line_of_three_tokens(tmp_path):
-    design = {"operators": [{"name": "d1", "type": "text", "family": "DAT",
-                             "position": [0, 0], "parameters": {"extension": '"a" + "b"'}},
+    # {"raw": ...}: the text is no word of that menu, which stops a build since the menu check
+    # (tickets 106 and 107); the line's quoting, which this test is about, is the same.
+    design = {"operators": [{"name": "d1", "type": "text", "family": "DAT", "position": [0, 0],
+                             "parameters": {"extension": {"raw": '"a" + "b"'}}},
                             ]}
     _build(tmp_path, design)
     parm = (tmp_path / "p.toe.dir/project1/d1.parm").read_text(encoding="utf-8").splitlines()

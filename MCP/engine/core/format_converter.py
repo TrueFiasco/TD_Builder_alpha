@@ -479,9 +479,8 @@ class FormatConverter:
         network.machine_filled_finding = _machine_filled.finding(parts)
         # Every value that reaches the build's menu step, judged by the rule both builders
         # ask before they write (core/menu_values.py, tickets 106 and 107); stage 2.6 reports
-        # it. The values a design marks {"raw": ...} are written unchecked, and named.
+        # it. A value the design marks {"raw": ...} is not judged; the build names it.
         network.menu_findings = _menu_values.design_findings(parts) if parts else None
-        network.unchecked_finding = _menu_values.unchecked_finding(parts) if parts else None
         # Values of a COMP whose own parameter "externaltox" loads a file: the file's saved
         # ones replace them (core/loaded_component.py, ticket 264).
         network.loaded_by_parameter = _loaded_component.said_by_parameter(tree)

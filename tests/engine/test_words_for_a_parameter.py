@@ -34,7 +34,8 @@ import bootstrap  # noqa: E402
 
 bootstrap.setup()
 
-from core import menu_values, op_types, param_groups, param_names, repeating_blocks  # noqa: E402
+from core import (menu_index, menu_values, op_types, param_groups, param_names,  # noqa: E402
+                  repeating_blocks)
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
 from meta_agentic.execution import param_name_resolver as resolver  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as tb  # noqa: E402
@@ -136,6 +137,12 @@ def fake_kb(monkeypatch):
     monkeypatch.setattr(resolver, "_kb_cache", None)
     # nor the starting values the KB in use may hold (0.3.0 has them, 0.2.2 had none)
     monkeypatch.setattr(tb._STARTS, "load", lambda source=None: tb._STARTS.read(_FAKE_KB))
+    # The menu check reads the same records, marked as compared with TouchDesigner, so that a
+    # case gives one answer with a knowledge base on the disk and without (tickets 106, 107).
+    index = menu_index.MenuIndex({"operators": _FAKE_KB["operators"], "metadata": {
+        "menus_measured_on": "099.2025.33550",
+        "menus_digest": menu_index.menus_digest(_FAKE_KB["operators"])}})
+    monkeypatch.setattr(menu_index, "installed", lambda: index)
 
 
 def _op(name, family, kind, **kw):
@@ -398,8 +405,10 @@ def test_a_label_of_a_switch_or_a_menu_takes_no_other_value(tmp_path, fake_kb, m
     assert not any(label in line for line in b.adjusted())
 
 
-@pytest.mark.parametrize("value, line", [("first", "srselect 0 first"), ("Max", "srselect 0 Max")])
+@pytest.mark.parametrize("value, line", [("first", "srselect 0 first"), ("Max", "srselect 0 max")])
 def test_a_label_of_a_menu_takes_its_words_and_their_labels(tmp_path, fake_kb, value, line):
+    """A label of a word is written as the word since the menu check (tickets 106 and 107);
+    before it the line kept the label, which TouchDesigner does not read."""
     root, b = _build(tmp_path, _design(_op("lfo1", "CHOP", "lfo",
                                            parameters={"Sample Rate": value})))
     assert _parm(root, "lfo1") == [line] and _said(b.build_warnings) == []
@@ -410,15 +419,17 @@ def test_a_label_of_a_menu_takes_its_words_and_their_labels(tmp_path, fake_kb, v
 @pytest.mark.parametrize("label", ["Sample Rate", "samplerate"])
 def test_a_label_of_a_menu_takes_a_position_as_its_own_name_does(tmp_path, fake_kb, mode, label,
                                                                  value):
-    """TouchDesigner reads a number in a file as the position in the menu, so the label gives
-    the line and the sentences the parameter's own name gives."""
+    """A number is a position in the menu, so the label gives the line and the sentences the
+    parameter's own name gives: the word at that position (the menu check, tickets 106 and
+    107; before it the number itself was written)."""
     got = []
     for name in (label, "srselect"):
         folder = tmp_path / name.replace(" ", "_")
         folder.mkdir()
         root, b = _build(folder, _design(_op("lfo1", "CHOP", "lfo", parameters={name: value})), mode)
         got.append((_parm(root, "lfo1"), b.build_warnings))
-    assert got[0] == got[1] == ([f"srselect 0 {value}"], [])
+    word = ("first", "max")[int(value)]
+    assert got[0] == got[1] == ([f"srselect 0 {word}"], [])
 
 
 @pytest.mark.requires_kb
@@ -431,14 +442,24 @@ def test_a_number_for_a_menu_and_a_number_with_one_label_is_the_numbers():
 @pytest.mark.parametrize("value", [1, "square", "nosuch"])
 def test_an_old_name_is_the_parameters_own_name(tmp_path, fake_kb, mode, value):
     """TouchDesigner still takes an old name, so nothing about its value is judged that is not
-    judged under the current one. It is the parameter's label as well."""
+    judged under the current one. It is the parameter's label as well. Since the menu check
+    (tickets 106 and 107) a position is written as its word and a text that is no word stops
+    the build, under either name."""
     got = []
     for name in ("vectorstartcaptype", "vecstartcaptype"):
         folder = tmp_path / name
         folder.mkdir()
-        root, b = _build(folder, _design(_op("l1", "MAT", "line", parameters={name: value})), mode)
-        got.append((_parm(root, "l1"), b.build_warnings))
-    assert got[0] == got[1] and got[0][0] == [f"vecstartcaptype 0 {value}"]
+        design = _design(_op("l1", "MAT", "line", parameters={name: value}))
+        try:
+            root, b = _build(folder, design, mode)
+        except menu_values.Refused as refused:
+            got.append([(f.code, f.param, f.offered) for f in refused.judged.refused])
+        else:
+            got.append((_parm(root, "l1"), b.build_warnings))
+    assert got[0] == got[1] == {
+        1: (["vecstartcaptype 0 square"], []),
+        "square": (["vecstartcaptype 0 square"], []),
+        "nosuch": [("INVALID_MENU_VALUE", "vecstartcaptype", "nosuch")]}[value]
 
 
 @both

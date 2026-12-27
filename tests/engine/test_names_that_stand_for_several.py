@@ -245,8 +245,10 @@ EVERY_PART = [
      ["vec0name 0 uGain", "vec0valuex 49 0 absTime.seconds"]),
     ("glsl", "TOP", "glsl1", {"vec1name": "uTime", "vec1value": 3},
      ["vec1name 0 uTime", "vec1valuex 0 3"]),
-    ("attribute", "POP", "a1", {"attr0name": "Cd", "attr0value": 1},
-     ["attr0name 0 Cd", "attr0value0 0 1"]),
+    # "color", a word of that menu: "Cd" is none, and stops a build with the installed
+    # knowledge base since the menu check (tickets 106 and 107).
+    ("attribute", "POP", "a1", {"attr0name": "color", "attr0value": 1},
+     ["attr0name 0 color", "attr0value0 0 1"]),
     ("noise", "POP", "n1", {"amp": 0.5}, ["amp0 0 0.5"]),
 ]
 

@@ -81,7 +81,7 @@ there.
 | get_network_patterns | READ_ONLY | KB query |
 | td_validate | READ_ONLY | pure validation |
 | td_convert | READ_ONLY | pure format transform |
-| get_expert_prompt | READ_ONLY | reads prompt files |
+| get_expert_prompt | READ_ONLY | reads prompt files and the how-to skill's files |
 | get_server_info | READ_ONLY | runtime identity |
 | expand_toe_file | READ_ONLY | reads a file; `toeexpand` writes only a temp dir cleaned up in `finally` — no persistent side effect |
 | td_build_status | READ_ONLY | polls in-memory job state |

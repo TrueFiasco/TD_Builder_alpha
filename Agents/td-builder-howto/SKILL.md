@@ -66,7 +66,7 @@ This makes the project self-contained: it survives being moved, zipped, shared, 
 
 | Job | How |
 |---|---|
-| A new project, or a self-contained component | **Offline**: `td_validate`, then `td_build_project`; give `family` (or `FAMILY:type`) for every operator |
+| A new project, or a self-contained component | **Offline**: `td_validate`, then `td_build_project`; always give `family` |
 | Adding to or changing several nodes in an open project | **Live, with a script** (`execute_python_script`) |
 | One or two nodes, or a few settings | **Live, with the node tools** (`create_td_node`, `update_td_node_parameters`, `wire_td_node`) |
 | Adjusting look, timing or performance | **Live**: it can only be judged while it runs |
@@ -145,7 +145,7 @@ Concretely: before you call `create_td_node` for any op type, OR set non-trivial
 3. `find_similar_networks(example_id=...)` — broader pattern match
 4. `get_operator_info(operator_name=..., compact=True)` — params, families, descriptions
 5. `get_parameter_detail(operator_name=..., parameter_name=...)` — defaults, types, valid values for one specific param
-6. `hybrid_search(query=...)` — fallback semantic search
+6. `hybrid_search(query=...)` — fallback semantic search. Its answer is short: texts and parameter names. One parameter's record is step 5
 
 Take the exemplar's tool calls and adapt — don't paraphrase from memory.
 

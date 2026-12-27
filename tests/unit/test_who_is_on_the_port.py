@@ -257,11 +257,13 @@ def test_the_error_check_before_an_edit_does_not_hide_it(port, windows, monkeypa
 
 
 def test_a_plain_401_names_cooking(port):
-    """Every request gets one while cooking is switched off in TouchDesigner."""
+    """2025.32820 was seen to answer so while cooking was switched off. 2025.33070 and 2025.33550
+    give no answer then, so with cooking on it is not the component that answers."""
     port.answer = _html(401, "")
     failed, said = call()
     assert failed and port.tokens == []
     assert "401" in said and "cooking" in said and "not sent" in said
+    assert "2025.32820" in said and "another Port" in said
 
 
 @pytest.mark.parametrize("code, error", [

@@ -571,7 +571,10 @@ def _splits(token, name, value, has) -> bool:
         value = _values.value_and_expr("", name, value)[0]
     except ValueError:                          # no value: the build says so
         return False
-    fields = menu_values.component_names(name, value, token)
+    # a name of the old table is asked as it was (pivot: pivotx), so that a declared Pivot is
+    # still meant on a Geometry COMP after ticket 254, which writes such a list to px
+    fields = (menu_values.table_fields(name, token) if isinstance(value, (list, tuple))
+              else ()) or menu_values.component_names(name, value, token)
     return bool(fields) and all(map(has, fields[:len(value)]))
 
 
@@ -623,16 +626,18 @@ def meant(pars, params, token=""):
     return found, faults
 
 
-def loaded_names(op) -> set:
-    """The names an operator that loads a .tox (``external_tox``) gives in the form of a
-    custom parameter: a capital, then small letters and digits. That .tox declares its
-    own custom parameters, which no design lists, so these are taken for them, as a
-    palette component's are never looked up (ticket 251). A built-in parameter's name is
-    all small letters, and is still looked up."""
-    if not isinstance(op, dict) or not (op.get("external_tox") or op.get("externaltox")):
-        return set()
-    return {k for key in ("params", "parameters") if isinstance(op.get(key), dict)
-            for k in op[key] if isinstance(k, str) and _NAME.match(k)}
+def names_with_a_default(op) -> list:
+    """The names of the custom parameters an operator declares with a value of its own
+    (``default``), as written; none when the declaration has a fault (refused elsewhere)."""
+    if not isinstance(op, dict) or not has_custom_pars(op):
+        return []
+    try:
+        flat, _pages = _flatten(op)
+    except _Bad:
+        return []
+    return [entry["name"] for entry, _page in flat
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+            and entry.get("default") is not None]
 
 
 # ---------------------------------------------------------------------------

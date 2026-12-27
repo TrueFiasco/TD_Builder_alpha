@@ -105,9 +105,21 @@ def test_a_match_says_nothing_and_a_mismatch_says_what_to_do():
     assert compat.compat_status("0.3.0", "0.3.0")["what_to_do"] is None
     old = compat.compat_status("0.3.0-beta.1", "0.2.2")["what_to_do"]
     assert "0.2.2" in old and "0.3" in old and "scripts/fetch_vector_db.py" in old
+    # one step for every knowledge base: without the switch the script leaves one built here alone
+    assert "scripts/fetch_vector_db.py --replace`" in old and "not deleted" in old
     # the knowledge base is the newer one: fetching would not help
     new = compat.compat_status("0.2.1", "0.3.0")["what_to_do"]
     assert "0.3.0" in new and "git pull" in new and "fetch_vector_db" not in new
+
+
+@pytest.mark.parametrize("at", [0, 1, 2])
+def test_a_number_of_thousands_of_digits_is_unknown_and_stops_nothing(at, tmp_path):
+    parts = ["0", "3", "0"]
+    parts[at] = "9" * 5000
+    long = ".".join(parts)
+    assert compat.compat_status("0.3.0", long)["status"] == "unknown"
+    kb = _kb(tmp_path, NEW, {"source": "fetch_vector_db", "release_tag": f"kb-v{long}"})
+    assert compat.installed_kb(kb, NEW) == ("0.3.0", "099.2025.33550")
 
 
 def _kb(folder, manifest, receipt=None, lock=None):

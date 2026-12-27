@@ -85,7 +85,7 @@ def _said(answer, folder):
     """An answer with its own output folder written as <OUT>, and without the pointer the
     tool's answer carries for a client that dropped the server's instructions."""
     text = json.dumps({k: v for k, v in answer.items() if k != "non_negotiables"})
-    for form in {str(folder), str(Path(folder).resolve())}:
+    for form in {str(folder), str(Path(folder).resolve()), Path(folder).as_posix()}:
         text = text.replace(json.dumps(form)[1:-1], "<OUT>")
     return json.loads(text)
 
@@ -288,11 +288,12 @@ def test_a_project_that_is_not_packed_is_not_a_success(tmp_path, ahead):
     assert "two.toe.toc" in err and "toecollapse" in err
     assert (tmp_path / "out" / "two.toe.dir" / "project1" / "lfo1.n").is_file()
 
-    # A linked build has not written the files it links (ticket 208): packing it by hand
-    # would give a project without them, so the command does not advise it.
+    # The files it links are not written either (ticket 208). Their text is inside, so packing
+    # it by hand gives a project that opens; the command names them (ticket 336).
     code, out, err = linked
     assert (code, json.loads(out)["files_not_written"]) == (1, ["scripts/t1.py"]), (out, err)
-    assert "To pack it by hand" not in err and "scripts/t1.py" in err
+    assert "To pack it by hand" in err and "scripts/t1.py" in err
+    assert "their text is inside" in err
     assert not (tmp_path / "out" / "scripts").exists()
 
 

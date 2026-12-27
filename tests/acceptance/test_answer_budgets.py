@@ -216,8 +216,17 @@ def test_parameter_usage_returns_each_example_body_once(probe):
 @pytest.mark.parametrize("query", ["GLSL POP compute shader uniforms points",
                                    "Clip Blender CHOP character animation",
                                    "render pass with several lights and cameras"])
-def test_compact_search_fits_budget_and_points_to_the_full_example(probe, query):
-    r = probe.call("hybrid_search", {"query": query, "n_results": 3, "compact": True})
+def test_a_search_fits_the_budget_in_both_forms_and_points_to_the_full_example(probe, query):
+    # The default is the short form (ticket 324): no examples, and the call that gives them.
+    short = probe.call("hybrid_search", {"query": query, "n_results": 3})
+    assert short.ok, short.text[:300]
+    assert _size(short.text) < BUDGET, f"{query}: {_size(short.text)} bytes"
+    answer = json.loads(short.text)
+    assert "find_operator_examples" in answer["_short_form"]
+    assert all("sample_examples" not in rel for rel in answer["relationships"].values())
+    assert all("parameters" not in hit for hit in answer["semantic_results"])
+    # The long form on request: its examples in short, and it fits the same budget.
+    r = probe.call("hybrid_search", {"query": query, "n_results": 3, "compact": False})
     assert r.ok, r.text[:300]
     assert _size(r.text) < BUDGET, f"{query}: {_size(r.text)} bytes"
     rels = json.loads(r.text)["relationships"]

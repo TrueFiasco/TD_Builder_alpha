@@ -58,8 +58,8 @@ def shared(url: str, project: Optional[str]) -> str:
     empty when it is, or when that is not known. ``project``: the file of the project that
     answered, where it is known.
 
-    Two projects with the component start on one port without an error. The first one gets
-    every call, and the second one when the first closes (read in TouchDesigner 2025.33550,
+    Two projects with the component start on one port without an error. Only one of them gets
+    the calls, and the other one when that one closes (read in TouchDesigner 2025.33550,
     Windows)."""
     seen = _LOOKED.get(url)
     names = list(seen.names) if seen is not None else []
@@ -152,9 +152,11 @@ def _other_text(url: str, seen, response: httpx.Response, explain) -> str:
                 "Close it, or give the webserver component another Port and set TD_API_URL of this "
                 "client to it.")
     if code == 401:
-        return ("TD Error (401): the port refuses even the question for the version, which needs no "
-                "token. TouchDesigner answers so while cooking is switched off. The call was not "
-                "sent. Switch cooking on in TouchDesigner and try again.")
+        return (f"TD Error (401): port {port} refuses even the question for the version, which needs "
+                "no token. The call was not sent. TouchDesigner 2025.32820 was seen to answer so "
+                "while cooking was switched off: look at the power button. If cooking is on, another "
+                "program or another Web Server DAT has the port: close it, or give the webserver "
+                "component another Port and set TD_API_URL of this client to it.")
     if code == 404 and touchdesigner:
         return f"{explain(response)} The call was not sent."
     return (f"What answers on port {port} is not TD Builder's webserver component (HTTP {code} to the "

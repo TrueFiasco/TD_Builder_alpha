@@ -135,11 +135,13 @@ def test_an_object_no_build_reads_is_refused_with_the_builds_sentence(
 
 @pytest.mark.parametrize("inner", [{"x": 1}, E, {"value": 1}, {"raw": 1}], ids=str)
 def test_an_object_in_a_list_the_build_does_not_split(inner):
-    """``period`` takes one value: the list was written as Python text, objects and all."""
-    said, = problems(noise("parameters", {"period": [1, inner]}))
-    assert said.startswith("'n1': parameter 'period' is a list with an object in it")
+    """A name the noise TOP has no record of: its list is written as Python text, objects and
+    all. (``period``'s list goes to its one field since tickets 254 and 245, and an object left
+    over is named in a warning: test_lists_split_by_the_operators_fields.py.)"""
+    said, = problems(noise("parameters", {"nosuchpar": [1, inner]}))
+    assert said.startswith("'n1': parameter 'nosuchpar' is a list with an object in it")
     assert "[1, " in said and "its own name" in said
-    assert problems(noise("parameters", {"period": [1, 2]})) == []     # as before: a warning
+    assert problems(noise("parameters", {"nosuchpar": [1, 2]})) == []     # as before
 
 
 def test_an_indexed_parameter_names_the_component():

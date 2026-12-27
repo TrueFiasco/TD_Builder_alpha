@@ -159,12 +159,8 @@ def __getattr__(name):
 
 def resolve_param_name(op_type: str, op_family: str, user_param: str) -> str:
     """
-    Resolve a user-provided parameter name to TD internal name.
-
-    This function uses multiple strategies:
-    1. Check user-friendly aliases (explicit overrides)
-    2. Check KB-derived mappings (display_name -> code)
-    3. Return original if no mapping found
+    Resolve a user-provided parameter name to TD internal name, as given where it leads to
+    none or to several (the engine's core/param_names.lead).
 
     Args:
         op_type: Operator type (e.g., "lfo", "level", "noise")
@@ -185,6 +181,10 @@ def resolve_param_name(op_type: str, op_family: str, user_param: str) -> str:
     return _engine_names().resolve_param_name(op_type, op_family, user_param)
 
 
+# The engine's name step asked with this function knows its own (param_names.name_step).
+resolve_param_name.asks_the_engine = True
+
+
 def get_all_aliases(op_type: str, op_family: str) -> Dict[str, str]:
     """
     Get all parameter aliases for an operator.
@@ -203,21 +203,23 @@ MENU_VALUE_MAP = {
     # Composite operand - ONLY string aliases, integers pass through directly to TD
     # TD menu order: 0=add, 1=atop, 2=average, ... (integers work as-is)
     # BUG-005 FIX: Removed incorrect integer mappings that corrupted values
+    # Each value is a word of the menu, on all eight TOPs with an "operand", and no word of
+    # the menu becomes another one (ticket 320; the KB has no "mult", "diff", "max", "min").
     "operand": {
         # String aliases only - integers pass through
         "add": "add",
         "over": "over",
         "screen": "screen",
-        "multiply": "mult",
-        "mult": "mult",
+        "multiply": "multiply",
+        "mult": "multiply",
         "subtract": "subtract",
-        "difference": "diff",
-        "diff": "diff",
+        "difference": "difference",
+        "diff": "difference",
         "atop": "atop",
         "inside": "inside",
         "outside": "outside",
-        "max": "max",
-        "min": "min",
+        "max": "maximum",
+        "min": "minimum",
         "average": "average",
         "xor": "xor",
         "under": "under",

@@ -89,7 +89,8 @@ def _built(tmp_path, kind, where, operators, **more):
 
 def _host(token, **extra):
     family, kind = token.split(":")
-    return {"name": "cb", "type": kind, "family": family, **extra}
+    # (keep_helpers: with the DATs of the stages that do not run, ticket 337)
+    return {"name": "cb", "type": kind, "family": family, "keep_helpers": True, **extra}
 
 
 def _own(name, dat="text"):

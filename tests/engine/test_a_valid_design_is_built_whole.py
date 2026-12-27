@@ -72,17 +72,17 @@ WHOLE = {
     "a shader DAT named in the text field": (
         {"operators": [_op("g", "TOP:glsl", pixel_shader="my_frag"),
                        _op("my_frag", "DAT:text", content=SHADER)]},
-        {"g": "TOP:glsl", "g_compute": "DAT:text", "g_info": "DAT:info", "my_frag": "DAT:text"},
+        {"g": "TOP:glsl", "g_info": "DAT:info", "my_frag": "DAT:text"},
         {"my_frag": SHADER}, {"g": {"pixeldat": "0 my_frag"}}),
     "a shader DAT named in the field and in the parameter": (
         {"operators": [_op("g", "TOP:glsl", pixel_shader="my_frag",
                            parameters={"pixeldat": "my_frag"}),
                        _op("my_frag", "DAT:text", content=SHADER)]},
-        {"g": "TOP:glsl", "g_compute": "DAT:text", "g_info": "DAT:info", "my_frag": "DAT:text"},
+        {"g": "TOP:glsl", "g_info": "DAT:info", "my_frag": "DAT:text"},
         {"my_frag": SHADER}, {"g": {"pixeldat": "0 my_frag"}}),
     "a DAT that keeps no text, named in the text field": (          # (ticket 296)
         {"operators": [_op("g", "TOP:glsl", pixel_shader="sent"), _op("sent", "DAT:oscout")]},
-        {"g": "TOP:glsl", "g_compute": "DAT:text", "g_info": "DAT:info", "sent": "DAT:oscout"},
+        {"g": "TOP:glsl", "g_info": "DAT:info", "sent": "DAT:oscout"},
         {}, {"g": {"pixeldat": "0 sent"}}),
     # finding 31: one folder for the files of a linked build
     "two shaders for one name, linked": (
@@ -208,13 +208,15 @@ def test_expressions_that_are_no_list_get_one_warning(tmp_path, entries, tox):
 
 @BOTH
 def test_a_second_text_of_one_name_gets_a_file_under_its_component(tmp_path, tox):
-    """The first keeps the name it had. A shader that is the same is one file."""
+    """The first keeps the name it had, in a .tox in its component's folder. A shader that is
+    the same is one file."""
+    own = "p/" if tox else ""
     run(tmp_path / "two", _two({"shader": SHADER}, {"shader": OTHER}), tox)
     pixel = sorted(p for p in files_in(tmp_path / "two" / "shaders") if "pixel" in p)
-    assert pixel == ["c2/glsl1_pixel.glsl", "glsl1_pixel.glsl"]
+    assert pixel == [f"{own}c2/glsl1_pixel.glsl", f"{own}glsl1_pixel.glsl"]
     run(tmp_path / "one", _two({"shader": SHADER}, {"shader": SHADER}), tox)
     pixel = sorted(p for p in files_in(tmp_path / "one" / "shaders") if "pixel" in p)
-    assert pixel == ["glsl1_pixel.glsl"]
+    assert pixel == [f"{own}glsl1_pixel.glsl"]
 
 
 @BOTH
@@ -630,8 +632,12 @@ EXTERNALS = {"operators": [
 @pytest.mark.requires_kb
 def test_the_tools_build_external_components_with_their_custom_parameters(server, tmp_path):
     """The builder writes the declaration and the value beside the path. td_validate said
-    "custom parameters have no effect here"."""
-    assert not [w for w in validate(server, EXTERNALS)["warnings"] if "no effect" in w["message"]]
+    "custom parameters have no effect here" of the declaration. What it says now is that the
+    values saved in the file replace these (read in TouchDesigner, ticket 267)."""
+    said = [w["message"] for w in validate(server, EXTERNALS)["warnings"]]
+    assert not [s for s in said if "custom parameters have no effect here" in s]
+    lost = [s for s in said if "['Speed'] have no effect" in s]
+    assert [s.split(" ")[0] for s in lost] == ["'e1'", "'e2'"], said
     for mode, top in built(server, tmp_path, EXTERNALS).items():
         for e in ("e1", "e2"):
             lines = parm(top / f"{e}.parm")

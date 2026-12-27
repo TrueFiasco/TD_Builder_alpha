@@ -64,6 +64,7 @@ from core.component_manifest import (  # noqa: E402
     ComponentManifestError, manifest_from_tox)
 from core.component_manifest import offline_entry as _offline_entry  # noqa: E402
 from core import parm_text as _parm_text  # noqa: E402
+from core.component_registry import file_stamp  # noqa: E402
 from core.custom_pars import STYLES as _STYLES, style_of as _style_of  # noqa: E402
 from core.unpacking import in_short as _in_short  # noqa: E402
 
@@ -519,6 +520,7 @@ def parse_component(tox_path) -> dict:
     """toeexpand + parse a .tox (or expanded .dir) → registration skeleton:
     the full manifest_from_tox return plus parsed custom_parameters."""
     skeleton = manifest_from_tox(tox_path)
+    skeleton["file"] = file_stamp(tox_path)     # which file this is a reading of
     pars, warnings = custom_parameters_from_skeleton(skeleton)
     skeleton["custom_parameters"] = pars
     skeleton["parse_warnings"] = warnings
@@ -566,6 +568,8 @@ def build_entry(skeleton: dict, *, source: str, tox_path: str,
                            subcompname=skeleton.get("subcompname"))
     entry["harvest"] = {"method": "offline_manifest",
                         "date": datetime.date.today().isoformat()}
+    if skeleton.get("file"):    # so that a build can say when the file is another one
+        entry["file"] = dict(skeleton["file"])
 
     warnings: List[str] = list(skeleton.get("parse_warnings") or [])
     entry["summary"] = " ".join(str(summary or "").split())
@@ -621,7 +625,7 @@ def load_registry(registry_path=None) -> dict:
     reg_path = _registry_path(registry_path)
     if reg_path.is_file():
         try:
-            spec = json.loads(reg_path.read_text(encoding="utf-8"))
+            spec = json.loads(reg_path.read_text(encoding="utf-8-sig"))
             if not isinstance(spec.get("components"), dict):
                 raise ValueError('missing "components" object')
             return spec

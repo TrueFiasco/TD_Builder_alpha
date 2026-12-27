@@ -15,7 +15,7 @@ not ours at all) counts as changed. A missing, damaged or unreadable record neve
 build: it is treated as no record. A copy that cannot be made DOES fail the build, and the
 file is left as it was.
 
-The files a build links ("standalone": false) go to disk together, when the built file
+The files a build links (every build but "standalone": true) go to disk together, when the built file
 exists: `plan` holds one back, `commit` puts them all in place or none. A build that stops
 before that has changed none of them, and the record of them neither (ticket 208).
 
@@ -27,7 +27,8 @@ TouchDesigner's toeexpand writes under the same names, so the folder may be a pe
 Projects can share the folder. The record's `links` names the files each artifact links
 since its last build (an artifact without that entry, from an older builder: every file it
 wrote). They are its own as long as the artifact is in the folder, itself or as a numbered
-save of TouchDesigner's (`show.3.toe`); `<name>.toe` and `<name>.tox` are one project.
+save of TouchDesigner's (`show.3.toe`); `<name>.toe` and `<name>.tox` are one project. A file
+both of them link has the text of the last build, and `commit` names the other one.
   * A name the builder makes itself (`shaders/<op>_pixel.glsl`) never lands on another
     project's file with other content: `place` gives the project its own,
     `shaders/<project>/<op>_pixel.glsl`, and gives the same one again on a rebuild. The
@@ -122,6 +123,10 @@ class OutputGuard:
         """This project's own builds last wrote `rel` with this content."""
         return any(self._mine(a) for a in self._writers(rel, digest, self._read_record()))
 
+    def wrote(self, rel: str, data: bytes) -> bool:
+        """This project's own builds last wrote `rel`, and it still holds that: `data`."""
+        return self._known(rel, _sha(data))
+
     def _note(self, wrote: dict, linked=None):
         """Note what this build wrote ({rel: sha256}) and, when given, the files it links.
         Re-read just before writing so another project's entries written meanwhile are
@@ -191,7 +196,10 @@ class OutputGuard:
         yield rel
         folder, name = posixpath.split(rel)
         project = re.sub(r"[^A-Za-z0-9_-]", "_", _project(self.artifact)) or "project"
-        for n in range(1, 10):
+        # The files of a .tox are in the folder of its component, which has the same name.
+        named_so = posixpath.basename(folder) == project
+        folder = posixpath.dirname(folder) if named_so else folder
+        for n in range(2 if named_so else 1, 10):
             yield posixpath.join(folder, project + (f"-{n}" if n > 1 else ""), name)
 
     def place(self, rel: str, data: bytes = None, authored: bool = False) -> str:
@@ -419,7 +427,13 @@ class OutputGuard:
         puts back the ones before it and stops the build. Then note them, and `linked`, all
         the files the built one links, in the record."""
         planned = self.planned()
+        changed = self._changed_for_the_other(planned)
         self._put_all(planned)
+        for rel, others in changed:
+            names, one = _names(others), others[0]
+            self._warn(f"'{rel}' is linked by {names} too, which holds another text inside and now "
+                       f"shows the one {self.artifact} has put there. Build {one} from this "
+                       f"design too, or build both again, one of them into another output_dir.")
         moved = {own: was for own, was in self._moved.items() if own in planned}
         if moved:
             others = sorted({a for _rel, who in moved.values() for a in who})
@@ -429,6 +443,21 @@ class OutputGuard:
                        f"{', '.join(moved)}.")
         self._note({rel: _sha(data) for rel, data in planned.items()}, linked)
         self._planned, self._moved = {}, {}
+
+    def _changed_for_the_other(self, files: dict) -> list:
+        """[(rel, the project's other built file)] of the files that link both and that get
+        another text now than that one's build put there."""
+        record, found = self._read_record(), []
+        for rel, data in files.items():
+            others = [a for a in self.linked_by(rel, record, same_project=True) if self._mine(a)
+                      and a not in self._writers(rel, _sha(data), record)]
+            try:
+                same = others and (self.root / rel).read_bytes() == data
+            except OSError:
+                same = False
+            if others and not same:
+                found.append((rel, others))
+        return found
 
     def _put_all(self, files: dict):
         """Write {rel: bytes}, whole or not at all, and say which old files were kept."""

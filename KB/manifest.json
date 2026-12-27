@@ -1,14 +1,14 @@
 {
   "name": "td-builder-mega-kb",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "release": {
-    "tag": "kb-v0.2.2",
-    "asset": "td_builder_kb_v0.2.2.zip",
+    "tag": "kb-v0.3.0",
+    "asset": "td_builder_kb_v0.3.0.zip",
     "note": "Large artifacts are fetched into KB/ by scripts/fetch_vector_db.py (sha256-pinned in scripts/vector_db_release.json). Small files that DO ship in git: README.md, manifest.json, wiki_supplemental/, docked_dats.json."
   },
   "phase": "2-retrieval-stack",
-  "generated": "2026-12-17T13:44:47.949496+00:00",
-  "td_build": "099.2025.33070",
+  "generated": "2026-12-25T10:29:08.322390+00:00",
+  "td_build": "099.2025.33550",
   "embedding_model": "all-MiniLM-L6-v2",
   "collection": "td_unified",
   "operators_without_create_token": [
@@ -32,51 +32,83 @@
     "UDT Out DAT (DAT)",
     "Web DAT (DAT)"
   ],
-  "chunk_count": 6549,
-  "vectordb_count": 6549,
+  "chunk_count": 7950,
+  "vectordb_count": 7950,
   "sections": {
     "palette": 791,
-    "recipes": 17,
-    "guides": 133,
-    "examples": 1396,
-    "operators": 2538,
+    "recipes": 44,
+    "guides": 292,
+    "examples": 1398,
+    "operators": 3501,
     "python": 907,
-    "concepts": 543,
-    "build": 224
+    "concepts": 790,
+    "build": 227
   },
   "chunk_type_histogram": {
     "block_overview": 264,
     "block_usecase": 264,
     "block_io": 263,
-    "recipe": 12,
+    "recipe": 39,
     "pattern": 5,
     "guide_overview": 10,
-    "guide_section": 123,
-    "real_example": 1396,
-    "operator_overview": 669,
-    "parameter_group": 1869,
+    "guide_section": 282,
+    "real_example": 1398,
+    "operator_overview": 674,
+    "parameter_group": 2827,
     "class_method": 869,
     "python_pattern": 25,
     "callback": 13,
-    "concept": 543,
-    "build_instruction": 135,
-    "docked_dat": 89
+    "concept": 790,
+    "build_instruction": 136,
+    "docked_dat": 91
   },
   "store_histogram": {
     "td_block": 791,
-    "td_recipe": 17,
-    "td_guide": 133,
-    "td_example": 1396,
-    "td_operator": 669,
-    "td_param": 1869,
+    "td_recipe": 44,
+    "td_guide": 292,
+    "td_example": 1398,
+    "td_operator": 674,
+    "td_param": 2827,
     "td_python": 907,
-    "td_concept": 543,
-    "td_build": 224
+    "td_concept": 790,
+    "td_build": 227
   },
   "retrieval_stack": {
     "bm25_index": "lexical_index/bm25.pkl",
     "reranker": "models/ms-marco-MiniLM-L-6-v2",
     "pipeline": "dense + BM25 -> RRF(k=60) -> operator-aware router -> cross-encoder rerank -> score-floor(calibrated) + dedup"
+  },
+  "search_files": {
+    "sha256": {
+      "models/all-MiniLM-L6-v2/config.json": "7d35cc9102a7773aea2d0906c7e8fcd4ab10ea8abbf451fa4b80cbfa259c978d",
+      "models/all-MiniLM-L6-v2/model.onnx": "4625c3288b613d63876efbd484009d36da8d4680b054f5a1ed1567f6e6eb5768",
+      "models/all-MiniLM-L6-v2/tokenizer.json": "e942e75e79a0d07b397e54b640ddf836f07739edc9bca664be8dff729da6090c",
+      "models/ms-marco-MiniLM-L-6-v2/model.onnx": "e5b5492a6d6c9a9b1b96be6c518a22403d2804bb0027c89ca82afd9098226793",
+      "param_lane/entries.json": "cae520669710e3e4267e48f4b448ed53bfea57a60c0922f7f418981e644c1450",
+      "param_lane/vectors.npy": "a8db9c03c21677fb46a2372e0b627e1b4f1f15400ba89e5d53665018061f5157"
+    },
+    "embedding_model": "all-MiniLM-L6-v2",
+    "embedding_model_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+    "param_lane": {
+      "entries": 9782,
+      "parameters": 21581,
+      "vectors": [
+        9782,
+        384
+      ],
+      "operators_sha256": "8a3d2687e678dc677af07c28be2f69a7e4f589736e86885a2cb011ae18264971"
+    },
+    "made_with": {
+      "torch": "2.11.0",
+      "transformers": "5.4.0",
+      "sentence-transformers": "5.3.0",
+      "tokenizers": "0.22.2",
+      "onnxruntime": "1.24.4"
+    },
+    "most_different_from_torch": {
+      "embedding": 2.4586915969848633e-07,
+      "score": 4.76837158203125e-06
+    }
   },
   "source_pipeline": "kb_build (v0.2 condensed pointer chunks + Phase-2 retrieval artifacts)",
   "notes": "Condensed pointer chunks hydrate from operators.json + Resources via MCP tools. graph (gpickle) rebuilt (canonical identity, readMe-clean). lexical_index/ + models/ back the Phase-2 retrieval stack in MCP/server_core/search/retrieval_stack.py."

@@ -8,7 +8,7 @@ at: ``shows/clock`` replaced a person's ``shows/clock.toe`` without a copy. So a
 name of the file alone, and what is more than that is refused, never cut to its last part: the
 folder belongs into ``output_dir``.
 
-A linked build (``"standalone": false``) puts the text of a DAT into the file the design names,
+A build that links the DATs to files (``design.linked``) puts the text of a DAT into the file the design names,
 last of all. With the name of the built file, or of what the build writes beside it for itself
 (``own_names``), the text stood in its place, and the answer said SUCCESS (ticket 295).
 
@@ -31,6 +31,18 @@ _SEPARATOR = re.compile(r"[/\\]")
 # What Windows takes in no file name. A project is opened there and on macOS, so the rule is
 # the same wherever it is built.
 _NOT_TAKEN = re.compile(r'[<>:"|?*\x00-\x1f]')
+
+
+# The names Windows keeps for devices, with any ending and in any folder.
+_DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9\u00b9\u00b2\u00b3])$",
+                     re.IGNORECASE)
+
+
+def device(rel) -> Optional[str]:
+    """The part of the path ``rel`` that Windows takes for a device, without its ending, or
+    None: ``NUL`` for ``NUL``, ``aux`` for ``aux/a.txt``, ``com1`` for ``d/com1.glsl``."""
+    names = (part.split(".")[0].rstrip(" ") for part in _SEPARATOR.split(str(rel)))
+    return next((name for name in names if _DEVICE.match(name)), None)
 
 
 def own_names(project: str) -> Tuple[str, ...]:

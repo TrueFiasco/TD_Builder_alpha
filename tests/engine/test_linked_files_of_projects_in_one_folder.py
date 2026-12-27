@@ -1,7 +1,7 @@
 """Ticket 208: a linked build never takes another project's file, and a refused build
 changes none.
 
-A build with ``"standalone": false`` writes shader and script files beside the built file.
+A build writes shader and script files beside the built file, unless it is standalone.
 Two projects in one folder, each with a GLSL TOP named ``glsl1``, both got
 ``shaders/glsl1_pixel.glsl``: the second build replaced the first one's shader, SUCCESS, no
 warning, no copy. And a build that ended in ERROR had already replaced the files of the
@@ -35,6 +35,11 @@ from test_command_line_builds_like_the_tool import _run, _tool  # noqa: E402
 
 PIXEL = "shaders/glsl1_pixel.glsl"
 OWN_B = "shaders/proj_b/glsl1_pixel.glsl"
+
+
+def _pixel(kind, name="p", file="glsl1_pixel.glsl"):
+    """A .tox has its files in the folder of its component (ticket 336)."""
+    return f"shaders/{name}/{file}" if kind == "tox" else f"shaders/{file}"
 
 
 def _shader(colour):
@@ -159,14 +164,14 @@ def test_a_path_the_design_names_is_used_and_the_other_projects_text_is_kept(bui
 
 
 @pytest.mark.requires_kb
-def test_a_default_build_says_nothing_wrong_of_another_projects_files(build):
+def test_a_standalone_build_says_nothing_wrong_of_another_projects_files(build):
     """Pull request 134, review item 2: "not read and editing them changes nothing"."""
     build("proj_a.toe", _linked(_glsl(RED)))
     for design in ({"operators": [_glsl(GREEN)]}, {"operators": [_glsl()]}):
-        said = " ".join(build("proj_b.toe", design).get("warnings", []))
+        said = " ".join(build("proj_b.toe", {**design, "standalone": True}).get("warnings", []))
         assert "shaders/" not in said, said
     # Its own files, left by an earlier linked build, are still named.
-    said = " ".join(build("proj_a.toe", {"operators": [_glsl(RED)]})["warnings"])
+    said = " ".join(build("proj_a.toe", {"operators": [_glsl(RED)], "standalone": True})["warnings"])
     assert PIXEL in said and "not read" in said
 
 
@@ -224,7 +229,7 @@ def test_a_build_that_is_not_packed_leaves_every_file_as_it_was(tmp_path, packs,
     broken one is left either."""
     if earlier:
         _make(tmp_path, f"p.{kind}", _linked(_glsl(RED)))
-        assert (tmp_path / PIXEL).read_text(encoding="utf-8") == RED
+        assert (tmp_path / _pixel(kind)).read_text(encoding="utf-8") == RED
     before = _held(tmp_path)
     assert bool(before) == earlier
     packs(how)
@@ -254,10 +259,10 @@ def test_the_answer_lists_the_files_that_were_not_written(tmp_path, packs, name,
     packs(how)
     said = answer(_linked(_glsl(RED), _dat("x", "scripts/t1.py")))
     assert said["status"] == "ERROR"
-    assert {PIXEL, "scripts/t1.py"} <= set(said["files_not_written"]), said
+    assert {_pixel(name[-3:]), "scripts/t1.py"} <= set(said["files_not_written"]), said
     # A design that is refused was not written at all, and one that links nothing has none.
     assert "files_not_written" not in answer(_linked(_glsl(RED), _dat("x", "../t1.py")))
-    said = answer({"operators": [_glsl(RED)]})
+    said = answer({"operators": [_glsl(RED)], "standalone": True})
     assert said["status"] == "ERROR" and "files_not_written" not in said
 
 
@@ -325,7 +330,8 @@ def test_an_embedded_build_takes_no_file_for_an_edit_of_another_operator(tmp_pat
     b, _ = _make(tmp_path, "p.toe", {**_in_two_components(RED, None), "standalone": True})
     assert not [w for w in b.build_warnings if "did NOT use it" in w], b.build_warnings
     said = " ".join(w for w in b.build_warnings if "no longer used" in w)
-    assert PIXEL in said and "shaders/b/glsl1_pixel.glsl" in said, b.build_warnings
+    assert PIXEL in said, b.build_warnings
+    assert not (tmp_path / "shaders/b").exists()        # its default text alone got no file
 
 
 @pytest.mark.parametrize("kind", ["toe", "tox"])
@@ -355,10 +361,13 @@ def test_one_file_that_cannot_be_kept_puts_the_others_and_the_built_file_back(
 # Whose file is it (no KB)
 # ---------------------------------------------------------------------------
 def test_toe_and_tox_of_one_name_are_one_project(tmp_path, packs):
-    _make(tmp_path, "p.toe", _linked(_glsl(RED)))
-    b, _ = _make(tmp_path, "p.tox", _linked(_glsl(GREEN)))
-    assert _link(tmp_path, "p.tox") == PIXEL
-    assert (tmp_path / PIXEL).read_text(encoding="utf-8") == GREEN
+    """The file both name is theirs, and is replaced without a copy. The files a build names by
+    itself are apart: the .tox has them in the folder of its component."""
+    _make(tmp_path, "p.toe", _linked(_glsl(RED), _dat("one", "a.txt")))
+    b, _ = _make(tmp_path, "p.tox", _linked(_glsl(GREEN), _dat("two", "a.txt")))
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "two"
+    assert (_reads(tmp_path, "p.toe"), _reads(tmp_path, "p.tox")) == (RED, GREEN)
+    assert _link(tmp_path, "p.tox") == _pixel("tox")
     assert not [w for w in b.build_warnings if "Backup" in w], b.build_warnings
 
 
@@ -440,19 +449,23 @@ def test_a_project_with_a_space_in_its_name_fails_and_builds_like_any_other(
     stand_in_tools.install(packs.patch)
     b, made = _make(tmp_path, name, _linked(_glsl(BLUE)))
     assert made == tmp_path / name
-    # A linked .tox always says that shaders/ goes beside the .toe that loads it.
-    assert [w for w in b.build_warnings if not w.startswith("This .tox links")] == []
+    assert b.build_warnings == []
     assert (_reads(tmp_path, "proj_a.toe"), _reads(tmp_path, name)) == (RED, BLUE)
 
 
 def test_an_operator_without_text_gets_a_stub_and_not_the_other_projects_shader(tmp_path, packs):
     _make(tmp_path, "proj_a.toe", _linked(_glsl(RED)))
     _make(tmp_path, "proj_b.toe", _linked(_glsl()))
-    assert _link(tmp_path, "proj_b.toe") == OWN_B and RED not in _reads(tmp_path, "proj_b.toe")
-    # Written by hand since, it is kept: the design still gives no text.
+    dat = tmp_path / "proj_b.toe.dir/project1/glsl1_pixel"
+    assert "file 0" not in dat.with_suffix(".parm").read_text(encoding="utf-8")   # no link
+    assert RED.encode() not in dat.with_suffix(".text").read_bytes()
+    # A file made by hand since, where the project's own would be, is left alone and named.
+    (tmp_path / OWN_B).parent.mkdir(parents=True)
     (tmp_path / OWN_B).write_text("// mine\n", encoding="utf-8")
-    _make(tmp_path, "proj_b.toe", _linked(_glsl()))
-    assert _link(tmp_path, "proj_b.toe") == OWN_B and _reads(tmp_path, "proj_b.toe") == "// mine\n"
+    b, _ = _make(tmp_path, "proj_b.toe", _linked(_glsl()))
+    assert (tmp_path / OWN_B).read_text(encoding="utf-8") == "// mine\n"
+    assert "file 0" not in dat.with_suffix(".parm").read_text(encoding="utf-8")
+    assert len([w for w in b.build_warnings if OWN_B in w and "did NOT use it" in w]) == 1
 
 
 def test_an_edit_of_the_other_project_on_disk_is_left_alone(tmp_path, packs):
@@ -465,7 +478,7 @@ def test_an_edit_of_the_other_project_on_disk_is_left_alone(tmp_path, packs):
 
 def test_a_project_that_embeds_its_text_now_holds_no_name(tmp_path, packs):
     _make(tmp_path, "proj_a.toe", _linked(_glsl(RED)))
-    _make(tmp_path, "proj_a.toe", {"operators": [_glsl(RED)]})
+    _make(tmp_path, "proj_a.toe", {"operators": [_glsl(RED)], "standalone": True})
     _make(tmp_path, "proj_b.toe", _linked(_glsl(GREEN)))
     assert _link(tmp_path, "proj_b.toe") == PIXEL
 

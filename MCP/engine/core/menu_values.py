@@ -1052,6 +1052,15 @@ def block_with_raw(item) -> bool:
         and any(_values.is_raw(one) for one in item.values())
 
 
+def unchecked_finding(parts) -> Optional[str]:
+    """``unchecked_sentence`` for td_validate (stage 2.6). Without a knowledge base no name
+    can be read, and nothing is said."""
+    try:
+        return unchecked_sentence(written_unchecked(parts))
+    except OSError:
+        return None
+
+
 def unchecked_sentence(names, most: int = 8) -> Optional[str]:
     """The one entry of ``warnings`` that names them, or None when there is none."""
     if not names:

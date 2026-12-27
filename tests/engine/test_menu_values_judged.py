@@ -513,6 +513,29 @@ def test_track_a_sends_its_made_up_menu_texts_unchecked(kb, monkeypatch):
     assert sent(operand=99) == ([], {"operand": 99})
 
 
+def test_the_gate_knows_what_the_menu_rule_does_to_its_capture(monkeypatch):
+    """The capture is older than the knowledge base: a value the build repairs is not the
+    captured one, and one it refuses builds nothing. Each such operator is named; anything
+    else on them is still a failure."""
+    for folder in ("eval", "eval/build_gate"):
+        monkeypatch.syspath_prepend(str(_REPO_ROOT / folder))
+    import gate_common
+
+    def kind(op, verdict, codes=(), said=None):
+        return gate_common.classify_residual({
+            "op": op, "verdict": verdict, "build_error": said,
+            "params": {"value_mismatches": [{"code": code} for code in codes]}})["kind"]
+    refusal = "exception: op0 (ST2110 Device CHOP): 'driver' has no word 'deltacast' in ..."
+    assert kind("ST2110 Device CHOP", "BUILD_FAIL", said=refusal) == "expected"
+    assert kind("ST2110 Device CHOP", "BUILD_FAIL", said="exception: no folder") == "principled"
+    assert kind("ST2110 Device CHOP", "PARAM_VALUE", ["driver"]) == "principled"
+    assert kind("Render TOP", "PARAM_VALUE", ["antialias"]) == "expected"
+    assert kind("Render TOP", "PARAM_VALUE", ["antialias", "camera"]) == "principled"
+    assert kind("Circle POP", "PARAM_VALUE", ["tangent", "texture"]) == "expected"
+    assert kind("Blob Track CHOP", "PARAM_VALUE", ["searchmode"]) == "expected"
+    assert kind("Noise TOP", "PARAM_VALUE", ["type"]) == "principled"
+
+
 # ---------------------------------------------------------------------------
 # The way back: the two switches of the rule
 # ---------------------------------------------------------------------------

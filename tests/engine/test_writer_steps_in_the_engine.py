@@ -944,8 +944,8 @@ def _judged_alike(design, b, refused_with, built, as_tox) -> dict:
     said = []
     try:
         ours = FormatConverter().from_builder(copy.deepcopy(design)).menu_findings
-    except DesignError:                 # td_validate refuses the design before it judges
-        ours = None
+    except (DesignError, OSError):      # td_validate refuses the design before it judges,
+        ours = None                     # or has no knowledge base to read it with
     if ours is not None and (ours.findings, ours.notes) != (theirs.findings, theirs.notes):
         said.append(f"td_validate says {[f.message for f in ours.findings]} and {ours.notes}, "
                     f"the build {[f.message for f in theirs.findings]} and {theirs.notes}")
@@ -1058,14 +1058,17 @@ def test_the_comparison_notices_a_build_that_judges_another_way(tmp_path, monkey
                                            parameters={"operand": "wobble"})])
     got = compare_one_build(refused, False, tmp_path / "r")
     assert (got["judged"], got["repaired"], got["refused"]) == ([], 0, 1)
-    monkeypatch.setattr(tb.ToeBuilderBridge, "_menu_word",
-                        lambda self, owner, given, written, value, expression=None: str(value))
-    got = compare_one_build(design, True, tmp_path / "b")
+    with monkeypatch.context() as patch:
+        patch.setattr(tb.ToeBuilderBridge, "_menu_word", lambda self, owner, given, written,
+                      value, expression=None: str(value))
+        got = compare_one_build(design, True, tmp_path / "b")
     assert got["judged"] == ["c1.parm has no line 'operand 0 hardlight'"]
-    monkeypatch.undo()
-    real = tb._MENU.design_findings
-    monkeypatch.setattr(tb._MENU, "design_findings",
-                        lambda parts, **more: real(parts, **more)._replace(findings=()))
+    real = tb.ToeBuilderBridge._judge_menu_values
+
+    def another(self, parts):
+        real(self, parts)
+        self._menus = self._menus._replace(notes=("Another sentence.",))
+    monkeypatch.setattr(tb.ToeBuilderBridge, "_judge_menu_values", another)
     got = compare_one_build(design, True, tmp_path / "c")
     assert len(got["judged"]) == 1 and got["judged"][0].startswith("td_validate says [")
 

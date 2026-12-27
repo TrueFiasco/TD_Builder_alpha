@@ -16,7 +16,10 @@ Ticket numbers refer to the maintainers' own list.
 2. Swap the webserver component in your projects for the new
    `MCP/td-webserver/mcp_webserver_base.tox` (MCP API 1.28.0;
    [how](MCP/td-webserver/README.md), "Updating"). The live client works with an older one and says
-   what that one lacks, where it can tell.
+   what that one lacks, where it can tell. **If you had set an address on the Web Server DAT inside
+   a component older than 1.27.0, type it into the new component's Local Address parameter.** Left
+   empty, as it comes, the bridge listens on every network interface, guarded by the token, unless
+   the local-only lock is on.
 3. Install the skills again: `py -3.11 scripts/install_skills.py install`, then start a new session.
 
 ### What you will notice
@@ -27,9 +30,10 @@ Ticket numbers refer to the maintainers' own list.
   - Menus the computer fills (fonts, cameras, sensors, screen sources) carry no list: what they
     offer depends on the computer.
   - On the search questions of the last release the right answer is among the first five as often as
-    before (93 %), and more often in first place (0.83 to 0.85). How-to nDCG@10 fell from 0.72 to
-    0.67. Its rule counts a page as right by the words in it, and this knowledge base holds more
-    such pages: of 12 that newly count, 11 only share a word with the question.
+    before (93 %), and MRR, which rates how high the first right answer stands, went from 0.83 to
+    0.85. How-to nDCG@10 fell from 0.72 to 0.67. Its rule counts a page as right by the words in
+    it, and this knowledge base holds more such pages: of 12 that newly count, 11 only share a
+    word with the question.
   - So the results were also judged: two AI models graded them without knowing which knowledge
     base they came from, for 60 how-to questions and 144 others. By a rule fixed before the first
     search this one is not worse on any kind of question. It is better where it holds new recipes
@@ -320,7 +324,9 @@ What a design may say, and what is refused:
 - The component has a Local Address parameter of its own (tickets 218 and 321; MCP API 1.27.0).
 - With the local-only lock on, the bridge answers only while it listens on this computer's own
   address (ticket 321; MCP API 1.27.0).
-- Before a call goes out with the token, the live client looks who is on the port (ticket 321).
+- Before a call goes out with the token, the live client looks who is on the port (ticket 321). On
+  Windows a TouchDesigner that runs under another account or as administrator may need
+  `TD_BUILDER_LIVE_ANY_ACCOUNT=1` in the client's environment ([MCP/COMM_LAYER.md](MCP/COMM_LAYER.md)).
 - The live tools never send the bridge token through a proxy (ticket 182).
 - A caller without the token reads no name of a folder, a user or a project (ticket 200;
   MCP API 1.26.0).

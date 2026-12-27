@@ -44,8 +44,8 @@ change and its reason under `count_change`.
 | number | what it actually is |
 |---|---|
 | **655** | **TouchDesigner's creatable operator count** — CHOP 166 · TOP 147 · SOP 112 · DAT 71 · COMP 42 · MAT 13 · POP 104. Quote this for "how many operators does TD have". Also the size of `operator_types.json`. |
-| **669** | entries in `KB/operators.json` — *not* a TD count. 19 fossils and 5 missing, so `669 − 19 + 5 = 655`. |
-| **650** | **KB coverage** of the census (669 − 19). Quote this for "how much does the KB cover". The five operators 2025.33550 added are missing until the next KB rebuild, which makes it 674 entries covering 655. |
+| **674** | entries in `KB/operators.json` — *not* a TD count. 19 of them are fossils and none is missing, so `674 − 19 = 655`. |
+| **655** | **KB coverage** of the census (674 − 19): every operator. Quote this for "how much does the KB cover". It equals the first number since KB 0.3.0; the two part again when a new TouchDesigner brings operators the KB has no entry for. |
 
 `scripts/census_guard.py` asserts all three mechanically, and
 `scripts/docs_lint.py` checks that the docs quoting them still agree.
@@ -137,11 +137,10 @@ deprecated or points to its successor, so a search for the old name explains its
 `UDT Out DAT`, `Web DAT`, `Force POP`, `GLSL Create POP`, `Font SOP`, `CUDA TOP`,
 `Layer TOP`, `SVG TOP`, `Simple Render TOP`.
 
-**Five real operators are missing** until the next KB rebuild: `colormixPOP`,
-`delaunayPOP`, `timefilterPOP`, `nuitrackCHOP`, `nuitrackTOP`, new in 2025.33550
-and listed as `KNOWN_HOLES` in `scripts/census_guard.py`. The corrections for
-2025.33550 add them with their parameters and the create tokens TouchDesigner
-itself writes (`POP:colormix` and so on).
+**No operator is missing** since KB 0.3.0, so `KNOWN_HOLES` in
+`scripts/census_guard.py` is empty. The five that 2025.33550 added (`colormixPOP`,
+`delaunayPOP`, `timefilterPOP`, `nuitrackCHOP`, `nuitrackTOP`) are in, with their
+parameters and the create tokens TouchDesigner itself writes (`POP:colormix` and so on).
 
 The data behind it is tracked and applied by every KB build:
 `kb_build/corrections_data/` (see `kb_build/corrections.py`).

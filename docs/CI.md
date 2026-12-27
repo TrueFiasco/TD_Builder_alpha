@@ -264,9 +264,11 @@ belt-and-braces rather than load-bearing. The lane therefore:
    with the answers ticket 324 added; its scores before and after are not
    comparable ("Build questions: the accepted answers grew" in
    [`eval/README.md`](../eval/README.md)).
-   **One floor was lowered: how-to nDCG@10, 0.7215 to 0.6684** (the drop allowed
-   was 0.05, so 0.6715 was the lowest that passed). The owner accepted that
-   drop in writing on 26 December 2026: "Accept the drop". The number counts a
+   **Two floors were lowered.** Python nDCG@10 went from 0.7048 to 0.6697,
+   within its tolerance (0.6548 was the lowest that passed); why was not looked
+   into. **How-to nDCG@10 went from 0.7215 to 0.6684**, below the lowest that
+   passed (0.6715). The owner accepted that drop, and only that one, in writing
+   on 26 December 2026: "Accept the drop". The how-to number counts a
    piece as right by the words in it, and this knowledge base holds more such
    pieces; a blind judged comparison found its answers not worse. The numbers
    are in the pull request of release 0.3.0. Ticket 348 repairs the rule.

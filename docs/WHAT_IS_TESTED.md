@@ -529,8 +529,10 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     (the write: Script CHOP only); of a Script TOP that a script cooked it was only in that
     script's Stderr. Not read: the start of a whole project, and 2025.33070.
 
-Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
-tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);
+Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section);
+[the changelog before it was shortened](https://github.com/TrueFiasco/TD_Builder_alpha/blob/ebfe198f61eb3f821c0c97bc11886724069f605d/CHANGELOG.md)
+("The knowledge base is rebuilt"; "Live tools after the TouchDesigner 2025.33070 upgrade"; the
+custom-parameter and POP-point entries);
 [eval/build_gate/README.md](../eval/build_gate/README.md); [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
 (palette components, live-server auth); `kb_build/corrections_data/`; `MCP/engine/core/op_inputs.json`;
 `KB/manifest.json` (`td_build`); `eval/ground_truth/td_census.json`;

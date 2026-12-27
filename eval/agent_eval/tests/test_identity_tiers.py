@@ -329,9 +329,14 @@ def test_the_replay_compare_is_not_refused_on_setting_sources(tmp_path, capsys):
     assert R.compare_against(args, sweep) == 0, capsys.readouterr().err
 
 
-def test_the_committed_baseline_reads_as_loaded_with_user_settings():
-    """The committed baseline is a model-lane capture from before the field."""
-    prior = json.loads(R.BASELINE_PATH.read_text(encoding="utf-8"))["identity"]
-    assert prior.get("model_id") and "setting_sources" not in prior
-    assert identity.with_known_setting_sources(prior)["setting_sources"] == \
+def test_the_committed_baseline_records_project_settings_only():
+    """The committed baseline is the 0.3.0 release capture: every arm passed
+    --setting-sources project and the identity says so. The same identity
+    without the field, as the July captures had it, reads as the CLI's
+    default sources."""
+    committed = json.loads(R.BASELINE_PATH.read_text(encoding="utf-8"))["identity"]
+    assert committed.get("model_id") and committed["setting_sources"] == "project"
+    assert identity.with_known_setting_sources(committed)["setting_sources"] == "project"
+    before = {k: v for k, v in committed.items() if k != "setting_sources"}
+    assert identity.with_known_setting_sources(before)["setting_sources"] == \
         identity.CLI_DEFAULT_SETTING_SOURCES == "user,project,local"

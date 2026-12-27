@@ -478,12 +478,13 @@ component store. When one differs it refuses (exit 3) and compares nothing. The 
 - **Then, by hand** (no command): in `eval/agent_eval/baseline.json`, set each differing field
   of `identity` to its `current` value, with `engine_code_hash` and `git_sha` of the commit the
   replay ran on. Add a note `_provenance.identity_refresh_<date>` with `changed_fields`,
-  `evidence` (the replay's counts), `what` and `why`, as the notes already there. Change no
+  `evidence` (the replay's counts), `what` and `why`, as the notes of the earlier refreshes
+  (`git show 8d1d4ec7:eval/agent_eval/baseline.json`). Change no
   scenario record, pass rate or trace.
 - **Worked when:**
 
   ```
-  py -3.11 eval/agent_eval/run_agent_eval.py --lane replay --compare eval/agent_eval/baseline.json --min-compared 5
+  py -3.11 eval/agent_eval/run_agent_eval.py --lane replay --compare eval/agent_eval/baseline.json --min-compared 6
   ```
 
   exits 0 without `--allow-identity-drift`.
@@ -560,8 +561,9 @@ component store. When one differs it refuses (exit 3) and compares nothing. The 
   ```
 
   `--spend-cap 50` is needed. The default cap is `sweep_spend_cap_usd` in
-  `eval/agent_eval/config.json`, 25. A full capture costs more, counted at API price. At the
-  default the sweep stops itself early: every later trial is booked ERROR, the last scenarios
+  `eval/agent_eval/config.json`, 25. A full capture can cost more, counted at API price
+  (the 0.3.0 capture cost 18.12 dollars; the estimate before it was 28 to 32). A sweep that
+  reaches the cap stops itself early: every later trial is booked ERROR, the last scenarios
   among them, and the exit code is 2.
 - **Worked when:** the summary prints a spend line without `ABORTED`,
   `eval/agent_eval/runs/<run id>/verdicts.json` exists, and `claude --version` reads as it did
@@ -573,6 +575,10 @@ component store. When one differs it refuses (exit 3) and compares nothing. The 
 step 11, eleven scenarios today) has five trials and all five are PASS. Read
 `scenarios.<id>.trials` in `verdicts.json`. This reading is the rule of this release: the owner
 signs it off before the tag (step 16).
+
+Steps 11 to 13 name the gate set and the pass rates as they stood before the 0.3.0 capture
+(`git show 8d1d4ec7:eval/agent_eval/baseline.json`): eleven scenarios, `s11` at 0 of 5. The
+file that capture wrote has fifteen in its gate set, `s11` among them.
 
 - A gate scenario at 4 of 5 stops the release and goes to the owner. So does one with an
   ERROR or a SKIP among its five: that is not five passes.

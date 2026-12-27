@@ -69,7 +69,8 @@ def _build(out, kind, *operators):
 
 def _host(token, **extra):
     family, kind = token.split(":")
-    return {"name": "cb", "type": kind, "family": family, **extra}
+    # (keep_helpers: with the DATs of the stages that do not run, ticket 337)
+    return {"name": "cb", "type": kind, "family": family, "keep_helpers": True, **extra}
 
 
 def _mine(dat="text"):
@@ -210,7 +211,7 @@ def two_words(monkeypatch):
     ("size", "size"),                   # the label of two parameters is not guessed
     ("three", "three"),                 # a parameter's own name before another's label
     ("four", "three"), ("nothing", "nothing"),
-    ("First Thing", "First Thing")])    # with its space: as before, the build names it
+    ("First Thing", "one")])            # with its space, as the dialog shows it (ticket 273)
 def test_a_label_is_found_by_the_operators_token(two_words, given, written):
     assert param_names.written_name("twowords", "CHOP:twowords", given,
                                     {given.lower()}) == written
@@ -218,7 +219,7 @@ def test_a_label_is_found_by_the_operators_token(two_words, given, written):
 
 @pytest.mark.parametrize("given, written", [
     ("firstthing", "one"), ("three", "three"), ("four", "three"),
-    ("size", "sx")])        # the first of the two the KB lists, and `adjusted` names it
+    ("size", "size")])      # the label of two is not guessed here either (ticket 273)
 def test_an_operator_of_one_word_is_read_as_before(two_words, given, written):
     """Its labels were found before ticket 172, by the name made from its type word."""
     assert param_names.written_name("single", "CHOP:single", given, {given.lower()}) == written

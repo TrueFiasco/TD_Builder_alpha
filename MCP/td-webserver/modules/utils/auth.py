@@ -96,6 +96,13 @@ def default_token_path() -> Path:
     return Path.home() / ".td_builder" / "api_token"
 
 
+def token_place() -> str:
+    """Where the token is, for a caller without it: no name of a user or a folder."""
+    if (os.environ.get(TOKEN_FILE_ENV) or "").strip():
+        return f"the file {TOKEN_FILE_ENV} names"
+    return "~/.td_builder/api_token"
+
+
 def token_in(raw: bytes) -> str:
     """The token in the bytes of a token file, "" when it is empty. ValueError for
     anything else than one line of printable ASCII, saved as UTF-8 (with a byte order mark

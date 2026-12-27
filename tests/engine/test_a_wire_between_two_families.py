@@ -9,7 +9,6 @@ KB-free but for the tests marked ``requires_kb``: td_validate reads the KB to ju
 """
 import copy
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -22,6 +21,7 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
+from core import design as reader  # noqa: E402
 from core import input_limits, wires  # noqa: E402
 from core.format_converter import FormatConverter  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
@@ -72,10 +72,11 @@ def _made_up(node):
 
 
 def _found(design, **kw):
-    """The wires the shared rules say join two families; nothing else is wrong with it."""
+    """The wires the shared rules say join two families; nothing else is wrong with it.
+    They are asked about the design as it is built: a node with a "parent" is inside it."""
     got = []
     assert wires.design_wire_problems(
-        design, _made_up, lambda node, scope=None: input_limits.limits_for_node(node, scope),
+        reader.read(design).network, _made_up, lambda node, scope=None: input_limits.limits_for_node(node, scope),
         misfits=got, **kw) == []
     return got
 
@@ -241,46 +242,50 @@ def test_a_conversion_operator_fed_from_above_reads_its_family():
                                                    ("CHOP", "'a/m' (CHOP)"))
 
 
-def test_the_parent_form_of_a_tox():
+def test_the_parent_form():
     ops = [_op("p", "base", "COMP"), dict(N, parent="p"), dict(_op("out1", "out", "TOP"), parent="p"),
            dict(M, parent="p"), _op("k", "math", "CHOP")]
-    for wire, source in ((_wire("n", "m"), "'n' (TOP)"), (_wire("p/n", "p/m"), "'n' (TOP)"),
+    for wire, source in ((_wire("n", "m"), "'p/n' (TOP)"), (_wire("p/n", "p/m"), "'p/n' (TOP)"),
                          (_wire("p/out1", "k"), "'p' (Out op 'out1' is TOP)")):
-        found, = _found({"operators": ops, "connections": [wire]}, as_tox=True)
+        found, = _found({"operators": ops, "connections": [wire]})
         assert f"{source} feeds " in found["sentence"]
 
 
-@pytest.mark.parametrize("optype,parameter", [
-    # without the KB "datto" of the SOP family is not known
-    pytest.param(*pair, id=pair[0], marks=[pytest.mark.requires_kb] * (pair[0] == "dattoSOP"))
-    for pair in wires._READS_BY.items()])
-def test_an_operator_made_for_both_families_is_told_its_parameter(optype, parameter):
+MADE_FOR_TWO = pytest.mark.parametrize("token,parameter", [
+    (token, info["required"]) for token, info in input_limits.CONVERSION_DEFAULTS.items()],
+    ids=list(input_limits.CONVERSION_DEFAULTS))
+
+
+@MADE_FOR_TWO
+def test_an_operator_made_for_both_families_takes_the_wire(token, parameter):
     """A design an agent made: a Pattern CHOP named in "chop" of a CHOP to POP, and wired
-    into it too. "Use an operator made for it" is no help there."""
-    kind, family = re.fullmatch(r"([a-z]+to)([A-Z]+)", optype).groups()
+    into it too. Every such operator takes it since ticket 286, named there or not."""
+    family, kind = token.split(":")
     source, wire = kind[:-2].upper(), _wire("a", "c")
-    ops = [_op("a", {"DAT": "table"}.get(source, "null"), source),
-           _op("c", kind, family, parameters={parameter: "a"})]
-    said, = _found({"operators": ops, "connections": [wire]})
-    assert said["families"] == (source, family)
-    assert f'reads its {source} from the "{parameter}" parameter' in said["sentence"]
-    # ... and one it does not name yet: beyond the inputs, of which most of them have none
-    del ops[1]["parameters"]
-    got = []
-    said = wires.design_wire_problems(
-        {"operators": ops, "connections": [wire]}, None,
-        lambda node, scope=None: input_limits.limits_for_node(node, scope), misfits=got)
-    assert len(said + got) == 1 and f'the "{parameter}" parameter' in str(said + got)
+    for given in ({}, {"parameters": {parameter: "a"}}):
+        ops = [_op("a", {"DAT": "table"}.get(source, "null"), source),
+               _op("c", token, family, **given)]
+        got = []
+        said = wires.design_wire_problems(
+            {"operators": ops, "connections": [wire]}, None,
+            lambda node, scope=None: input_limits.limits_for_node(node, scope), misfits=got)
+        assert said + got == [], given
+
+
+@pytest.fixture(scope="module")
+def kb_types():
+    """{token: [(code, type)]} of these operators. ``kb_operators.entries()`` has no types, so
+    the file is read here: once, and only this much of its 36 MB is kept."""
+    operators = json.loads((_REPO_ROOT / "KB" / "operators.json").read_bytes())["operators"]
+    return {token: [[(p["code"], p.get("type")) for p in o["parameters"]] for o in operators
+                    if o.get("build_token") == token] for token in input_limits.CONVERSION_DEFAULTS}
 
 
 @pytest.mark.requires_kb
-@pytest.mark.parametrize("optype,parameter", wires._READS_BY.items(), ids=list(wires._READS_BY))
-def test_that_parameter_is_one_the_operator_has(optype, parameter):
-    operators = json.loads((_REPO_ROOT / "KB" / "operators.json").read_text(encoding="utf-8"))
-    source, family = re.fullmatch(r"([a-z]+)to([A-Z]+)", optype).groups()
-    params, = [o["parameters"] for o in operators["operators"]
-               if o["name"] == f"{source.upper()} to {family}"]
-    assert [p["type"] for p in params if p["code"] == parameter] == ["op"]
+@MADE_FOR_TWO
+def test_that_parameter_is_one_the_operator_has(kb_types, token, parameter):
+    params, = kb_types[token]
+    assert [kind for code, kind in params if code == parameter] == ["op"]
 
 
 @BOTH
@@ -308,7 +313,7 @@ def test_one_name_in_two_parents_is_no_reason_to_refuse():
            _op("a", "noise", "CHOP", parent="q"), _op("m", "null", "CHOP", parent="q")]
     for order in (ops, ops[:2] + ops[4:] + ops[2:4]):
         assert _found({"operators": order, "connections": [
-            _wire("p/a", "p/t"), _wire("q/a", "q/m")]}, as_tox=True) == []
+            _wire("p/a", "p/t"), _wire("q/a", "q/m")]}) == []
 
 
 def test_of_one_name_in_two_parents_the_one_the_wire_means_is_judged():
@@ -318,7 +323,7 @@ def test_of_one_name_in_two_parents_the_one_the_wire_means_is_judged():
            _op("a", "noise", "CHOP", parent="q"), _op("m", "null", "TOP", parent="q")]
     for order in (ops, ops[:2] + ops[4:] + ops[2:4]):
         for ends, families in ((("p/a", "p/m"), "TOP to CHOP"), (("q/a", "q/m"), "CHOP to TOP")):
-            said, = _found({"operators": order, "connections": [_wire(*ends)]}, as_tox=True)
+            said, = _found({"operators": order, "connections": [_wire(*ends)]})
             assert families in str(said), (ends, said)
 
 

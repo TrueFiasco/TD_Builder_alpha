@@ -732,7 +732,7 @@ def test_a_build_says_where_its_component_files_lie(tmp_path, tox, place):
     # open project, and one that is not there is said nowhere. (Beside the .tox only where
     # that was loaded by "externaltox" and the component's "relpath" says so.)
     b, _root = _build(tmp_path, _loads("comps/fx.tox", "comps/b.tox"), tox)
-    assert b.files_needed() == (f"the 2 component file(s) it loads by relative path, {place}: "
+    assert b.files_needed() == (f"the component file(s) it loads by relative path, {place}: "
                                 f"comps/b.tox, comps/fx.tox")
 
 
@@ -740,7 +740,7 @@ def test_a_build_says_where_its_component_files_lie(tmp_path, tox, place):
 def test_a_component_file_with_a_whole_path_is_not_found_elsewhere(tmp_path, tox):
     b, _root = _build(tmp_path, _loads("C:/comps/fx.tox"), tox)
     assert b.files_needed() == (
-        "the 1 component file(s) it loads by a path that is not relative, which a copy of the "
+        "the component file(s) it loads by a path that is not relative, which a copy of the "
         "project on another machine does not find (copy them into the project folder and name "
         "them by relative path): C:/comps/fx.tox")
 

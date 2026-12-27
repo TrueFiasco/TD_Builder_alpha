@@ -213,8 +213,8 @@ Every model-lane trial, in any arm, writes `advisory.guidance` into its
 | `first_skill_load_turn` | turn of the first successful load |
 | `skill_file_reads` | Read calls inside the skills folder: `file` (`<skill folder>/<path>`, whether the model gave an absolute path or one relative to its working folder), `turn`, `ok`. A relative path that finds no file keeps the name the model typed |
 | `other_reads` | Read calls anywhere else (all refused by the CLI; one that returned content books ERROR) |
-| `expert_fetches` | every `get_expert_prompt` call: `expert`, `phase`, `part` (tool defaults filled in), `turn`, `ok`, and `parts` (the N of "part k of N") |
-| `experts_fetched` | distinct expert/phase pairs fetched successfully |
+| `expert_fetches` | every `get_expert_prompt` call: `expert`, `phase`, `part` (tool defaults filled in), `turn`, `ok`, and `parts` (the N of "part k of N"). A call for a file of the how-to skill (`skill_file`, ticket 307) has `expert` null and `skill_file` in place of `phase` |
+| `experts_fetched` | distinct expert/phase pairs fetched successfully; a skill file fetched through the tool is not one |
 | `first_build_turn` | turn of the first `td_build_project`, to tell guidance read before building from guidance read after |
 
 A turn is one model response (the CLI streams each content block of a response

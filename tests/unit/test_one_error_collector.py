@@ -479,6 +479,7 @@ def test_one_record_shape_for_every_kind():
         "engine_comps": _ENGINES,
         "engine_unread": ["/project1/engine2"],
         "glsl_unread": [],
+        "cooking_off": [],
         "unread": {},
     })
     # ... and the failed compile only an Info DAT tells of, on a GLSL COMP (ticket 165)

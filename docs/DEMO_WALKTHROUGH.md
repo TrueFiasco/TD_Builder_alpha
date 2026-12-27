@@ -25,13 +25,15 @@ Ask the model to use these tools:
   479 parsed example networks.
 
 Expected: structured results drawn from the canonical KB
-(`KB/operators.json` — 669 entries covering 650 of TouchDesigner 2025.33550's 655 operators) — real parameter names, no hallucination.
+(`KB/operators.json` — 674 entries covering 655 of TouchDesigner 2025.33550's 655 operators) — real parameter names, no hallucination.
 
 ## 2. Build a network offline as a `.tox`
 
 Use **`td_build_project`** with a small network spec (operators + connections +
 parameters). It writes the packed `.toe` or `.tox`, with its unpacked folder beside it —
-**no running TouchDesigner required**, only its `toecollapse` program.
+**no running TouchDesigner required**, only its `toecollapse` program. A design with a shader,
+script or table also gets the files those DATs are linked to; `files_needed` in the answer names
+them.
 
 Then validate and convert without TD:
 
@@ -62,7 +64,8 @@ code is 0 when the file is built, 1 when it is not.
    live server calls it at `http://127.0.0.1:9981`. For a demo on a shared
    network, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own
    environment before starting it, so only this machine can reach the port
-   (see `MCP/COMM_LAYER.md`, "Local-only lock").
+   (see `MCP/COMM_LAYER.md`, "Local-only lock"). The lock needs TouchDesigner
+   2025.33070 or newer: with it on, the live tools get no answer on 2025.32820.
 2. Now the live tools activate. Ask the model to:
    - `get_td_nodes` — list nodes in the live project.
    - `create_td_node` / `update_td_node_parameters` — edit the live network.

@@ -58,6 +58,8 @@ jobs:
             KB/models
             KB/sources.lock.json
             KB/docked_contents.json
+            KB/operators.base.json.xz
+            KB/param_lane
       - name: Fetch KB on cache miss (sha256-verified before extract)
         run: python scripts/fetch_vector_db.py
       # The query encoder (all-MiniLM-L6-v2) downloads from HuggingFace on the

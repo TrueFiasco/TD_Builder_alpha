@@ -109,7 +109,7 @@ def _where(tox):
 
 
 def _embedded(b):
-    return [w for w in b.build_warnings if "text embedded" in w]
+    return [w for w in b.build_warnings if "is not linked" in w]
 
 
 @pytest.mark.requires_kb
@@ -122,11 +122,13 @@ def _embedded(b):
       "parameters": {"file": "media/data.txt"}}, "file"),
 ], ids=["File In DAT", "File In DAT, the operator field", "Media File Info DAT"])
 def test_a_dat_that_reads_its_file_keeps_it(tmp_path, tox, op, code):
-    b = _build(tmp_path, [op], tox)
-    assert "file 0 media/data.txt" in _parm(tmp_path, "in1").splitlines()
-    assert _embedded(b) == []
-    assert b.files_needed() == (f"the 1 file(s) and folder(s) its parameters name by "
-                                f"relative path, {_where(tox)}: 'media/data.txt' (in1 file)")
+    for place, way in (("both", {}), ("one", {"standalone": True})):
+        b = _build(tmp_path / place, [op], tox, **way)
+        lines = _parm(tmp_path / place, "in1").splitlines()
+        assert "file 0 media/data.txt" in lines and not [ln for ln in lines if "syncfile" in ln]
+        assert _embedded(b) == [] and b._linked_files == []     # not taken for its own text
+        assert b.files_needed() == (f"the 1 file(s) and folder(s) its parameters name by "
+                                    f"relative path, {_where(tox)}: 'media/data.txt' (in1 file)")
 
 
 @pytest.mark.requires_kb
@@ -156,11 +158,11 @@ def test_a_linked_build_keeps_it_as_a_parameter_too(tmp_path, tox):
 
 @pytest.mark.requires_kb
 @BOTH
-def test_a_text_dat_still_embeds_its_file(tmp_path, tox):
-    """Ticket 72's case, unchanged: the Text DAT's file is its text."""
+def test_a_text_dat_of_a_standalone_build_embeds_its_file(tmp_path, tox):
+    """Ticket 72's case: the Text DAT's file is its text."""
     op = {"name": "t1", "type": "text", "family": "DAT", "file": "media/notes.txt",
           "text": "hello"}
-    b = _build(tmp_path, [op], tox)
+    b = _build(tmp_path, [op], tox, standalone=True)
     assert "file " not in _parm(tmp_path, "t1")
     assert len(_embedded(b)) == 1
     assert b.files_needed().startswith("none: ")

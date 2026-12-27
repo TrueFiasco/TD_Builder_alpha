@@ -11,7 +11,7 @@ See the plan §3 (baseline), §5 (ground-truth + name-integrity), §9 Phase 0, �
 
 | File | What it is |
 |---|---|
-| `labeled_queries.jsonl` | 78 hand-labeled queries: 12 × 6 scored categories (operator_lookup, parameter, palette_discovery, howto, python, build_instruction) + 6 `negative` (abstention). Each row `{id, query, category, relevant_predicate}` (negative rows use `expect_no_match` instead). Plus 12 `parameter_late` (ticket 210): parameters in the 15th place of a page or later, right only in a chunk whose text holds the code. Not in the committed baseline yet, so `scripts/ci_compare_eval.py` reports them as NEW and gates the 78 alone until a re-bless on a KB built with the further parameter chunks. |
+| `labeled_queries.jsonl` | 78 hand-labeled queries: 12 × 6 scored categories (operator_lookup, parameter, palette_discovery, howto, python, build_instruction) + 6 `negative` (abstention). Each row `{id, query, category, relevant_predicate}` (negative rows use `expect_no_match` instead). Plus 12 `parameter_late` (ticket 210): parameters in the 15th place of a page or later, right only in a chunk whose text holds the code. In the committed baseline since KB 0.3.0, the first with the further parameter chunks. |
 | `advisory_queries.jsonl` | 81 questions in eight `advisory_…` categories (ticket 324). Their numbers are reported and are not a floor. See "Advisory questions" below. |
 | `predicates.py` | Ground-truth loader, predicate matcher, name-integrity gate (reusable). |
 | `run_eval.py` | Driver: builds the shipped adapter, runs queries, computes metrics, writes reports. |
@@ -83,9 +83,9 @@ the job was scored as a miss.
   change and one from after it are not comparable. On the fourth build of 0.3.0, with the same
   search, recall@5 reads 0.5833 with the old answers and 0.9167 with the new ones (held-out 0.5000
   and 0.6667). That rise is not a better search.
-- **`baseline.json` was recorded with the old answers.** It is recorded anew once, when knowledge
-  base 0.3.0 is published. Until then the nightly scores new answers against the old 0.6667, so
-  about three build questions could be lost with the job still green.
+- **`baseline.json` is recorded with the new answers** since 27 December 2026, when knowledge base
+  0.3.0 was published (recall@5 of the category 1.0; the baseline before it read 0.6667 with the old
+  answers).
 - **Judge a new build against the build before it, scored with the same question files:**
 
   ```bash
@@ -194,7 +194,7 @@ readMe-polluted. All cross-verified against the live MCP server. Phase-1 flags: 
 
 ## Coverage tier (`gen_coverage.py`, Phase 0.6)
 
-The frozen 78 (`labeled_queries.jsonl`) touches only **23 distinct operators (3.4% of the KB's 669 entries)**;
+The frozen 78 (`labeled_queries.jsonl`) touches only **23 distinct operators (3.4% of the KB's 674 entries)**;
 POP (100 ops) and MAT (13) are never tested, and ~13 of ~16.7k params appear — so "aggregate
 0.93" describes a CHOP/TOP-heavy slice and is silent about the other 96.6%. The coverage tier
 fills that hole: a **stratified, ground-truth-derived BREADTH set** across all 7 families, the
@@ -265,7 +265,7 @@ main-based branch only has the baseline dense path. (`run_eval` pins threads=1 f
 
 ### Coverage-maximization — greedy set-cover (Phase 0.6c)
 
-The default mode is **coverage-driven, not fixed-count**: `operator_lookup` ENUMERATES all 669 KB entries
+The default mode is **coverage-driven, not fixed-count**: `operator_lookup` ENUMERATES all 674 KB entries
 (no cap) and emits one for each that passes the gates; the rest are SKIPPED with a recorded reason. The
 `parameter` recipe is a **greedy set-cover**: Phase A recovers operators NOT covered by `operator_lookup`
 (1 op-specific param each → extends operator coverage), Phase B fills every family×kind cell to

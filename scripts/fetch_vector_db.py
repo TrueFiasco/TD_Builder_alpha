@@ -3,7 +3,7 @@
 Run from the repo root:  python scripts/fetch_vector_db.py
 
 The runtime KB — `operators.json`, the knowledge graph, the vector store, the
-BM25 lexical index, and the bundled cross-encoder reranker (~180 MB) — is
+BM25 lexical index, and the bundled search models (~410 MB) — is
 distributed as a single GitHub Release asset rather than committed to the repo
 (it would bloat every clone). The download uses a plain public HTTPS request:
 no `gh` CLI, no auth, no GitHub account needed. If the release is private it

@@ -2,16 +2,23 @@
   "harness_version": "0.1.0",
   "embedding_model": "all-MiniLM-L6-v2",
   "collection": "td_unified",
-  "collection_count": 6549,
+  "collection_count": 7950,
   "kb_root": "KB",
   "code_root": "MCP/server_core",
   "gt_operators": "KB/operators.json",
   "gt_types": "eval/ground_truth/operator_types.json",
+  "identity": {
+    "kb_manifest_version": "0.3.0",
+    "kb_sha": "95ee7b9d9123e99fd4dbc0b3538170776780181b3bdc11fbd3325a79a5b3f449",
+    "kb_root": "KB",
+    "kb_resolution_source": "repo",
+    "kb_partial_missing": []
+  },
   "config": {
     "k": 5,
     "ndcg_k": 10,
     "retrieve": 10,
-    "n_queries": 78,
+    "n_queries": 90,
     "score_floor": 0.2
   },
   "baseline_backend": "enhanced",
@@ -21,23 +28,23 @@
       "per_category": {
         "build_instruction": {
           "n": 12,
-          "recall_at_5": 0.6667,
+          "recall_at_5": 1.0,
           "_band": {
             "recall_at_5": [
-              0.6667,
-              0.6667
+              1.0,
+              1.0
             ],
             "mrr": [
-              0.5625,
-              0.5625
+              0.85,
+              0.85
             ],
             "ndcg_at_10": [
-              0.4913,
-              0.4913
+              0.6739,
+              0.6739
             ]
           },
-          "mrr": 0.5625,
-          "ndcg_at_10": 0.4913
+          "mrr": 0.85,
+          "ndcg_at_10": 0.6739
         },
         "howto": {
           "n": 12,
@@ -52,12 +59,12 @@
               1.0
             ],
             "ndcg_at_10": [
-              0.7215,
-              0.7215
+              0.6684,
+              0.6684
             ]
           },
           "mrr": 1.0,
-          "ndcg_at_10": 0.7215
+          "ndcg_at_10": 0.6684
         },
         "operator_lookup": {
           "n": 12,
@@ -68,16 +75,16 @@
               1.0
             ],
             "mrr": [
-              0.7806,
-              0.7806
+              0.8222,
+              0.8222
             ],
             "ndcg_at_10": [
-              0.1923,
-              0.1923
+              0.196,
+              0.196
             ]
           },
-          "mrr": 0.7806,
-          "ndcg_at_10": 0.1923
+          "mrr": 0.8222,
+          "ndcg_at_10": 0.196
         },
         "palette_discovery": {
           "n": 12,
@@ -88,16 +95,16 @@
               1.0
             ],
             "mrr": [
-              0.8125,
-              0.8125
+              0.9028,
+              0.9028
             ],
             "ndcg_at_10": [
-              0.7007,
-              0.7007
+              0.7491,
+              0.7491
             ]
           },
-          "mrr": 0.8125,
-          "ndcg_at_10": 0.7007
+          "mrr": 0.9028,
+          "ndcg_at_10": 0.7491
         },
         "parameter": {
           "n": 12,
@@ -112,12 +119,32 @@
               0.9583
             ],
             "ndcg_at_10": [
-              0.9465,
-              0.9465
+              0.9487,
+              0.9487
             ]
           },
           "mrr": 0.9583,
-          "ndcg_at_10": 0.9465
+          "ndcg_at_10": 0.9487
+        },
+        "parameter_late": {
+          "n": 12,
+          "recall_at_5": 1.0,
+          "_band": {
+            "recall_at_5": [
+              1.0,
+              1.0
+            ],
+            "mrr": [
+              0.7806,
+              0.7806
+            ],
+            "ndcg_at_10": [
+              0.8348,
+              0.8348
+            ]
+          },
+          "mrr": 0.7806,
+          "ndcg_at_10": 0.8348
         },
         "python": {
           "n": 12,
@@ -128,40 +155,40 @@
               0.9167
             ],
             "mrr": [
-              0.8854,
-              0.8854
+              0.8869,
+              0.8869
             ],
             "ndcg_at_10": [
-              0.7048,
-              0.7048
+              0.6697,
+              0.6697
             ]
           },
-          "mrr": 0.8854,
-          "ndcg_at_10": 0.7048
+          "mrr": 0.8869,
+          "ndcg_at_10": 0.6697
         }
       },
       "aggregate": {
-        "n": 72,
-        "recall_at_5": 0.9306,
+        "n": 84,
+        "recall_at_5": 0.9881,
         "_band": {
           "recall_at_5": [
-            0.9306,
-            0.9306
+            0.9881,
+            0.9881
           ],
           "mrr": [
-            0.8332,
-            0.8332
+            0.8858,
+            0.8858
           ],
           "ndcg_at_10": [
-            0.6262,
-            0.6262
+            0.6772,
+            0.6772
           ]
         },
-        "mrr": 0.8332,
-        "ndcg_at_10": 0.6262
+        "mrr": 0.8858,
+        "ndcg_at_10": 0.6772
       },
       "name_integrity": {
-        "identity_bearing_chunks_checked": 417,
+        "identity_bearing_chunks_checked": 543,
         "unresolved_violations": 0,
         "unresolved_distinct": [],
         "unresolved_examples": [],
@@ -170,8 +197,8 @@
         "retokenized_examples": [],
         "_band": {
           "identity_bearing_chunks_checked": [
-            417,
-            417
+            543,
+            543
           ],
           "unresolved_violations": [
             0,
@@ -235,19 +262,19 @@
       },
       "trial_aggregates": [
         {
-          "recall_at_5": 0.9306,
-          "mrr": 0.8332,
-          "ndcg_at_10": 0.6262
+          "recall_at_5": 0.9881,
+          "mrr": 0.8858,
+          "ndcg_at_10": 0.6772
         },
         {
-          "recall_at_5": 0.9306,
-          "mrr": 0.8332,
-          "ndcg_at_10": 0.6262
+          "recall_at_5": 0.9881,
+          "mrr": 0.8858,
+          "ndcg_at_10": 0.6772
         },
         {
-          "recall_at_5": 0.9306,
-          "mrr": 0.8332,
-          "ndcg_at_10": 0.6262
+          "recall_at_5": 0.9881,
+          "mrr": 0.8858,
+          "ndcg_at_10": 0.6772
         }
       ],
       "deterministic": true
@@ -258,23 +285,23 @@
     "per_category": {
       "build_instruction": {
         "n": 12,
-        "recall_at_5": 0.6667,
+        "recall_at_5": 1.0,
         "_band": {
           "recall_at_5": [
-            0.6667,
-            0.6667
+            1.0,
+            1.0
           ],
           "mrr": [
-            0.5625,
-            0.5625
+            0.85,
+            0.85
           ],
           "ndcg_at_10": [
-            0.4913,
-            0.4913
+            0.6739,
+            0.6739
           ]
         },
-        "mrr": 0.5625,
-        "ndcg_at_10": 0.4913
+        "mrr": 0.85,
+        "ndcg_at_10": 0.6739
       },
       "howto": {
         "n": 12,
@@ -289,12 +316,12 @@
             1.0
           ],
           "ndcg_at_10": [
-            0.7215,
-            0.7215
+            0.6684,
+            0.6684
           ]
         },
         "mrr": 1.0,
-        "ndcg_at_10": 0.7215
+        "ndcg_at_10": 0.6684
       },
       "operator_lookup": {
         "n": 12,
@@ -305,16 +332,16 @@
             1.0
           ],
           "mrr": [
-            0.7806,
-            0.7806
+            0.8222,
+            0.8222
           ],
           "ndcg_at_10": [
-            0.1923,
-            0.1923
+            0.196,
+            0.196
           ]
         },
-        "mrr": 0.7806,
-        "ndcg_at_10": 0.1923
+        "mrr": 0.8222,
+        "ndcg_at_10": 0.196
       },
       "palette_discovery": {
         "n": 12,
@@ -325,16 +352,16 @@
             1.0
           ],
           "mrr": [
-            0.8125,
-            0.8125
+            0.9028,
+            0.9028
           ],
           "ndcg_at_10": [
-            0.7007,
-            0.7007
+            0.7491,
+            0.7491
           ]
         },
-        "mrr": 0.8125,
-        "ndcg_at_10": 0.7007
+        "mrr": 0.9028,
+        "ndcg_at_10": 0.7491
       },
       "parameter": {
         "n": 12,
@@ -349,12 +376,32 @@
             0.9583
           ],
           "ndcg_at_10": [
-            0.9465,
-            0.9465
+            0.9487,
+            0.9487
           ]
         },
         "mrr": 0.9583,
-        "ndcg_at_10": 0.9465
+        "ndcg_at_10": 0.9487
+      },
+      "parameter_late": {
+        "n": 12,
+        "recall_at_5": 1.0,
+        "_band": {
+          "recall_at_5": [
+            1.0,
+            1.0
+          ],
+          "mrr": [
+            0.7806,
+            0.7806
+          ],
+          "ndcg_at_10": [
+            0.8348,
+            0.8348
+          ]
+        },
+        "mrr": 0.7806,
+        "ndcg_at_10": 0.8348
       },
       "python": {
         "n": 12,
@@ -365,40 +412,40 @@
             0.9167
           ],
           "mrr": [
-            0.8854,
-            0.8854
+            0.8869,
+            0.8869
           ],
           "ndcg_at_10": [
-            0.7048,
-            0.7048
+            0.6697,
+            0.6697
           ]
         },
-        "mrr": 0.8854,
-        "ndcg_at_10": 0.7048
+        "mrr": 0.8869,
+        "ndcg_at_10": 0.6697
       }
     },
     "aggregate": {
-      "n": 72,
-      "recall_at_5": 0.9306,
+      "n": 84,
+      "recall_at_5": 0.9881,
       "_band": {
         "recall_at_5": [
-          0.9306,
-          0.9306
+          0.9881,
+          0.9881
         ],
         "mrr": [
-          0.8332,
-          0.8332
+          0.8858,
+          0.8858
         ],
         "ndcg_at_10": [
-          0.6262,
-          0.6262
+          0.6772,
+          0.6772
         ]
       },
-      "mrr": 0.8332,
-      "ndcg_at_10": 0.6262
+      "mrr": 0.8858,
+      "ndcg_at_10": 0.6772
     },
     "name_integrity": {
-      "identity_bearing_chunks_checked": 417,
+      "identity_bearing_chunks_checked": 543,
       "unresolved_violations": 0,
       "unresolved_distinct": [],
       "unresolved_examples": [],
@@ -407,8 +454,8 @@
       "retokenized_examples": [],
       "_band": {
         "identity_bearing_chunks_checked": [
-          417,
-          417
+          543,
+          543
         ],
         "unresolved_violations": [
           0,
@@ -472,27 +519,22 @@
     },
     "trial_aggregates": [
       {
-        "recall_at_5": 0.9306,
-        "mrr": 0.8332,
-        "ndcg_at_10": 0.6262
+        "recall_at_5": 0.9881,
+        "mrr": 0.8858,
+        "ndcg_at_10": 0.6772
       },
       {
-        "recall_at_5": 0.9306,
-        "mrr": 0.8332,
-        "ndcg_at_10": 0.6262
+        "recall_at_5": 0.9881,
+        "mrr": 0.8858,
+        "ndcg_at_10": 0.6772
       },
       {
-        "recall_at_5": 0.9306,
-        "mrr": 0.8332,
-        "ndcg_at_10": 0.6262
+        "recall_at_5": 0.9881,
+        "mrr": 0.8858,
+        "ndcg_at_10": 0.6772
       }
     ],
     "deterministic": true
   },
-  "notes": "Baseline = the shipped enhanced path (use_legacy=False), the gate later phases must beat. recall@k is hit-rate (success@k). Name-integrity ground truth is operators.json + operator_ground_truth/operator_types.json.",
-  "identity": {
-    "kb_manifest_version": "0.2.2",
-    "kb_sha": "8bea61d1ed7a49dc9805ff4d9e2d5d90dd4d673189e135eef01e4d3eec490ce9",
-    "kb_root": "KB"
-  }
+  "notes": "Baseline = the shipped enhanced path (use_legacy=False), the gate later phases must beat. recall@k is hit-rate (success@k). Name-integrity ground truth is operators.json + operator_ground_truth/operator_types.json."
 }

@@ -650,7 +650,7 @@ in the repository.
 
   4. Run the live lists, and read every answer. The release owner keeps them; they are not in
      the repository. They are those of the component versions this release brings (MCP API
-     1.25.0 to 1.27.0). For each change their `CHANGELOG.md` entries name, a list gives the
+     1.25.0 to 1.28.0). For each change their `CHANGELOG.md` entries name, a list gives the
      call to make and the answer that shows it works. They run in a second, empty
      TouchDesigner, never in a project with work in it.
   5. Record what ran in `docs/WHAT_IS_TESTED.md`, under "TouchDesigner builds", with the

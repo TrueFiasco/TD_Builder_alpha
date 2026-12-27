@@ -1,4 +1,4 @@
-# TD Builder — v0.2.1
+# TD Builder — v0.3.0
 
 A **key-free** Python system for AI-driven generation, validation, and conversion of
 TouchDesigner networks, exposed to LLM clients as **two MCP servers**, plus live
@@ -53,7 +53,7 @@ py -3.11 -m venv .venv
 # 2. Install (single editable install + dev/test extras): the largest step, several minutes
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 
-# 3. Download the knowledge base (~108 MB zip) — public HTTPS, no GitHub account needed
+# 3. Download the knowledge base (~287 MiB zip) — public HTTPS, no GitHub account needed
 #    Run it again after updating the code: it fetches the KB only if the release changed.
 #    Close your AI app first when updating: its running server keeps the KB files in use.
 #    If the connection breaks off, it asks for the rest by itself; if it gives up, run it again.
@@ -108,15 +108,17 @@ repeats it; none of them is a promise about a later version.
 
 - **Build correctness**: every operator built offline, unpacked again with TouchDesigner's own
   `toeexpand` and compared with the same operator captured from a running TouchDesigner 2025.32820:
-  **the operator type was exact for all 636 that could be compared** (18 July 2026, before release
-  0.2.1). The check needs TouchDesigner, so no automatic job runs it, and no full run is recorded
-  since then or against a newer TouchDesigner.
-- **Retrieval quality**: on the labeled questions the right entry is among the first five answers in
-  **93%** of cases (knowledge base 0.2.2, 17 December 2026). A nightly job asks the same questions
-  again and fails when the scores drop. Before release 0.2.0, hybrid retrieval (dense + BM25 +
+  **the operator type was exact for all 636 that could be compared** (26 December 2026, with the
+  builder and knowledge base of this release and the `toeexpand` of 2025.33550). With their
+  parameters 667 of 674 entries passed; the other seven are names TouchDesigner retired, which a
+  build refuses. The check needs TouchDesigner, so no automatic job runs it.
+- **Retrieval quality**: on the 84 labeled questions the right entry is among the first five answers
+  in **99%** of cases (knowledge base 0.3.0, 27 December 2026). That is not a gain over the 93% of
+  knowledge base 0.2.2: twelve questions are new and seven accept one more answer. Counted as
+  before it is 93% again. A nightly job asks the same questions and fails when the scores drop. Before release 0.2.0, hybrid retrieval (dense + BM25 +
   reranker) took this score from 0.86 to 0.93 over dense-only. Two more sets, held-out paraphrases
   and a wide one that covers **at least 90% of the operators of every family**, are run by hand.
-- **Name integrity**: in the same measurement of 17 December 2026 no answer gave an operator name
+- **Name integrity**: in the same measurement of 27 December 2026 no answer gave an operator name
   in a mangled form (294 did before the redesign of 0.2.0).
 
 What has and has not been tested — operating systems, TouchDesigner builds, clients and kinds of

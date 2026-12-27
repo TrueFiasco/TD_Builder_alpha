@@ -72,7 +72,7 @@ def build_file_text() -> str:
 # nothing else differs on the 16 tried with each number). This list writes 9 of them, with
 # the declared default of 2025.33550, whenever a design leaves them out; a design that sets
 # one wins. A small tracked list of its own (operator, parameter, value, since), not KB
-# data: it must work on the pinned KB 0.2.2, which has no starting values.
+# data: it must work on KB 0.2.2 too, which has no starting values.
 # - since None: the parameter exists in every build run here. Measured: written, it reads
 #   the declared default in 2025.33550, and 2025.33070 reads it the same with no warning.
 # - since a build: the parameter is new in that build. It is written only when the KB in use

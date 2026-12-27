@@ -815,8 +815,7 @@ def main():
         "baseline": {kk: vv for kk, vv in backends[base].items() if kk != "per_query"} if "error" not in backends.get(base, {}) else backends.get(base),
         "notes": (
             "Baseline = the shipped enhanced path (use_legacy=False), the gate later phases must beat. "
-            "Today enhanced==legacy ranking (same dense MiniLM TDDocSearch); they diverge once Phase 2 "
-            "edits _enhanced_search. recall@k is hit-rate (success@k). Name-integrity ground truth is "
+            "recall@k is hit-rate (success@k). Name-integrity ground truth is "
             "operators.json + operator_ground_truth/operator_types.json."
         ),
     }

@@ -143,6 +143,8 @@ def fake_kb(monkeypatch):
     monkeypatch.setattr(param_names, "_kb_cache", {str(kb_operators_path()): _FAKE_KB})
     monkeypatch.setattr(param_names, "_param_cache", {})
     monkeypatch.setattr(resolver, "_kb_cache", None)
+    # nor the starting values the KB in use may hold (0.3.0 has them, 0.2.2 had none)
+    monkeypatch.setattr(tb._STARTS, "load", lambda source=None: tb._STARTS.read(_FAKE_KB))
 
 
 def _op(name, family, kind, **kw):

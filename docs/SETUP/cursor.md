@@ -19,7 +19,7 @@ macOS/Linux — a bare `python` is the system interpreter and fails with `Import
 
 Env: `PYTHONIOENCODING=utf-8`, `TD_BUILDER_ROOT=<RELEASE_ROOT>` (+ `TD_API_URL` for the live server).
 No API key. Run `.venv/Scripts/python.exe scripts/check_deps.py` to verify your install, then confirm
-with `get_server_info` (version `0.2.1`).
+with `get_server_info` (version `0.3.0`).
 
 ## Live-TD tools
 Import `<RELEASE_ROOT>/MCP/td-webserver/mcp_webserver_base.tox` into TouchDesigner 2025+. Its

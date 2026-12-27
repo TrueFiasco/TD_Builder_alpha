@@ -223,7 +223,7 @@ artifact or HuggingFace model is already on disk; the fetch step fails if the
 public HTTPS download did not happen and verify (`SHA256 verified`) or if it
 needed the `gh` fallback. Weekly and by hand only (dispatch with `ref` set to a
 release tag to prove that tag installs), never on pull requests: it downloads
-the ~116 MB KB and the full ML stack. No secrets — the release asset is public.
+the ~287 MiB KB and the full ML stack. No secrets — the release asset is public.
 
 It first ran on 2026-12-21, on the Monday schedule, and passed: the KB came over HTTPS and printed
 `SHA256 verified`, and the acceptance + measure suite gave 49 passed, 5 skipped. It has not been
@@ -255,17 +255,23 @@ belt-and-braces rather than load-bearing. The lane therefore:
    knobs live at the top of that script; the committed baseline's
    median-of-3 band is degenerate (deterministic capture), so the tolerances
    are pure headroom for runner-vs-local float drift. A category the
-   candidate has and the committed baseline lacks (ticket 210's
-   `parameter_late`) is printed as `NEW` and not gated: the query count and
-   the aggregate are then compared over the committed categories only, until
-   a re-bless (`run_eval.py --write-baseline`) puts it into the baseline.
-   **The floor of `build_instruction` is looser since ticket 324 (25 Dec
-   2026):** seven build questions accept one more answer (the converter's own
-   page), and the committed baseline was recorded with the old answers. Until
-   the baseline is recorded anew at the publish of knowledge base 0.3.0, about
-   three build questions could be lost with this step still green; scores of
-   that category before and after are not comparable. See "Build questions:
-   the accepted answers grew" in [`eval/README.md`](../eval/README.md).
+   candidate has and the committed baseline lacks is printed as `NEW` and not
+   gated: the query count and the aggregate are then compared over the
+   committed categories only, until a re-bless (`run_eval.py --write-baseline`)
+   puts it into the baseline.
+   **Recorded anew on 27 December 2026, with knowledge base 0.3.0.** Since then
+   ticket 210's `parameter_late` is gated, and `build_instruction` is measured
+   with the answers ticket 324 added; its scores before and after are not
+   comparable ("Build questions: the accepted answers grew" in
+   [`eval/README.md`](../eval/README.md)).
+   **Two floors were lowered.** Python nDCG@10 went from 0.7048 to 0.6697,
+   within its tolerance (0.6548 was the lowest that passed); why was not looked
+   into. **How-to nDCG@10 went from 0.7215 to 0.6684**, below the lowest that
+   passed (0.6715). The owner accepted that drop, and only that one, in writing
+   on 26 December 2026: "Accept the drop". The how-to number counts a
+   piece as right by the words in it, and this knowledge base holds more such
+   pieces; a blind judged comparison found its answers not worse. The numbers
+   are in the pull request of release 0.3.0. Ticket 348 repairs the rule.
    Categories that start with `advisory_` are never gated, and
    `eval/advisory_queries.jsonl` is never the file of this step.
 

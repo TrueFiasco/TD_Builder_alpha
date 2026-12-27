@@ -1,7 +1,7 @@
 # KB — TD Builder knowledge base
 
 This folder is TD Builder's knowledge base. Most of it is **not committed to git** — the large
-generated artifacts (~180 MB extracted, ~108 MB zipped) ship as a single GitHub Release asset and are
+generated artifacts (~410 MB extracted, ~287 MiB zipped) ship as a single GitHub Release asset and are
 fetched on install, which keeps the repo lean.
 
 ## Populate it (one command)
@@ -10,7 +10,7 @@ fetched on install, which keeps the repo lean.
 .\.venv\Scripts\python.exe scripts\fetch_vector_db.py
 ```
 
-Downloads `td_builder_kb_v0.2.2.zip` over public HTTPS (no API key, no `gh`, no GitHub account),
+Downloads `td_builder_kb_v0.3.0.zip` over public HTTPS (no API key, no `gh`, no GitHub account),
 verifies its sha256, and extracts the runtime artifacts below into this folder. Re-running does
 nothing while that release is in place, and updates a KB fetched from an older one (the old files
 move to `previous-<date>/` here). `.\.venv\Scripts\python.exe scripts\check_deps.py` confirms the result.
@@ -23,12 +23,14 @@ afterwards; the server reads the knowledge base only when it starts.
 
 | File / dir | What it is | Ships how |
 |---|---|---|
-| `operators.json` (~36 MB) | Enriched operator specs — the source of truth for validation + lookups | **fetched** |
-| `operators.base.json.xz` (~1.3 MB) | The registry the KB was built from, for the next KB build; nothing else reads it. Releases after 0.2.2 | **fetched** |
-| `knowledge_graph_enhanced.gpickle` (~9 MB) | The knowledge graph (operators, params, examples, patterns) | **fetched** |
-| `vector_db/` (~43 MB) | ChromaDB vector store — 6,549 condensed pointer chunks, embedded with **all-MiniLM-L6-v2** (local, key-free) | **fetched** |
-| `lexical_index/bm25.pkl` (~8 MB) | BM25 lexical index backing hybrid (dense + sparse) retrieval | **fetched** |
-| `models/ms-marco-MiniLM-L-6-v2/` (~87 MB) | Bundled cross-encoder reranker (offline, key-free) | **fetched** |
+| `operators.json` (~38 MB) | Enriched operator specs — the source of truth for validation + lookups | **fetched** |
+| `operators.base.json.xz` (~1.3 MB) | The registry the KB was built from, for the next KB build; nothing else reads it | **fetched** |
+| `knowledge_graph_enhanced.gpickle` (~10 MB) | The knowledge graph (operators, params, examples, patterns) | **fetched** |
+| `vector_db/` (~53 MB) | ChromaDB vector store — 7,950 condensed pointer chunks, embedded with **all-MiniLM-L6-v2** (local, key-free) | **fetched** |
+| `lexical_index/bm25.pkl` (~11 MB) | BM25 lexical index backing hybrid (dense + sparse) retrieval | **fetched** |
+| `param_lane/` (~18 MB) | A vector for each parameter's own text. Nothing in 0.3.0 reads it: the search that does follows in 0.3.1 | **fetched** |
+| `models/ms-marco-MiniLM-L-6-v2/` (~175 MB) | Bundled cross-encoder reranker (offline, key-free). `model.safetensors` is what the server reads; `model.onnx` is not read by 0.3.0: the search that reads it follows in 0.3.1 | **fetched** |
+| `models/all-MiniLM-L6-v2/` (~87 MB) | The embedding model as `model.onnx`. Nothing in 0.3.0 reads it: the search that does follows in 0.3.1 | **fetched** |
 | `sources.lock.json` | Build provenance (pinned source revisions) | **fetched** |
 | `kb_receipt.json` | Load-time trust receipt — sha256 of the pickled artifacts, written by the fetch/build that produced them (machine-local, never committed) | written on fetch |
 | `wiki_supplemental/` | Hand-authored GLSL how-to guides (`Write_a_GLSL_TOP.md`, `Write_GLSL_POPs.md`, `Write_a_GLSL_Material.md`) | committed |
@@ -48,7 +50,7 @@ The `graphrag.json` chunk file from v0.1.x is gone — those chunks now live as 
 The vector store was built with `all-MiniLM-L6-v2` (384-dim). Query-time embedding **must** use the
 same model — it does by default (`EMBEDDING_PROVIDER=local` in `Config/.env`). Pointing the embedding
 provider at a cloud model would mismatch the store and break search. This is what keeps the whole
-system key-free. (The bundled `models/` reranker is a *cross-encoder*, not the embedder.)
+system key-free. (`models/` holds both: the embedder and the reranker, which is a *cross-encoder*.)
 
 ## Pickle integrity (load-time trust boundary)
 

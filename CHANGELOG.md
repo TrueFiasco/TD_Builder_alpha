@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **A wire that names more than an In or Out op of a palette or external_tox component is
+  refused by both tools** (ticket 294). `"from": "st/out1/out2"` was built at the top level
+  and written as given, and TouchDesigner has no such operator to take the wire from:
+  `td_validate` read `st` as the component, the build cut the path at its last slash and knew
+  no component `st/out1`.
+  - Where a component's name ends in a wire is one rule, `core/wires.loaded_end`, read by
+    both.
+  - The build checks the Out op and the In op a wire names as it reads the wires, whatever
+    stands at the other end and before it writes a file. An Out op that is not there
+    (`"st/nope"`) was built too when the wire went into a component the design defines.
+  - Of an `external_tox` component both tools say it without reading the file: its In and Out
+    ops lie directly inside it (`core/wires.too_deep`). `td_validate` called such a wire
+    valid, at every level. The advice is the component's own name, `"from": "st"`: the build
+    reads the .tox and takes its only Out op, or names those it has. A wire into a
+    conversion operator is built, now at every level: the build sets the operator's source
+    parameter from it, and `op('st/sub/noise1')` reads what no wire reaches. Both tools warn
+    in one sentence that nobody checked it (`core/wires.not_checked`).
+
 ## 0.3.0
 
 The first release that covers TouchDesigner 2025.33550, and a beta: what has been run and what has

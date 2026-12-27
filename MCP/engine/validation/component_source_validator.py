@@ -93,7 +93,8 @@ from core.component_registry import (  # noqa: E402
     unknown_component_message)
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
 from core.wires import (  # noqa: E402
-    below_root, connection_place, into_loaded, node_at, out_of_loaded, two_wires)
+    below_root, connection_place, into_loaded, loaded_end, node_at, out_of_loaded,
+    two_wires)
 
 _OUT_ALNUM = "out"
 _INPUT_CODES = {"no_inputs": "COMPONENT_HAS_NO_INPUTS", "unknown": "UNKNOWN_COMPONENT_INPUT",
@@ -444,10 +445,12 @@ class ComponentSourceValidator:
                         sev, msg, sugg = found
                         add(sev, "COMPONENT_AS_SOURCE", msg, place(i, "from"), sugg)
             else:
-                head, below = node_at(components, src)
-                iface, rest = components.get(head), "/".join(below)
+                head, rest = loaded_end(src or "", components)
+                iface = components.get(head)
                 if iface is not None and iface.get("kind") == "external_tox":
-                    unchecked.setdefault(head, []).append(label)
+                    # one from deeper inside is in ``unchecked_sources``, said below
+                    if "/" not in rest or not getattr(network_json, "unchecked_sources", None):
+                        unchecked.setdefault(head, []).append(label)
                 elif iface is not None and iface.get("kind") == "palette" and iface.get("known"):
                     outs = [o["name"] for o in iface.get("outputs") or []]
                     problem = out_of_loaded(head, iface.get("tox") or "", outs, False, rest,
@@ -491,8 +494,9 @@ class ComponentSourceValidator:
         for found in getattr(network_json, "unread_components", None) or []:
             add("warning", "EXTERNAL_TOX_NOT_CHECKED", found["sentence"], found["location"])
 
-        # A component one of its own parameters fills, at any depth: the sentence the build
-        # says too (core/wires.py, ticket 236).
+        # A component one of its own parameters fills, and an operator deep inside an
+        # external .tox that a conversion operator reads, at any depth: the sentence the
+        # build says too (core/wires.py ``not_checked``, tickets 236 and 294).
         for found in getattr(network_json, "unchecked_sources", None) or []:
             add("warning", "COMPONENT_NOT_CHECKED", found["sentence"], found["location"])
         # A parent wire beside an In or Out op that stays without a wire, and a wire between

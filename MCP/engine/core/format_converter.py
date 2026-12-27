@@ -462,6 +462,9 @@ class FormatConverter:
         # DATs whose text the design leaves to a file, a "file" nothing reads
         # (core/dat_files.py, ticket 237).
         network.dat_file_findings = _dat_files.findings(parts)
+        # A number or a wrong word on a switch, and true or false on a number
+        # (core/switch_values.py, ticket 275): a warning, in the words of the build's.
+        network.switch_findings = _menu_values.switch_findings(parts) if parts else []
         # Nodes the builder would put on top of each other, docked helper DATs included,
         # placed by the builder's own numbers and read by its own rules (core/node_layout.py:
         # the token the builder writes, the helpers it docks): advice, never an error.

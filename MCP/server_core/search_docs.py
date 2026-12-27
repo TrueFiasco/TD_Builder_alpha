@@ -197,6 +197,25 @@ class _QueryEncoder:
         return getattr(self._model, name)   # delegate every non-overridden attribute
 
 
+def _load_embedding_model(model_id, model_class=None):
+    """Load the embedder from the local cache; only if that fails, the old way.
+
+    Without ``local_files_only`` the load asks the network first, on every start.
+    The old call stays for a fresh install (it downloads the model once) and for
+    a sentence-transformers that does not take the argument.
+    """
+    model_class = model_class or SentenceTransformer
+    try:
+        model = model_class(model_id, local_files_only=True)
+    except Exception as e:
+        print(f"  Embedder not loaded from the local cache ({type(e).__name__}); loading as usual")
+    else:
+        print("  Embedder loaded from the local cache")
+        return model
+    # outside the except block: this call's errors surface as they did before
+    return model_class(model_id)
+
+
 class TDDocSearch:
     """Semantic search for TouchDesigner documentation"""
 
@@ -225,7 +244,7 @@ class TDDocSearch:
 
         # Load model, wrapped so QUERIES get the regime (prefix + normalize). The
         # wrapper is a pass-through for the shipped MiniLM/un-normalized control.
-        self.model = _QueryEncoder(SentenceTransformer(self.embedding_model),
+        self.model = _QueryEncoder(_load_embedding_model(self.embedding_model),
                                    query_prefix=self.embedding_query_prefix,
                                    normalize=self.embedding_normalize)
 

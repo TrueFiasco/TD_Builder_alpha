@@ -37,7 +37,7 @@ message rather than failing.
 ### Other
 | Tool | Purpose | Key inputs |
 |---|---|---|
-| `get_expert_prompt` | Load a specialized TD expert's prompt to apply its knowledge | `expert_name` (td_designer, network_builder, td_glsl_expert, td_python_expert, ui_expert, critic), `phase` (build/plan/self_improve) |
+| `get_expert_prompt` | Load a specialized TD expert's prompt to apply its knowledge. For a client that cannot load skills: a file of the `td-builder-howto` skill | `expert_name` (td_designer, network_builder, td_glsl_expert, td_python_expert, ui_expert, critic), `phase` (build/plan/self_improve); or `skill_file` (`list` names the files, `SKILL.md` is the core); `part` for an answer that comes in parts |
 | `get_server_info` | Server identity (version, Python, paths, live status) | — |
 
 ---

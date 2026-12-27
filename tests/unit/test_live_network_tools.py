@@ -225,8 +225,9 @@ def test_layout_lists_docked_dats_that_overlap(live, monkeypatch):
     assert not is_error
     assert "### Overlapping nodes" in text
     assert "'glsl1_info' (docked to glsl1) and 'glsl2_pixel' (docked to glsl2)" in text
-    nl = node_layout()
-    assert f"{nl.DOCK_DROP} below" in text and f"{nl.DOCK_STEP} apart" in text
+    # two DATs each: the step that clears them, once, and the call that moves a group
+    assert text.count("'glsl2' 320 to the right of 'glsl1'") == 1
+    assert "place(op('<path>'), x, y)" in text
 
 
 def test_layout_groups_are_the_engines_own(live, monkeypatch):

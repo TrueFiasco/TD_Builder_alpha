@@ -340,6 +340,11 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
             elif any(end.startswith(u) for u in unknown):
                 why = (f"the builder does not know how TouchDesigner stores the attribute '{end}' "
                        f"with this name or type")
+            elif layers:
+                why = (f"the build writes only {base}{item}top and {base}{item}bypass of a layer. "
+                       f"Its other fields (opacity, place, scale) come with a switch of the "
+                       f"operator such as enableopac, and the build does not know their names: "
+                       f"set them once the file is open")
             else:
                 why = (f"a {what} of this operator has no such field; it has "
                        + (", ".join(f"{base}{item}{e}" for e in ends) or "none"))

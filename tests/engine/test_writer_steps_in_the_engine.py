@@ -138,7 +138,10 @@ def test_the_builder_reads_a_value_with_the_engines_functions():
 @pytest.mark.parametrize("op_type, family, given, written", [
     ("lfo", "CHOP", "freq", "frequency"), ("lfo", "CHOP", "Type", "wavetype"),
     ("LFO", "chop", " FREQ ", "frequency"), ("composite", "TOP", "Operation", "operand"),
-    ("level", "TOP", "brightness", "brightness1"), ("transform", "TOP", "scale", "sx"),
+    ("level", "TOP", "brightness", "brightness1"),
+    # "scale" was here: it stands for sx and sy, and one value sets both (ticket 261;
+    # test_words_for_a_parameter.py holds it)
+    ("transform", "TOP", "scalex", "sx"),
 ])
 def test_an_alias_gives_the_parameters_own_name(op_type, family, given, written):
     assert param_names.resolve_param_name(op_type, family, given) == written
@@ -147,7 +150,7 @@ def test_an_alias_gives_the_parameters_own_name(op_type, family, given, written)
 @pytest.mark.parametrize("given, written", [
     ("Monochrome", "mono"), ("monochrome", "mono"), ("MONO", "mono"), ("period", "period"),
     ("amplitude", "amp"),                       # the alias table, before the KB
-    ("Resolution", "resolutionw"),              # the first parameter of that label
+    ("Resolution", "Resolution"),               # the label of two: neither is guessed (ticket 273)
     ("No Such Label", "No Such Label"), ("nosuch", "nosuch"),
 ])
 def test_a_display_name_gives_the_parameters_own_name(fake_kb, given, written):
@@ -160,18 +163,19 @@ def test_a_display_name_gives_the_parameters_own_name(fake_kb, given, written):
     ("noise", "TOP", "Monochrome", "mono"), ("blur", "TOP", "FilterSize", "size"),
     ("null", "CHOP", "CookType", "cooktype"), ("level", "TOP", "Brightness1", "brightness1"),
     ("noise", "TOP", "Period", "period"), ("rename", "CHOP", "renamefrom", "renamefrom"),
-    # a label with a space in it is not found: the name step compares it as it is given
-    ("blur", "TOP", "Filter Size", "Filter Size"), ("null", "CHOP", "Cook Type", "Cook Type"),
+    # a label as the dialog shows it, spaces and all (ticket 273)
+    ("blur", "TOP", "Filter Size", "size"), ("null", "CHOP", "Cook Type", "cooktype"),
     ("group", "POP", "group", "group"),
 ])
-def test_a_name_of_the_real_kb_resolves_as_before_the_move(op_type, family, given, written):
+def test_a_name_of_the_real_kb_resolves(op_type, family, given, written):
     assert param_names.resolve_param_name(op_type, family, given) == written
     assert resolver.resolve_param_name(op_type, family, given) == written
 
 
 def test_the_sibling_rule_keeps_a_name_that_would_land_on_another_one_given(fake_kb):
     """``type`` is LFO CHOP's alias of ``wavetype``. A design that gives both would write
-    the line ``wavetype`` twice; the name it gave is kept."""
+    the line ``wavetype`` twice; the name it gave is kept here, and the writer leaves the
+    value out (ticket 261: TouchDesigner has no ``type`` there)."""
     assert param_names.written_name("lfo", "CHOP:lfo", "type", {"type"}) == "wavetype"
     assert param_names.written_name("lfo", "CHOP:lfo", "type", {"type", "wavetype"}) == "type"
     assert param_names.written_name("lfo", "CHOP:lfo", "Type", {"type", "wavetype"}) == "Type"
@@ -205,7 +209,7 @@ def test_the_resolver_keeps_its_public_names():
 def test_the_value_maps_stay_where_they_were():
     """Ticket 104 moves the steps before the menu step. The menu step itself
     (``resolve_menu_value`` and the two value maps) is not touched until ticket 107."""
-    assert resolver.MENU_VALUE_MAP["operand"]["multiply"] == "mult"
+    assert resolver.MENU_VALUE_MAP["operand"]["mult"] == "multiply"
     assert resolver.resolve_menu_value("wavetype", "Sine") == "sin"
     assert tb.MENU_VALUE_MAP["perlin"] == "perlin2d"
     assert tb.resolve_menu_value is resolver.resolve_menu_value
@@ -223,7 +227,7 @@ def test_the_aliases_of_an_operator(fake_kb):
         "type": "type", "period": "period", "amp": "amp", "harmon": "harmon", "seed": "seed",
         "mono": "mono", "resolutionw": "resolutionw", "resolutionh": "resolutionh",
         "amplitude": "amp", "harmonics": "harmon", "monochrome": "mono",
-        "resolution": "resolutionw", "roughness": "rough", "exponent": "exp"}
+        "roughness": "rough", "exponent": "exp"}       # "resolution" is the label of two
 
 
 @pytest.mark.parametrize("params, op_file, taken, left", [
@@ -281,7 +285,7 @@ def test_an_alias_reaches_the_menu_step_under_the_name_written():
 
 def test_the_sibling_rule_is_applied_before_the_menu_step(fake_kb):
     assert _entries({"type": "Sine", "wavetype": "ramp"}, "CHOP:lfo", "lfo") == [
-        (menu_values.STEP, "type", "type", "Sine", None),
+        (menu_values.NO_PLACE, "type", "type", "Sine", None),       # left out (ticket 261)
         (menu_values.STEP, "wavetype", "wavetype", "ramp", None)]
 
 
@@ -297,8 +301,8 @@ def test_a_constant_object_an_expression_and_a_display_name(fake_kb):
         (menu_values.STEP, "harmon", "harmon", 0, "me.digits"),       # promoted
         (menu_values.STEP, "seed", "seed", "me.digits", None),        # a constant, as said
         (menu_values.STEP, "Monochrome", "mono", True, None),
-        # the alias lands on ``amp``, which the design gives too: the sibling rule
-        (menu_values.STEP, "Amplitude", "Amplitude", "big", "me.digits")]
+        # the alias lands on ``amp``, which the design gives too: left out (ticket 261)
+        (menu_values.NO_PLACE, "Amplitude", "Amplitude", "big", "me.digits")]
 
 
 def test_the_list_forms_leave_before_the_menu_step(fake_kb):
@@ -352,6 +356,10 @@ def _lines(params, td_type, op_type):
             list(b.build_warnings), list(b._adjusted))
 
 
+# Ticket 261: no line for a word beside the parameter's own name. TouchDesigner has no
+# parameter of that name and dropped the line without a word.
+_BESIDE = ("'n1': \"{0}\" is another word for {1}, which the design gives too, so {2} was left "
+           "out: {1} counts.")
 _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left out. Use the "
              "parameter's own name (get_operator_info lists them).")
 
@@ -362,14 +370,14 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
      ["frequency 0 2", "wavetype 0 sin"], [],
      ["n1: freq written as frequency",
       "n1: type written as wavetype with value 'Sine' written as 'sin'"]),
-    ({"Operation": "multiply"}, "TOP:comp", "composite", ["operand 0 mult"], [],
-     ["n1: Operation written as operand with value 'multiply' written as 'mult'"]),
+    ({"Operation": "mult"}, "TOP:comp", "composite", ["operand 0 multiply"], [],
+     ["n1: Operation written as operand with value 'mult' written as 'multiply'"]),
     ({"Monochrome": True}, "TOP:noise", "noise", ["mono 0 on"], [],
      ["n1: Monochrome written as mono"]),
     ({"Monochrome": True, "mono": False}, "TOP:noise", "noise",
-     ["Monochrome 0 on", "mono 0 off"], [], []),
+     ["mono 0 off"], [_BESIDE.format("Monochrome", "mono", "true")], []),
     ({"type": "Sine", "wavetype": "ramp"}, "CHOP:lfo", "lfo",
-     ["type 0 Sine", "wavetype 0 ramp"], [], []),
+     ["wavetype 0 ramp"], [_BESIDE.format("type", "wavetype", '"Sine"')], []),
     # Ticket 248: ``group`` is the number of blocks of the Group POP's input groups, and a
     # text is no number of blocks, so it is left out, and said.
     ({"group": "a", "grname": "b"}, "POP:group", "group", ["grname 0 b"],
@@ -381,21 +389,22 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
       "seed": {"value": "me.digits", "mode": "constant"}}, "TOP:noise", "noise",
      ["type 0 sparse", "period 0 7", "amp 49 0 absTime.seconds", "harmon 49 0 me.digits",
       "seed 0 me.digits"], [], []),
+    # ticket 254: a parameter of one field gets the first value (the rest is named before
+    # the build, by design_parts' left_over)
     ({"resolution": [1280, 720], "t": [1, 2, 3], "fromrange": [0, 1], "period": [1, 2]},
      "TOP:noise", "noise",
      ["resolutionw 0 1280", "resolutionh 0 720", "tx 0 1", "ty 0 2", "tz 0 3",
-      "fromrange1 0 0", "fromrange2 0 1", 'period 0 "[1, 2]"'],
-     ["'n1': 'period' was given a list, which the builder cannot split for this parameter; "
-      "it was written as the text '[1, 2]'. 'period' takes one value: give it one."], []),
+      "fromrange1 0 0", "fromrange2 0 1", "period 0 1"], [], []),
     ({"No Such Label": 3, "mono": True}, "TOP:noise", "noise", ["mono 0 on"],
      [_LEFT_OUT.format("No Such Label")], []),
     ({"Group Name": "a"}, "POP:group", "group", [], [_LEFT_OUT.format("Group Name")], []),
     ({"externaltox": "me.tox", "file": "ext.assets/x.tox"}, "COMP:base", "base",
      ["externaltox 0 me.tox", "file 49 0 ext.assets/x.tox"], [], []),
-    ({"t": [1, {"expr": "me.digits"}, "op('a')[0]"], "const": [{"value": 2}, "me.digits"]},
+    # ``const`` wrote const1, which no operator has (ticket 254): a numbered list of the table
+    ({"t": [1, {"expr": "me.digits"}, "op('a')[0]"], "torange": [{"value": 2}, "me.digits"]},
      "TOP:noise", "noise",
-     ["tx 0 1", "ty 49 0 me.digits", "tz 49 0 op('a')[0]", "const1 0 2",
-      "const2 49 0 me.digits"], [], []),
+     ["tx 0 1", "ty 49 0 me.digits", "tz 49 0 op('a')[0]", "torange1 0 2",
+      "torange2 49 0 me.digits"], [], []),
 ])
 def test_the_writer_writes_what_it_wrote_before_the_move(params, td_type, op_type, lines,
                                                          warnings, adjusted):
@@ -525,8 +534,9 @@ def test_the_links_of_a_glsl_top_with_uniforms_are_taken_out():
                                        "resolution": [64, 64]}
     assert _given(glsl, linked=["computedat"]) == _given(glsl)
     # a link the design sets to the name of a DAT is the design's own and is written
+    # (and with no pixel shader beside it, its shader is the one that runs: ticket 276)
     named = dict(glsl, parameters={"computedat": "my_compute", "seed": 1})
-    assert _given(named) == {"computedat": "my_compute", "seed": 1}
+    assert _given(named) == {"computedat": "my_compute", "seed": 1, "mode": "compute"}
     # the design's own DAT of the helper's name is linked wherever it stands (ticket 160)
     dat = {"name": "g1_compute", "type": "text", "family": "DAT"}
     for both in ((dat, glsl), (glsl, dat)):

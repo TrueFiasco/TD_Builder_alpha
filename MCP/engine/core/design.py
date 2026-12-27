@@ -94,7 +94,8 @@ DESIGN_LISTS = ("operators", "containers", "connections")
 _BESIDE_THE_WRAPPER = DESIGN_LISTS + ("table_data", "expressions")
 # Every key td_validate or a build reads at the top of a design. Any other one is named
 # (``wrapper_problems``, ``unread_notes``): a misspelt "operators" was an empty design.
-TOP_KEYS = _BESIDE_THE_WRAPPER + ("resolution", "project", "standalone", "meta", "format_layer")
+TOP_KEYS = _BESIDE_THE_WRAPPER + ("resolution", "project", "standalone", "keep_helpers", "meta",
+                                    "format_layer")
 # What a canonical file (td_convert's compact form) always has, an empty project's too.
 CANONICAL_LISTS = ("string_table", "compressed_nodes")
 # The keys that give a component its custom parameters (core/custom_pars.py).
@@ -272,11 +273,30 @@ def yes_or_no(value) -> Optional[bool]:
     return bool(value) if isinstance(value, (bool, int, float)) and value in (0, 1) else None
 
 
-def standalone(network: dict) -> bool:
-    """A build of this design puts the text of its DATs into the built file: yes, unless the
-    design says no. Left out and ``null`` are the same."""
+# Which DATs a build links to a file beside the built one when the design does not say
+# ``"standalone"``. THE ONE PLACE for the default (owner ruling of 26 December 2026, ticket
+# 336: the text is embedded AND linked). Every build puts the text inside the built file; this
+# decides only about the file beside it.
+#   "named"   a Text, Table or Execute DAT for which the design names a "file"
+#   "helper"  the shader, script and table DATs a build docks to an operator, where the design
+#             gives one a text: the build names their files (``design_parts.linked_name``). One
+#             that holds only its default text gets no file in any build (owner ruling)
+# An empty set is a default of one file. A Text or Table DAT of the design with a text and no
+# "file" gets none in any build: nobody has named one.
+LINKED_BY_DEFAULT = frozenset(("named", "helper"))
+
+
+def linked(network: dict, kind: str) -> bool:
+    """A build of this design links the DATs of ``kind`` (``LINKED_BY_DEFAULT``) to files
+    beside the built one: with ``"standalone": false`` all of them, with ``true`` none. Left
+    out and ``null`` are the same."""
     given = network.get("standalone")
-    return given is None or yes_or_no(given) is not False
+    return kind in LINKED_BY_DEFAULT if given is None else yes_or_no(given) is False
+
+
+def standalone(network: dict) -> bool:
+    """A build of this design is one file, with nothing beside it that it links."""
+    return not (linked(network, "named") or linked(network, "helper"))
 
 
 def standalone_problems(network: dict) -> List[str]:
@@ -287,8 +307,8 @@ def standalone_problems(network: dict) -> List[str]:
     if given is None or yes_or_no(given) is not None:
         return []
     return [f'"standalone" must be true or false, and it is {json.dumps(given, default=str)[:60]}. '
-            f'true, as when it is left out, puts the text of every shader, script and table into '
-            f'the built file; false links it as files beside it.']
+            f'true puts the text of every shader, script and table into the built file alone; '
+            f'false links it to files beside that one as well.']
 
 
 def not_an_object(design) -> str:
@@ -1167,6 +1187,8 @@ class Design:
         self.made: Dict[int, dict] = {}       # the components made up for a "parent"
         self._order: List[Node] = []
         self._by_id: Dict[int, Node] = {}
+        self._words = None
+        self._by_path: Optional[Dict[tuple, Node]] = None
 
     def walk(self) -> Iterator[Node]:
         """Every node, in the order the builder writes them: a node, then everything in
@@ -1200,6 +1222,25 @@ class Design:
         if self._place is None:
             self._place = _places(self.given_design)
         return self._place.get(id(self.own(node.raw if isinstance(node, Node) else node)), "")
+
+    @property
+    def words(self):
+        """What the texts of the design may reach by a name (core/design_words.py)."""
+        if self._words is None:
+            from . import design_words
+            self._words = design_words.Words(self.network)
+        return self._words
+
+    def said_around(self, raw: dict, key: str):
+        """The value of ``key`` for the operator ``raw``: its own, else that of the nearest
+        component around it that gives one, else the design's. None when nobody says."""
+        if self._by_path is None:
+            self._by_path = {node.scope + (node.name,): node for node in self._order}
+        node = self.node_of(raw)
+        scope = node.scope if node is not None else ()
+        around = [self._by_path.get(scope[:n]) for n in range(len(scope), 0, -1)]
+        levels = [raw] + [one.raw for one in around if one is not None] + [self.network]
+        return next((level[key] for level in levels if level.get(key) is not None), None)
 
     def scopes(self) -> Dict[tuple, List[Node]]:
         """{scope: its nodes in the order they are written}; ``()`` is the top level."""

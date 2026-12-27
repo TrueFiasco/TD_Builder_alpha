@@ -82,9 +82,9 @@ def _op(kind, family, name, **kw):
 
 
 def _host(token, **kw):
-    """The operator of ``token``, called h1."""
+    """The operator of ``token``, called h1, with every helper it has (ticket 337)."""
     family, kind = token.split(":")
-    return _op(kind, family, "h1", **kw)
+    return _op(kind, family, "h1", keep_helpers=True, **kw)
 
 
 def _design(*ops, nested=False, linked=False):
@@ -231,14 +231,15 @@ def test_td_validate_says_nothing_of_a_name_the_build_makes(token, slot, spec):
 
 @pytest.mark.requires_kb
 @BOTH
-@pytest.mark.parametrize("token, suffix, param", [("CHOP:timer", "_callbacks", "callbacks"),
-                                                  ("TOP:glsl", "_pixel", "pixeldat"),
-                                                  ("TOP:ramp", "_keys", "dat")])
-def test_a_linked_build_links_the_helpers_file(tmp_path, can_pack, token, suffix, param, tox):
+@pytest.mark.parametrize("token, suffix, param, text", [
+    ("CHOP:timer", "_callbacks", "callbacks", {"callbacks": "def onDone(*a):\n    return\n"}),
+    ("TOP:glsl", "_pixel", "pixeldat", {"shader": "// a shader\n"}),
+    ("TOP:ramp", "_keys", "dat", {"keys": [["pos", "r"], ["0", "1"]]})])
+def test_a_linked_build_links_the_helpers_file(tmp_path, can_pack, token, suffix, param, text, tox):
     usual = "h1" + suffix
     named, where = _build(tmp_path / "named", _design(
-        _host(token, parameters={param: usual}), linked=True), tox)
-    plain, there = _build(tmp_path / "plain", _design(_host(token), linked=True), tox)
+        _host(token, parameters={param: usual}, **text), linked=True), tox)
+    plain, there = _build(tmp_path / "plain", _design(_host(token, **text), linked=True), tox)
     assert _values(where / f"{usual}.parm")["file"] == _values(there / f"{usual}.parm")["file"]
     assert sorted(named._linked_files) == sorted(plain._linked_files) != []
 
@@ -707,7 +708,7 @@ def test_each_shader_of_a_glsl_copy_pop_is_written_from_its_field(tmp_path, tox,
     """The fields the refusal for ``shader`` names (ticket 270) do what it says."""
     _b, where = _build(tmp_path, _design(_op("glslcopy", "POP", "g1", **{field: SHADER})), tox)
     assert parts.read_text_file(where / f"g1_{field}.text") == SHADER
-    others = {"ptCompute", "vertCompute", "primCompute"} - {field}
+    others = {"ptCompute"} - {field}        # (the two that do not run are left out, ticket 337)
     assert all(parts.read_text_file(where / f"g1_{o}.text") != SHADER for o in others)
 
 

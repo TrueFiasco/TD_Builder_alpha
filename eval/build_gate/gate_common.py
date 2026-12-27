@@ -77,15 +77,12 @@ GATE_VERSION = "0.1.0"
 # re-ground fixes its param data) simply turns any lingering failure back into a
 # principled signal, which is the intent.
 #
-# Two residual classes remain after W3a's builder fixes (7 of the prior 14 fixed:
-# Trim/Blur/HSV stale aliases + Group/Pulse/GLSL-POP/Topology resolver-collision guard):
+# One residual class remains after W3a's builder fixes (7 of the prior 14 fixed:
+# Trim/Blur/HSV stale aliases + Group/Pulse/GLSL-POP/Topology resolver-collision guard)
+# and ticket 260 (Convert DAT and Merge DAT: a backslash is written as TD saves it):
 #   * kb_param_data       — KB/operators.json ships the WRONG/typo'd param code; the
 #                           resolver faithfully maps to it. Fix belongs to a KB param
 #                           re-ground (operators.regrounded.json line), NOT builder code.
-#   * serialization_escaping — TD escapes a backslash in a .parm STRING value ('\\t');
-#                           the builder emits it raw ('\t'). A low-severity round-trip
-#                           fidelity gap on backslash-bearing values; deferred rather than
-#                           touch the W2b-stabilised canonical _parm_line serializer.
 # ---------------------------------------------------------------------------
 EXPECTED_RESIDUALS = {
     "Lookup DAT": {"cls": "kb_param_data", "codes": ["valuelocation"],
@@ -98,10 +95,6 @@ EXPECTED_RESIDUALS = {
                     "reason": "KB resolves 'applyto' to the wrong code 'coord'."},
     "Bloom TOP": {"cls": "kb_param_data", "codes": ["inputimage"],
                   "reason": "KB carries 'inputimage0'; live TD uses 'inputimage'."},
-    "Convert DAT": {"cls": "serialization_escaping", "codes": ["delimiters", "spacers"],
-                    "reason": "backslash not escaped in .parm string value ('\\\\t' vs '\\t')."},
-    "Merge DAT": {"cls": "serialization_escaping", "codes": ["spacer"],
-                  "reason": "backslash not escaped in .parm string value ('\\\\t' vs '\\t')."},
 }
 
 

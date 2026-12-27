@@ -19,15 +19,13 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import parm_text
 from .unpacking import half_expanded, unpack
 
 # toeexpand hang-guard for the BUILD path. 120s matched the harvest offline phase across
 # all 277 shipped palette items with zero timeouts; the interactive expand_toe_file tool
 # keeps its own, longer budget.
 EXTERNAL_MANIFEST_TIMEOUT_S = 120
-
-
-_BLANK = re.compile(r"[ \t]")
 
 
 class ComponentManifestError(Exception):
@@ -39,137 +37,12 @@ class ComponentManifestError(Exception):
         self.kind = kind
 
 
-def parm_quoted_fields(line: str):
-    """Quote-aware field scanner for TD's .parm/.cparm serialization:
-    ``[(field, was_quoted)]``. Fields are whitespace-separated; a field
-    containing spaces is quote-wrapped (double AND single quoting both occur:
-    "Blur Size", 'none'), and an embedded quote of the ACTIVE kind is escaped
-    as \\q (ground truth: masterRadioMenu.tox 'Menulabels'/'Tableformat',
-    TD 2025.32820) — which unescapes to the bare quote. Every other backslash
-    is literal (Windows-path values survive verbatim; the other quote kind is
-    embedded UNescaped, e.g. "x == 'y'"). Unknown residual: a quoted value
-    ENDING in a literal backslash would need \\\\" from TD — no such sample
-    exists in the 2025.32820 palette, so that shape stays unspecified.
-
-    SINGLE SOURCE for the quoting convention (A1/A2): the Δ7 .cparm tokenizer
-    in kb_build/user_components binds to this same function — do not fork."""
-    return [(field, quoted) for field, quoted, _start, _end in _parm_field_spans(line)]
-
-
-def _parm_field_spans(line: str):
-    """The scanner behind parm_quoted_fields: ``[(field, was_quoted, start, end)]``, so
-    ``line[start:end]`` is the field as the file has it, quotes and escapes included."""
-    toks = []
-    i, n = 0, len(line)
-    while i < n:
-        ch = line[i]
-        if ch in " \t":
-            i += 1
-            continue
-        start = i
-        if ch in "\"'":
-            q = ch
-            i += 1
-            buf = []
-            while i < n:
-                c = line[i]
-                if c == "\\" and i + 1 < n and line[i + 1] == q:
-                    buf.append(q)          # \q -> embedded quote
-                    i += 2
-                    continue
-                if c == q:                 # closing quote
-                    i += 1
-                    break
-                buf.append(c)
-                i += 1
-            # unterminated quote: the accumulated rest is taken verbatim
-            toks.append(("".join(buf), True, start, i))
-        else:
-            j = i
-            while j < n and line[j] not in " \t":
-                j += 1
-            toks.append((line[i:j], False, start, j))
-            i = j
-    return toks
-
-
-def quoted_lines(text: str) -> list:
-    """The lines of a .parm, .cparm or .n file, where a quoted text goes on over a line end
-    (ticket 252: a title of two lines came back as its first one, and the second as a
-    parameter that does not exist). Only a line feed ends a line. A quote that never closes,
-    or closes in the middle of a word, is a character like any other, so one damaged line
-    costs no other."""
-    lines, start = [], 0
-    while start < len(text):
-        at, end = start, _line_end(text, start)
-        while (at := _after_open_quote(text, at, end)) is not None:
-            end = _line_end(text, at)
-        lines.append(text[start:end])
-        start = end + 1
-    return lines
-
-
-def _line_end(text: str, at: int) -> int:
-    end = text.find("\n", at)
-    return len(text) if end < 0 else end
-
-
-def _after_open_quote(text: str, at: int, end: int):
-    """The place after a quoted text that begins between ``at`` and ``end``, the end of the
-    line, and closes on a later line; None when there is none. Quotes as _parm_field_spans
-    reads them."""
-    while at < end:
-        if text[at] in " \t":
-            at += 1
-        elif text[at] in "\"'":
-            close = text.find(text[at], at + 1)
-            while close > 0 and text[close - 1] == "\\":       # an embedded quote
-                close = text.find(text[at], close + 1)
-            if close < 0:
-                return None
-            if close > end:
-                return close + 1 if text[close + 1:close + 2] in ("", *" \t\r\n") else None
-            at = close + 1
-        else:
-            blank = _BLANK.search(text, at, end)
-            at = blank.start() if blank else end
-    return None
-
-
-def constant_and_text(tail: str):
-    """``(the constant, the texts saved after it)`` of what follows the mode number on a
-    .parm line. The constant is the first field; a quoted one keeps its spaces and line ends.
-    Code that only begins with a quote ('a'+str(b)) is no quoted field."""
-    word = tail.split(None, 1)[0]
-    cut = max(len(word), _parm_field_spans(tail)[0][3]) if tail[0] in "\"'" else len(word)
-    return tail[:cut], tail[cut:].strip()
-
-
-def _parm_effective_constant(raw: str, first_field_only: bool = False) -> str:
-    """Effective saved CONSTANT from a .parm value tail (A2). The lossless
-    parser splits .parm lines on whitespace only, so a quoted constant with
-    spaces reaches us either truncated at its first space (expression modes:
-    the remainder glued onto the expression payload) or with its quote
-    wrapping intact (constant modes hold the raw tail). Re-scan with the
-    quote-aware field scanner and return the first field (expression modes) /
-    the sole field (constant modes); fall back to the input verbatim when the
-    shape is not confidently recoverable. Caveat: rejoining value+expression
-    collapses a whitespace RUN at the first field boundary to one space (the
-    parser discarded the raw line); palette ground-truth values carry single
-    spaces only."""
-    fields = parm_quoted_fields(raw)
-    if not fields:
-        return raw
-    if first_field_only or len(fields) == 1:
-        return fields[0][0]
-    return raw
-
-
 # The mode number of a .parm line says which texts follow the constant, in this order:
 # the expression, the binding, and a custom parameter's default binding. Counted on every
 # saved line of the 2025.33070 and 2025.33550 palettes: the bits give the number of texts
-# on all but 103 of 457,000 lines each, and those 103 are lines parm_quoted_fields splits
-# in the wrong place (text that goes on right after a closing quote).
+# on all but 103 of 457,000 lines each. The reader of that count took a single quote for a
+# quotation mark and split code such as 'a'+str(b); core/parm_text.py does not, and none of
+# the 31,600 saved lines read with it disagrees (ticket 260).
 _PARM_TEXT_BITS = (0x10, 0x200, 0x200000)
 _PARM_BINDING_BIT = 0x200
 
@@ -190,50 +63,42 @@ def _parm_text_in_use(td_mode) -> bool:
     return td_mode is None or _parm_mode(td_mode) in ("expression", "bind")
 
 
-def _parm_driving_text(texts, td_mode) -> str:
-    """The one text that drives a parameter, from the texts saved after its constant
-    (ticket 90: joined, a bound parameter read "X X", which is no Python). The binding
-    when the parameter is bound, else the first text saved. When the mode number does not
-    account for the texts, nothing is dropped: all, joined."""
-    bits = [b for b in _PARM_TEXT_BITS if (td_mode or 0) & b]
-    if len(texts) < 2 or len(texts) != len(bits):
-        return " ".join(texts)
-    if _parm_mode(td_mode) == "bind" and _PARM_BINDING_BIT in bits:
-        return texts[bits.index(_PARM_BINDING_BIT)]
-    return texts[0]
+def parameter_line(line: str):
+    """``(name, mode number, constant, text)`` of one line of a .parm file, None for a line
+    of another kind. Constant and text are what TouchDesigner reads, without the file's own
+    quotes and backslashes (core/parm_text.py).
+
+    ``text`` is the one of the texts after the constant that drives the parameter (ticket 90:
+    joined, a bound parameter read "X X", which is no Python): the binding when it is bound,
+    else the first; "" when none is saved. Where the mode number does not account for the
+    fields, as with an old line whose spaces stand in no quotes, nothing is dropped: the rest
+    of the line, whole."""
+    found = parm_text.fields(line)
+    if len(found) < 3 or not re.fullmatch(r"-?\d+", found[1][0]):
+        return None
+    name, mode = found[0][0], int(found[1][0])
+    bits = [b for b in _PARM_TEXT_BITS if mode & b]
+    if not bits:                                     # no text saved: all of it is the constant
+        return name, mode, found[2][0] if len(found) == 3 else line[found[2][2]:], ""
+    constant, texts = found[2][0], found[3:]
+    if len(texts) != len(bits):
+        return name, mode, constant, line[texts[0][2]:] if texts else ""
+    bound = _parm_mode(mode) == "bind" and _PARM_BINDING_BIT in bits
+    return name, mode, constant, texts[bits.index(_PARM_BINDING_BIT) if bound else 0][0]
 
 
 def saved_parameter(pval):
     """``(mode, value)``: what a parameter read from a .parm file runs on, for
-    expand_toe_file's summary (ticket 134). The rules are the ones register_component's
-    record goes by: _parm_text_in_use says whether a text or the constant counts,
-    _parm_driving_text which text. A text that is saved but not in use is left out. An
-    exported parameter ("reference") gives its own constant; the file does not hold the
-    exported value. Constants and texts are shown as the file has them, quotes included.
-    The parser cuts a quoted constant at its first space, so the line's tail is put
-    together again and split by the field scanner."""
+    expand_toe_file's summary (ticket 134): its text where _parm_text_in_use says so, as in
+    register_component's record, else its constant. A text that is saved but not in use is
+    left out. An exported parameter ("reference") gives its own constant; the file does not
+    hold the exported value."""
     value, text, td_mode = pval.value, pval.expression, pval.td_mode
     if td_mode is None:                              # not from a .parm file
         return ("expression", text) if text else ("constant", value)
-    in_use = _parm_text_in_use(td_mode)
-    mode = _parm_mode(td_mode)
-    own = "constant" if in_use else mode             # the name for a constant given back
-    if not text:
-        return own, value
-    raw = f"{value} {text}"
-    bits = sum(1 for b in _PARM_TEXT_BITS if td_mode & b)
-    if not bits:                                     # no text saved: all of it is the constant
-        return own, raw
-    # The parser's cut is right unless it fell inside a quoted constant. Code that only
-    # begins with a quote ('a'+str(b)) is no quoted field: TouchDesigner does not wrap it.
-    cut = max(len(value), _parm_field_spans(raw)[0][3])
-    constant, text = raw[:cut], raw[cut:].strip()
-    if not in_use or not text:
-        return own, constant
-    texts = [text[start:end] for _f, _q, start, end in _parm_field_spans(text)]
-    if bits == 1 or len(texts) != bits:              # one text, or not split as written
-        return mode, text
-    return mode, _parm_driving_text(texts, td_mode)
+    if not _parm_text_in_use(td_mode):
+        return _parm_mode(td_mode), value
+    return (_parm_mode(td_mode), text) if text else ("constant", value)
 
 
 def _engine_imports():
@@ -254,6 +119,75 @@ def _engine_imports():
     return parse_toe_lossless, resolve_td_tool, td_tool_missing_error
 
 
+def _listed(network) -> list:
+    """Every operator of a parsed file: its path, parent, name, base type, family, type and
+    depth."""
+    ops = []
+    for op in network.operators:
+        ot = op.op_type or (f"{op.family.value}:{op.type}" if getattr(op, "family", None)
+                            else getattr(op, "type", "")) or ""
+        path = op.path.rstrip("/")
+        if not path.startswith("/"):
+            path = "/" + path
+        ops.append({
+            "path": path,
+            "parent": path.rsplit("/", 1)[0],   # "" for depth-1 ops
+            "name": path.split("/")[-1],
+            "base": ot.split(":")[-1].lower() if ":" in ot else ot.lower(),
+            "fam": ot.split(":")[0].upper() if ":" in ot else "",
+            "op_type": ot,
+            "depth": path.count("/"),
+        })
+    return ops
+
+
+def _root(network, ops):
+    """The file's root COMP, or None. For a parsed .toe prefer the declared root
+    (metadata.root_comp, usually project1) so utility trees like /local can't win the
+    tie-break; otherwise the shallowest COMP, ties broken by most descendants."""
+    comps = [o for o in ops if o["fam"] == "COMP"]
+    if not comps:
+        return None
+    root = None
+    if getattr(getattr(network, "metadata", None), "mode", None) == "toe":
+        root_name = getattr(network.metadata, "root_comp", None) or "project1"
+        root = next((o for o in comps if o["depth"] == 1 and o["name"] == root_name), None)
+    if root is None:
+        min_depth = min(o["depth"] for o in comps)
+        top = [o for o in comps if o["depth"] == min_depth]
+        root = max(top, key=lambda c: sum(
+            1 for o in ops if o["path"].startswith(c["path"] + "/")))
+    return root
+
+
+def _connectors(ops, scope: str):
+    """(In ops, Out ops) directly inside the component at ``scope``, by name."""
+    return tuple(sorted(({"name": o["name"], "op_type": o["op_type"]} for o in ops
+                         if o["parent"] == scope and o["base"] == base),
+                        key=lambda x: x["name"]) for base in ("in", "out"))
+
+
+def components_inside(network) -> dict:
+    """``{"root": the root's name, "components": {path below the root: {"inputs",
+    "outputs"}}}``: the In and Out ops of every component of a file, "" being the root's
+    own. For a component that is loaded with ``subcompname``: TouchDesigner loads the one of
+    that name in place of the root (ticket 267). {} when the file has no component."""
+    ops = _listed(network)
+    root = _root(network, ops)
+    if root is None:
+        return {}
+    ends = {o["path"]: {"inputs": [], "outputs": []} for o in ops if o["fam"] == "COMP"}
+    for o in ops:
+        side = {"in": "inputs", "out": "outputs"}.get(o["base"])
+        if side and o["parent"] in ends:
+            ends[o["parent"]][side].append({"name": o["name"], "op_type": o["op_type"]})
+    top = root["path"]
+    return {"root": root["name"], "components": {
+        path[len(top) + 1:]: {side: sorted(got, key=lambda x: x["name"])
+                              for side, got in found.items()}
+        for path, found in ends.items() if path == top or path.startswith(top + "/")}}
+
+
 def component_manifest(network) -> dict:
     """Extract a reusable component's interface (Round-4 #1b).
 
@@ -267,40 +201,14 @@ def component_manifest(network) -> dict:
     whole-network. The manifest lets an LLM wire a component referenced via `external_tox`
     without re-expanding it. Surfaced as the `manifest` field of
     expand_toe_file(mode='summary')."""
-    ops, families = [], {}
-    for op in network.operators:
-        ot = op.op_type or (f"{op.family.value}:{op.type}" if getattr(op, "family", None)
-                            else getattr(op, "type", "")) or ""
-        path = op.path.rstrip("/")
-        if not path.startswith("/"):
-            path = "/" + path
-        fam = ot.split(":")[0] if ":" in ot else ""
+    ops, families = _listed(network), {}
+    for o in ops:
+        fam = o["op_type"].split(":")[0] if ":" in o["op_type"] else ""
         if fam:
             families[fam] = families.get(fam, 0) + 1
-        ops.append({
-            "path": path,
-            "parent": path.rsplit("/", 1)[0],   # "" for depth-1 ops
-            "name": path.split("/")[-1],
-            "base": ot.split(":")[-1].lower() if ":" in ot else ot.lower(),
-            "fam": fam.upper(),
-            "op_type": ot,
-            "depth": path.count("/"),
-        })
 
-    # Interface COMP: the root COMP. For a parsed .toe prefer the declared root
-    # (metadata.root_comp, usually project1) so utility trees like /local can't win
-    # the tie-break; otherwise the shallowest COMP, ties broken by most descendants.
-    root = None
-    comps = [o for o in ops if o["fam"] == "COMP"]
-    if comps:
-        if getattr(getattr(network, "metadata", None), "mode", None) == "toe":
-            root_name = getattr(network.metadata, "root_comp", None) or "project1"
-            root = next((o for o in comps if o["depth"] == 1 and o["name"] == root_name), None)
-        if root is None:
-            min_depth = min(o["depth"] for o in comps)
-            top = [o for o in comps if o["depth"] == min_depth]
-            root = max(top, key=lambda c: sum(
-                1 for o in ops if o["path"].startswith(c["path"] + "/")))
+    # Interface COMP: the root COMP.
+    root = _root(network, ops)
 
     wrapper = False
     if root is not None:
@@ -320,12 +228,7 @@ def component_manifest(network) -> dict:
     else:
         scope = ""
 
-    inputs = [{"name": o["name"], "op_type": o["op_type"]}
-              for o in ops if o["parent"] == scope and o["base"] == "in"]
-    outputs = [{"name": o["name"], "op_type": o["op_type"]}
-               for o in ops if o["parent"] == scope and o["base"] == "out"]
-    inputs.sort(key=lambda x: x["name"])
-    outputs.sort(key=lambda x: x["name"])
+    inputs, outputs = _connectors(ops, scope)
     return {
         "inputs": inputs,
         "outputs": outputs,
@@ -374,8 +277,9 @@ def offline_entry(manifest: dict, inner_type: str, *, source: str, tox_path: str
 def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) -> dict:
     """toeexpand + lossless-parse a .tox (or already-expanded .dir) and return
     `{"manifest": <component_manifest dict>, "inner_type": str, "subcompname": str|None,
-    "contained_operators": [str], "interface_files": {"cparm": str|None,
-    "parm_values": {name: str}, "parm_expressions": {name: str}}}`.
+    "contained_operators": [str], "parts": <components_inside dict or None>,
+    "interface_files": {"cparm": str|None, "parm_values": {name: str},
+    "parm_expressions": {name: str}}}`.
 
     `inner_type` is the op_type of the COMP at the manifest's interface_path (the token a
     placeholder .n would carry); `subcompname` is the wrapper's inner-comp leaf name when
@@ -430,6 +334,7 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
         try:
             network = parse_toe_lossless(toe_dir, registry=None, verbose=False, name=src.name)
             man = component_manifest(network)
+            parts = components_inside(network) or None
         except ComponentManifestError:
             raise
         except Exception as pe:
@@ -459,27 +364,17 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
             if cf is not None and not getattr(cf, "is_binary", False):
                 cparm_text = cf.content
             for pname, pval in (getattr(iface_op, "parameters", None) or {}).items():
-                # A2: undo the lossless parser's whitespace-only split before a
-                # value becomes a durable user-facing default — a quoted
-                # constant with spaces must not commit truncated/quote-mangled
-                # (moviePlayer.tox 'File').
                 if isinstance(pval, str):
-                    parm_values[pname] = _parm_effective_constant(pval)
+                    parm_values[pname] = pval
                 elif hasattr(pval, "value") and isinstance(getattr(pval, "value"), str):
-                    expr = getattr(pval, "expression", None)
-                    raw = pval.value + (" " + expr
-                                        if isinstance(expr, str) and expr else "")
-                    parm_values[pname] = _parm_effective_constant(
-                        raw, first_field_only=True)
-                    # AM4: a field after the constant is the par's expression
+                    parm_values[pname] = pval.value
+                    # AM4: the text after the constant is the par's expression
                     # (or bind) text. While the par runs on it, the constant is
                     # only TD's last cached value; in constant mode it is the
                     # other way round and the text is left out (ticket 124).
-                    fields = parm_quoted_fields(raw)
-                    td_mode = getattr(pval, "td_mode", None)
-                    if len(fields) >= 2 and _parm_text_in_use(td_mode):
-                        parm_expressions[pname] = _parm_driving_text(
-                            [f for f, _q in fields[1:]], td_mode)
+                    if getattr(pval, "expression", None) and \
+                            _parm_text_in_use(getattr(pval, "td_mode", None)):
+                        parm_expressions[pname] = pval.expression
                 # indexed/dict component values: omitted (conservative)
 
         return {
@@ -487,6 +382,7 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
             "inner_type": inner_type or "COMP:base",
             "subcompname": scope.split("/")[-1] if man.get("wrapper") else None,
             "contained_operators": sorted(contained),
+            "parts": parts,
             "interface_files": {"cparm": cparm_text, "parm_values": parm_values,
                                 "parm_expressions": parm_expressions},
         }

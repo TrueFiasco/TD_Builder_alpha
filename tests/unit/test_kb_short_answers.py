@@ -157,7 +157,7 @@ def test_combination_names_unknown_and_ambiguous_entries():
 
 def test_combination_without_a_match_says_why():
     d = _json("find_operator_combination",
-              {"operator_types": ["Point Generator POP", "Null POP"]})
+              {"operator_types": ["Point Generator POP", "Noise TOP"]})
     assert d["_resolution"] == "no-match" and d["examples"] == []
     assert "Point Generator POP" in d["message"]
 

@@ -50,6 +50,9 @@ Never written, each for the reason ``Starts.left_out`` gives:
   ``BUILT_IN``    a value that points at a component of TouchDesigner's own
                   (``op.TDTox``, ``/sys/local/time``) or reads an extension that comes
                   from one (``me.EncloseOPs``).
+  ``NOTE_LINE``   any value of an Annotate COMP. Its lines are the ones TouchDesigner saves
+                  with a note, and a file with nine such notes crashed it for a reason not
+                  known: the build adds none of its own (``core/annotate.py``, ticket 282).
   ``POINTS_AT``   marked ``points_at`` in the KB with a word this module does not know.
   ``SAME``        a value equal to the declared default: a left-out parameter gets it
                   anyway.
@@ -74,6 +77,7 @@ from . import design_parts as _parts
 from . import item_lists as _item_lists
 from . import node_layout as _layout
 from . import op_types as _op_types
+from . import parm_text as _parm_text
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +93,7 @@ ITEM = "a field of a sequence block, which TouchDesigner makes itself"
 INSIDE = "names an operator inside the component, which a built component does not have"
 BUILT_IN = ("points at a component of TouchDesigner's own, or reads an extension that "
             "comes from one")
+NOTE_LINE = "a line of an Annotate COMP, to which a build adds none (ticket 282)"
 POINTS_AT = "marked in the KB as pointing at an operator a built file may not hold"
 SAME = "equal to the declared default, which a left-out parameter gets anyway"
 UNREADABLE = "not a value one line can carry"
@@ -253,6 +258,8 @@ def read(kb) -> Starts:
                     or parameter["code"] in out.left_out.get(token, {}):
                 continue            # no token to find it by, or the token's second record
             value, why = _judge(token, parameter, links)
+            if why is None and token == _layout.NOTE:
+                why = NOTE_LINE
             if why:
                 out.left_out.setdefault(token, {})[parameter["code"]] = why
             else:
@@ -304,7 +311,8 @@ def complete(text: str, values: Dict[str, Value],
     ``.parm`` file as the builder writes it is given back as it is."""
     if not values or not (text.startswith("?\n") and text.endswith("\n?\n")):
         return text, 0
-    there = {line.split(None, 1)[0].lower() for line in text[2:-2].split("\n") if line.strip()}
+    there = {line.split(None, 1)[0].lower()
+             for line in _parm_text.lines(text[2:-2]) if line.strip()}
     new = [parm_line(code, EXPRESSION, value, expr) if expr else
            parm_line(code, CONSTANT, value)
            for code, (value, expr) in values.items() if code.lower() not in there

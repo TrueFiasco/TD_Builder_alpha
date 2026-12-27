@@ -15,7 +15,7 @@ not ours at all) counts as changed. A missing, damaged or unreadable record neve
 build: it is treated as no record. A copy that cannot be made DOES fail the build, and the
 file is left as it was.
 
-The files a build links ("standalone": false) go to disk together, when the built file
+The files a build links (every build but "standalone": true) go to disk together, when the built file
 exists: `plan` holds one back, `commit` puts them all in place or none. A build that stops
 before that has changed none of them, and the record of them neither (ticket 208).
 
@@ -27,16 +27,20 @@ TouchDesigner's toeexpand writes under the same names, so the folder may be a pe
 Projects can share the folder. The record's `links` names the files each artifact links
 since its last build (an artifact without that entry, from an older builder: every file it
 wrote). They are its own as long as the artifact is in the folder, itself or as a numbered
-save of TouchDesigner's (`show.3.toe`); `<name>.toe` and `<name>.tox` are one project.
+save of TouchDesigner's (`show.3.toe`); `<name>.toe` and `<name>.tox` are one project. A file
+both of them link has the text of the last build, and `commit` names the other one.
   * A name the builder makes itself (`shaders/<op>_pixel.glsl`) never lands on another
     project's file with other content: `place` gives the project its own,
     `shaders/<project>/<op>_pixel.glsl`, and gives the same one again on a rebuild. The
     same content is one file for both.
   * A path the design names is written as asked; another project's text is first kept under
     Backup/ and the warning names that project.
+  * What a build writes for itself is no path for a DAT: `refused` (ticket 295). The names are
+    core/project_name.py's.
 """
 
 import hashlib
+import itertools
 import json
 import os
 import posixpath
@@ -46,8 +50,10 @@ import threading
 from pathlib import Path
 
 from . import working_folder
+from .param_name_resolver import engine_module
 
-RECORD_NAME = ".td_builder_written.json"
+_NAMES = engine_module("project_name", "own_names")
+RECORD_NAME = _NAMES.RECORD_NAME
 BACKUP_DIR = "Backup"
 _record_lock = threading.Lock()     # one build of this process at a time reads and writes it
 
@@ -60,10 +66,7 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _key(rel: str) -> str:
-    """One spelling for one file: `./Shaders/a.glsl` and `shaders/a.glsl` are the same on
-    Windows and macOS. Elsewhere this only gives a project its own place once too often."""
-    return posixpath.normpath(rel.replace("\\", "/")).casefold()
+_key = _NAMES.one_spelling      # one spelling for one file
 
 
 def _project(artifact: str) -> str:
@@ -77,9 +80,8 @@ def _names(artifacts) -> str:
 
 
 def _for_itself(artifact: str) -> tuple:
-    """What a build of `artifact` writes there beside the files its design gives."""
-    return (artifact, f"{artifact}.dir", f"{artifact}.toc",
-            f"{_project(artifact)}.components.md")
+    """What the builds of its project write there beside the files their designs give."""
+    return _NAMES.own_names(_project(artifact))
 
 
 class OutputGuard:
@@ -120,6 +122,10 @@ class OutputGuard:
     def _known(self, rel: str, digest: str) -> bool:
         """This project's own builds last wrote `rel` with this content."""
         return any(self._mine(a) for a in self._writers(rel, digest, self._read_record()))
+
+    def wrote(self, rel: str, data: bytes) -> bool:
+        """This project's own builds last wrote `rel`, and it still holds that: `data`."""
+        return self._known(rel, _sha(data))
 
     def _note(self, wrote: dict, linked=None):
         """Note what this build wrote ({rel: sha256}) and, when given, the files it links.
@@ -190,7 +196,10 @@ class OutputGuard:
         yield rel
         folder, name = posixpath.split(rel)
         project = re.sub(r"[^A-Za-z0-9_-]", "_", _project(self.artifact)) or "project"
-        for n in range(1, 10):
+        # The files of a .tox are in the folder of its component, which has the same name.
+        named_so = posixpath.basename(folder) == project
+        folder = posixpath.dirname(folder) if named_so else folder
+        for n in range(2 if named_so else 1, 10):
             yield posixpath.join(folder, project + (f"-{n}" if n > 1 else ""), name)
 
     def place(self, rel: str, data: bytes = None, authored: bool = False) -> str:
@@ -228,6 +237,41 @@ class OutputGuard:
         except OSError:
             return False
 
+    def refused(self, links) -> list:
+        """A sentence for each of `links`, [(the DAT, its file)], whose file a build of this
+        project writes for itself, or the build of another project whose built file is in the
+        folder: the text this design gives would take its place (ticket 295). Asked when every
+        file is planned."""
+        said, folder = [], working_folder.one_file(self.root)
+        for dat, rel in links:
+            # As the disk has it: a link in the folder may lead back into it.
+            at = os.path.relpath(working_folder.one_file(self.root / rel), folder)
+            record = _NAMES.record_refused(dat, rel, at)
+            found = self._of_a_build(rel) or self._of_a_build(at)
+            if record:
+                said.append(record)
+            elif found:
+                project, name, built = found
+                in_the_way = self.held(rel) is not None and (
+                    built or os.path.lexists(self.root / name))
+                if project == _project(self.artifact) or in_the_way:
+                    said.append(_NAMES.own_refused(dat, rel, project, name, self.artifact,
+                                                   another=not in_the_way))
+        return said
+
+    def _of_a_build(self, path: str):
+        """(project, name, built) when the builds of this project write `path` for themselves,
+        as `name`, or those of another one whose built file is in the folder. `built`: there is
+        such a file. None for any other path, without a look at the record: hundreds of
+        projects can be in it."""
+        if _NAMES.whose(path) is None:
+            return None
+        mine = _project(self.artifact)
+        built = [_project(a) for a in self._read_record()[0]
+                 if _NAMES.own_name(_project(a), path) and self._present(a)]
+        project = mine if _NAMES.own_name(mine, path) else built[0] if built else None
+        return project and (project, _NAMES.own_name(project, path), bool(built))
+
     # -- copies --------------------------------------------------------------
     def _backup_path(self, rel: str) -> Path:
         """Backup/<same folders>/<stem>.before-rebuild-<next free number><suffix>.
@@ -243,7 +287,12 @@ class OutputGuard:
                          + r"(\.dir|\.toc)?$", re.IGNORECASE)
         taken = [int(m.group(1)) for p in (folder.iterdir() if folder.is_dir() else [])
                  if (m := pat.match(p.name))]
-        return folder / f"{stem}.before-rebuild-{max(taken, default=0) + 1}{suffix}"
+        for number in itertools.count(max(taken, default=0) + 1):
+            copy = folder / f"{stem}.before-rebuild-{number}{suffix}"
+            # The disk has the last word: `a.txt ` is `a.txt` on Windows, and the pattern
+            # does not know its copies (ticket 295).
+            if not any(os.path.lexists(f"{copy}{more}") for more in ("", ".dir", ".toc")):
+                return copy
 
     def _kept(self, rel: str, copy: Path, others=(), writers=()):
         """`others`: built files that link `rel` too. `writers`: those that wrote what it
@@ -378,7 +427,13 @@ class OutputGuard:
         puts back the ones before it and stops the build. Then note them, and `linked`, all
         the files the built one links, in the record."""
         planned = self.planned()
+        changed = self._changed_for_the_other(planned)
         self._put_all(planned)
+        for rel, others in changed:
+            names, one = _names(others), others[0]
+            self._warn(f"'{rel}' is linked by {names} too, which holds another text inside and now "
+                       f"shows the one {self.artifact} has put there. Build {one} from this "
+                       f"design too, or build both again, one of them into another output_dir.")
         moved = {own: was for own, was in self._moved.items() if own in planned}
         if moved:
             others = sorted({a for _rel, who in moved.values() for a in who})
@@ -388,6 +443,21 @@ class OutputGuard:
                        f"{', '.join(moved)}.")
         self._note({rel: _sha(data) for rel, data in planned.items()}, linked)
         self._planned, self._moved = {}, {}
+
+    def _changed_for_the_other(self, files: dict) -> list:
+        """[(rel, the project's other built file)] of the files that link both and that get
+        another text now than that one's build put there."""
+        record, found = self._read_record(), []
+        for rel, data in files.items():
+            others = [a for a in self.linked_by(rel, record, same_project=True) if self._mine(a)
+                      and a not in self._writers(rel, _sha(data), record)]
+            try:
+                same = others and (self.root / rel).read_bytes() == data
+            except OSError:
+                same = False
+            if others and not same:
+                found.append((rel, others))
+        return found
 
     def _put_all(self, files: dict):
         """Write {rel: bytes}, whole or not at all, and say which old files were kept."""

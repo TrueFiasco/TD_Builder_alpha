@@ -658,6 +658,11 @@ def designs() -> dict:
                         ("syncfile as an object that is off", {"syncfile": {"value": False}})):
         out[f"files/{label}, linked"] = {"standalone": False, "operators": [
             dict(left["text"], text="x", parameters={"file": "a.txt", **more})]}
+    for label, more in (("nothing else", {}), ("loadonstart off", {"loadonstart": False}),
+                        ("syncfile off", {"syncfile": False})):
+        out[f"files/{label} beside a linked file and no text"] = {
+            "standalone": False,
+            "operators": [dict(left["text"], parameters={"file": "a.txt", **more})]}
     for label, path in (("an address", "https://a.b/c"), ("a drive", "C:/x/a.txt")):
         out[f"files/{label} as an object"] = {"operators": [
             dict(left["text"], file={"value": path}, text="x")]}
@@ -1039,6 +1044,31 @@ def designs() -> dict:
         op("w1", "webserver", "DAT", parameters={"minprotocol": "tls13", "MinProtocol": "tls11"})]}
     out["letter case/an empty link to a helper DAT"] = {"operators": [
         op("g1", "glsl", "TOP", parameters={"pixeldat": ""})]}
+    # a note: the inside TouchDesigner clones into it, and its size (ticket 282)
+    said = {"Titletext": "Audio part", "Bodytext": "Reads the microphone"}
+    clone = {"expr": "op.TDAnnotate.op('annotate', includeUtility=True)"}
+    for what, more in {
+            "nothing": {}, "title and text": {"parameters": said}, "params": {"params": said},
+            "a mode and a colour": {"parameters": {"Mode": "networkbox", "Backcolorr": 0.2}},
+            "TouchDesigner's own clone": {"parameters": {"clone": clone, **said}},
+            "declared parameters": {"parameters": said, "customPars": [
+                {"name": "Titletext", "style": "Str"}, {"name": "Bodytext", "style": "Str"}]},
+            "its clone switched off": {"parameters": {"enablecloning": False, **said}},
+            "a size": {"position": [0, 0, 600, 400]},
+            "a size in tile": {"position": {"tile": [0, 0, 600, 400]}},
+            "a size of nothing": {"position": [0, 0, 0, 0]},
+            "operators inside": {"position": [0, 0, 600, 400], "parameters": said,
+                                 "operators": [op("t1", "text", "DAT", content="x")]}}.items():
+        note = op("a1", "annotate", "COMP", **more)
+        out[f"a note/{what}"] = {"operators": [note, op("n1", "noise", "TOP", position=[50, 50])]}
+        out[f"a note/{what}, in a component"] = {"operators": [
+            op("box", "base", "COMP", operators=[note])]}
+    out["a note/round two nodes that overlap"] = {"operators": [
+        op("a1", "annotate", "COMP", position=[0, 0, 600, 400]),
+        op("n1", "noise", "TOP", position=[50, 50]), op("n2", "noise", "TOP", position=[60, 60])]}
+    out["a note/a parent of the parent form"] = {"operators": [
+        op("a1", "annotate", "COMP", position=[0, 0, 600, 400], parameters=said),
+        op("n1", "noise", "TOP", parent="a1")]}
     out["letter case/the two viewers of an Annotate COMP"] = {"operators": [
         op("a1", "annotate", "COMP", parameters={"opviewer": "a", "Opviewer": "b"})]}
     # --- ticket 163: what a point holds that the design gives no value for ----------------
@@ -1779,6 +1809,25 @@ def _component_wire_shapes():
     out["extension/two levels down"] = {"operators": [comp("outer", [
         {"name": "c1", "type": "container", "family": "COMP", "parameters": {"ext0object": call},
          "operators": held}])]}
+    # texts a parameter file writes in another form: backslashes, quotation marks, letters
+    # outside ASCII, two lines (ticket 260); the last stands as a file has it
+    out["letters/in parameters"] = {"operators": [
+        {"name": "videos", "type": "folder", "family": "DAT",
+         "parameters": {"rootfolder": "C:\\My Videos\\", "extensions": "mov mp4"}},
+        *({"name": f"t{n}", "type": "text", "family": "TOP",
+           "parameters": {"text": text, "fontsizex": 20}} for n, text in enumerate((
+               '"Hello World"', '"Hello"', 'say "hi" to me', "10 °C, Größe", "Größe",
+               "C:\\media\\new.mov", "Line one\nLine two", {"expr": "'10 °C ' + me.name"},
+               {"expr": 'str("a") + "b"'}, {"raw": "C:\\my x\\"},
+               '"op(\\"n\\").name + me.name"')))]}
+    out["letters/in custom parameters"] = {"operators": [
+        {"name": "c1", "type": "base", "family": "COMP", "operators": [op("n")],
+         "customPars": [
+             {"name": "Title", "type": "str", "label": "Größe", "page": "Übersicht",
+              "default": 'C:\\a "b"\\'},
+             {"name": "Mode", "type": "menu", "menuNames": ["a", "b"], "page": "Übersicht",
+              "menuLabels": ["Größe eins", '"zwei"']}],
+         "parameters": {"Title": "10 °C\nzwei"}}]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

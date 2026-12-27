@@ -277,6 +277,11 @@ lets `project.load(...)` through over unsaved work when the call has `unsaved_wo
 TouchDesigner then asks in a window, and no call is answered until someone clicks it. The client does
 not send it such a call (`loadWaitsForASave` in the answer of `/api/td/server/td`).
 
+A component older than 1.28.0 puts docked DATs in the order TouchDesigner lists them, 120 below
+their operator and 160 apart whatever their size, when `create_td_node` is given a
+position. So does its `place()` in a script. See "Where the docked DATs of an operator go". The
+client says so for the operators it matters for, when the answer has no `dockedPlaces`.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -558,7 +563,7 @@ any other menu.
 The live server reads the KB for this once per process, at the first write that
 carries a text or a number: 2 to 3 s and a peak of about 340 MB that is released
 (measured at full machine load, 23 December 2026); the table it keeps is about
-3 kilobytes with the KB build for 2025.33550 (53 operators) and empty with KB
+3 kilobytes with KB 0.3.0 (53 operators) and empty with KB
 0.2.2.
 
 The answer of both tools carries `menuRule` (the number of the component's rule),
@@ -698,7 +703,11 @@ Since MCP API 1.12.0 `capture_network_layout` sends each node's tile
 container with `overlap_groups()` from `MCP/engine/core/node_layout.py`, the code
 `td_validate` and the build use, and lists the groups under "Overlapping nodes";
 docked DATs are marked. Touching edges do not count. With no overlap nothing is
-added. The component holds no copy of that code or its numbers.
+added. The component holds no copy of that code. Where a docked DAT is part of an overlap, the
+answer says how far to the right the next operator has to stand, read from the tiles. Done once
+and in the order given, the steps leave the row clear and in the order it had: an operator
+between two others moves too, those further right make room first, and a row of more than six
+gets one distance for all of it. With overlaps in several containers each has its own steps.
 
 ## Cook performance
 
@@ -1157,10 +1166,12 @@ component only with the statement below, and says why it did not.
   it did since a save that worked is not saved. A script stopped there has done what stands above that
   line, and the answer says so.
 - **Not seen, and so taken for "nothing unsaved":** any change made outside these tools that leaves no
-  step in the Undo menu and adds no component to TouchDesigner's list. Likely, and not read in
-  TouchDesigner: a control on a panel, a value a callback or an extension sets, a text typed into a
-  DAT. Also one step undone and another of the same name made. After such a change a load is not held
-  back, and TouchDesigner's window can open.
+  step in the Undo menu and adds no component to TouchDesigner's list. Read in 2025.33550 for a text
+  and an operator that the project makes by itself (a callback, an extension, a delayed script):
+  TouchDesigner does not count them as unsaved either, so a load runs at once, no window opens, and
+  the change is gone. A quit asks the same look. **Save right before a load or a quit when the project
+  changes itself.** Not read: a control on a panel, and a change by hand that leaves no Undo step. Also
+  not seen is one step undone and another of the same name made.
 - **Not held back:** a closing or a load that the script's text does not show as one:
   `getattr(project, 'quit')`, `type(project).load(...)`, `operator.methodcaller('load', ...)`, a text
   handed to `exec`, `eval` or `run()`, and a callback or an extension that closes the project itself.
@@ -1352,6 +1363,24 @@ does not clean the name. Since MCP API 1.15.0 the tool refuses such a name befor
 TouchDesigner is asked and gives the legal form (`noise_1`), and names the node
 that already carries it when there is one. `noise/1` is refused by TouchDesigner
 too, though `tdu.legalName` leaves it alone; that answer is still TouchDesigner's.
+
+## Where the docked DATs of an operator go
+
+Since MCP API 1.28.0 `create_td_node` with a position, and `place(host, x, y)` in a script, lay
+the docked DATs out as an offline build does (ticket 337): in one row, the first straight under
+the operator. First comes the shader that runs (a GLSL TOP in Mode Compute: its compute DAT), then the
+other DATs TouchDesigner shows, then the hidden ones; within each a text before a table and an
+Info DAT last. The order does not depend on `op.docked`, which a built file and an
+operator made live give differently, and a DAT that is not there leaves no gap. Each DAT goes 30
+below the operator and 30 beside the one before it: 120 down and 160 across for a DAT of
+130 x 90, 160 and 190 for the DATs of a component made in TouchDesigner, which are 160 x 130
+(read in 2025.33550). Before, 120 and 160 were used for those too, and the first DAT of a GLSL
+COMP or an Engine COMP lay 10 units over its operator.
+
+The answer has `dockedPlaces`: each docked DAT with its place and size read back and whether it
+is shown. The rule stands in `modules/utils/docked.py`, a copy of the one in
+`MCP/engine/core/node_layout.py`; `tests/unit/test_docked_dats_one_rule.py` holds the two
+together. Without a position nothing is moved: the DATs stay where TouchDesigner put them.
 
 ## A node that was made before something failed
 

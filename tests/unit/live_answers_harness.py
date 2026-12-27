@@ -195,14 +195,21 @@ def _pinned(live, script: _Script, settings: dict):
         stack.enter_context(mock.patch.object(live, "TD_API_URL", HOST))
         # The component has answered before: the question before the first call is no part of
         # a tool's exchange (test_who_is_on_the_port.py).
-        stack.enter_context(mock.patch.object(live.port_check, "_ANSWERED", {HOST: None}))
+        listeners = settings.get("listeners")       # the programs a case puts on the port
+        pids = frozenset(range(len(listeners))) if listeners else None
+        stack.enter_context(mock.patch.object(live.port_check, "_ANSWERED", {HOST: pids}))
         stack.enter_context(mock.patch.object(
             live, "ANSWER_MAX_BYTES", settings.get("answer_max_bytes", DEFAULT_ANSWER_MAX_BYTES)))
         stack.enter_context(mock.patch.object(
             live.httpx, "AsyncClient", functools.partial(_REAL_ASYNC_CLIENT, transport=transport)))
         stack.enter_context(mock.patch.object(live.td_stall_probe, "diagnose", diagnose))
-        # No question to the Windows of the computer that records or tests.
+        # No question to the Windows of the computer that records or tests; the programs on
+        # the port are the case's own (ticket 318).
         stack.enter_context(mock.patch.object(live.td_stall_probe, "_system", lambda: None))
+        if listeners:
+            stack.enter_context(mock.patch.object(
+                live.td_stall_probe, "who_listens",
+                lambda url: live.td_stall_probe.Listeners(9981, "", pids, list(listeners))))
         stack.enter_context(mock.patch.object(live.secrets, "token_hex", lambda n=4: "5c1d0a7e"))
         stack.enter_context(mock.patch.object(live.asyncio, "sleep", sleep))
         # What the installed KB knows about menus (ticket 108): none, or the case's own

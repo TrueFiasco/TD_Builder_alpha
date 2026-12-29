@@ -14,16 +14,21 @@ Not in a release yet. Ticket numbers refer to the maintainers' own list.
     `float`, pass only the first value.
   - `ui.md`: a click in a picture is read from a panel (`u`, `v`, `lselect`), not from a Mouse In
     CHOP, which reads the whole screen.
-  - `ui.md`: a speed control goes into a Speed CHOP's input. Its `speed` parameter is switched
-    off as soon as an input is wired.
+  - `ui.md`: a speed control goes into a Speed CHOP's input. Its `speed` parameter stops working
+    once an input is wired.
   - `pops-and-rendering.md`: the picture wired into a Feedback TOP is what the loop starts from.
-    A new Constant TOP is white, so set it to 0 for a height or a velocity and use a float pixel
-    format.
+    A new Constant TOP is white, so set it to 0 for a height or a velocity and give it a float
+    pixel format.
   - `pops-and-rendering.md`: counters and clocks stay out of the picture that holds a simulation.
 
-  Three rows of `errors-and-symptoms.md` lead to them by symptom. The facts are from
-  TouchDesigner's help and the knowledge base; none was read again in TouchDesigner for this
-  change.
+  Four rows of `errors-and-symptoms.md` lead to them by symptom. The first four are facts: the
+  parameter names, menu words and starting values are in the knowledge base (a test compares
+  them), and each was read in TouchDesigner 2025.33550: eight channels with one sample gave the
+  shader one value and no message, a real click gave `u` and `v` from 0 to 1 across the panel,
+  a value on `speed` did nothing beside a wired input, and a loop from a new Constant TOP
+  started at 1 and went back to that picture on a reset. The fifth is advice. One expert file
+  put the control on the `speed` parameter and one pattern file gave a Mouse In CHOP a range of
+  0 to 1; both are corrected.
 
 ## 0.3.0
 

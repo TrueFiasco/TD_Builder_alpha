@@ -160,7 +160,7 @@ workflows:
       - mouseinCHOP
       - mathCHOP
       - selectCHOP
-      role: Mouse input (0-1 to -1,1 range)
+      role: Mouse input over the whole screen (output normal is -1 to 1 on the main monitor)
       notes: "Use selectCHOP with wildcard 't*' for tx,ty"
     - step: 2
       operators:

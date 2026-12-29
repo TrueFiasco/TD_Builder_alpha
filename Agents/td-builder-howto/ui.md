@@ -2,7 +2,9 @@
 
 Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 
-**A speed control goes through a Speed CHOP.** `time * speed`, in an expression or in a shader, makes the animation jump whenever the control moves, and nothing reports it: all the time that has passed is multiplied by the new value. Feed the control into a Speed CHOP, which adds up its input (an input of 1 rises by 1 a second), and use its output in place of the product. The control then changes only the rate.
+**A speed control goes through a Speed CHOP.** `time * speed`, in an expression or in a shader, makes the animation jump whenever the control moves, and nothing reports it: all the time that has passed is multiplied by the new value. Feed the control into a Speed CHOP, which adds up its input (an input of 1 rises by 1 a second), and use its output in place of the product. The control then changes only the rate. The control goes into the CHOP's **input**: its `speed` parameter is switched off as soon as an input is wired, and a slider on it changes nothing.
+
+**A click in a picture is read from a panel, not from a Mouse In CHOP.** A Mouse In CHOP gives the pointer's place on the whole screen (`output` starts at `aspect`; with `normal` the main monitor is -1 to 1, the centre 0) and counts a click anywhere on the desktop. Show the picture in a Container COMP (its `top` parameter) and read the panel's values: `u` and `v`, the pointer's place across the panel from 0 to 1, set while a mouse button is down on it, and `lselect`, 1 while the left button is down. Read them with a Panel CHOP or `op('view').panel.u`.
 
 **Try every control before you say a piece is done.** Set each one that has a range to its minimum, then to its maximum, look for a clear change in the output, and put back the value you read. If nothing changes, look for a uniform the shader never uses, a uniform not set on the GLSL operator's parameter page, or an expression that does not point at the control.
 

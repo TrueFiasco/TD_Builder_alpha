@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+Not in a release yet. Ticket numbers refer to the maintainers' own list.
+
+### Guidance
+
+- **The how-to skill names five faults that TouchDesigner reports nowhere** (ticket 353). Each
+  was built in a test project, raised no error and no warning, and left a control dead or a
+  picture wrong:
+  - `glsl.md`: an array on a GLSL TOP's Arrays page has one element for each sample of the CHOP,
+    and the channels are the parts of an element. Many channels with one sample, sent as
+    `float`, pass only the first value.
+  - `ui.md`: a click in a picture is read from a panel (`u`, `v`, `lselect`), not from a Mouse In
+    CHOP, which reads the whole screen.
+  - `ui.md`: a speed control goes into a Speed CHOP's input. Its `speed` parameter is switched
+    off as soon as an input is wired.
+  - `pops-and-rendering.md`: the picture wired into a Feedback TOP is what the loop starts from.
+    A new Constant TOP is white, so set it to 0 for a height or a velocity and use a float pixel
+    format.
+  - `pops-and-rendering.md`: counters and clocks stay out of the picture that holds a simulation.
+
+  Three rows of `errors-and-symptoms.md` lead to them by symptom. The facts are from
+  TouchDesigner's help and the knowledge base; none was read again in TouchDesigner for this
+  change.
+
 ## 0.3.0
 
 The first release that covers TouchDesigner 2025.33550, and a beta: what has been run and what has

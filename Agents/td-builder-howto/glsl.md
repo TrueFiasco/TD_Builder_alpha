@@ -56,6 +56,8 @@ With an input wired, sample it: `texture(sTD2DInputs[0], uv)`. `uTD2DInfos` exis
 
 In an open project the text goes into the DAT that the operator's `pixeldat` names. In a design for `td_build_project` it goes into the operator's `shader` field (a compute shader on a GLSL TOP into `compute_shader`, whatever `mode` says), and the value into its `uniforms`: `[{"name": "uGain", "value": 1.0}]`.
 
+**An array from a CHOP (the Arrays page of a GLSL TOP) has one element for each sample, not for each channel.** The channels are the parts of one element, and `array0type` says how many are sent: `float` sends one, `vec4` four, which is the most. A CHOP with eight channels and one sample, sent as `float`, is an array of one value: `uVals[0]` is the first channel, the other seven never arrive (the next elements read 0 or a stray number), and no error says so. For a list of values give it one channel with a sample for each (a Shuffle CHOP with `method` `swap` turns channels into samples) and declare it with its length (`uniform float uVals[8];`). For a handful of controls use the Vectors page, one named uniform each.
+
 On 2025.33550 `op.sample()` gives red again as its fourth value (a GLSL TOP and a Constant TOP; no other build was read): read alpha with `op.numpyArray()`.
 
 For a larger shader, a compute shader or any GLSL POP, load the GLSL expert first: `get_expert_prompt(expert_name="td_glsl_expert", phase="build")`.

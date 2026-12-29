@@ -116,7 +116,7 @@ vec3 target = vec3(0, 0, 0);  // Look at origin
 float t = uTime * uSpeed;
 
 // ✅ ALWAYS - use Speed CHOP accumulated phase
-// Wire: Speed CHOP (speed param) → CHOP to (uniform uPhase)
+// Wire: control → Speed CHOP input → CHOP to (uniform uPhase)
 float t = uPhase;
 ```
 

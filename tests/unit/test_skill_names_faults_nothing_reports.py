@@ -81,7 +81,8 @@ def test_a_click_is_read_from_a_panel():
     assert "`v` is 0 at the bottom" in said
     assert "set while the left button is down on it" in said
     assert "`lselect`, 1 while the left button is down on it" in said
-    assert "Panel CHOP" in said and "`op('view').panel.u`" in said
+    assert "a Panel CHOP (`component` names the panel, `select` the values)" in said
+    assert "`op('view').panel.u`" in said
     assert "a click" in _map_row("ui.md").split("|")[1]      # the map sends a click here
 
 
@@ -142,6 +143,8 @@ NAMED = [
     ("Container COMP", "ui.md", CLICK, "top", None, []),
     ("Container COMP", "ui.md", CLICK, "uvbuttonsmiddle", False, []),
     ("Container COMP", "ui.md", CLICK, "uvbuttonsright", False, []),
+    ("Panel CHOP", "ui.md", CLICK, "component", None, []),
+    ("Panel CHOP", "ui.md", CLICK, "select", None, []),
     ("Speed CHOP", "ui.md", SPEED, "speed", None, []),
     ("Feedback TOP", "pops-and-rendering.md", START, "reset", None, []),
     ("Feedback TOP", "pops-and-rendering.md", START, "format", "useinput", ["useinput"]),

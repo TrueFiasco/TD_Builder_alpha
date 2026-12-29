@@ -13,7 +13,7 @@ Not in a release yet. Ticket numbers refer to the maintainers' own list.
     and the channels are the parts of an element. Many channels with one sample, sent as
     `float`, pass only the first value.
   - `ui.md`: a click in a picture is read from a panel (`u`, `v`, `lselect`), not from a Mouse In
-    CHOP, which reads the whole screen.
+    CHOP, which reads the whole screen. The line names the Panel CHOP's two parameters.
   - `ui.md`: a speed control goes into a Speed CHOP's input. Its `speed` parameter stops working
     once an input is wired.
   - `pops-and-rendering.md`: the picture wired into a Feedback TOP is what the loop starts from.
